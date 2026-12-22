@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
@@ -171,7 +172,7 @@ func (s *Service) enqueueReconcile(ctx context.Context, orgID uuid.UUID, kind st
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	_ = s.d.Repo.EnqueueJob(rctx, &models.CRMSyncJob{
+	if err := s.d.Repo.EnqueueJob(rctx, &models.CRMSyncJob{
 		OrganizationID: orgID,
 		Provider:       provider,
 		Kind:           jobKind,
@@ -179,7 +180,9 @@ func (s *Service) enqueueReconcile(ctx context.Context, orgID uuid.UUID, kind st
 		Subject:        "Reconcile " + kind,
 		Payload:        map[string]any{"object_kind": kind, "local_id": localID.String()},
 		NextAttemptAt:  time.Now().Add(15 * time.Second),
-	})
+	}); err != nil {
+		log.Warn().Err(err).Str("org_id", orgID.String()).Str("kind", kind).Str("local_id", localID.String()).Msg("twenty: could not enqueue reconcile job")
+	}
 }
 
 // resolveMissingLinkBeforeDelete prevents deleting local records while a
@@ -227,7 +230,9 @@ func (s *Service) resolveMissingLinkBeforeDelete(ctx context.Context, client *Cl
 				ExternalID:     res.RemoteID.String(),
 			}, nil
 		}
-		if errors.Is(rerr, ErrOperationNeedsReview) && (res == nil || res.RemoteID == nil || *res.RemoteID == uuid.Nil) {
+		// Only treat as absent when Reconcile actually checked Twenty and moved the
+		// operation to needs_review; claim contention leaves op.State dispatched_unknown.
+		if errors.Is(rerr, ErrOperationNeedsReview) && op.State == models.TwentyOperationNeedsReview && (res == nil || res.RemoteID == nil || *res.RemoteID == uuid.Nil) {
 			return nil, nil
 		}
 		return nil, errSyncPending
@@ -236,7 +241,10 @@ func (s *Service) resolveMissingLinkBeforeDelete(ctx context.Context, client *Cl
 }
 
 func (s *Service) ensureTaskTargetLink(ctx context.Context, orgID uuid.UUID, generation int64, taskRemoteID, targetRemoteID uuid.UUID, targetKind string, client *Client) error {
-	existing, _ := s.d.Repo.ListTwentyRelationLinks(ctx, orgID, generation, kindTaskTarget, taskRemoteID)
+	existing, err := s.d.Repo.ListTwentyRelationLinks(ctx, orgID, generation, kindTaskTarget, taskRemoteID)
+	if err != nil {
+		return err
+	}
 	for _, rel := range existing {
 		if rel.TargetKind == targetKind && rel.TargetRemoteID == targetRemoteID {
 			return nil
@@ -796,7 +804,11 @@ func (s *Service) PushNoteCreate(ctx context.Context, orgID uuid.UUID, note *mod
 	}
 	if link != nil {
 		if pid, perr := uuid.Parse(link.ExternalID); perr == nil && pid != uuid.Nil {
-			existing, _ := s.d.Repo.ListTwentyRelationLinks(ctx, orgID, target.Generation, kindNoteTarget, createdID)
+			existing, lerr := s.d.Repo.ListTwentyRelationLinks(ctx, orgID, target.Generation, kindNoteTarget, createdID)
+			if lerr != nil {
+				s.enqueueReconcile(ctx, orgID, kindNote, note.ID)
+				return errSyncPending
+			}
 			alreadyLinked := false
 			for _, rel := range existing {
 				if rel.TargetKind == kindPerson && rel.TargetRemoteID == pid {

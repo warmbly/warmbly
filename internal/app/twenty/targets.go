@@ -2,11 +2,8 @@ package twenty
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
 
 	"github.com/google/uuid"
 )
@@ -250,8 +247,3 @@ func (c *Client) targetID(id uuid.UUID, kind string) error {
 	}
 	return nil
 }
-
-// keep unused imports from failing if refactored
-var _ = http.MethodGet
-var _ = url.Values{}
-var _ = json.RawMessage{}

@@ -183,19 +183,26 @@ func (s *Service) Integration() models.IntegrationProvider { return models.Integ
 // authoritative settings read so cross-process switches take effect
 // immediately without falling back to Warmbly's native CRM (even if ConnectionID is nil).
 func (s *Service) Active(ctx context.Context, orgID uuid.UUID) bool {
+	active, err := s.ActiveChecked(ctx, orgID)
+	return err == nil && active
+}
+
+// ActiveChecked distinguishes a confirmed non-Twenty selection from a failed
+// settings read so callers never fall back to native CRM on transient DB errors.
+func (s *Service) ActiveChecked(ctx context.Context, orgID uuid.UUID) (bool, error) {
 	if s == nil || s.d.Repo == nil || orgID == uuid.Nil {
-		return false
+		return false, nil
 	}
 	row, err := s.d.Repo.GetSettings(ctx, orgID)
 	if err != nil {
-		return false
+		return false, err
 	}
 	s.mu.Lock()
 	if _, ok := s.settings[orgID]; ok {
 		s.settings[orgID] = cachedSettings{row: row, at: time.Now()}
 	}
 	s.mu.Unlock()
-	return row != nil && row.Provider == provider
+	return row != nil && row.Provider == provider, nil
 }
 
 // authoritativeProviderSelected reads settings directly from the repository so

@@ -344,12 +344,31 @@ func applyMappedPersonFields(rec *models.CRMContactRecord, settings *repository.
 				}
 			}
 		}
-		applyMapped(&rec.OwnerExternalID, "owner", "owner_id")
-		applyMapped(&rec.LifecycleStage, "lifecycle_stage")
-		applyMapped(&rec.LeadStatus, "lead_status")
-		if optProp := strings.TrimSpace(settings.Config.FieldMap["opted_out"]); optProp != "" {
-			if raw, present := person.RawFields[optProp]; present {
-				rec.OptedOut = parseOptedOutValue(raw)
+		canPull := func(keys ...string) bool {
+			if settings == nil || len(settings.Config.FieldDirection) == 0 {
+				return true
+			}
+			for _, k := range keys {
+				if settings.Config.FieldDirection[k] == models.CRMFieldPush {
+					return false
+				}
+			}
+			return true
+		}
+		if canPull("owner", "owner_id") {
+			applyMapped(&rec.OwnerExternalID, "owner", "owner_id")
+		}
+		if canPull("lifecycle_stage") {
+			applyMapped(&rec.LifecycleStage, "lifecycle_stage")
+		}
+		if canPull("lead_status") {
+			applyMapped(&rec.LeadStatus, "lead_status")
+		}
+		if canPull("opted_out") {
+			if optProp := strings.TrimSpace(settings.Config.FieldMap["opted_out"]); optProp != "" {
+				if raw, present := person.RawFields[optProp]; present {
+					rec.OptedOut = parseOptedOutValue(raw)
+				}
 			}
 		}
 	}
@@ -509,7 +528,7 @@ func (s *PeopleService) UpsertPerson(ctx context.Context, orgID uuid.UUID, targe
 		if fetched.DeletedAt != nil {
 			return PeopleMutationResult{}, fmt.Errorf("%w: completed person is archived", ErrOperationNeedsReview)
 		}
-		if NormalizeEmail(fetched.Emails.PrimaryEmail) != "" && NormalizeEmail(fetched.Emails.PrimaryEmail) != wantEmail {
+		if NormalizeEmail(fetched.Emails.PrimaryEmail) != wantEmail {
 			return PeopleMutationResult{}, fmt.Errorf("%w: completed person email differs from local contact", ErrOperationNeedsReview)
 		}
 		patch := personPatch(contact, fetched)

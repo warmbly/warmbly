@@ -43,6 +43,11 @@ func (h *Handler) CreateContactNote(c *gin.Context) {
 
 	note, xerr := h.CRMService.CreateNote(c.Request.Context(), *orgID, contactID, userID, &data)
 	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" && note != nil {
+			h.auditOrg(c, models.AuditActionCreate, models.AuditEntityCRMNote, &note.ID, nil, map[string]string{"contact_id": contactID.String(), "sync_pending": "true"})
+			c.JSON(http.StatusAccepted, note)
+			return
+		}
 		errx.Handle(c, xerr)
 		return
 	}
@@ -411,6 +416,11 @@ func (h *Handler) CreateDeal(c *gin.Context) {
 
 	deal, xerr := h.CRMService.CreateDeal(c.Request.Context(), *orgID, &data)
 	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" && deal != nil {
+			h.auditOrg(c, models.AuditActionCreate, models.AuditEntityCRMDeal, &deal.ID, nil, map[string]string{"name": deal.Name, "pipeline_id": deal.PipelineID.String(), "sync_pending": "true"})
+			c.JSON(http.StatusAccepted, deal)
+			return
+		}
 		errx.Handle(c, xerr)
 		return
 	}
@@ -734,6 +744,11 @@ func (h *Handler) CreateCRMTask(c *gin.Context) {
 
 	task, xerr := h.CRMService.CreateCRMTask(c.Request.Context(), *orgID, userID, &data)
 	if xerr != nil {
+		if xerr.Identifier == "crm_sync_pending" && task != nil {
+			h.auditOrg(c, models.AuditActionCreate, models.AuditEntityCRMTask, &task.ID, nil, map[string]string{"title": task.Title, "sync_pending": "true"})
+			c.JSON(http.StatusAccepted, task)
+			return
+		}
 		errx.Handle(c, xerr)
 		return
 	}

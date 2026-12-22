@@ -148,6 +148,17 @@ func (s *Service) Left(ctx context.Context, orgID, connID uuid.UUID) {
 		return
 	}
 	s.Forget(orgID)
+	if s.d.Repo != nil {
+		settings, err := s.d.Repo.GetSettings(ctx, orgID)
+		if err != nil {
+			return
+		}
+		if settings != nil && settings.Provider == provider && settings.ConnectionID != nil && *settings.ConnectionID == connID {
+			if target, terr := s.d.Repo.GetTwentyTarget(ctx, orgID); terr == nil && target != nil && target.State == models.TwentyTargetActive {
+				return
+			}
+		}
+	}
 	targetURL := s.hookURL(connID)
 	if targetURL == "" {
 		return

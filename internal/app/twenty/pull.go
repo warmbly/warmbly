@@ -108,7 +108,11 @@ func (p *Puller) pullOrgIsolated(ctx context.Context, orgID uuid.UUID) {
 	if !p.claim(ctx, key, 4*time.Minute) {
 		return
 	}
-	defer p.release(context.Background(), key)
+	defer func() {
+		rctx, rcancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer rcancel()
+		p.release(rctx, key)
+	}()
 	octx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	defer func() {
@@ -675,7 +679,7 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 			if err := ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set); err != nil {
 				return err
 			}
-			if !page.PageInfo.HasNextPage && scanStart != nil && len(seenEdges) > 0 && pageNo == 0 && after == "" {
+			if !page.PageInfo.HasNextPage && scanStart != nil && pageNo == 0 && after == "" {
 				return p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksTx(mctx, tx, orgID, target.Generation, kindTaskTarget, seenEdges)
 			}
 			return nil
@@ -760,7 +764,7 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 			if err := ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set); err != nil {
 				return err
 			}
-			if !page.PageInfo.HasNextPage && scanStart != nil && len(seenEdges) > 0 && pageNo == 0 && after == "" {
+			if !page.PageInfo.HasNextPage && scanStart != nil && pageNo == 0 && after == "" {
 				return p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksTx(mctx, tx, orgID, target.Generation, kindNoteTarget, seenEdges)
 			}
 			return nil
@@ -1026,7 +1030,7 @@ func applyPersonExitRules(ctx context.Context, holds LeadHolder, suppress Suppre
 	optedOut := rec != nil && rec.OptedOut
 	if !optedOut && person.RawFields != nil {
 		if optField := settings.Config.FieldMap["opted_out"]; optField != "" {
-			if b, ok := person.RawFields[optField].(bool); ok && b {
+			if parseOptedOutValue(person.RawFields[optField]) {
 				optedOut = true
 			}
 		}
@@ -1093,12 +1097,13 @@ func syncMappedContactFields(ctx context.Context, tx pgx.Tx, crmRepo repository.
 		default:
 			if person.RawFields != nil {
 				if rawVal, ok := person.RawFields[remoteField]; ok {
-					if rawVal == nil {
+					switch v := rawVal.(type) {
+					case nil:
 						val, present = "", true
-					} else if s, ok := rawVal.(string); ok {
-						val, present = strings.TrimSpace(s), true
-					} else if formatted := strings.TrimSpace(fmt.Sprint(rawVal)); formatted != "" && formatted != "<nil>" {
-						val, present = formatted, true
+					case string:
+						val, present = strings.TrimSpace(v), true
+					case bool, int, int64, float64:
+						val, present = strings.TrimSpace(fmt.Sprint(v)), true
 					}
 				}
 			}

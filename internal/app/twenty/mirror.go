@@ -373,13 +373,19 @@ func BuildNoteMirrorSet(ctx context.Context, repo repository.CRMProviderReposito
 		}
 		var contactID uuid.UUID
 		if twRepo != nil {
-			if edges, err := twRepo.ListTwentyRelationLinks(ctx, orgID, generation, kindNoteTarget, note.ID); err == nil {
-				for _, edge := range edges {
-					if edge.TargetKind == kindPerson {
-						if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, kindContact, edge.TargetRemoteID.String()); lerr == nil && link != nil {
-							contactID = link.LocalID
-							break
-						}
+			edges, err := twRepo.ListTwentyRelationLinks(ctx, orgID, generation, kindNoteTarget, note.ID)
+			if err != nil {
+				return nil, err
+			}
+			for _, edge := range edges {
+				if edge.TargetKind == kindPerson {
+					link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, kindContact, edge.TargetRemoteID.String())
+					if lerr != nil {
+						return nil, lerr
+					}
+					if link != nil {
+						contactID = link.LocalID
+						break
 					}
 				}
 			}

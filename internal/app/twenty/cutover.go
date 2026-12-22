@@ -36,13 +36,23 @@ func (c *CutoverService) Start(ctx context.Context, scope models.TwentySyncScope
 		currentUpdated = &u
 	}
 	if active, err := c.Repo.GetActiveTwentyCutoverRun(ctx, scope.OrganizationID); err == nil && active != nil {
-		if (active.State == models.TwentyCutoverStaging || active.State == models.TwentyCutoverReadyForReview) &&
-			(active.ConnectionID != scope.ConnectionID ||
-				active.Generation != scope.Generation ||
-				!sameSettingsTimestamp(currentUpdated, active.StartingSettingsUpdated)) {
+		switch active.State {
+		case models.TwentyCutoverPublishing:
+			if settings != nil && settings.Provider == provider && settings.ConnectionID != nil && *settings.ConnectionID == active.ConnectionID {
+				return active, nil
+			}
 			_, _ = c.Repo.UpdateTwentyCutoverRunState(ctx, scope.OrganizationID, active.ID,
-				active.State, models.TwentyCutoverCancelled, active.Counts, "superseded by newer cutover start")
-		} else {
+				active.State, models.TwentyCutoverCancelled, active.Counts, "interrupted publishing run superseded")
+		case models.TwentyCutoverStaging, models.TwentyCutoverReadyForReview:
+			if active.ConnectionID != scope.ConnectionID ||
+				active.Generation != scope.Generation ||
+				!sameSettingsTimestamp(currentUpdated, active.StartingSettingsUpdated) {
+				_, _ = c.Repo.UpdateTwentyCutoverRunState(ctx, scope.OrganizationID, active.ID,
+					active.State, models.TwentyCutoverCancelled, active.Counts, "superseded by newer cutover start")
+			} else {
+				return active, nil
+			}
+		default:
 			return active, nil
 		}
 	}

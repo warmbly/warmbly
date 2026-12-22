@@ -174,6 +174,13 @@ func (s *Service) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 		if s.d.Holds == nil {
 			return nil
 		}
+		settings, err := s.d.Repo.GetSettings(ctx, job.OrganizationID)
+		if err != nil {
+			return err
+		}
+		if settings == nil || settings.Provider != provider || !settings.Config.ExitRules.DealCreated {
+			return nil
+		}
 		cid, err := uuid.Parse(str(job.Payload, "contact_id"))
 		if err != nil || cid == uuid.Nil {
 			return nil

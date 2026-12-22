@@ -160,6 +160,9 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 }
 
 func (s *Service) initialPull(orgID uuid.UUID) {
+	if s == nil || s.puller == nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	defer func() {
@@ -171,7 +174,11 @@ func (s *Service) initialPull(orgID uuid.UUID) {
 	if !s.claim(ctx, key, 10*time.Minute) {
 		return
 	}
-	defer s.release(context.Background(), key)
+	defer func() {
+		rctx, rcancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer rcancel()
+		s.release(rctx, key)
+	}()
 	if err := s.puller.PullOrganization(ctx, orgID); err != nil {
 		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("twenty: initial pull failed")
 	}

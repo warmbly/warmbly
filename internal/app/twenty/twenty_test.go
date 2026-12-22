@@ -1903,3 +1903,195 @@ func TestSkipOtherOwnersFiltersWhenZeroOwnersMapped(t *testing.T) {
 		t.Fatalf("expected 1 included (unowned only) when 0 owners mapped, got %d (skipped=%+v)", preview.Included, preview.Skipped)
 	}
 }
+
+type errGetSettingsRepo struct {
+	repository.CRMProviderRepository
+	err error
+}
+
+func (r *errGetSettingsRepo) GetSettings(context.Context, uuid.UUID) (*repository.CRMSettingsRow, error) {
+	return nil, r.err
+}
+
+func TestActiveCheckedPropagatesRepoError(t *testing.T) {
+	svc := New(Deps{Repo: &errGetSettingsRepo{err: errors.New("db unavailable")}})
+	active, err := svc.ActiveChecked(context.Background(), uuid.New())
+	if err == nil || active {
+		t.Fatalf("expected ActiveChecked to return (false, err), got (%v, %v)", active, err)
+	}
+}
+
+func TestApplyMappedPersonFieldsHonorsPushDirection(t *testing.T) {
+	settings := &repository.CRMSettingsRow{
+		Config: models.CRMProviderConfig{
+			FieldMap: map[string]string{
+				"owner":           "warmblyOwner",
+				"lifecycle_stage": "warmblyStage",
+				"lead_status":     "warmblyStatus",
+				"opted_out":       "warmblyOptOut",
+			},
+			FieldDirection: map[string]string{
+				"owner":           models.CRMFieldPush,
+				"lifecycle_stage": models.CRMFieldPush,
+				"lead_status":     models.CRMFieldPull,
+				"opted_out":       models.CRMFieldPush,
+			},
+		},
+	}
+	rec := &models.CRMContactRecord{
+		OwnerExternalID: "keep-owner",
+		LifecycleStage:  "keep-stage",
+		LeadStatus:      "old-status",
+		OptedOut:        false,
+	}
+	applyMappedPersonFields(rec, settings, Person{
+		RawFields: map[string]any{
+			"warmblyOwner":  "remote-owner",
+			"warmblyStage":  "remote-stage",
+			"warmblyStatus": "new-status",
+			"warmblyOptOut": true,
+		},
+	})
+	if rec.OwnerExternalID != "keep-owner" || rec.LifecycleStage != "keep-stage" || rec.OptedOut {
+		t.Fatalf("expected push-only fields preserved, got %+v", rec)
+	}
+	if rec.LeadStatus != "new-status" {
+		t.Fatalf("expected pull-enabled lead_status updated, got %q", rec.LeadStatus)
+	}
+}
+
+type holdJobRepo struct {
+	repository.CRMProviderRepository
+	settings *repository.CRMSettingsRow
+	err      error
+}
+
+func (r *holdJobRepo) GetSettings(context.Context, uuid.UUID) (*repository.CRMSettingsRow, error) {
+	return r.settings, r.err
+}
+
+type holdFake struct {
+	calls int
+}
+
+func (h *holdFake) HoldLeadEverywhere(context.Context, uuid.UUID, *time.Time, string, string) ([]uuid.UUID, error) {
+	h.calls++
+	return nil, nil
+}
+
+func TestHoldLeadDealCreatedRespectsExitRule(t *testing.T) {
+	orgID := uuid.New()
+	cid := uuid.New()
+	holds := &holdFake{}
+
+	// Disabled DealCreated skips hold.
+	repo := &holdJobRepo{settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, Config: models.CRMProviderConfig{ExitRules: models.CRMExitRules{DealCreated: false}}}}
+	svc := New(Deps{Repo: repo, Holds: holds})
+	if err := svc.execute(context.Background(), &models.CRMSyncJob{OrganizationID: orgID, Kind: "hold_lead_deal_created", Payload: map[string]any{"contact_id": cid.String()}}, &models.TwentyTargetBinding{}); err != nil {
+		t.Fatalf("expected nil when DealCreated disabled, got %v", err)
+	}
+	if holds.calls != 0 {
+		t.Fatalf("expected 0 holds when DealCreated disabled, got %d", holds.calls)
+	}
+
+	// Settings read error retries.
+	repo.err = errors.New("db error")
+	if err := svc.execute(context.Background(), &models.CRMSyncJob{OrganizationID: orgID, Kind: "hold_lead_deal_created", Payload: map[string]any{"contact_id": cid.String()}}, &models.TwentyTargetBinding{}); err == nil {
+		t.Fatal("expected error when GetSettings fails")
+	}
+}
+
+type errRelationMirrorRepo struct {
+	repository.CRMProviderRepository
+	err error
+}
+
+func (r *errRelationMirrorRepo) ListTwentyRelationLinks(context.Context, uuid.UUID, int64, string, uuid.UUID) ([]models.TwentyRelationLink, error) {
+	return nil, r.err
+}
+
+func TestBuildNoteMirrorSetPropagatesLookupError(t *testing.T) {
+	repo := &errRelationMirrorRepo{err: errors.New("relation lookup failed")}
+	_, err := BuildNoteMirrorSet(context.Background(), repo, repo, uuid.New(), 1, uuid.New(), []Note{{ID: uuid.New(), Title: "Hello"}})
+	if err == nil {
+		t.Fatal("expected BuildNoteMirrorSet to propagate ListTwentyRelationLinks error")
+	}
+}
+
+func TestResolveMissingLinkBeforeDeleteContentionReturnsSyncPending(t *testing.T) {
+	orgID := uuid.New()
+	localID := uuid.New()
+	opID := uuid.New()
+	repo := &taskAndDeleteRepo{
+		auditBatchRepo: &auditBatchRepo{},
+	}
+	op := &models.TwentyOperation{
+		ID:               opID,
+		OrganizationID:   orgID,
+		Generation:       1,
+		ConfigurationRev: 1,
+		ObjectKind:       kindOpportunity,
+		LocalOperationID: localID,
+		State:            models.TwentyOperationDispatchedUnknown,
+	}
+	svc := New(Deps{Repo: &contentionDeleteRepo{taskAndDeleteRepo: repo, op: op}})
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("should not query Twenty when claim is contended")
+	})
+	link, xerr := svc.resolveMissingLinkBeforeDelete(context.Background(), client, &models.TwentyTargetBinding{Generation: 1}, orgID, kindOpportunity, models.CRMObjectDeal, localID)
+	if link != nil || xerr == nil || xerr.Identifier != "crm_sync_pending" {
+		t.Fatalf("expected crm_sync_pending on claim contention, got link=%+v err=%v", link, xerr)
+	}
+}
+
+type contentionDeleteRepo struct {
+	*taskAndDeleteRepo
+	op *models.TwentyOperation
+}
+
+func (r *contentionDeleteRepo) FindLatestTwentyOperation(context.Context, uuid.UUID, string, uuid.UUID) (*models.TwentyOperation, error) {
+	return r.op, nil
+}
+
+func (r *contentionDeleteRepo) ClaimTwentyOperation(context.Context, uuid.UUID, uuid.UUID, time.Duration) (bool, error) {
+	return false, nil
+}
+
+func TestLeftSkipsWebhookDeleteWhenReactivated(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+		target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 2},
+	}
+	svc := New(Deps{
+		Repo:        repo,
+		Connections: &auditHealthConn{conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}},
+		PublicURL:   "https://app.example.test",
+	})
+	// If Left attempted to fetch webhooks, Connections.ConnectionConfig with empty origin would fail or hit network.
+	svc.Left(context.Background(), orgID, connID)
+}
+
+func TestCutoverStartSupersedesInterruptedPublishingRun(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	pubID := uuid.New()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: models.CRMProviderNative, UpdatedAt: time.Now().UTC()},
+		cutoverRun: &models.TwentyCutoverRun{
+			ID:           pubID,
+			ConnectionID: connID,
+			Generation:   1,
+			State:        models.TwentyCutoverPublishing,
+		},
+	}
+	cutover := &CutoverService{Repo: repo}
+	run, xerr := cutover.Start(context.Background(), models.TwentySyncScope{OrganizationID: orgID, ConnectionID: connID, Generation: 1})
+	if xerr != nil || run == nil || run.ID == pubID {
+		t.Fatalf("expected interrupted publishing run to be superseded, got run=%+v err=%v", run, xerr)
+	}
+	if repo.cancelledRunID != pubID {
+		t.Fatalf("expected publishing run %s cancelled, got %s", pubID, repo.cancelledRunID)
+	}
+}

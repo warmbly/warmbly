@@ -99,20 +99,41 @@ type crmService struct {
 	exts []External
 }
 
+type externalStatus interface {
+	ActiveChecked(ctx context.Context, orgID uuid.UUID) (bool, error)
+}
+
 func (s *crmService) AddExternal(e External) {
 	if e != nil {
 		s.exts = append(s.exts, e)
 	}
 }
 
-// external returns the connected CRM when one runs this workspace's CRM.
-func (s *crmService) external(ctx context.Context, orgID uuid.UUID) External {
+// externalChecked returns the connected CRM when one runs this workspace's CRM,
+// or an error when provider selection cannot be determined reliably.
+func (s *crmService) externalChecked(ctx context.Context, orgID uuid.UUID) (External, *errx.Error) {
 	for _, e := range s.exts {
+		if chk, ok := e.(externalStatus); ok {
+			active, err := chk.ActiveChecked(ctx, orgID)
+			if err != nil {
+				return nil, errx.InternalError()
+			}
+			if active {
+				return e, nil
+			}
+			continue
+		}
 		if e.Active(ctx, orgID) {
-			return e
+			return e, nil
 		}
 	}
-	return nil
+	return nil, nil
+}
+
+// external returns the connected CRM when one runs this workspace's CRM.
+func (s *crmService) external(ctx context.Context, orgID uuid.UUID) External {
+	ext, _ := s.externalChecked(ctx, orgID)
+	return ext
 }
 
 func NewService(repo repository.CRMRepository) CRMService {
@@ -142,15 +163,23 @@ func (s *crmService) CreateNote(ctx context.Context, orgID, contactID, userID uu
 		return nil, errx.New(errx.BadRequest, "content must be at most 10000 characters")
 	}
 
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
 	note, err := s.repo.CreateNote(ctx, orgID, contactID, userID, data.Content)
 	if err != nil {
 		return nil, toErrx(err)
 	}
-	if ext := s.external(ctx, orgID); ext != nil {
+	if ext != nil {
 		if xerr := ext.PushNoteCreate(ctx, orgID, note); xerr != nil {
-			if xerr.Identifier != "crm_sync_pending" {
-				_ = s.repo.DeleteNote(ctx, orgID, note.ID)
+			if xerr.Identifier == "crm_sync_pending" {
+				_ = s.repo.RecordActivity(ctx, orgID, contactID, &userID, models.ActivityNoteAdded, map[string]interface{}{
+					"note_id": note.ID.String(),
+				})
+				return note, xerr
 			}
+			_ = s.repo.DeleteNote(ctx, orgID, note.ID)
 			return nil, xerr
 		}
 		one := []models.ContactNote{*note}
@@ -384,15 +413,26 @@ func (s *crmService) CreateDeal(ctx context.Context, orgID uuid.UUID, data *mode
 		return nil, errx.New(errx.BadRequest, "deal name must be between 1 and 255 characters")
 	}
 
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
 	deal, err := s.repo.CreateDeal(ctx, orgID, data)
 	if err != nil {
 		return nil, toErrx(err)
 	}
-	if ext := s.external(ctx, orgID); ext != nil {
+	if ext != nil {
 		if xerr := ext.PushDealCreate(ctx, orgID, deal); xerr != nil {
-			if xerr.Identifier != "crm_sync_pending" {
-				_ = s.repo.DeleteDeal(ctx, orgID, deal.ID)
+			if xerr.Identifier == "crm_sync_pending" {
+				if deal.ContactID != nil {
+					_ = s.repo.RecordActivity(ctx, orgID, *deal.ContactID, nil, models.ActivityDealCreated, map[string]interface{}{
+						"deal_id":   deal.ID.String(),
+						"deal_name": deal.Name,
+					})
+				}
+				return deal, xerr
 			}
+			_ = s.repo.DeleteDeal(ctx, orgID, deal.ID)
 			return nil, xerr
 		}
 		one := []models.Deal{*deal}
@@ -555,15 +595,26 @@ func (s *crmService) CreateCRMTask(ctx context.Context, orgID, userID uuid.UUID,
 		return nil, errx.New(errx.BadRequest, "task title must be between 1 and 255 characters")
 	}
 
+	ext, xerr := s.externalChecked(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
 	task, err := s.repo.CreateCRMTask(ctx, orgID, userID, data)
 	if err != nil {
 		return nil, toErrx(err)
 	}
-	if ext := s.external(ctx, orgID); ext != nil {
+	if ext != nil {
 		if xerr := ext.PushTaskCreate(ctx, orgID, task); xerr != nil {
-			if xerr.Identifier != "crm_sync_pending" {
-				_ = s.repo.DeleteCRMTask(ctx, orgID, task.ID)
+			if xerr.Identifier == "crm_sync_pending" {
+				if task.ContactID != nil {
+					_ = s.repo.RecordActivity(ctx, orgID, *task.ContactID, &userID, models.ActivityTaskCreated, map[string]interface{}{
+						"task_id":    task.ID.String(),
+						"task_title": task.Title,
+					})
+				}
+				return task, xerr
 			}
+			_ = s.repo.DeleteCRMTask(ctx, orgID, task.ID)
 			return nil, xerr
 		}
 		one := []models.CRMTask{*task}

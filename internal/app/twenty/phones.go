@@ -12,8 +12,6 @@ type callingCodeEntry struct {
 
 // callingCodeTable maps ITU calling code digits to default ISO 3166-1 alpha-2
 // country codes, ordered longest-prefix first for deterministic matching.
-// callingCodeTable maps ITU calling code digits to default ISO 3166-1 alpha-2
-// country codes, ordered longest-prefix first for deterministic matching.
 var callingCodeTable = []callingCodeEntry{
 	// 3-digit codes
 	{"211", "SS"}, {"212", "MA"}, {"213", "DZ"}, {"216", "TN"}, {"218", "LY"},

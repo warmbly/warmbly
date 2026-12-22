@@ -80,7 +80,11 @@ func (e *OperationEngine) DispatchUnknown(ctx context.Context, op *models.Twenty
 	if !claimed {
 		return operationResult(op), ErrOperationNeedsReview
 	}
-	defer func() { _ = e.Store.ReleaseTwentyOperationClaim(context.Background(), op.ID, claimToken) }()
+	defer func() {
+		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = e.Store.ReleaseTwentyOperationClaim(rctx, op.ID, claimToken)
+	}()
 	ok, err := e.Store.AdvanceTwentyOperation(ctx, op.OrganizationID, op.ID, op.Generation, op.ConfigurationRev,
 		op.State, models.TwentyOperationDispatchedUnknown, nil, "dispatch", "")
 	if err != nil {
@@ -162,7 +166,11 @@ func (e *OperationEngine) Reconcile(ctx context.Context, op *models.TwentyOperat
 	if !claimed {
 		return operationResult(op), ErrOperationNeedsReview
 	}
-	defer func() { _ = e.Store.ReleaseTwentyOperationClaim(context.Background(), op.ID, claimToken) }()
+	defer func() {
+		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = e.Store.ReleaseTwentyOperationClaim(rctx, op.ID, claimToken)
+	}()
 	remoteID, found, err := provider.FindByOperation(ctx, op.ObjectKind, op.ID)
 	if err != nil {
 		return operationResult(op), err

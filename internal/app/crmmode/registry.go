@@ -87,6 +87,18 @@ func (r *Registry) Mode(ctx context.Context, orgID uuid.UUID) models.CRMProvider
 
 func (r *Registry) active(ctx context.Context, orgID uuid.UUID) Provider {
 	for _, p := range r.providers {
+		if chk, ok := p.(interface {
+			ActiveChecked(context.Context, uuid.UUID) (bool, error)
+		}); ok {
+			active, err := chk.ActiveChecked(ctx, orgID)
+			if err != nil {
+				return nil
+			}
+			if active {
+				return p
+			}
+			continue
+		}
 		if p.Active(ctx, orgID) {
 			return p
 		}
