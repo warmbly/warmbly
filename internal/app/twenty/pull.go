@@ -389,7 +389,11 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 	}
 	stageMap := map[string]uuid.UUID{}
 	for idx, stage := range []string{"NEW", "SCREENING", "MEETING", "PROPOSAL", "CUSTOMER"} {
-		sid, serr := p.Deps.CRM.MirrorStage(ctx, orgID, pipelineID, provider, stage, stage, "#64748b", idx, nil)
+		var meta map[string]any
+		if stage == "CUSTOMER" {
+			meta = map[string]any{"closed": true, "won": true}
+		}
+		sid, serr := p.Deps.CRM.MirrorStage(ctx, orgID, pipelineID, provider, stage, stage, "#64748b", idx, meta)
 		if serr != nil {
 			return serr
 		}

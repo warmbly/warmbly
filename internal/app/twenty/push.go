@@ -887,13 +887,18 @@ func (s *Service) DecoratePipelines(ctx context.Context, orgID uuid.UUID, pipes 
 		return
 	}
 	ids := make([]uuid.UUID, 0, len(pipes))
+	var stageIDs []uuid.UUID
 	for _, p := range pipes {
 		ids = append(ids, p.ID)
+		for _, st := range p.Stages {
+			stageIDs = append(stageIDs, st.ID)
+		}
 	}
 	links, err := s.d.Repo.LinksForLocal(ctx, orgID, provider, models.CRMObjectPipeline, ids)
 	if err != nil {
 		return
 	}
+	slinks, _ := s.d.Repo.LinksForLocal(ctx, orgID, provider, models.CRMObjectStage, stageIDs)
 	origin := s.targetOrigin(ctx, orgID)
 	for i := range pipes {
 		if l, ok := links[pipes[i].ID]; ok {
@@ -906,6 +911,16 @@ func (s *Service) DecoratePipelines(ctx context.Context, orgID uuid.UUID, pipes 
 				ref.URL = origin + "/objects/opportunities"
 			}
 			pipes[i].External = ref
+		}
+		for j := range pipes[i].Stages {
+			if l, ok := slinks[pipes[i].Stages[j].ID]; ok {
+				if closed, ok := l.Meta["closed"].(bool); ok {
+					pipes[i].Stages[j].Closed = closed
+				}
+				if won, ok := l.Meta["won"].(bool); ok {
+					pipes[i].Stages[j].Won = won
+				}
+			}
 		}
 	}
 }

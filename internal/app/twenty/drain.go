@@ -174,16 +174,20 @@ func (s *Service) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 			if cid, perr := uuid.Parse(str(job.Payload, "contact_id")); perr == nil && cid != uuid.Nil {
 				if rows, xerr := s.d.Contacts.GetByIDsAndOrganization(ctx, job.OrganizationID, []uuid.UUID{cid}); xerr == nil && len(rows) > 0 {
 					c := rows[0]
+					settings, _ := s.settingsRow(ctx, job.OrganizationID)
 					projection = ContactProjection{LocalID: c.ID, PrimaryEmail: c.Email}
-					if c.FirstName != "" {
+					canPush := func(field string) bool {
+						return settings == nil || settings.Config.FieldDirection[field] != models.CRMFieldPull
+					}
+					if c.FirstName != "" && canPush("first_name") {
 						v := c.FirstName
 						projection.FirstName = &v
 					}
-					if c.LastName != "" {
+					if c.LastName != "" && canPush("last_name") {
 						v := c.LastName
 						projection.LastName = &v
 					}
-					if c.Phone != "" {
+					if c.Phone != "" && canPush("phone") {
 						v := c.Phone
 						projection.Phone = &v
 					}
