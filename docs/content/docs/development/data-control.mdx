@@ -562,7 +562,8 @@ evidence unavailable when the node has no enrollment-issued log credential.
 For a node installed with the normal join script, obtain a fresh join token
 through Fleet settings (or the existing administrator CLI) and rerun the
 instance's `/join.sh` with the same URL, role and `--config-dir`, retaining the
-original name, region and image-repository options. The script reads
+original name, region and image-repository options. Paste the token when the
+script asks, or pass it with `--token-file`. The script reads
 `WARMBLY_NODE_ID` from the existing `node.env` and sends that UUID in the join
 request. Keep that file and configuration directory in place: removing them
 would enroll a different identity. Do not delete/disconnect the fleet node or

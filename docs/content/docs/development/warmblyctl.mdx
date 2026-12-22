@@ -839,8 +839,10 @@ Then on the machine itself:
 
 ```bash
 curl -fsSL https://<your-instance>/join.sh | sh -s -- \
-  --url https://<your-instance> --token <token> --role worker
+  --url https://<your-instance> --role worker
 ```
+
+It asks for the token and does not show what you type. For automation, pass [`--token-file`](./deployment-guide.mdx#joining-without-a-terminal).
 
 The token is shown once. It joins any number of machines until it expires: seven days by default, or what `--ttl` sets, up to `720h`. Issuing another revokes the previous one; machines that already joined are unaffected. A machine presenting an expired token is refused, so issue a fresh one.
 

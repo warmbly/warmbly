@@ -3,8 +3,9 @@
 # The join script is the shorter path and gives you the auto-update timer:
 #
 #   curl -fsSL https://api.example.com/join.sh | sh -s -- \
-#     --url https://api.example.com --token <join-token> \
-#     --role worker --region eu-central
+#     --url https://api.example.com --role worker --region eu-central
+#
+# It asks for the join token; automation passes --token-file <path>.
 #
 # Use this file when you want the node's configuration in version control, or
 # when you run several workers per host. You keep the version current yourself

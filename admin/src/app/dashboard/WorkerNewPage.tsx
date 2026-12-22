@@ -156,17 +156,15 @@ export default function WorkerNewPage() {
     });
 
     const command = useMemo(() => {
-        const t = token ?? "<join-token>";
         const parts = [
             `curl -fsSL ${origin}/join.sh | sh -s -- \\`,
             `  --url ${origin} \\`,
-            `  --token ${t} \\`,
             `  --role ${role}`,
         ];
         if (region.trim()) parts[parts.length - 1] += ` \\`;
         if (region.trim()) parts.push(`  --region ${region.trim()}`);
         return parts.join("\n");
-    }, [origin, token, role, region]);
+    }, [origin, role, region]);
 
     return (
         <div>
@@ -223,7 +221,7 @@ export default function WorkerNewPage() {
                     n={2}
                     state={token ? "done" : "current"}
                     title="Run this on the machine"
-                    description="Needs Docker, systemd and root. The machine must be able to reach this instance; nothing needs to reach it."
+                    description="Needs Docker, systemd and root. The machine must be able to reach this instance; nothing needs to reach it. The command asks for the join token and does not show what you paste."
                 >
                     <div className="space-y-3">
                         {!token && (
@@ -231,6 +229,21 @@ export default function WorkerNewPage() {
                                 <KeyRound className="size-3.5" />
                                 {issue.isPending ? "Issuing…" : "Issue a join token"}
                             </Button>
+                        )}
+
+                        {token && (
+                            <div className="overflow-hidden rounded-lg border border-border bg-muted/40">
+                                <div className="flex h-9 items-center justify-between border-b border-border pr-1.5 pl-3 text-xs text-muted-foreground">
+                                    <span>Join token</span>
+                                    <CopyButton value={token} label="Token" />
+                                </div>
+                                <pre
+                                    className="overflow-x-auto p-3 font-mono text-[12px] leading-relaxed text-foreground"
+                                    data-ph-mask=""
+                                >
+                                    {token}
+                                </pre>
+                            </div>
                         )}
 
                         <div className="relative overflow-hidden rounded-lg border border-border bg-muted/40">
@@ -243,7 +256,6 @@ export default function WorkerNewPage() {
                                     "overflow-x-auto p-3 font-mono text-[12px] leading-relaxed text-foreground",
                                     !token && "text-muted-foreground",
                                 )}
-                                data-ph-mask=""
                             >
                                 {command}
                             </pre>
@@ -257,10 +269,15 @@ export default function WorkerNewPage() {
                             </Callout>
                         ) : (
                             <p className="text-xs leading-relaxed text-muted-foreground">
-                                Issue a token to fill in the command. One token can add as many
-                                machines as you like for seven days, or until you replace it.
+                                Issue a token to paste when the command asks for it. One token can
+                                add as many machines as you like for seven days, or until you replace it.
                             </p>
                         )}
+
+                        <p className="text-xs leading-relaxed text-muted-foreground">
+                            For automation with no terminal, save the token to a file only root can
+                            read and add <code className="font-mono">--token-file &lt;path&gt;</code>.
+                        </p>
                     </div>
                 </Step>
 

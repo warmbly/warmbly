@@ -93,7 +93,7 @@ Every Warmbly process that runs on a machine you own is a node: a `worker` sends
 The fleet is pull-based. A node joins by running one command with the instance join token, then heartbeats forever, and nothing is ever pushed to it:
 
 1. The operator issues a join token with `warmblyctl fleet join-token`.
-2. On the machine, `curl -fsSL https://api.example.com/join.sh | sh -s -- --url ... --token ... --role worker` enrols the node. The script is embedded in the backend and served at `GET /join.sh`, so a self-hosted fleet never depends on a vendor host and always gets a script matching its own backend.
+2. On the machine, `curl -fsSL https://api.example.com/join.sh | sh -s -- --url ... --role worker` asks for the token without showing it, or reads it from `--token-file`, and enrols the node. The script is embedded in the backend and served at `GET /join.sh`, so a self-hosted fleet never depends on a vendor host and always gets a script matching its own backend.
 3. The backend returns a node id, the config rendered from its own environment, and the version to run. The script writes `/etc/warmbly/node.env`, installs a systemd service and an update timer, and starts the node container.
 4. The node subscribes to the event bus topic named for its id and heartbeats, pacing its own beat at a third of `models.NodeLivenessWindow` from the value the server returns.
 
