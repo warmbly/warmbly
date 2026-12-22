@@ -111,7 +111,7 @@ func (s *Service) publishDemand(ctx context.Context, org uuid.UUID) error {
 	if !ok {
 		return nil
 	}
-	accounts, err := fitSocialDemand(demand)
+	accounts, omitted, err := fitSocialDemand(demand)
 	if err != nil {
 		return err
 	}
@@ -119,47 +119,70 @@ func (s *Service) publishDemand(ctx context.Context, org uuid.UUID) error {
 	if ge, ok := graphkit.AsError(err); ok && ge.Status == http.StatusNotFound && ge.Code == graphkit.CodeNotFound {
 		return nil // Older GraphKit without the optional planner.
 	}
-	if err == nil && updated && len(accounts) < len(demand) {
-		log.Warn().Str("organization_id", org.String()).Int("omitted_senders", len(demand)-len(accounts)).
+	if err == nil && updated && omitted > 0 {
+		log.Warn().Str("organization_id", org.String()).Int("omitted_forecasts", omitted).
 			Msg("social: cleared sender forecasts that exceeded the GraphKit snapshot limits")
 	}
 	return err
 }
 
-// Keep complete sender allocations, smallest first. Omitting a sender clears
-// its stale forecast in the same transaction. GraphKit still counts its queue.
-func fitSocialDemand(demand map[uuid.UUID]graphkit.SocialAccountDemand) ([]graphkit.SocialAccountDemand, error) {
+// Reserve room for every accepted action's allocation before adding forecasts.
+// Upgrade senders to complete forecasts only. A partial split would distort shares.
+func fitSocialDemand(demand map[uuid.UUID]graphkit.SocialAccountDemand) ([]graphkit.SocialAccountDemand, int, error) {
 	type candidate struct {
-		account graphkit.SocialAccountDemand
-		size    int
+		full, policy graphkit.SocialAccountDemand
+		extraBytes   int
 	}
+	// Include a comma per account and reserve the envelope with a 19-digit generation.
+	bytesLeft, rowsLeft := (1<<20)-64, 10000
 	candidates := make([]candidate, 0, len(demand))
 	for _, a := range demand {
-		if len(a.Campaigns) > 500 {
-			continue
+		policy := graphkit.SocialAccountDemand{AccountID: a.AccountID}
+		for _, row := range a.Campaigns {
+			if row.KeepAllocation {
+				row.Quantity, row.Name = 0, ""
+				policy.Campaigns = append(policy.Campaigns, row)
+			}
+		}
+		size := 0
+		if len(policy.Campaigns) > 0 {
+			b, err := json.Marshal(policy)
+			if err != nil {
+				return nil, 0, err
+			}
+			size = len(b) + 1
+			bytesLeft -= size
+			rowsLeft -= len(policy.Campaigns)
+			if len(policy.Campaigns) > 500 || bytesLeft < 0 || rowsLeft < 0 {
+				// Do not replace a valid snapshot with one missing queued-work policy.
+				return nil, 0, errors.New("social: queued allocations exceed GraphKit snapshot limits")
+			}
 		}
 		b, err := json.Marshal(a)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		candidates = append(candidates, candidate{a, len(b) + 1})
+		candidates = append(candidates, candidate{a, policy, len(b) + 1 - size})
 	}
 	slices.SortFunc(candidates, func(a, b candidate) int {
-		return cmp.Or(cmp.Compare(a.size, b.size), cmp.Compare(a.account.AccountID, b.account.AccountID))
+		return cmp.Or(cmp.Compare(a.extraBytes, b.extraBytes), cmp.Compare(a.full.AccountID, b.full.AccountID))
 	})
-	// Each size includes a comma. The envelope with a 19-digit generation
-	// takes fewer than 64 bytes of GraphKit's 1 MiB request limit.
-	bytesLeft, rowsLeft := (1<<20)-64, 10000
 	accounts := make([]graphkit.SocialAccountDemand, 0, len(candidates))
+	omitted := 0
 	for _, c := range candidates {
-		if c.size > bytesLeft || len(c.account.Campaigns) > rowsLeft {
+		extraRows := len(c.full.Campaigns) - len(c.policy.Campaigns)
+		if len(c.full.Campaigns) > 500 || c.extraBytes > bytesLeft || extraRows > rowsLeft {
+			if len(c.policy.Campaigns) > 0 {
+				accounts = append(accounts, c.policy)
+			}
+			omitted++
 			continue
 		}
-		accounts = append(accounts, c.account)
-		bytesLeft -= c.size
-		rowsLeft -= len(c.account.Campaigns)
+		accounts = append(accounts, c.full)
+		bytesLeft -= c.extraBytes
+		rowsLeft -= extraRows
 	}
-	return accounts, nil
+	return accounts, omitted, nil
 }
 
 func (s *Service) demandFor(ctx context.Context, repo demandRepository, org, preview, account uuid.UUID) (map[uuid.UUID]graphkit.SocialAccountDemand, error) {
@@ -239,11 +262,13 @@ func demandOnSender(c *models.Campaign, groups map[repository.SocialDemandGroup]
 		quantity   int
 	}
 	var windows []candidate
+	keepAllocation := make(map[string]bool)
 	for g, n := range groups {
 		if g.Channel != a.Channel || g.Bound != uuid.Nil && g.Bound != a.ID {
 			continue
 		}
 		if g.AllocationOnly {
+			keepAllocation[g.Action] = true
 			windows = append(windows, candidate{g.Action, now, until, 0})
 			continue
 		}
@@ -288,7 +313,7 @@ func demandOnSender(c *models.Campaign, groups map[repository.SocialDemandGroup]
 				name = ""
 			}
 			row = graphkit.SocialDemand{
-				CampaignID: c.ID.String(), Name: name, Action: w.action,
+				CampaignID: c.ID.String(), Name: name, Action: w.action, KeepAllocation: keepAllocation[w.action],
 				StartsAt: w.start, EndsAt: w.end, Priority: c.Priority,
 				AllocationMode: c.AllocationMode, AllocationWeight: c.AllocationWeight, ReservedSlots: c.ReservedSlots,
 			}

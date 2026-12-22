@@ -65,6 +65,9 @@ func (r *socialRepository) WithSocialDemandSnapshot(ctx context.Context, org uui
 	}
 	var unlocked bool
 	defer func() {
+		if conn == nil {
+			return
+		}
 		if unlocked {
 			conn.Release()
 			return
@@ -80,7 +83,13 @@ func (r *socialRepository) WithSocialDemandSnapshot(ctx context.Context, org uui
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, key); err != nil {
 		return err
 	}
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	// A pooler's direct credential is only for session locks. Capture the
+	// snapshot with the application role, reusing the connection without a pooler.
+	begin := conn.BeginTx
+	if pool != r.db.Pool {
+		begin = r.db.Pool.BeginTx
+	}
+	tx, err := begin(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return err
 	}
@@ -88,13 +97,25 @@ func (r *socialRepository) WithSocialDemandSnapshot(ctx context.Context, org uui
 
 	var captured time.Time
 	var live bool
-	err = tx.QueryRow(ctx, `SELECT statement_timestamp(), pg_advisory_unlock(hashtextextended($1, 0)), EXISTS(
- SELECT 1 FROM social_accounts WHERE organization_id=$2 AND removed_at IS NULL)`, key, org).Scan(&captured, &unlocked, &live)
-	if err != nil || !live {
+	err = tx.QueryRow(ctx, `SELECT statement_timestamp(), EXISTS(
+ SELECT 1 FROM social_accounts WHERE organization_id=$1 AND removed_at IS NULL)`, org).Scan(&captured, &live)
+	if err != nil {
+		return err
+	}
+	// The first read fixes the snapshot. Release the lock on its owning
+	// session before doing the expensive reads on the application transaction.
+	if err := conn.QueryRow(ctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key).Scan(&unlocked); err != nil {
 		return err
 	}
 	if !unlocked {
 		return errors.New("social demand snapshot lost its workspace lock")
+	}
+	if pool != r.db.Pool {
+		conn.Release()
+		conn = nil
+	}
+	if !live {
+		return nil
 	}
 	if err := collect(context.WithValue(ctx, socialDemandSnapshotKey{}, tx), captured.UnixMicro()); err != nil {
 		return err

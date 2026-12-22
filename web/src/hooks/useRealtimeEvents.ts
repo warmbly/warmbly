@@ -172,9 +172,9 @@ export function useRealtimeEvents() {
         // A campaign's social step was queued, done, skipped or failed, or an invite was accepted.
         if (event === 'SOCIAL_ACTION_UPDATED') {
           const campaignId = getString('campaign_id')
-          const accountId = getString('account_id')
           invalidate([['social', 'contacts']])
-          campaignRefresh.add([accountId ? ['social', 'capacity', accountId] : ['social', 'capacity']])
+          // Binding a contact to one sender changes the unassigned share on the others.
+          campaignRefresh.add([['social', 'capacity']])
           if (campaignId) campaignRefresh.add([['analytics', 'campaigns', campaignId]])
           return
         }

@@ -22,6 +22,7 @@ type SocialAccountDemand struct {
 // SocialDemand counts candidates in the next sending window. GraphKit separately
 // counts the queued and running requests it has already accepted.
 type SocialDemand struct {
+	KeepAllocation   bool      `json:"-"` // Queued or running work still needs this policy if the forecast is omitted.
 	CampaignID       string    `json:"campaign_id"`
 	Name             string    `json:"name,omitempty"`
 	Action           string    `json:"action"`

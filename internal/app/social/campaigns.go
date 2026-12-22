@@ -270,9 +270,9 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 	act, err := api.CreateAction(ctx, ext(req.OrganizationID), in, key)
 	if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeIdempotencyConflict {
 		if act, err = graphkit.ActionByReference(ctx, api, ext(req.OrganizationID), ref); err == nil && act == nil {
-			// A conflict alone cannot prove rejection. Use the same backoff and
-			// expiry as a lost response, without dispatching with another key.
-			return s.attemptFailed(ctx, held, &step, errors.New("social step not yet visible"))
+			// An unresolved key may still produce a receipt. Keep the reservation
+			// pending and reconcile by reference before retrying the same key.
+			return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "GraphKit is still taking the step", RetryAfter: socialBackoff(held.Attempts)}
 		}
 		if err != nil {
 			return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "could not check the original social step", RetryAfter: socialBackoff(held.Attempts)}
