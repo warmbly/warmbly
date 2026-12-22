@@ -76,8 +76,7 @@ func (r *emailRepository) GetSMTPIMAP(ctx context.Context, userID, emailAccountI
 		return nil, errx.InternalError()
 	}
 	if err := r.openServers(ctx, orgID, mailboxID, &smtp.Host, &smtp.Username, &smtp.Password, &imap.Host, &imap.Username, &imap.Password); err != nil {
-		errs.CaptureException(err)
-		return nil, errx.InternalError()
+		return nil, serversError(err)
 	}
 
 	return &models.SmtpImap{
