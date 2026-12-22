@@ -28,7 +28,7 @@ func (h *Handler) InternalParkGrant(c *gin.Context) {
 		return
 	}
 	if err := h.GrantRecovery.ParkGrant(c.Request.Context(), request.EmailID, request.SealedTokens, request.ExpiresAt); err != nil {
-		errx.JSON(c, errx.New(errx.Internal, err.Error()))
+		errx.JSON(c, errx.InternalError())
 		return
 	}
 	c.Status(http.StatusNoContent)

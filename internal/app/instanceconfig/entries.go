@@ -690,15 +690,22 @@ var table = []Entry{
 		Resolve:    envValue("CREDENTIALS_ENCRYPTION_READ_KEYS"),
 	},
 	{
-		Key: "MAILBOX_CREDENTIALS_BINDING", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
-		Effect:     "on seals each stored mailbox credential so it opens only for its own mailbox and field, and converts the stored ones; unbind converts them back ahead of a rollback. Every format stays readable.",
+		Key: "MAILBOX_CREDENTIALS_SEALING", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Choose instance or organization keys for storing mailbox credentials. Personal mailboxes use the instance key.",
 		DocsAnchor: docsEncryption, WhenUnset: SourceDefault,
-		Resolve: func(*Runtime) string {
-			if v := trimmed("MAILBOX_CREDENTIALS_BINDING"); v != "" {
-				return v
-			}
-			return "off"
-		},
+		Resolve: envOr("MAILBOX_CREDENTIALS_SEALING", "instance"),
+	},
+	{
+		Key: "MAILBOX_CREDENTIALS_BINDING", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Use on to bind credentials to each mailbox and field. Use unbind to convert them back before a rollback.",
+		DocsAnchor: docsEncryption, WhenUnset: SourceDefault,
+		Resolve: envOr("MAILBOX_CREDENTIALS_BINDING", "off"),
+	},
+	{
+		Key: "MAILBOX_CREDENTIALS_DELIVERY", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Use sealed to protect every mailbox assignment and token refresh on the event bus after upgrading all workers and consumers. Inherit follows the storage setting.",
+		DocsAnchor: docsEncryption, WhenUnset: SourceDefault,
+		Resolve: envOr("MAILBOX_CREDENTIALS_DELIVERY", "inherit"),
 	},
 	{
 		Key: "KMS_PROVIDER", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
