@@ -439,7 +439,7 @@ func (p *openAIProvider) readStream(body io.Reader, onDelta func(string), strict
 
 	var content strings.Builder
 	var calls []oaiToolCall
-	var callArgs []strings.Builder
+	var callArgs []*strings.Builder
 	sawChunk := false
 	sawChoice := false
 	sawDone := false
@@ -495,7 +495,7 @@ func (p *openAIProvider) readStream(body io.Reader, onDelta func(string), strict
 			}
 			for len(calls) <= tc.Index {
 				calls = append(calls, oaiToolCall{Type: "function"})
-				callArgs = append(callArgs, strings.Builder{})
+				callArgs = append(callArgs, &strings.Builder{})
 			}
 			if tc.ID != "" {
 				calls[tc.Index].ID = tc.ID

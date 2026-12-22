@@ -105,6 +105,7 @@ func TestCompleteSendsStreamFalseAndDecodesSSE(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n")
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"lo\",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"save_research\",\"arguments\":\"{\\\"ok\\\":\"}}]}}]}\n\n")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"call_2\",\"type\":\"function\",\"function\":{\"name\":\"fetch_url\",\"arguments\":\"{\\\"url\\\":\\\"https://example.com\\\"}\"}}]}}]}\n\n")
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"true}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":3,\"total_tokens\":8}}\n\n")
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}))
@@ -125,8 +126,9 @@ func TestCompleteSendsStreamFalseAndDecodesSSE(t *testing.T) {
 	if got := resp.Choices[0].Message.Content; got != "hello" {
 		t.Fatalf("content = %q, want hello", got)
 	}
-	if len(resp.Choices[0].Message.ToolCalls) != 1 || resp.Choices[0].Message.ToolCalls[0].Function.Name != "save_research" || resp.Choices[0].Message.ToolCalls[0].Function.Arguments != `{"ok":true}` {
-		t.Fatalf("tool_calls = %+v", resp.Choices[0].Message.ToolCalls)
+	calls := resp.Choices[0].Message.ToolCalls
+	if len(calls) != 2 || calls[0].Function.Name != "save_research" || calls[0].Function.Arguments != `{"ok":true}` || calls[1].Function.Name != "fetch_url" || calls[1].Function.Arguments != `{"url":"https://example.com"}` {
+		t.Fatalf("tool_calls = %+v", calls)
 	}
 	if resp.Usage.TotalTokens != 8 {
 		t.Fatalf("total_tokens = %d, want 8", resp.Usage.TotalTokens)
