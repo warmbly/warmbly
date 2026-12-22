@@ -678,7 +678,9 @@ Checks active [suppression entries](../guides/unsubscribe.mdx#the-suppression-li
 
 Upgrade every backend first. Review the dry run and [back up](#backup) before using `--apply`. There is no undo command. Repeat the dry run after importing a workspace archive written by an older version.
 
-Check older entries before applying changes. The command can detect a later removal only while it remains in the audit log. For an entry left for review, open **Contacts > Suppression list** and confirm the intended address and the recipient's current consent before changing it.
+Each corrected or merged entry gets a new ID. Refresh open suppression lists before removing an entry. The workspace keeps the latest removal time for each stored email value, including removals through recipient resubscription. This record travels with [Contacts](../guides/workspace-export-import.mdx) and is independent of audit log retention.
+
+Check older entries before applying changes. For removals before migration 000477, the command can only consult the retained audit log. Confirm the recipient's current consent before applying repairs to those entries. Entries with a recorded removal since creation are left for review in **Contacts > Suppression list**.
 
 ## org attachments-preflight
 

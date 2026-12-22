@@ -624,6 +624,10 @@ func importSendOverwriteGuard(table string, indexed bool) string {
 func importSendColumnValue(table, column string, indexed bool) string {
 	value := "EXCLUDED." + quoteIdent(column)
 	switch table {
+	case "suppression_lifts":
+		if column == "lifted_at" {
+			return "GREATEST(dest.lifted_at, EXCLUDED.lifted_at)"
+		}
 	case "suppressed_recipients":
 		switch column {
 		case "kind":

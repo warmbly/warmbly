@@ -145,6 +145,8 @@ None of them change a number anyone reads. Campaign progress keeps its own summa
 
 The history feeds are the same: a campaign's stats and sent mail are not in its activity feed, and an old notification that was never read stops counting toward the unread badge when it goes. A webhook delivery past its window can no longer be redelivered from the log.
 
+The workspace keeps the last removal time and stored email value for each address removed from the suppression list. These records live in Postgres until the workspace is deleted and travel with Contacts. They let [suppression repair](./warmblyctl.mdx#org-repair-suppressions) respect a removal after the audit log expires.
+
 A few bookkeeping tables are trimmed on fixed windows with no setting: worker health samples are kept 7 days, and a send's queued follow-up effects 7 days after they ran, unless that send could still be applied again. The marks the consumer uses to count each open or click once are not pruned by any window. The send record itself (each task and its message, which tracking, threading and campaign stats read), the message map and synced mail have no window and stay until their mailbox, campaign or workspace is deleted.
 
 <Callout type="warn" title="Shortening a window deletes on the next sweep">

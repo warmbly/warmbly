@@ -550,6 +550,11 @@ var Tables = []Table{
 		Note:  "Suppression must travel, or the destination re-mails people who already opted out.",
 	},
 	{
+		Name: "suppression_lifts", Group: models.OrgDataGroupContacts,
+		Scope: scopeOrg,
+		Note:  "Address repairs respect removals made before the move.",
+	},
+	{
 		Name: "campaign_folders", Group: models.OrgDataGroupCampaigns,
 		Scope: `campaign_id IN ` + orgCampaigns,
 	},

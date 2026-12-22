@@ -197,7 +197,7 @@ Auth: **Scope** `WRITE_CAMPAIGNS` · **Org permission** `send_campaigns`
 | `idempotency_key` | string | No | De-duplicates retried events. |
 | `metadata` | object | No | Free-form JSON attached to the event. |
 
-When you supply `task_id`, a [mailbox-restricted API key](../authentication.mdx#email-account-restrictions) must include the mailbox that sent that task. Otherwise the request returns `403` before recording the event. Without a task, the event can still affect workspace suppression and campaign settings, but it does not count against an individual sender's health.
+When you supply `task_id`, a [mailbox-restricted API key](../authentication.mdx#email-account-restrictions) must include the mailbox that sent that task. Otherwise the request returns `403` before recording the event. For these keys a campaign task must also be completed. A request for an unfinished campaign task returns `409`. Without a task, the event can still affect workspace suppression and campaign settings, but it does not count against an individual sender's health.
 
 ```json
 {
@@ -303,7 +303,7 @@ Lifts one entry, so campaigns can email the address (or every address at the dom
 
 Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 
-Returns `204` on success and `404` when the entry does not exist in this organization.
+Returns `204` on success, `404` when the entry does not exist in this organization and `409` when the entry changes during removal. Refresh the list and review the current entry before retrying. Address repairs assign a new ID to each corrected or merged entry.
 
 ## List task dead letters
 

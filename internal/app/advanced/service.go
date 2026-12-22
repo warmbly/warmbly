@@ -921,16 +921,12 @@ func (s *service) RemoveSuppression(ctx context.Context, organizationID, id uuid
 	if entry == nil {
 		return nil, errx.New(errx.NotFound, "suppression entry not found")
 	}
-	if _, err := s.repo.DeleteSuppressedRecipient(ctx, organizationID, id); err != nil {
+	deleted, err := s.repo.DeleteSuppressedRecipient(ctx, organizationID, id, entry.UpdatedAt)
+	if err != nil {
 		return nil, toErrx(err)
 	}
-	// Lifting an address's suppression restores the contact too; otherwise
-	// the send gate still refuses it on the subscription flag and the list
-	// says one thing while the contact says another.
-	if entry.Kind == models.SuppressionKindEmail {
-		if err := s.contactRepo.SetSubscribedByEmail(ctx, organizationID, entry.Email, true); err != nil {
-			log.Warn().Err(err).Msg("suppression: could not restore the contact's subscription flag")
-		}
+	if !deleted {
+		return nil, errx.New(errx.Conflict, "suppression entry changed, refresh the list before removing it")
 	}
 	return entry, nil
 }
@@ -2148,8 +2144,14 @@ func (s *service) verifyEventOwnership(ctx context.Context, organizationID uuid.
 	if accountErr != nil || account == nil || account.OrganizationID == nil || *account.OrganizationID != organizationID {
 		return nil, foreign
 	}
-	if req.AllowedMailboxes != nil && !slices.Contains(req.AllowedMailboxes, task.EmailAccountID) {
-		return nil, errx.New(errx.Forbidden, "email account is not allowed for this API key")
+	if req.AllowedMailboxes != nil {
+		if !slices.Contains(req.AllowedMailboxes, task.EmailAccountID) {
+			return nil, errx.New(errx.Forbidden, "email account is not allowed for this API key")
+		}
+		// A campaign can rotate senders until the send is complete.
+		if task.TaskType == "campaign" && task.Status != "completed" {
+			return nil, errx.New(errx.Conflict, "campaign task must be completed before recording sender feedback")
+		}
 	}
 	return task, nil
 }

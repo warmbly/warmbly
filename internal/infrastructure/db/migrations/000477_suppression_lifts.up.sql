@@ -1,0 +1,27 @@
+SET LOCAL lock_timeout = '10s';
+
+CREATE TABLE public.suppression_lifts (
+    organization_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+    email text NOT NULL,
+    lifted_at timestamptz NOT NULL,
+    PRIMARY KEY (organization_id, email)
+);
+
+-- Capture removals in the same transaction, including during a rolling upgrade.
+CREATE FUNCTION public.remember_suppression_lift() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.id::text = current_setting('warmbly.merging_suppression', true) THEN
+        RETURN OLD;
+    END IF;
+    INSERT INTO public.suppression_lifts AS lifts (organization_id, email, lifted_at)
+    SELECT OLD.organization_id, OLD.email, clock_timestamp()
+    WHERE EXISTS (SELECT 1 FROM public.organizations WHERE id = OLD.organization_id)
+    ON CONFLICT (organization_id, email) DO UPDATE
+    SET lifted_at = GREATEST(lifts.lifted_at, EXCLUDED.lifted_at);
+    RETURN OLD;
+END;
+$$;
+
+CREATE TRIGGER remember_suppression_lift AFTER DELETE ON public.suppressed_recipients
+FOR EACH ROW WHEN (OLD.kind = 'email')
+EXECUTE FUNCTION public.remember_suppression_lift();

@@ -131,6 +131,32 @@ func repairAddress(stored string) (string, bool) {
 	return addr, true
 }
 
+// Older audit entries and removals can carry a display name. Compare the parsed address exactly.
+func liftedSince(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, addr string, createdAt time.Time) (bool, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT email FROM suppression_lifts
+		WHERE organization_id = $1 AND lifted_at >= $2 AND strpos(lower(email), $3) > 0
+		UNION ALL
+		SELECT metadata->>'value' FROM audit_logs
+		WHERE organization_id = $1 AND created_at >= $2 AND entity_type = $4 AND action = $5
+		  AND strpos(lower(metadata->>'value'), $3) > 0`,
+		orgID, createdAt, addr, string(models.AuditEntitySuppression), string(models.AuditActionDelete))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var removed string
+		if err := rows.Scan(&removed); err != nil {
+			return false, err
+		}
+		if value, ok := repairAddress(removed); ok && value == addr {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
 func (r *suppressionRepairRepository) Repair(ctx context.Context, orgID, id uuid.UUID, apply bool) (SuppressionRepairResult, error) {
 	for attempt := 1; ; attempt++ {
 		res, err := r.repairOnce(ctx, orgID, id, apply)
@@ -217,21 +243,12 @@ func (r *suppressionRepairRepository) repairOnce(ctx context.Context, orgID, id 
 	if err != nil {
 		return none, err
 	}
-	blocked := existing != nil && existing.active
-	if !blocked {
-		// Matched loosely: the entry removed may have carried a name too.
-		var lifted bool
-		if err := tx.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM audit_logs
-				WHERE organization_id = $1 AND entity_type = $2 AND action = $3
-				  AND created_at >= $4 AND strpos(lower(metadata->>'value'), $5) > 0)`,
-			orgID, string(models.AuditEntitySuppression), string(models.AuditActionDelete), entry.UpdatedAt, addr).Scan(&lifted); err != nil {
-			return none, err
-		}
-		if lifted {
-			return SuppressionRepairResult{Outcome: SuppressionRepairLifted}, nil
-		}
+	lifted, err := liftedSince(ctx, tx, orgID, addr, entry.CreatedAt)
+	if err != nil {
+		return none, err
+	}
+	if lifted {
+		return SuppressionRepairResult{Outcome: SuppressionRepairLifted}, nil
 	}
 
 	merged := mergeRepair(entry, existing)
@@ -240,7 +257,7 @@ func (r *suppressionRepairRepository) repairOnce(ctx context.Context, orgID, id 
 		res.Outcome = SuppressionRepairMerge
 	}
 	// The flag never lapses, so only a newly effective permanent block clears it.
-	clearFlag := !blocked && merged.ExpiresAt == nil
+	clearFlag := merged.ExpiresAt == nil && (existing == nil || !existing.active || existing.ExpiresAt != nil)
 	const contacts = ` WHERE organization_id = $1 AND email <> '' AND LOWER(email) = $2 AND subscribed IS DISTINCT FROM FALSE`
 	if !apply {
 		if clearFlag {
@@ -250,6 +267,9 @@ func (r *suppressionRepairRepository) repairOnce(ctx context.Context, orgID, id 
 	}
 
 	if existing != nil {
+		if _, err := tx.Exec(ctx, `SELECT set_config('warmbly.merging_suppression', $1, true)`, entry.ID.String()); err != nil {
+			return none, err
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM suppressed_recipients WHERE organization_id = $1 AND id = $2`, orgID, entry.ID); err != nil {
 			return none, err
 		}
@@ -258,11 +278,13 @@ func (r *suppressionRepairRepository) repairOnce(ctx context.Context, orgID, id 
 	if err != nil {
 		return none, err
 	}
-	if _, err := tx.Exec(ctx, `
+	// A stale selection must never remove a newly combined or corrected entry.
+	err = tx.QueryRow(ctx, `
 		UPDATE suppressed_recipients
-		SET email = $3, reason = $4, source = $5, campaign_id = $6, expires_at = $7, metadata = $8, created_at = $9, updated_at = NOW()
-		WHERE organization_id = $1 AND id = $2`,
-		orgID, merged.ID, addr, merged.Reason, merged.Source, merged.CampaignID, merged.ExpiresAt, metadata, merged.CreatedAt); err != nil {
+		SET id = gen_random_uuid(), email = $3, reason = $4, source = $5, campaign_id = $6, expires_at = $7, metadata = $8, created_at = $9, updated_at = NOW()
+		WHERE organization_id = $1 AND id = $2 RETURNING id`,
+		orgID, merged.ID, addr, merged.Reason, merged.Source, merged.CampaignID, merged.ExpiresAt, metadata, merged.CreatedAt).Scan(&merged.ID)
+	if err != nil {
 		return none, err
 	}
 	if clearFlag {

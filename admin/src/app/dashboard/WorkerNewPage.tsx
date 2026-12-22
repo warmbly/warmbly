@@ -163,8 +163,15 @@ export default function WorkerNewPage() {
 
     const command = useMemo(() => {
         const parts = [
-            `curl -fsSL ${origin}/join.sh | sh -s -- \\`,
-            `  --url ${origin} \\`,
+            "bash -ec '",
+            '  script=$(curl -fsSL "$2/join.sh")',
+            '  if [[ $script != *"--token-file)"* ]]; then',
+            '    IFS= read -rs -p "Fleet join token: " token </dev/tty',
+            '    echo >/dev/tty',
+            '    set -- "$@" --token "$token"',
+            "  fi",
+            '  source /dev/stdin <<< "$script"',
+            `' join --url ${origin} \\`,
             `  --role ${role}`,
         ];
         if (role === "worker" && region.trim()) {
@@ -229,7 +236,7 @@ export default function WorkerNewPage() {
                     n={2}
                     state={token ? "done" : "current"}
                     title="Run this on the machine"
-                    description="Needs Docker, systemd and root. The machine must be able to reach this instance; nothing needs to reach it. The command asks for the join token and does not show what you paste."
+                    description="Run as root with Bash, Docker and systemd. The machine must be able to reach this instance. Paste the join token at the hidden prompt."
                 >
                     <div className="space-y-3">
                         {!token && (
@@ -284,7 +291,7 @@ export default function WorkerNewPage() {
                         )}
 
                         <p className="text-xs leading-relaxed text-muted-foreground">
-                            For automation with no terminal, save the token to a file only root can
+                            For unattended setup on an updated backend, save the token to a file only root can
                             read and add <code className="font-mono">--token-file &lt;path&gt;</code>.
                         </p>
                     </div>

@@ -110,17 +110,21 @@ func runOrgRepairSuppressions(ctx context.Context, args []string) error {
 func repairSuppressions(ctx context.Context, repo repository.SuppressionRepairRepository, org uuid.UUID, apply bool, limit int) (suppressionRepairTotals, error) {
 	totals := suppressionRepairTotals{Organization: org, Review: []uuid.UUID{}}
 	planned := map[string]bool{}
+	contactsCounted := map[string]bool{}
 	for after := ""; ; {
 		found, next, err := repo.Candidates(ctx, org, after, suppressionRepairPage)
 		if err != nil {
 			return totals, err
 		}
 		for _, entry := range found {
+			if err := ctx.Err(); err != nil {
+				return totals, err
+			}
 			if limit > 0 && totals.Rewrite+totals.Merge >= limit {
 				return totals, nil
 			}
 			res, err := repo.Repair(ctx, org, entry.ID, apply)
-			if ctx.Err() != nil {
+			if err != nil && ctx.Err() != nil {
 				return totals, ctx.Err()
 			}
 			totals.Found++
@@ -132,7 +136,6 @@ func repairSuppressions(ctx context.Context, repo repository.SuppressionRepairRe
 			// A dry run writes nothing, so a second entry for one address is only visible here.
 			if !apply && planned[entry.Address] && res.Outcome == repository.SuppressionRepairRewrite {
 				res.Outcome = repository.SuppressionRepairMerge
-				res.ContactsUnsubscribed = 0
 			}
 			switch res.Outcome {
 			case repository.SuppressionRepairRewrite:
@@ -151,8 +154,19 @@ func repairSuppressions(ctx context.Context, repo repository.SuppressionRepairRe
 				totals.Changed++
 				continue
 			}
-			planned[entry.Address] = true
+			if !apply {
+				planned[entry.Address] = true
+				if res.ContactsUnsubscribed > 0 {
+					if contactsCounted[entry.Address] {
+						res.ContactsUnsubscribed = 0
+					}
+					contactsCounted[entry.Address] = true
+				}
+			}
 			totals.Contacts += res.ContactsUnsubscribed
+		}
+		if err := ctx.Err(); err != nil {
+			return totals, err
 		}
 		if next == "" {
 			return totals, nil

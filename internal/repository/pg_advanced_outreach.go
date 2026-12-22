@@ -41,7 +41,7 @@ type AdvancedOutreachRepository interface {
 	// address or domain substring; before is the keyset (created_at, id).
 	ListSuppressedRecipients(ctx context.Context, organizationID uuid.UUID, q string, beforeAt *time.Time, beforeID *uuid.UUID, limit int) ([]models.SuppressedRecipient, error)
 	GetSuppressedRecipient(ctx context.Context, organizationID, id uuid.UUID) (*models.SuppressedRecipient, error)
-	DeleteSuppressedRecipient(ctx context.Context, organizationID, id uuid.UUID) (bool, error)
+	DeleteSuppressedRecipient(ctx context.Context, organizationID, id uuid.UUID, updatedAt time.Time) (bool, error)
 	// DeleteSuppressionByEmail removes the address entry with the given source
 	// (the recipient's own resubscribe only undoes a recipient-made entry).
 	DeleteSuppressionByEmail(ctx context.Context, organizationID uuid.UUID, email string, source models.DeliverabilityEventType) (bool, error)
@@ -591,12 +591,21 @@ func (r *advancedOutreachRepository) GetSuppressedRecipient(ctx context.Context,
 	return out, nil
 }
 
-func (r *advancedOutreachRepository) DeleteSuppressedRecipient(ctx context.Context, organizationID, id uuid.UUID) (bool, error) {
-	tag, err := resultDB(ctx, r.db).Exec(ctx, `DELETE FROM suppressed_recipients WHERE organization_id = $1 AND id = $2`, organizationID, id)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
+func (r *advancedOutreachRepository) DeleteSuppressedRecipient(ctx context.Context, organizationID, id uuid.UUID, updatedAt time.Time) (bool, error) {
+	var deleted bool
+	err := resultDB(ctx, r.db).QueryRow(ctx, `
+		WITH removed AS (
+			DELETE FROM suppressed_recipients
+			WHERE organization_id = $1 AND id = $2 AND updated_at = $3
+			RETURNING email, kind
+		), restored AS (
+			UPDATE contacts c SET subscribed = TRUE, updated_at = NOW()
+			FROM removed r
+			WHERE c.organization_id = $1 AND r.kind = 'email' AND c.email <> ''
+			  AND LOWER(c.email) = LOWER(r.email) AND c.subscribed IS DISTINCT FROM TRUE
+		)
+		SELECT EXISTS (SELECT 1 FROM removed)`, organizationID, id, updatedAt).Scan(&deleted)
+	return deleted, err
 }
 
 func (r *advancedOutreachRepository) DeleteSuppressionByEmail(ctx context.Context, organizationID uuid.UUID, email string, source models.DeliverabilityEventType) (bool, error) {
