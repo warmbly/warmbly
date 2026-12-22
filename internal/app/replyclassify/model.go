@@ -149,7 +149,7 @@ func normalizeModelLabel(s string) string {
 	if i := strings.LastIndex(s, "</think>"); i >= 0 {
 		s = s[i+len("</think>"):]
 	}
-	s = strings.TrimFunc(s, func(r rune) bool { return !unicode.IsLetter(r) })
+	s = strings.TrimFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
 	switch s {
 	case ClassPositive, ClassNegative, ClassNeutral:
 		return s
