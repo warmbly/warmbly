@@ -71,6 +71,14 @@ type OrgTransferRepository interface {
 	// target's owner. Every owner is a WHERE fragment with $1 the organization
 	// id. tx may be nil outside an import.
 	CountForeignRows(ctx context.Context, tx pgx.Tx, table, owner string, pk []string, refs []TenantReference, orgID uuid.UUID, rows []json.RawMessage) (int64, error)
+	// MissingTargets returns the values rows hold in a single-column reference that no row of its target has.
+	MissingTargets(ctx context.Context, tx pgx.Tx, table string, fk ForeignKey, rows []json.RawMessage) (map[string]bool, error)
+	// OrganizationRoleIDs maps the workspace's role names to their ids.
+	OrganizationRoleIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (map[string]uuid.UUID, error)
+	// OrganizationMemberIDs is the set of people in the workspace, or only those whose membership tx did not write.
+	OrganizationMemberIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, writtenElsewhere bool) (map[uuid.UUID]bool, error)
+	// RecomputeRoleHolders rebuilds the stored permissions of everyone holding one of roleIDs, except the people in keep.
+	RecomputeRoleHolders(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, roleIDs []uuid.UUID, keep map[uuid.UUID]bool) error
 	// InsertBatch writes rows into table, honouring the conflict strategy. An
 	// overwrite only updates an existing row that owner selects for orgID.
 	InsertBatch(ctx context.Context, tx pgx.Tx, table string, cols []string, rows []json.RawMessage, conflict models.OrgImportConflict, pk []string, owner string, orgID uuid.UUID, resetOnOverwrite []string, invalidations []ImportInvalidation) (int64, error)
@@ -148,6 +156,8 @@ type ForeignKey struct {
 	Columns    []string
 	RefTable   string
 	RefColumns []string
+	// SetNullOnDelete is the key's own answer to a target that is gone: clear the column, not the row.
+	SetNullOnDelete bool
 }
 
 // TenantReference is a foreign key whose target rows belong to an
@@ -329,7 +339,7 @@ func (r *orgTransferRepository) ForeignKeyRefs(ctx context.Context, table string
 
 func (r *orgTransferRepository) ForeignKeys(ctx context.Context, table string) ([]ForeignKey, error) {
 	rows, err := r.DB.Query(ctx, `
-		SELECT rc.relname,
+		SELECT rc.relname, con.confdeltype = 'n',
 		       ARRAY(SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY k(num, ord)
 		               JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.num
 		              ORDER BY k.ord),
@@ -353,7 +363,7 @@ func (r *orgTransferRepository) ForeignKeys(ctx context.Context, table string) (
 	var out []ForeignKey
 	for rows.Next() {
 		var fk ForeignKey
-		if err := rows.Scan(&fk.RefTable, &fk.Columns, &fk.RefColumns); err != nil {
+		if err := rows.Scan(&fk.RefTable, &fk.SetNullOnDelete, &fk.Columns, &fk.RefColumns); err != nil {
 			return nil, err
 		}
 		out = append(out, fk)
@@ -535,6 +545,98 @@ func (r *orgTransferRepository) CountForeignRows(
 		return 0, fmt.Errorf("check ownership of %s: %w", table, err)
 	}
 	return n, nil
+}
+
+func (r *orgTransferRepository) MissingTargets(ctx context.Context, tx pgx.Tx, table string, fk ForeignKey, rows []json.RawMessage) (map[string]bool, error) {
+	if len(rows) == 0 || len(fk.Columns) != 1 || len(fk.RefColumns) != 1 {
+		return nil, nil
+	}
+	payload, err := json.Marshal(rows)
+	if err != nil {
+		return nil, err
+	}
+	column := quoteIdent(fk.Columns[0])
+	found, err := tx.Query(ctx, `SELECT DISTINCT archive_row.`+column+`::text
+	        FROM jsonb_populate_recordset(NULL::public.`+quoteIdent(table)+`, $1::jsonb) AS archive_row
+	       WHERE archive_row.`+column+` IS NOT NULL
+	         AND NOT EXISTS (SELECT 1 FROM public.`+quoteIdent(fk.RefTable)+` AS target
+	              WHERE target.`+quoteIdent(fk.RefColumns[0])+` = archive_row.`+column+`)`, payload)
+	if err != nil {
+		return nil, fmt.Errorf("check references of %s: %w", table, err)
+	}
+	defer found.Close()
+	out := map[string]bool{}
+	for found.Next() {
+		var value string
+		if err := found.Scan(&value); err != nil {
+			return nil, err
+		}
+		out[value] = true
+	}
+	return out, found.Err()
+}
+
+func (r *orgTransferRepository) OrganizationRoleIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (map[string]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `SELECT name, id FROM organization_roles WHERE organization_id = $1`, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("read destination roles: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]uuid.UUID{}
+	for rows.Next() {
+		var name string
+		var id uuid.UUID
+		if err := rows.Scan(&name, &id); err != nil {
+			return nil, err
+		}
+		out[name] = id
+	}
+	return out, rows.Err()
+}
+
+func (r *orgTransferRepository) OrganizationMemberIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, writtenElsewhere bool) (map[uuid.UUID]bool, error) {
+	rows, err := tx.Query(ctx, `SELECT user_id FROM organization_members
+		WHERE organization_id = $1 AND (NOT $2::boolean OR xmin <> pg_current_xact_id()::xid)`, orgID, writtenElsewhere)
+	if err != nil {
+		return nil, fmt.Errorf("read destination members: %w", err)
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]bool{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+func (r *orgTransferRepository) RecomputeRoleHolders(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, roleIDs []uuid.UUID, keep map[uuid.UUID]bool) error {
+	if len(roleIDs) == 0 {
+		return nil
+	}
+	// A role being edited right now either finishes first and is read below, or waits and then sees these holders.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM organization_roles WHERE organization_id = $1 AND id = ANY($2) ORDER BY id FOR SHARE`, orgID, roleIDs); err != nil {
+		return fmt.Errorf("lock imported roles: %w", err)
+	}
+	rows, err := tx.Query(ctx, `SELECT DISTINCT user_id FROM organization_member_roles WHERE organization_id = $1 AND role_id = ANY($2)`, orgID, roleIDs)
+	if err != nil {
+		return fmt.Errorf("read imported role holders: %w", err)
+	}
+	holders, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return fmt.Errorf("read imported role holders: %w", err)
+	}
+	for _, userID := range holders {
+		if keep[userID] {
+			continue
+		}
+		if err := recomputeMemberPermissions(ctx, tx, orgID, userID); err != nil {
+			return fmt.Errorf("apply imported roles: %w", err)
+		}
+	}
+	return nil
 }
 
 // pairClause builds `l.a = r.x AND ...`; a NULL on either side matches nothing.

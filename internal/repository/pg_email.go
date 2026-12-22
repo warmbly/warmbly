@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -327,9 +328,14 @@ func (r *emailRepository) openCredential(ctx context.Context, orgID *uuid.UUID, 
 }
 
 // openServers opens a mailbox's SMTP and IMAP sign-in in place, in mailcred.SMTPIMAPFields order; it has no legacy plaintext form.
+// An import without credentials leaves every field blank, stored as "" until a reseal gives the blanks the sealed format.
 func (r *emailRepository) openServers(ctx context.Context, orgID *uuid.UUID, mailbox uuid.UUID, stored ...*string) error {
 	if len(stored) != len(mailcred.SMTPIMAPFields) {
 		return errors.New("mailbox credentials do not match their fields")
+	}
+	blank := func(v *string) bool { return *v == "" }
+	if slices.ContainsFunc(stored, blank) {
+		return errx.ErrEmailCredentialsMissing
 	}
 	for i, v := range stored {
 		plain, err := r.Creds.Open(ctx, orgID, mailcred.Slot{Mailbox: mailbox, Field: mailcred.SMTPIMAPFields[i]}, *v)
@@ -338,7 +344,19 @@ func (r *emailRepository) openServers(ctx context.Context, orgID *uuid.UUID, mai
 		}
 		*v = plain
 	}
+	if !slices.ContainsFunc(stored, func(v *string) bool { return !blank(v) }) {
+		return errx.ErrEmailCredentialsMissing
+	}
 	return nil
+}
+
+// serversError answers a failed openServers, reporting anything but missing credentials.
+func serversError(err error) *errx.Error {
+	if errors.Is(err, errx.ErrEmailCredentialsMissing) {
+		return errx.ErrEmailCredentialsMissing
+	}
+	errs.CaptureException(err)
+	return errx.InternalError()
 }
 
 func (r *emailRepository) FindInOrganization(ctx context.Context, orgID uuid.UUID, email string) (*models.EmailRef, *errx.Error) {
@@ -2888,8 +2906,7 @@ func (r *emailRepository) GetSMTPCredentials(ctx context.Context, emailAccountID
 
 	if err := r.openServers(ctx, orgID, emailAccountID, &creds.SMTPHost, &creds.SMTPUser, &creds.SMTPPassword,
 		&creds.IMAPHost, &creds.IMAPUser, &creds.IMAPPassword); err != nil {
-		errs.CaptureException(err)
-		return nil, errx.InternalError()
+		return nil, serversError(err)
 	}
 	return &creds, nil
 }
