@@ -81,7 +81,10 @@ function classify(raw: string): ParsedSuppression {
     // A value naming a second address does not say which one to suppress.
     if (!EMAIL.test(address)) return { raw, value: lower, kind: "invalid" };
     const target = address.replace(/^'+/, "");
-    const texts = bare.includes("=?") ? [lower, decodeWords(bare).toLowerCase()] : [lower];
+    const texts = [lower];
+    for (const label of [named?.[1], comment]) {
+        if (label?.includes("=?")) texts.push(decodeWords(label).toLowerCase());
+    }
     const others = texts.some((text) => (text.match(ADDRESS_LIKE) ?? []).some((a) => a.replace(/^'+/, "") !== target));
     const quotedName = !named || /^(?:"(?:[^"\\]|\\.)*"|[^"]*)$/.test(named[1].trim());
     if (others || !quotedName) return { raw, value: lower, kind: "invalid" };

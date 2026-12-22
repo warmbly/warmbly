@@ -819,21 +819,11 @@ func (s *service) unsubscribeLeadCopies(ctx context.Context, orgID, campaignID, 
 }
 
 func (s *service) Resubscribe(ctx context.Context, organizationID, contactID uuid.UUID) *errx.Error {
-	contact, cerr := s.contactRepo.GetByID(ctx, contactID)
-	if cerr != nil || contact == nil || contact.Email == "" {
+	err := s.repo.ResubscribeContact(ctx, organizationID, contactID)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return errx.New(errx.BadRequest, "invalid unsubscribe link")
 	}
-	// The contact must belong to the organization in the token.
-	if owned, oerr := s.contactRepo.GetByEmailAndOrganization(ctx, organizationID, contact.Email); oerr != nil || owned == nil {
-		return errx.New(errx.BadRequest, "invalid unsubscribe link")
-	}
-	if _, err := s.repo.DeleteSuppressionByEmail(ctx, organizationID, contact.Email, models.DeliverabilityEventUnsubscribe); err != nil {
-		return toErrx(err)
-	}
-	if err := s.contactRepo.SetSubscribedByEmail(ctx, organizationID, contact.Email, true); err != nil {
-		return toErrx(err)
-	}
-	return nil
+	return toErrx(err)
 }
 
 func (s *service) ListSuppressions(ctx context.Context, organizationID uuid.UUID, q string, beforeAt *time.Time, beforeID *uuid.UUID, limit int) ([]models.SuppressedRecipient, *errx.Error) {

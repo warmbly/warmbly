@@ -238,6 +238,9 @@ func (r *suppressionRepairRepository) repairOnce(ctx context.Context, run *Suppr
 	if addr == entry.Email {
 		return SuppressionRepairResult{Outcome: SuppressionRepairGone}, nil
 	}
+	if entry.pendingReply {
+		return SuppressionRepairResult{Outcome: SuppressionRepairSeparate}, nil
+	}
 
 	var existing *repairEntry
 	if !apply {
@@ -270,7 +273,7 @@ func (r *suppressionRepairRepository) repairOnce(ctx context.Context, run *Suppr
 	}
 	if existing != nil && existing.active {
 		// Resubscription and reply review each lift only their own decision.
-		if entry.pendingReply || existing.pendingReply ||
+		if existing.pendingReply ||
 			(entry.Source == models.DeliverabilityEventUnsubscribe) != (existing.Source == models.DeliverabilityEventUnsubscribe) {
 			return SuppressionRepairResult{Outcome: SuppressionRepairSeparate}, nil
 		}
@@ -294,7 +297,7 @@ func (r *suppressionRepairRepository) repairOnce(ctx context.Context, run *Suppr
 		if run.planned == nil {
 			run.planned = make(map[string]*repairEntry)
 		}
-		run.planned[addr] = &repairEntry{active: true, Source: merged.Source, ExpiresAt: merged.ExpiresAt, pendingReply: merged.pendingReply}
+		run.planned[addr] = &repairEntry{active: true, Source: merged.Source, ExpiresAt: merged.ExpiresAt}
 		return res, nil
 	}
 
