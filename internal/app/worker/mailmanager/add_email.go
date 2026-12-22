@@ -22,6 +22,7 @@ func (m *MailManager) AddWMail(
 	if old != nil {
 		if old.SameExecution(data) {
 			old.ApplySyncPolicy(data.Sync)
+			old.ApplyCredentialDelivery(data)
 			return nil
 		}
 		old.Stop()
