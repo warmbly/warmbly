@@ -101,7 +101,7 @@ To move full text and HTML stored in [Postgres](../development/data-control.mdx#
 
 If you recently upgraded, [check the background copy](../development/data-control.mdx#copy-existing-inbox-messages) before exporting. The archive includes only originals already in Postgres when the export starts. The copy queue stays on the source instance. Any remaining file-backed originals require the source blob store or a full-instance backup.
 
-Archives use the lowest format that preserves the selected data. OAuth apps require version 2, sealed Postgres originals require version 3, and external reply history requires version 4. A lead's pauses and reply history are captured together. Older releases refuse an unsupported format before writing any rows.
+Archives use the lowest format that preserves the selected data. OAuth apps require version 2, sealed Postgres originals require version 3, external reply history requires version 4, and suppression removal history requires version 5. A lead's pauses and reply history are captured together. Older releases refuse an unsupported format before writing any rows. Finish upgrading the destination before importing. If you roll back to an older release, keep the archive until you upgrade again.
 
 Inbox, send history, delivery events, and logs are the ones that grow without limit. Turn them off and you get a small archive that still rebuilds a working workspace; leave them on for a faithful copy.
 
@@ -128,7 +128,7 @@ Move recovery history only to a destination with compatible recovery code and sc
 A restricted member stays restricted on the destination, and each role keeps whether it [lets clients act](./team-roles.mdx#client-roles). Their campaign and folder grants travel with **Campaigns**, so an import without that group brings them in with no campaign access rather than more.
 
 <Callout type="info" title="Suppression always travels with contacts">
-The suppression list is part of the Contacts group and is never optional within it. An import that dropped it would start mailing people who already opted out.
+The suppression list is part of the Contacts group and is never optional within it. The exporter reads contacts, suppressions and their removal history from one database snapshot. Each contact carries the ID of the team entry that switched off **Subscribed**, when known. If that ID differs from the entry kept at the destination, removing the entry leaves the contact off. Changes after that point require a fresh export. [Address repair](../development/warmblyctl.mdx#org-repair-suppressions) uses the latest removal time for each stored email value to flag entries for review. Both import modes keep the later removal time, even when you choose to keep existing records.
 </Callout>
 
 </Fold>

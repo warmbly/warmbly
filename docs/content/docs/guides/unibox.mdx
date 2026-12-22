@@ -43,7 +43,7 @@ Reply in the thread. **From** starts on the mailbox that holds the message.
 
 - Verified warmup mail stays out of Unibox and does not raise the unread count.
 - Archive and Delete also file the conversation in Gmail, Outlook or your IMAP mailbox, and Delete only moves mail to the mailbox's own trash.
-- Remote images in mail you receive stay hidden until you click **Load images**.
+- Remote images in synced messages, including sent copies, stay hidden until you click **Load images**.
 - Instant sends wait 30 seconds by default, so you can **Cancel** one before it goes.
 - Nothing needs refreshing: new mail and unread counts update on their own.
 
@@ -241,9 +241,9 @@ The subject and actions stay above the reading area, with Reply and Forward belo
 
 Warmbly removes its open-tracking pixels from the displayed copy, including quoted messages. Reading mail here, whether in Inbox, Sent or another view, does not record a campaign open. The delivered email keeps its tracking pixel for recipient opens.
 
-Remote images in mail you receive are held back until you ask for them. Any sender can put a tracking pixel in a message, and loading it would tell them when you read it, your IP address and your mail client. A message that references remote images, backgrounds or fonts shows a bar with **Load images**; click it to show them for that message. Images embedded in the message itself display straight away, and your own sent messages are not affected.
+Remote images stay hidden in synced messages, including sent copies and messages from your own address. You may see the image description in its place. Loading remote content can tell the sender when you read the message and reveal your IP address. Choose **Load images** to allow remote content for that message only. Embedded images appear immediately. Draft previews are unchanged.
 
-Recognized quoted history collapses behind **Show quoted text**. Click it to read the full chain. Messages made entirely of quoted content and ambiguous inline replies stay visible. Outgoing messages from the connected mailbox have a blue left border and an **Outgoing** badge.
+Recognized quoted history collapses behind **Show quoted text**. Click it to read the full chain. Messages made entirely of quoted content and ambiguous inline replies stay visible. Sent copies and sent forwards filed in the conversation have a blue left border and an **Outgoing** badge. During an upgrade or rollback, an older backend can omit the sent-copy flag. In that case the badge falls back to a matching From address. Image consent applies in either case.
 
 ### Message details
 

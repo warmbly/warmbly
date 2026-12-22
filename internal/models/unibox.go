@@ -234,6 +234,8 @@ type EmailMessageStoreDataPreview struct {
 	// message replies to, when that is not the mailbox holding it: a reply
 	// that landed in a shared reply inbox. Thread reads only.
 	AnswersMailboxID *uuid.UUID `json:"answers_mailbox_id,omitempty"`
+	// Thread display only. Folder placement does not establish authorship.
+	SentCopy *bool `json:"sent_copy,omitempty"`
 
 	// Thread reads provide the wire ID and the directly linked earlier message in this mailbox.
 	MessageID     string     `json:"message_id,omitempty"`

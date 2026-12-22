@@ -287,7 +287,8 @@ func (s *service) Preflight(
 			out.SkippedTables = append(out.SkippedTables, mt.Name)
 			continue
 		}
-		if mt.Rows == 0 {
+		// Removal timestamps always merge, independently of conflict preferences.
+		if mt.Rows == 0 || mt.Name == suppressionLiftsTable {
 			continue
 		}
 		pk, err := s.repo.PrimaryKeyColumns(ctx, mt.Name)

@@ -154,6 +154,7 @@ func (t *Table) OwnerScope() string {
 }
 
 const mailboxBodiesTable = "mailbox_message_bodies"
+const suppressionLiftsTable = "suppression_lifts"
 
 // Scope fragments. Written as subqueries rather than joins so every scope is a
 // plain WHERE clause and the reader can stay a single generic SELECT.
@@ -555,6 +556,11 @@ var Tables = []Table{
 		Name: "suppressed_recipients", Group: models.OrgDataGroupContacts,
 		Scope: scopeOrg,
 		Note:  "Suppression must travel, or the destination re-mails people who already opted out.",
+	},
+	{
+		Name: suppressionLiftsTable, Group: models.OrgDataGroupContacts,
+		Scope: scopeOrg,
+		Note:  "Address repairs respect removals made before the move.",
 	},
 	{
 		Name: "campaign_folders", Group: models.OrgDataGroupCampaigns,

@@ -16,6 +16,7 @@ import (
 // optOutAdvancedRepo records suppressions and serves the recheck's list.
 type optOutAdvancedRepo struct {
 	*incomingReplyAdvancedRepo
+	contacts   *optOutContactRepo
 	suppressed []string
 	entries    []models.SuppressedRecipient
 	deleted    []uuid.UUID
@@ -48,22 +49,23 @@ func (r *optOutAdvancedRepo) wasDeleted(id uuid.UUID) bool {
 	return false
 }
 
-func (r *optOutAdvancedRepo) MarkReplyOptOutChecked(_ context.Context, id uuid.UUID, outcome string) error {
-	r.checked[id] = outcome
+func (r *optOutAdvancedRepo) MarkReplyOptOutChecked(_ context.Context, entry *models.SuppressedRecipient, outcome string) error {
+	r.checked[entry.ID] = outcome
 	return nil
 }
 
-func (r *optOutAdvancedRepo) DeleteReplyOptOut(_ context.Context, _ uuid.UUID, id uuid.UUID, updatedAt time.Time) (bool, error) {
+func (r *optOutAdvancedRepo) DeleteReplyOptOut(ctx context.Context, orgID uuid.UUID, id uuid.UUID, updatedAt time.Time) (bool, error) {
 	for _, e := range r.entries {
-		if e.ID == id && !e.UpdatedAt.Equal(updatedAt) {
+		if e.ID != id || e.OrganizationID != orgID {
+			continue
+		}
+		if !e.UpdatedAt.Equal(updatedAt) || r.rewritten[id] {
 			return false, nil
 		}
+		r.deleted = append(r.deleted, id)
+		return true, r.contacts.SetSubscribedByEmail(ctx, orgID, e.Email, true)
 	}
-	if r.rewritten[id] {
-		return false, nil
-	}
-	r.deleted = append(r.deleted, id)
-	return true, nil
+	return false, nil
 }
 
 type optOutContactRepo struct {
@@ -108,6 +110,7 @@ func newOptOutService(senderContact *models.Contact) (*service, *optOutAdvancedR
 	svc, progress := newIncomingReplyService(account, senderContact, uuid.New())
 	repo := &optOutAdvancedRepo{incomingReplyAdvancedRepo: progress.advanced, checked: map[uuid.UUID]string{}, rewritten: map[uuid.UUID]bool{}}
 	contacts := &optOutContactRepo{incomingReplyContactRepo: svc.contactRepo.(incomingReplyContactRepo)}
+	repo.contacts = contacts
 	svc.repo = repo
 	svc.contactRepo = contacts
 	return svc, repo, contacts, accountID

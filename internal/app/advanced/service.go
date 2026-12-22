@@ -10,7 +10,7 @@ import (
 	"maps"
 	"math/rand"
 	"net/mail"
-	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -22,7 +22,6 @@ import (
 	"github.com/warmbly/warmbly/internal/pkg/freemail"
 	"github.com/warmbly/warmbly/internal/pkg/tmplvars"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
-	"github.com/warmbly/warmbly/internal/utils/validate"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -36,6 +35,7 @@ import (
 	"github.com/warmbly/warmbly/internal/pkg/displayname"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 	"github.com/warmbly/warmbly/internal/pkg/mailhtml"
+	"github.com/warmbly/warmbly/internal/pkg/suppressvalue"
 	"github.com/warmbly/warmbly/internal/pkg/warmlint"
 	"github.com/warmbly/warmbly/internal/repository"
 	"github.com/warmbly/warmbly/internal/tasks/proto"
@@ -819,21 +819,11 @@ func (s *service) unsubscribeLeadCopies(ctx context.Context, orgID, campaignID, 
 }
 
 func (s *service) Resubscribe(ctx context.Context, organizationID, contactID uuid.UUID) *errx.Error {
-	contact, cerr := s.contactRepo.GetByID(ctx, contactID)
-	if cerr != nil || contact == nil || contact.Email == "" {
+	err := s.repo.ResubscribeContact(ctx, organizationID, contactID)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return errx.New(errx.BadRequest, "invalid unsubscribe link")
 	}
-	// The contact must belong to the organization in the token.
-	if owned, oerr := s.contactRepo.GetByEmailAndOrganization(ctx, organizationID, contact.Email); oerr != nil || owned == nil {
-		return errx.New(errx.BadRequest, "invalid unsubscribe link")
-	}
-	if _, err := s.repo.DeleteSuppressionByEmail(ctx, organizationID, contact.Email, models.DeliverabilityEventUnsubscribe); err != nil {
-		return toErrx(err)
-	}
-	if err := s.contactRepo.SetSubscribedByEmail(ctx, organizationID, contact.Email, true); err != nil {
-		return toErrx(err)
-	}
-	return nil
+	return toErrx(err)
 }
 
 func (s *service) ListSuppressions(ctx context.Context, organizationID uuid.UUID, q string, beforeAt *time.Time, beforeID *uuid.UUID, limit int) ([]models.SuppressedRecipient, *errx.Error) {
@@ -844,11 +834,9 @@ func (s *service) ListSuppressions(ctx context.Context, organizationID uuid.UUID
 	return out, nil
 }
 
-// suppressionDomain matches a bare host ("acme.com", "mail.acme.co.uk").
-var suppressionDomain = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
-
 // AddSuppressions adds each value as an address, or as a domain when it has
-// no local part ("acme.com" or "@acme.com"). Unparseable values are reported
+// no local part ("acme.com" or "@acme.com"). A display name is dropped, so
+// what is stored is what the send gates compare. Other values are reported
 // back rather than failing the whole batch, because the batch is usually a
 // pasted list with a stray header or blank line in it.
 func (s *service) AddSuppressions(ctx context.Context, organizationID, actorID uuid.UUID, req *models.AddSuppressionsRequest) (*models.AddSuppressionsResult, *errx.Error) {
@@ -867,20 +855,15 @@ func (s *service) AddSuppressions(ctx context.Context, organizationID, actorID u
 	entries := make([]models.SuppressedRecipient, 0, len(req.Entries))
 	for _, e := range req.Entries {
 		raw := strings.TrimSpace(e.Value)
-		value := strings.ToLower(strings.TrimPrefix(raw, "@"))
-		if value == "" || seen[value] {
+		if strings.TrimPrefix(raw, "@") == "" {
 			continue
 		}
-		kind := models.SuppressionKindEmail
-		if strings.Contains(value, "@") {
-			if !validate.Email(value) {
-				res.Skipped = append(res.Skipped, raw)
-				continue
-			}
-		} else if suppressionDomain.MatchString(value) {
-			kind = models.SuppressionKindDomain
-		} else {
+		value, kind, ok := suppressvalue.Parse(raw)
+		if !ok {
 			res.Skipped = append(res.Skipped, raw)
+			continue
+		}
+		if seen[value] {
 			continue
 		}
 		seen[value] = true
@@ -905,18 +888,12 @@ func (s *service) AddSuppressions(ctx context.Context, organizationID, actorID u
 	}
 	// One transaction: a pasted list lands whole or not at all, so a failure
 	// part-way never leaves the caller guessing which half got in.
-	if err := s.repo.UpsertSuppressedRecipients(ctx, entries); err != nil {
+	added, err := s.repo.AddTeamSuppressions(ctx, entries)
+	if err != nil {
 		return nil, toErrx(err)
 	}
-	for _, e := range entries {
-		if e.Kind != models.SuppressionKindEmail {
-			continue
-		}
-		if err := s.contactRepo.SetSubscribedByEmail(ctx, organizationID, e.Email, false); err != nil {
-			log.Warn().Err(err).Msg("suppression: could not clear the contact's subscription flag")
-		}
-	}
-	res.Added = len(entries)
+	res.Added = added
+	res.Unchanged = len(entries) - added
 	return res, nil
 }
 
@@ -928,16 +905,12 @@ func (s *service) RemoveSuppression(ctx context.Context, organizationID, id uuid
 	if entry == nil {
 		return nil, errx.New(errx.NotFound, "suppression entry not found")
 	}
-	if _, err := s.repo.DeleteSuppressedRecipient(ctx, organizationID, id); err != nil {
+	deleted, err := s.repo.DeleteSuppressedRecipient(ctx, organizationID, id, entry.UpdatedAt)
+	if err != nil {
 		return nil, toErrx(err)
 	}
-	// Lifting an address's suppression restores the contact too; otherwise
-	// the send gate still refuses it on the subscription flag and the list
-	// says one thing while the contact says another.
-	if entry.Kind == models.SuppressionKindEmail {
-		if err := s.contactRepo.SetSubscribedByEmail(ctx, organizationID, entry.Email, true); err != nil {
-			log.Warn().Err(err).Msg("suppression: could not restore the contact's subscription flag")
-		}
+	if !deleted {
+		return nil, errx.New(errx.Conflict, "suppression entry changed, refresh the list before removing it")
 	}
 	return entry, nil
 }
@@ -2106,58 +2079,65 @@ func (s *service) holdOtherCampaigns(ctx context.Context, contactID, answered uu
 	return len(held) > 0, nil
 }
 
-// verifyEventOwnership refuses a deliverability event whose campaign, contact
-// or task belongs to another organization. Anything absent is fine; anything
-// present has to resolve inside the caller's workspace.
-func (s *service) verifyEventOwnership(ctx context.Context, organizationID uuid.UUID, req *models.IngestDeliverabilityEventRequest) *errx.Error {
+// Return the verified task when sender authorization required a mailbox lookup.
+func (s *service) verifyEventOwnership(ctx context.Context, organizationID uuid.UUID, req *models.IngestDeliverabilityEventRequest) (*repository.Task, *errx.Error) {
 	foreign := errx.New(errx.NotFound, "campaign, contact or task not found")
 
 	if req.CampaignID != nil {
 		campaign, err := s.campaignRepo.GetByID(ctx, *req.CampaignID)
 		if err != nil || campaign == nil || campaign.OrganizationID == nil || *campaign.OrganizationID != organizationID {
-			return foreign
+			return nil, foreign
 		}
 	}
 
 	if req.ContactID != nil {
 		owned, xerr := s.contactRepo.GetByIDsAndOrganization(ctx, organizationID, []uuid.UUID{*req.ContactID})
 		if xerr != nil || len(owned) == 0 {
-			return foreign
+			return nil, foreign
 		}
 	}
 
-	if req.TaskID != nil {
-		ct, err := s.taskRepo.GetCampaignTask(ctx, *req.TaskID)
-		switch {
-		case err == nil && ct != nil && ct.CampaignID != nil:
-			// The task names its own campaign, so the pair has to agree: a real
-			// task id combined with a different campaign id describes a step
-			// that does not exist.
-			if req.CampaignID != nil && *ct.CampaignID != *req.CampaignID {
-				return foreign
+	if req.TaskID == nil {
+		return nil, nil
+	}
+	ct, err := s.taskRepo.GetCampaignTask(ctx, *req.TaskID)
+	if err != nil {
+		return nil, toErrx(err)
+	}
+	if ct != nil && ct.CampaignID != nil {
+		if req.CampaignID != nil && *ct.CampaignID != *req.CampaignID {
+			return nil, foreign
+		}
+		if req.CampaignID == nil {
+			campaign, err := s.campaignRepo.GetByID(ctx, *ct.CampaignID)
+			if err != nil || campaign == nil || campaign.OrganizationID == nil || *campaign.OrganizationID != organizationID {
+				return nil, foreign
 			}
-			taskCampaign, cErr := s.campaignRepo.GetByID(ctx, *ct.CampaignID)
-			if cErr != nil || taskCampaign == nil || taskCampaign.OrganizationID == nil || *taskCampaign.OrganizationID != organizationID {
-				return foreign
-			}
-		default:
-			// Not every task belongs to a campaign: a test send and an inbound
-			// bounce resolved by message id both reach here with a task that has
-			// no campaign row. Those still have to belong to the caller, so
-			// fall back to the mailbox that owns the task rather than refusing
-			// and silently dropping real bounce processing.
-			task, tErr := s.taskRepo.GetTask(ctx, *req.TaskID)
-			if tErr != nil || task == nil {
-				return foreign
-			}
-			account, aErr := s.emailRepo.GetByID(ctx, task.EmailAccountID)
-			if aErr != nil || account == nil || account.OrganizationID == nil || *account.OrganizationID != organizationID {
-				return foreign
-			}
+		}
+		if req.AllowedMailboxes == nil {
+			return nil, nil
 		}
 	}
 
-	return nil
+	// Non-campaign tasks and mailbox-limited callers need the original sender.
+	task, err := s.taskRepo.GetTask(ctx, *req.TaskID)
+	if err != nil || task == nil || task.EmailAccountID == uuid.Nil {
+		return nil, foreign
+	}
+	account, accountErr := s.emailRepo.GetByID(ctx, task.EmailAccountID)
+	if accountErr != nil || account == nil || account.OrganizationID == nil || *account.OrganizationID != organizationID {
+		return nil, foreign
+	}
+	if req.AllowedMailboxes != nil {
+		if !slices.Contains(req.AllowedMailboxes, task.EmailAccountID) {
+			return nil, errx.New(errx.Forbidden, "email account is not allowed for this API key")
+		}
+		// A campaign can rotate senders until the send is complete.
+		if task.TaskType == "campaign" && task.Status != "completed" {
+			return nil, errx.New(errx.Conflict, "campaign task must be completed before recording sender feedback")
+		}
+	}
+	return task, nil
 }
 
 func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID uuid.UUID, req *models.IngestDeliverabilityEventRequest) *errx.Error {
@@ -2186,7 +2166,8 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 	// each has to be resolved inside the caller's workspace before this event is
 	// allowed to move progress counters, A/B assignment, the auto-pause breaker
 	// or warmup health.
-	if xerr := s.verifyEventOwnership(ctx, organizationID, req); xerr != nil {
+	task, xerr := s.verifyEventOwnership(ctx, organizationID, req)
+	if xerr != nil {
 		return xerr
 	}
 
@@ -2361,8 +2342,10 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 	chargesSender := eventType == models.DeliverabilityEventComplaint ||
 		eventType == models.DeliverabilityEventBounce && cause != string(dsn.CauseMailboxFull) && cause != string(dsn.CauseTransient)
 	if s.warmupService != nil && req.TaskID != nil && chargesSender {
-		task, tErr := s.taskRepo.GetTask(ctx, *req.TaskID)
-		if tErr == nil && task != nil {
+		if task == nil {
+			task, err = s.taskRepo.GetTask(ctx, *req.TaskID)
+		}
+		if err == nil && task != nil {
 			if _, err := s.warmupService.ApplySpamReport(ctx, task.EmailAccountID, task.EmailAccountID, req.IdempotencyKey, string(eventType)); err != nil {
 				return err
 			}

@@ -61,20 +61,51 @@ defmodule RealtimeWeb.BulkChannel do
 
   def own_event?(_event, _socket), do: false
 
-  # An API key or OAuth token sees only its own workspace's operations, within its scopes.
+  # An API key or OAuth token sees only its own workspace's operations, within its
+  # current scopes and mailboxes and its holder's member permissions.
   defp credential_reaches?(event, socket) do
     case socket.assigns[:credential] do
       nil ->
         true
 
-      %{organization_id: credential_org, permissions: mask} ->
+      %{organization_id: credential_org} ->
         org_id = event["org_id"] || event["organization_id"]
 
         is_binary(org_id) and org_id != "" and
           Auth.matches_org?(%{organization_id: credential_org}, org_id) and
-          socket
-          |> ChannelGuard.remember_authorization(%{permissions: mask})
-          |> OrgChannel.can_see_event?(event)
+          member_sees?(credential_member(org_id, socket), event, socket)
+    end
+  end
+
+  defp member_sees?({:ok, member}, event, socket) do
+    # The operation is the holder's own, so it needs no campaign or mailbox grant to name.
+    socket
+    |> ChannelGuard.remember_authorization(Map.put(member, :scope, nil))
+    |> OrgChannel.can_see_event?(event)
+  end
+
+  defp member_sees?(_refused, _event, _socket), do: false
+
+  defp credential_member(org_id, socket) do
+    now = System.monotonic_time(:millisecond)
+    key = {:credential_member, org_id}
+
+    with {checked_at, member} <- Process.get(key),
+         true <- ChannelGuard.fresh?(checked_at, now) do
+      {:ok, member}
+    else
+      _ ->
+        result =
+          socket.assigns.user_id
+          |> Auth.check_org_membership(org_id)
+          |> Auth.confine_socket(socket.assigns)
+
+        case result do
+          {:ok, member} -> Process.put(key, {now, member})
+          _ -> Process.delete(key)
+        end
+
+        result
     end
   end
 
