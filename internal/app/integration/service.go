@@ -546,6 +546,9 @@ func (s *service) OAuthStart(ctx context.Context, orgID, userID uuid.UUID, provi
 		}
 	}
 	state := randomURLToken(24)
+	if config.NativeReturnFromContext(ctx) {
+		state = config.NativeStateMarker + state
+	}
 	authURL, verifier, err := s.oauth.AuthCodeURL(provider, state, loginHost)
 	if err != nil {
 		return nil, err

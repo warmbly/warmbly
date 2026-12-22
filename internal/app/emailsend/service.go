@@ -29,14 +29,15 @@ import (
 const MaxScheduleHorizon = 29 * 24 * time.Hour
 
 type SendEmailRequest struct {
-	To        []string `json:"to" binding:"required"`
-	CC        []string `json:"cc"`
-	BCC       []string `json:"bcc"`
-	Subject   string   `json:"subject" binding:"required"`
-	BodyHTML  string   `json:"body_html"`
-	BodyPlain string   `json:"body_plain"`
-	InReplyTo []string `json:"in_reply_to"`
-	ThreadID  string   `json:"thread_id"`
+	AutomaticReply *repository.AutomaticReplyClaim `json:"-"`
+	To             []string                        `json:"to" binding:"required"`
+	CC             []string                        `json:"cc"`
+	BCC            []string                        `json:"bcc"`
+	Subject        string                          `json:"subject" binding:"required"`
+	BodyHTML       string                          `json:"body_html"`
+	BodyPlain      string                          `json:"body_plain"`
+	InReplyTo      []string                        `json:"in_reply_to"`
+	ThreadID       string                          `json:"thread_id"`
 	// SendMode picks the schedule strategy:
 	//   "instant" → enqueue immediately (default)
 	//   "smart"   → next gap in the per-mailbox scheduler
@@ -46,6 +47,10 @@ type SendEmailRequest struct {
 	// Forward is the stored message this send forwards, carried under the
 	// body and signature. The caller has already checked it is the org's.
 	Forward *models.ForwardedMessage `json:"-"`
+	// Quote is the stored message this reply quotes under the body and
+	// signature. Ignored on a forward. The caller has already checked it is the org's.
+	Quote        *models.ForwardedMessage     `json:"-"`
+	QuoteHistory []models.ReplyHistoryMessage `json:"-"`
 	// AttachmentIDs are the organization's unibox attachments the send carries.
 	AttachmentIDs []uuid.UUID `json:"-"`
 }
@@ -395,14 +400,21 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 	var forwardedHTML, forwardedPlain string
 	if req.Forward != nil {
 		forwardedHTML, forwardedPlain = renderForwarded(req.Forward, mailboxLocation(account))
-		forwardedHTML, forwardedPlain = s.untrackForwarded(ctx, forwardedHTML, forwardedPlain)
+		forwardedHTML, forwardedPlain = s.untrackForwarded(ctx, orgID, forwardedHTML, forwardedPlain)
+		bodyHTML, bodyPlain = forwardNote(bodyHTML, bodyPlain)
+	}
+	var quotedHTML, quotedPlain string
+	if req.Quote != nil && req.Forward == nil {
+		quotedHTML, quotedPlain = renderQuoted(req.Quote, req.QuoteHistory, mailboxLocation(account))
+		quotedHTML, quotedPlain = s.untrackForwarded(ctx, orgID, quotedHTML, quotedPlain)
 		bodyHTML, bodyPlain = forwardNote(bodyHTML, bodyPlain)
 	}
 
-	// Only the note is tracked: the forwarded message's links are someone else's.
-	bodyHTML, tracked := s.applyDirectTracking(ctx, account, taskID, bodyHTML, bodyHTML != "" || forwardedHTML != "")
+	// Only the note is tracked: the forwarded or quoted message's links are someone else's.
+	bodyHTML, tracked := s.applyDirectTracking(ctx, account, taskID, bodyHTML, bodyHTML != "" || forwardedHTML != "" || quotedHTML != "")
 
 	emailTask := &repository.EmailTask{
+		AutomaticReply:  req.AutomaticReply,
 		TaskID:          taskID,
 		To:              req.To,
 		CC:              req.CC,
@@ -419,6 +431,8 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 		ForwardedHTML:   forwardedHTML,
 		ForwardedPlain:  forwardedPlain,
 		ForwardThreadID: forwardThreadID,
+		QuotedHTML:      quotedHTML,
+		QuotedPlain:     quotedPlain,
 		AttachmentIDs:   attachmentIDs,
 	}
 

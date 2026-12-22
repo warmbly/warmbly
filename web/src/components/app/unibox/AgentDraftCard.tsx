@@ -13,7 +13,7 @@ import { formatBytes } from "@/app/app/settings/data/format";
 // AgentDraftCard surfaces the inbox agent's suggested reply for the open thread,
 // awaiting a human decision. The body is editable inline: "Approve & send" sends
 // the (possibly edited) text through the normal reply path; "Discard" dismisses
-// it. Nothing is ever sent without one of these explicit actions.
+// it. Automatic rules stay read-only during their cancellation window.
 export default function AgentDraftCard({ threadId, replying, skipReason }: {
     threadId: string;
     replying?: boolean;
@@ -68,7 +68,10 @@ export default function AgentDraftCard({ threadId, replying, skipReason }: {
             toast.success("Draft discarded");
             refresh();
         },
-        onError: () => toast.error("Could not discard the draft"),
+        onError: () => {
+            toast.error("Could not discard this draft. Check Scheduled and Sent.");
+            refresh();
+        },
     });
 
     if (!draft) {
@@ -82,6 +85,7 @@ export default function AgentDraftCard({ threadId, replying, skipReason }: {
     }
 
     const busy = approve.isPending || discard.isPending;
+    const automatic = !!draft.automatic_reply;
     // Files an approval sends with the reply. An id the list cannot describe is
     // a file that is gone, and the send will be refused until it is attached again.
     const attachments = draft.attachments ?? [];
@@ -93,13 +97,13 @@ export default function AgentDraftCard({ threadId, replying, skipReason }: {
                 <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-violet-100 text-violet-600 ring-1 ring-violet-200/70">
                     <SparklesIcon className="w-3 h-3" />
                 </span>
-                <span className="text-[12.5px] font-semibold text-slate-800">AI reply draft</span>
+                <span className="text-[12.5px] font-semibold text-slate-800">{automatic ? "Automatic reply" : "AI reply draft"}</span>
                 {draft.intent_class ? (
                     <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.08em] text-slate-500">
                         {draft.intent_class}
                     </span>
                 ) : null}
-                <span className="ml-auto text-[10.5px] text-slate-400">Review before sending</span>
+                <span className="ml-auto text-[10.5px] text-slate-400">{automatic ? "Sending soon" : "Review before sending"}</span>
             </div>
 
             <p className="mt-1 shrink-0 truncate text-[11px] text-slate-500">
@@ -114,6 +118,7 @@ export default function AgentDraftCard({ threadId, replying, skipReason }: {
                     setBody(e.target.value);
                     setEdited(true);
                 }}
+                readOnly={automatic}
                 disabled={busy}
                 className={`mt-2 min-h-16 w-full field-sizing-content resize-none ${replying ? "max-h-40" : ""} rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[12.5px] leading-relaxed text-slate-900 outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100 disabled:opacity-60`}
             />
@@ -143,6 +148,9 @@ export default function AgentDraftCard({ threadId, replying, skipReason }: {
             ) : null}
 
             <div className="mt-2 flex shrink-0 items-center gap-1.5">
+                {automatic ? (
+                    <p className="mr-auto text-[11.5px] text-slate-600">Your workspace approved this reply.</p>
+                ) : (
                 <button
                     type="button"
                     onClick={() => approve.mutate()}
@@ -152,18 +160,19 @@ export default function AgentDraftCard({ threadId, replying, skipReason }: {
                     {approve.isPending ? <Loader2Icon className="w-3 h-3 animate-spin" /> : <SendIcon className="w-3 h-3" />}
                     Approve &amp; send
                 </button>
+                )}
                 <button
                     type="button"
-                    onClick={() => confirm.show("Discard this AI draft?", async () => {
+                    onClick={() => automatic ? discard.mutate() : confirm.show("Discard this AI draft?", async () => {
                         await discard.mutateAsync();
                     })}
                     disabled={busy}
                     className="h-7 px-2 rounded-md border border-slate-200 hover:border-rose-300 text-slate-600 hover:text-rose-600 text-[12px] inline-flex items-center gap-1.5 transition-colors"
                 >
                     <Trash2Icon className="w-3 h-3" />
-                    Discard
+                    {automatic ? "Cancel reply" : "Discard"}
                 </button>
-                <span className="ml-auto hidden md:inline text-[10.5px] text-slate-400">Edit the text above before sending.</span>
+                {!automatic && <span className="ml-auto hidden md:inline text-[10.5px] text-slate-400">Edit the text above before sending.</span>}
             </div>
         </div>
     );

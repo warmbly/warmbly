@@ -26,7 +26,7 @@ export const campaignsListQuery = ({ query, folder, limit = CAMPAIGNS_PAGE_LIMIT
         string | null
     >({
         queryKey: ["campaigns", "list", query, folder, limit],
-        queryFn: async ({ pageParam }) => getCampaigns(query, pageParam, folder, limit),
+        queryFn: async ({ pageParam, signal }) => getCampaigns(query, pageParam, folder, limit, signal),
         initialPageParam: null,
         getNextPageParam: (lastPage) => {
             if (lastPage.pagination.has_more) {

@@ -90,11 +90,14 @@ func (s *Service) load(ctx context.Context, node uuid.UUID) (*scope, error) {
 	orgIDs := make([]uuid.UUID, 0, len(boxes))
 	for _, b := range boxes {
 		sc.mailboxes[b.ID] = b.UserID
+		// A mailbox with no organization has a delivery key of its own, stored under its id.
+		owner := b.ID
 		if b.OrganizationID != nil {
-			if _, seen := sc.orgs[*b.OrganizationID]; !seen {
-				sc.orgs[*b.OrganizationID] = struct{}{}
-				orgIDs = append(orgIDs, *b.OrganizationID)
-			}
+			owner = *b.OrganizationID
+		}
+		if _, seen := sc.orgs[owner]; !seen {
+			sc.orgs[owner] = struct{}{}
+			orgIDs = append(orgIDs, owner)
 		}
 	}
 	keys, err := s.repo.OrganizationDataKeys(ctx, orgIDs)

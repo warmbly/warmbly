@@ -555,7 +555,9 @@ The tooling for [rotating instance keys](./configuration.mdx#rotate-instance-key
 | read key | Opens only under a read key. `keys reseal --apply` moves it to the primary |
 | workspace | Sealed under its workspace key, as mailbox credentials are with `MAILBOX_CREDENTIALS_SEALING=organization`. An instance key rotation does not touch it |
 | unsealed | Stored outside the sealed format, such as a legacy OAuth token or a `whsec_` webhook secret. The backend seals it on its next write |
-| unreadable | Sealed, but opens under no configured key. Left untouched by every command here |
+| unreadable | Sealed, but opens under no configured key, or bound to another mailbox or field. Left untouched by every command here |
+
+The `bound` column counts the mailbox credentials [bound to their mailbox](./configuration.mdx#bind-mailbox-credentials-to-their-mailbox). Each is also counted in one of the states above, and `keys reseal` keeps its binding.
 
 It also lists any `INTERNAL_API_PREVIOUS_UNTIL`, `NODE_BROKER_PREVIOUS_UNTIL` and `UNSUBSCRIBE_SIGNING_READ_UNTIL` window and whether it is still open.
 
@@ -707,7 +709,7 @@ docker compose -p warmbly exec backend warmblyctl partner key --partner graphkit
 Everything in this section talks to the public REST API with an API key, so it runs from anywhere: your laptop, a CI job, an agent's sandbox. It needs no database access and works against the hosted service and self-hosted instances alike.
 
 ```bash
-export WARMBLY_API_KEY=wmbly_...                       # Settings > API keys
+export WARMBLY_API_KEY=wmbly_...                       # Resources > API Keys
 export WARMBLY_API_URL=https://api.your-instance.com  # omit for the hosted service
 
 warmblyctl me                 # who the key is, and its scopes

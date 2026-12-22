@@ -55,11 +55,6 @@ type Credits interface {
 	ChargeAICost(ctx context.Context, orgID uuid.UUID, cost models.Micro, reason, idempotencyKey string) (models.Micro, error)
 }
 
-// Subscriptions resolves the plan a seat is priced at.
-type Subscriptions interface {
-	GetByOrganizationID(ctx context.Context, orgID uuid.UUID) (*models.Subscription, error)
-}
-
 // Publisher fans social changes out to the workspace's dashboards.
 type Publisher interface {
 	PublishSocialEvent(ctx context.Context, orgID uuid.UUID, ev pubsub.SocialEvent)
@@ -67,14 +62,13 @@ type Publisher interface {
 
 // Deps is what the service is built from.
 type Deps struct {
-	Workspace     *graphkitworkspace.Service
-	Store         Store
-	Repo          repository.SocialRepository
-	Credits       Credits
-	Subscriptions Subscriptions
-	Publisher     Publisher
-	Contacts      contact.ContactService
-	Cipher        cipher.CipherService
+	Workspace *graphkitworkspace.Service
+	Store     Store
+	Repo      repository.SocialRepository
+	Credits   Credits
+	Publisher Publisher
+	Contacts  contact.ContactService
+	Cipher    cipher.CipherService
 	// Replies, Campaigns and CampaignLogs carry social steps and replies into campaigns; each is optional.
 	Replies      Replies
 	Campaigns    Campaigns
@@ -199,31 +193,40 @@ const (
 	TierAgencyPro = "agency_pro"
 )
 
-// Price is a seat's monthly price for the workspace.
+// Price applies across channels. Only accounts beyond the allowance pay the monthly rate.
 type Price struct {
-	MonthlyMicros int64  `json:"monthly_micros"`
-	Tier          string `json:"tier"`
+	MonthlyMicros    int64  `json:"monthly_micros"`
+	Tier             string `json:"tier"`
+	IncludedAccounts int    `json:"included_accounts,omitempty"`
 }
 
-// seatPrice resolves the seat price by the plan the workspace pays at; an agency's client pays its agency's rate.
-// A plan that cannot be read is an error, never the standard price.
-func (s *Service) seatPrice(ctx context.Context, orgID uuid.UUID) (Price, error) {
+func (s *Service) seatPrice(ctx context.Context, orgID uuid.UUID) (*Price, error) {
 	r := s.Store.StoreRetail(ctx)
-	var sub *models.Subscription
-	if s.Subscriptions != nil {
-		got, err := s.Subscriptions.GetByOrganizationID(ctx, orgID)
-		if err != nil {
-			return Price{}, err
-		}
-		sub = got
+	id, included, err := s.Repo.SeatPlan(ctx, orgID)
+	if err != nil {
+		return nil, err
 	}
-	switch sub.EffectivePlanID() {
+	switch id {
 	case models.AgencyProPlanID:
-		return Price{MonthlyMicros: r.SocialSeatAgencyPro(), Tier: TierAgencyPro}, nil
+		return &Price{MonthlyMicros: r.SocialSeatAgencyPro(), Tier: TierAgencyPro}, nil
 	case models.AgencyPlanID:
-		return Price{MonthlyMicros: r.SocialSeatAgency(), Tier: TierAgency}, nil
+		return &Price{MonthlyMicros: r.SocialSeatAgency(), Tier: TierAgency}, nil
 	}
-	return Price{MonthlyMicros: r.SocialSeatMonthly(), Tier: TierStandard}, nil
+	price := &Price{MonthlyMicros: r.SocialSeatMonthly(), Tier: TierStandard}
+	if included && s.Store.Metered() {
+		price.IncludedAccounts = 1
+	}
+	return price, nil
+}
+
+// Pricing follows the oldest connected account even when a page or bill only shows newer ones.
+func (s *Service) seatPricing(ctx context.Context, orgID uuid.UUID) (*Price, uuid.UUID, error) {
+	price, err := s.seatPrice(ctx, orgID)
+	if err != nil || price.IncludedAccounts == 0 {
+		return price, uuid.Nil, err
+	}
+	first, _, err := s.Repo.FirstSeat(ctx, orgID)
+	return price, first, err
 }
 
 // buyBlocked is why the workspace cannot take a managed seat, "" when it can.
@@ -286,7 +289,7 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 	if err != nil {
 		return nil, err
 	}
-	st.Price, st.Metered = price, s.Store.Metered()
+	st.Price, st.Metered = *price, s.Store.Metered()
 	if ws, err := s.refreshWorkspace(ctx, orgID, 3*time.Second); err != nil {
 		if ge, ok := graphkit.AsError(err); errors.Is(err, errUnavailable) || ok && (ge.Code == graphkit.CodeSocialUnavailable || ge.Status == http.StatusUnauthorized || ge.Status == http.StatusForbidden) {
 			st.Available = false
@@ -316,6 +319,7 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 		s.mu.Unlock()
 	}
 	if st.Mode == models.SocialModeLinked {
+		st.Price.IncludedAccounts = 0
 		st.CanBuy = true
 	} else {
 		why, err := s.buyBlocked(ctx, orgID)

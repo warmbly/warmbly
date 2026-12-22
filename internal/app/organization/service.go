@@ -70,6 +70,7 @@ type OrganizationService interface {
 
 	// CRUD
 	Create(ctx context.Context, userID uuid.UUID, name, timezone string) (*models.Organization, *errx.Error)
+	CreateReferred(ctx context.Context, userID uuid.UUID, name, clickID string) (*models.Organization, *errx.Error)
 	CreateAgencyClient(ctx context.Context, userID uuid.UUID, name, timezone string) (*models.Organization, *errx.Error)
 	Get(ctx context.Context, orgID uuid.UUID) (*models.Organization, *errx.Error)
 	GetBySlug(ctx context.Context, slug string) (*models.Organization, *errx.Error)
@@ -299,16 +300,20 @@ func NewService(
 
 // Create creates a new organization and adds the user as owner
 func (s *organizationService) Create(ctx context.Context, userID uuid.UUID, name, timezone string) (*models.Organization, *errx.Error) {
-	return s.create(ctx, userID, name, timezone, true)
+	return s.create(ctx, userID, name, timezone, true, "")
+}
+
+func (s *organizationService) CreateReferred(ctx context.Context, userID uuid.UUID, name, clickID string) (*models.Organization, *errx.Error) {
+	return s.create(ctx, userID, name, "", true, models.NormalizePartnerClickID(clickID))
 }
 
 // CreateAgencyClient is Create for a workspace an agency runs: the daily
 // creation throttle applies, the owned-workspace cap does not.
 func (s *organizationService) CreateAgencyClient(ctx context.Context, userID uuid.UUID, name, timezone string) (*models.Organization, *errx.Error) {
-	return s.create(ctx, userID, name, timezone, false)
+	return s.create(ctx, userID, name, timezone, false, "")
 }
 
-func (s *organizationService) create(ctx context.Context, userID uuid.UUID, name, timezone string, ownedCap bool) (*models.Organization, *errx.Error) {
+func (s *organizationService) create(ctx context.Context, userID uuid.UUID, name, timezone string, ownedCap bool, clickID string) (*models.Organization, *errx.Error) {
 	name, nerr := displayname.Validate("Workspace name", name, displayname.Workspace, false)
 	if nerr != nil {
 		return nil, nerr
@@ -377,8 +382,14 @@ func (s *organizationService) create(ctx context.Context, userID uuid.UUID, name
 	slug := generateSlug(name)
 	org.Slug = &slug
 
-	if err := s.orgRepo.Create(ctx, org); err != nil {
-		errs.CaptureException(err)
+	var createErr error
+	if clickID != "" {
+		createErr = s.orgRepo.CreateReferred(ctx, org, clickID)
+	} else {
+		createErr = s.orgRepo.Create(ctx, org)
+	}
+	if createErr != nil {
+		errs.CaptureException(createErr)
 		return nil, errx.New(errx.Internal, "failed to create organization")
 	}
 

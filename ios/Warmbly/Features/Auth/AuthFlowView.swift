@@ -37,6 +37,10 @@ struct AuthFlowView: View {
     @State private var recoveryCode = ""
     @State private var useRecovery = false
     @State private var registerFlow = false
+    /// "Remember this device for 30 days" on a password sign-in's emailed code; off until chosen.
+    @State private var rememberDevice = false
+    /// The last code submission failed for a reason a retry can fix (offline, throttled, server error), so the code is kept.
+    @State private var codeRetryable = false
     @State private var busy = false
     @State private var errorMessage: String?
     @State private var errorPulse = 0
@@ -51,6 +55,16 @@ struct AuthFlowView: View {
     @State private var providersGeneration = 0
     @State private var heroAppeared = false
     @State private var modeSwitchEdge = Edge.trailing
+    @State private var signInOptions: SessionStore.SignInOptions?
+    @State private var passkeyCeremony = PasskeyCeremony()
+    @State private var showInvitation = false
+    @State private var showResetLink = false
+    /// The invitation whose address and mode were last put on screen, so a repeat render never overwrites later edits.
+    @State private var appliedInvitation: SessionStore.PendingInvitation?
+    /// An invitation put on screen before the server's registration policy was known; settled once it loads.
+    @State private var invitationAwaitsOptions = false
+    /// The sheet content's own height; the sheet is that tall when it fits and scrolls when it doesn't.
+    @State private var sheetContentHeight: CGFloat?
 
     @FocusState private var focusedField: Field?
 
@@ -69,11 +83,28 @@ struct AuthFlowView: View {
         .sensoryFeedback(.error, trigger: errorPulse)
         // The sheet can change the server, so the sign-in options are read again when it closes.
         .sheet(isPresented: $showServerConfig, onDismiss: settingsClosed) { ServerConfigSheet() }
+        .sheet(isPresented: $showInvitation) {
+            InvitationLinkSheet { invitation, _ in acceptInvitationLink(invitation) }
+        }
+        .sheet(isPresented: $showResetLink) {
+            PasswordResetLinkSheet(email: email) { passwordWasReset() }
+        }
         .task(id: providersGeneration) {
             providers = nil
+            signInOptions = nil
+            async let options = env.session.fetchSignInOptions()
             let loaded = await env.session.fetchSignInProviders()
-            if !Task.isCancelled { providers = loaded }
+            let extra = await options
+            if !Task.isCancelled {
+                providers = loaded
+                signInOptions = extra
+                settleInvitationMode()
+            }
         }
+        // An invitation opened from a link while signed out is put on screen like one pasted here, once.
+        .onChange(of: env.session.pendingInvitation, initial: true) { _, _ in syncPendingInvitation() }
+        .onChange(of: busy) { _, _ in syncPendingInvitation() }
+        .onChange(of: mode) { _, _ in invitationAwaitsOptions = false }
         #if DEBUG
         // Scripted runs can open a later step (WARMBLY_DEBUG_AUTH) to see it.
         .onAppear {
@@ -200,8 +231,36 @@ struct AuthFlowView: View {
 
     /// The white area: full width, flush to the bottom edge (the background
     /// shape extends under the home indicator and the keyboard), rounded only
-    /// at the top. Content resizes with a spring as steps swap.
+    /// at the top. Content resizes with a spring as steps swap. It is as tall as
+    /// its content wherever that fits, and scrolls on a short screen, in
+    /// landscape or at large text sizes, so every control stays reachable above the keyboard.
     private var bottomSheet: some View {
+        ScrollView {
+            sheetContent
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { sheetContentHeight = height }
+                }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .frame(maxHeight: sheetContentHeight ?? .infinity)
+        // Takes the room it needs before the sky does; the sky keeps its minimum.
+        .layoutPriority(1)
+        .background {
+            // The extra tail keeps the sheet sealed to the edge while it overshoots the rising keyboard.
+            UnevenRoundedRectangle(cornerRadii: .init(topLeading: 32, topTrailing: 32), style: .continuous)
+                .fill(WTheme.canvas)
+                .overlay(
+                    UnevenRoundedRectangle(cornerRadii: .init(topLeading: 32, topTrailing: 32), style: .continuous)
+                        .stroke(WTheme.sheetEdge, lineWidth: 1)
+                )
+                .padding(.bottom, -600)
+                .ignoresSafeArea()
+        }
+        .geometryGroup()
+    }
+
+    private var sheetContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             Group {
                 switch step {
@@ -244,23 +303,11 @@ struct AuthFlowView: View {
         .padding(.horizontal, 24)
         .padding(.top, 30)
         .padding(.bottom, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // A readable column on iPad; the sheet itself stays full width.
+        .frame(maxWidth: 560, alignment: .leading)
+        .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .onTapGesture { focusedField = nil }
-        .background {
-            // The extra tail below keeps the sheet sealed to the screen edge
-            // even mid-animation, when the sheet overshoots above the rising
-            // keyboard for a few frames.
-            UnevenRoundedRectangle(cornerRadii: .init(topLeading: 32, topTrailing: 32), style: .continuous)
-                .fill(WTheme.canvas)
-                .overlay(
-                    UnevenRoundedRectangle(cornerRadii: .init(topLeading: 32, topTrailing: 32), style: .continuous)
-                        .stroke(WTheme.sheetEdge, lineWidth: 1)
-                )
-                .padding(.bottom, -600)
-                .ignoresSafeArea()
-        }
-        .geometryGroup()
     }
 
     private func goBackOneStep() {
@@ -396,27 +443,106 @@ struct AuthFlowView: View {
         .padding(.bottom, 14)
     }
 
+    // MARK: - What this server lets the app offer
+
+    /// Email and password can be used here; unknown until the config answers, so assumed until it says otherwise.
+    private var emailFormAvailable: Bool { signInOptions?.emailPasswordAvailable ?? true }
+
+    /// The pending invitation, only when it belongs to the server configured now.
+    private var invitationHere: SessionStore.PendingInvitation? {
+        guard let invitation = env.session.pendingInvitation, invitation.origin == APIClient.originKey() else { return nil }
+        return invitation
+    }
+
+    private var registration: SessionStore.Registration { signInOptions?.registration ?? .open }
+
+    /// A new account can be made from this screen: open signups, or invite-only with this server's invitation.
+    private var signUpPossible: Bool {
+        switch registration {
+        case .open: true
+        case .inviteOnly: invitationHere != nil
+        case .closed: false
+        }
+    }
+
+    /// Apple, Google, single sign-on or passkey buttons will be drawn above the email form.
+    private var alternativesShown: Bool {
+        let social = providers == nil || providers?.appleEnabled == true || providers?.googleAvailable == true
+        let browser = signInOptions?.browserHost != nil && !(signInOptions?.browserProviders.isEmpty ?? true)
+        let passkey = mode == .signIn && signInOptions?.passkeys == true
+        return social || browser || passkey
+    }
+
+    private var signUpSubtitle: String {
+        // Only Warmbly Cloud with billing on starts free; a self-host has its own terms.
+        if let options = signInOptions, !options.selfHosted, options.billingEnabled {
+            return "Free to start. No credit card required."
+        }
+        return "Create an account on this server."
+    }
+
     private var emailStepContent: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if AppConfig.validServerOrigin == nil {
+                invalidServerNotice
+            }
             if env.session.wasSignedOutBySession, mode == .signIn {
                 sessionExpiredNotice
             }
+            if let invitation = env.session.pendingInvitation {
+                invitationBanner(invitation)
+            }
             sheetTitle(
                 mode == .signIn ? "Welcome back" : "Create your account",
-                mode == .signIn ? "Sign in to pick up where you left off." : "Free to start. No credit card required."
+                mode == .signIn ? "Sign in to pick up where you left off." : signUpSubtitle
             )
 
-            // Social options collapse while typing so the field and button
-            // stay right above the keyboard.
-            if focusedField != .email {
-                VStack(spacing: 12) {
-                    SocialSignInRow(
-                        providers: providers,
-                        busy: $busy,
-                        onError: { message in showError(message) },
-                        onChallenge: { outcome in handleSocial(outcome) }
-                    )
+            if signInOptions?.setupRequired == true {
+                setupRequiredNotice
+            } else if mode == .signUp, !signUpPossible {
+                signUpUnavailableNotice
+            } else {
+                methods
+            }
 
+            if signInOptions?.setupRequired != true {
+                modeToggle
+            }
+
+            if env.session.pendingInvitation == nil, focusedField != .email, signInOptions?.setupRequired != true {
+                Button("Have an invitation link?") { showInvitation = true }
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(WTheme.inkSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                    .disabled(busy)
+            }
+        }
+        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: focusedField)
+    }
+
+    /// The sign-in methods this server and build support, with a divider only between two that are both shown.
+    @ViewBuilder
+    private var methods: some View {
+        let alternatives = alternativesShown
+        let emailForm = emailFormAvailable
+        // Social options collapse while typing to keep the field and button above the keyboard.
+        if alternatives, focusedField != .email {
+            VStack(spacing: 12) {
+                SocialSignInRow(
+                    providers: providers,
+                    busy: $busy,
+                    onError: { message in showError(message) },
+                    onChallenge: { outcome in handleSocial(outcome) },
+                    browserProviders: signInOptions?.browserProviders ?? [],
+                    browserHost: signInOptions?.browserHost
+                )
+
+                if mode == .signIn, signInOptions?.passkeys == true {
+                    passkeyButton
+                }
+
+                if emailForm {
                     HStack(spacing: 12) {
                         Hairline()
                         Text("OR")
@@ -427,11 +553,14 @@ struct AuthFlowView: View {
                         Hairline()
                     }
                     .padding(.vertical, 4)
+                    .accessibilityHidden(true)
                 }
-                .padding(.bottom, 12)
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
+            .padding(.bottom, 12)
+            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+        }
 
+        if emailForm {
             VStack(spacing: 12) {
                 authField(
                     // .username is what AutoFill matches saved passwords against.
@@ -450,29 +579,254 @@ struct AuthFlowView: View {
                     continueFromEmail()
                 }
             }
-
-            HStack(spacing: 5) {
-                Text(mode == .signIn ? "New to Warmbly?" : "Already have an account?")
-                    .foregroundStyle(.secondary)
-                Button(mode == .signIn ? "Create an account" : "Sign in") {
-                    modeSwitchEdge = mode == .signIn ? .trailing : .leading
-                    withAnimation(.spring(response: 0.45, dampingFraction: 0.88)) {
-                        mode = mode == .signIn ? .signUp : .signIn
-                    }
-                }
-                .foregroundStyle(WTheme.ink)
-                .fontWeight(.medium)
-                .underline(true, color: WTheme.ink.opacity(0.25))
-            }
-            .font(.system(size: 14.5))
-            .frame(maxWidth: .infinity)
-            .padding(.top, 18)
+        } else if let options = signInOptions {
+            noEmailNotice(options, alone: !alternatives)
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: focusedField)
+    }
+
+    private var modeToggle: some View {
+        // A closed server has no account to create here, so the toggle is offered only on the way back to sign-in.
+        Group {
+            if mode == .signUp || registration != .closed {
+                HStack(spacing: 5) {
+                    Text(mode == .signIn ? "New here?" : "Already have an account?")
+                        .foregroundStyle(.secondary)
+                    Button(mode == .signIn ? "Create an account" : "Sign in") {
+                        modeSwitchEdge = mode == .signIn ? .trailing : .leading
+                        errorMessage = nil
+                        withAnimation(.spring(response: 0.45, dampingFraction: 0.88)) {
+                            mode = mode == .signIn ? .signUp : .signIn
+                        }
+                    }
+                    .foregroundStyle(WTheme.ink)
+                    .fontWeight(.medium)
+                    .underline(true, color: WTheme.ink.opacity(0.25))
+                    .disabled(busy)
+                }
+                .font(.system(size: 14.5))
+                .frame(maxWidth: .infinity)
+                .padding(.top, 18)
+            }
+        }
+    }
+
+    private func notice(_ symbol: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(WTheme.inkSecondary)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(WTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(WTheme.hairlineStrong, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Why there is no email form, and what can be done about it from here.
+    @ViewBuilder
+    private func noEmailNotice(_ options: SessionStore.SignInOptions, alone: Bool) -> some View {
+        let reason = options.passwordLogin
+            ? "This server checks email sign-in with a browser captcha and hasn't turned on App Attest, so this app can't use email and password here."
+            : "Email and password sign-in is turned off on this server."
+        let next = alone
+            ? " None of its other sign-in methods can hand back to this app. Check the server address in Settings, or ask the server's administrator how to sign in."
+            : ""
+        VStack(spacing: 12) {
+            notice("info.circle", reason + next)
+            if alone {
+                serverSettingsButton
+            }
+        }
+    }
+
+    /// The saved address is one an older build accepted but this one can't use; nothing is sent until it is fixed.
+    private var invalidServerNotice: some View {
+        VStack(spacing: 10) {
+            notice("exclamationmark.triangle", "The saved server address can't be used. Fix it in Settings, or go back to Warmbly Cloud.")
+            HStack(spacing: 10) {
+                serverSettingsButton
+                Button {
+                    AppConfig.serverOrigin = AppConfig.cloudOrigin
+                    serverChanged()
+                } label: {
+                    Text("Use Warmbly Cloud")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(WTheme.ink)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 48)
+                        .background(WTheme.raised, in: Capsule())
+                        .overlay(Capsule().strokeBorder(WTheme.hairlineStrong, lineWidth: 1))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .disabled(busy)
+            }
+        }
+        .padding(.bottom, 14)
+    }
+
+    private var serverSettingsButton: some View {
+        Button {
+            openSettings()
+        } label: {
+            Label("Server settings", systemImage: "gearshape")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(WTheme.ink)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 48)
+                .background(WTheme.raised, in: Capsule())
+                .overlay(Capsule().strokeBorder(WTheme.hairlineStrong, lineWidth: 1))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .disabled(busy)
+    }
+
+    /// A server with no accounts is set up by its operator first, which is not something this app does.
+    private var setupRequiredNotice: some View {
+        VStack(spacing: 12) {
+            notice("wrench.and.screwdriver", "This server has no accounts yet. Its operator finishes first-time setup in a browser on the server's own setup page; after that, you can sign in here.")
+            serverSettingsButton
+        }
+    }
+
+    private var signUpUnavailableNotice: some View {
+        VStack(spacing: 12) {
+            if registration == .inviteOnly {
+                notice("envelope.badge", "This server creates accounts only from an invitation. Open the invitation email on this device, or paste its link below. If you already have an account, sign in instead.")
+            } else {
+                notice("lock", "This server doesn't take new sign-ups. Ask its administrator for an account. If you already have one, sign in instead.")
+            }
+        }
+    }
+
+    private var passkeyButton: some View {
+        Button {
+            Task { await signInWithPasskey() }
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: "person.badge.key.fill")
+                    .font(.system(size: 17, weight: .medium))
+                Text("Sign in with a passkey")
+                    .font(.system(size: 16.5, weight: .medium))
+            }
+            .foregroundStyle(WTheme.ink)
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+            .background(WTheme.raised, in: Capsule())
+            .overlay(Capsule().strokeBorder(WTheme.hairlineStrong, lineWidth: 1))
+        }
+        .buttonStyle(PressableButtonStyle())
+        .disabled(busy)
+        .accessibilityHint("Uses Face ID, Touch ID or a security key")
+    }
+
+    private func invitationBanner(_ invitation: SessionStore.PendingInvitation) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "envelope.open.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(WTheme.accent)
+            Text(invitation.origin == APIClient.originKey()
+                 ? "You'll join \(invitation.organizationName) once you're in. Use \(invitation.email)."
+                 : "The invitation to \(invitation.organizationName) belongs to another server, so it won't be used here.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button {
+                withAnimation(.snappy) { env.session.pendingInvitation = nil }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(WTheme.inkSecondary)
+                    .frame(width: 26, height: 26)
+                    .background(WTheme.fill, in: Circle())
+            }
+            .buttonStyle(TapScaleStyle())
+            .accessibilityLabel("Don't join \(invitation.organizationName)")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(WTheme.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.bottom, 14)
+    }
+
+    private func acceptInvitationLink(_ invitation: SessionStore.PendingInvitation) {
+        env.session.pendingInvitation = invitation
+        applyInvitation(invitation)
+    }
+
+    /// Puts an invitation's address on screen and opens the mode it needs; recorded first, so it runs once per invitation.
+    private func applyInvitation(_ invitation: SessionStore.PendingInvitation) {
+        appliedInvitation = invitation
+        email = invitation.email
+        password = ""
+        // A server that only takes invited signups opens on account creation; unknown until its options load.
+        invitationAwaitsOptions = false
+        if signInOptions?.registration == .inviteOnly {
+            modeSwitchEdge = .trailing
+            mode = .signUp
+        }
+        invitationAwaitsOptions = signInOptions == nil
+        go(to: .email, direction: -1)
+    }
+
+    /// A routed invitation (already looked up and chosen) for the server configured now, applied once and never mid-request.
+    private func syncPendingInvitation() {
+        guard let invitation = env.session.pendingInvitation else {
+            appliedInvitation = nil
+            invitationAwaitsOptions = false
+            return
+        }
+        guard invitation != appliedInvitation, !busy, invitation.origin == APIClient.originKey() else { return }
+        applyInvitation(invitation)
+    }
+
+    /// The registration policy arrived after the invitation was shown: open sign-up once if it needs it.
+    private func settleInvitationMode() {
+        guard invitationAwaitsOptions else { return }
+        invitationAwaitsOptions = false
+        guard let invitation = appliedInvitation, invitation == env.session.pendingInvitation, step == .email,
+              signInOptions?.registration == .inviteOnly, mode == .signIn else { return }
+        modeSwitchEdge = .trailing
+        mode = .signUp
+    }
+
+    private func signInWithPasskey() async {
+        guard !busy else { return }
+        busy = true
+        errorMessage = nil
+        defer { busy = false }
+        do {
+            // The challenge, assertion and token all stay with the server the sign-in began on.
+            let tag = await env.session.flowStart()
+            try await env.session.onServer(tag) { try await env.session.signInWithPasskey(passkeyCeremony) }
+        } catch PasskeyCeremony.Failure.cancelled {
+            // Closing the passkey sheet is not an error worth surfacing.
+        } catch {
+            showError((error as? APIError)?.errorDescription ?? error.localizedDescription)
+        }
+    }
+
+    private func passwordWasReset() {
+        password = ""
+        code = ""
+        infoMessage = nil
+        mode = .signIn
+        go(to: .password, direction: -1)
+        withAnimation(.easeOut(duration: 0.2)) {
+            infoMessage = "Password changed. Sign in with your new password."
+        }
     }
 
     private func continueFromEmail() {
-        guard isPlausibleEmail(email) else { return }
+        guard isPlausibleEmail(email), emailFormAvailable, mode == .signIn || signUpPossible else { return }
         password = ""
         go(to: .password)
     }
@@ -663,20 +1017,41 @@ struct AuthFlowView: View {
         .onAppear { focusedField = .password }
     }
 
+    /// The terms and privacy pages this server publishes; Warmbly's own only on Warmbly Cloud.
+    private var legalLinks: (terms: URL?, privacy: URL?) {
+        let options = signInOptions
+        let cloud = options.map { !$0.selfHosted } ?? (APIClient.originKey() == AppConfig.cloudOrigin.lowercased())
+        return (
+            options?.termsURL ?? (cloud ? URL(string: "https://warmbly.com/terms") : nil),
+            options?.privacyURL ?? (cloud ? URL(string: "https://warmbly.com/privacy") : nil)
+        )
+    }
+
+    @ViewBuilder
     private var termsFootnote: some View {
-        VStack(spacing: 2) {
-            Text("By creating an account, you agree to the")
-            HStack(spacing: 4) {
-                Link("Terms of Service", destination: URL(string: "https://warmbly.com/terms")!)
-                    .foregroundStyle(WTheme.accent)
-                Text("and")
-                Link("Privacy Policy", destination: URL(string: "https://warmbly.com/privacy")!)
-                    .foregroundStyle(WTheme.accent)
+        let links = legalLinks
+        if links.terms != nil || links.privacy != nil {
+            VStack(spacing: 2) {
+                Text("By creating an account, you agree to the")
+                HStack(spacing: 4) {
+                    if let terms = links.terms {
+                        Link("Terms of Service", destination: terms)
+                            .foregroundStyle(WTheme.accent)
+                    }
+                    if links.terms != nil, links.privacy != nil {
+                        Text("and")
+                    }
+                    if let privacy = links.privacy {
+                        Link("Privacy Policy", destination: privacy)
+                            .foregroundStyle(WTheme.accent)
+                    }
+                }
             }
+            .font(.system(size: 12.5))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .multilineTextAlignment(.center)
         }
-        .font(.system(size: 12.5))
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Step: verify (emailed code)
@@ -685,9 +1060,27 @@ struct AuthFlowView: View {
         VStack(alignment: .leading, spacing: 0) {
             sheetTitle("Check your email", "We sent a 6-digit code to \(email).")
 
+            if signInOptions?.mailDelivers == false {
+                notice("doc.text.magnifyingglass", "This server has no mail transport set up, so the code was written to its backend logs instead of being emailed. Ask the server's operator for it.")
+                    .padding(.bottom, 16)
+            }
+
             VStack(spacing: 18) {
+                // Above the code, because the last digit submits it.
+                if case let .verify(session) = step, offersRememberDevice(session) {
+                    rememberDeviceToggle
+                }
+
                 OTPCodeField(code: $code) { complete in
+                    codeRetryable = false
                     Task { await submitEmailCode(complete) }
+                }
+
+                if codeRetryable, code.count == 6, !busy {
+                    primaryButton("Try again", disabled: false) {
+                        await submitEmailCode(code)
+                    }
+                    .transition(.opacity)
                 }
 
                 Group {
@@ -707,10 +1100,33 @@ struct AuthFlowView: View {
                         .foregroundStyle(WTheme.accent)
                     }
                 }
-                .frame(height: 24)
+                .frame(minHeight: 24)
             }
             .frame(maxWidth: .infinity)
         }
+    }
+
+    /// Only a password sign-in's code, on the server it came from, where that server remembers devices.
+    private func offersRememberDevice(_ session: String) -> Bool {
+        mode == .signIn && !registerFlow
+            && signInOptions?.loginCode == "new_device"
+            && env.session.canRememberDevice(codeSession: session)
+    }
+
+    private var rememberDeviceToggle: some View {
+        Toggle(isOn: $rememberDevice) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Remember this device for 30 days")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(WTheme.ink)
+                Text("Skips the emailed code here. Your password and two-factor check still apply.")
+                    .font(.footnote)
+                    .foregroundStyle(WTheme.inkSecondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .tint(WTheme.accent)
+        .disabled(busy)
     }
 
     // MARK: - Step: 2FA
@@ -766,8 +1182,13 @@ struct AuthFlowView: View {
         VStack(alignment: .leading, spacing: 0) {
             sheetTitle("Reset link sent", "If an account exists for \(email), a reset link is on its way. Complete the reset from the email, then sign in with your new password.")
 
-            primaryButton("Back to sign in", disabled: false) {
-                restart()
+            VStack(spacing: 14) {
+                primaryButton("I have the link", disabled: false) {
+                    showResetLink = true
+                }
+                Button("Back to sign in") { restart() }
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(WTheme.accent)
             }
         }
     }
@@ -782,8 +1203,22 @@ struct AuthFlowView: View {
     }
 
     private func settingsClosed() {
+        guard AppConfig.originKey(AppConfig.serverOrigin) != AppConfig.originKey(originBeforeSettings) else {
+            providersGeneration += 1
+            return
+        }
+        serverChanged()
+    }
+
+    /// The server changed: its options are read again, and nothing issued by the last one stays on screen.
+    private func serverChanged() {
         providersGeneration += 1
-        guard AppConfig.serverOrigin != originBeforeSettings else { return }
+        originBeforeSettings = AppConfig.serverOrigin
+        // An invitation opened for another server is dismissed rather than kept waiting.
+        if let invitation = env.session.pendingInvitation, invitation.origin != APIClient.originKey() {
+            env.session.pendingInvitation = nil
+        }
+        invitationAwaitsOptions = false
         // Codes, challenges and passwords belong to the server that issued them.
         switch step {
         case .email, .password, .resetSent:
@@ -801,6 +1236,8 @@ struct AuthFlowView: View {
         recoveryCode = ""
         useRecovery = false
         registerFlow = false
+        rememberDevice = false
+        codeRetryable = false
         infoMessage = nil
         go(to: .email, direction: -1)
     }
@@ -813,19 +1250,33 @@ struct AuthFlowView: View {
         errorPulse += 1
     }
 
-    private func run(_ work: () async throws -> Void) async {
+    /// Returns the error shown, if any.
+    @discardableResult
+    private func run(_ work: () async throws -> Void) async -> Error? {
         busy = true
         errorMessage = nil
+        var failure: Error?
         do {
             try await work()
         } catch {
+            failure = error
             showError((error as? APIError)?.errorDescription ?? error.localizedDescription)
         }
         busy = false
+        return failure
+    }
+
+    /// Nothing was decided about the code (offline, throttled or a server failure), so the same code can be sent again.
+    private static func retryable(_ error: Error) -> Bool {
+        switch error as? APIError {
+        case .network, .rateLimited: return true
+        case let .server(status, _): return status >= 500
+        default: return false
+        }
     }
 
     private func submitCredentials() async {
-        guard !busy, password.count >= (mode == .signIn ? 1 : 8) else { return }
+        guard !busy, password.count >= (mode == .signIn ? 1 : 8), mode == .signIn || signUpPossible else { return }
         await run {
             switch mode {
             case .signIn:
@@ -880,7 +1331,8 @@ struct AuthFlowView: View {
 
     private func submitEmailCode(_ submitted: String) async {
         guard case let .verify(session) = step, !busy else { return }
-        await run {
+        codeRetryable = false
+        let failure = await run {
             if registerFlow {
                 try await env.session.confirmRegister(session: session, code: submitted)
                 // Registration returns no tokens; chain into login with the same credentials.
@@ -902,14 +1354,21 @@ struct AuthFlowView: View {
                     showNewPassword(pendingToken)
                 }
             } else {
-                let outcome = try await env.session.confirmLogin(session: session, code: submitted)
+                let remember = rememberDevice && offersRememberDevice(session)
+                let outcome = try await env.session.confirmLogin(session: session, code: submitted, rememberDevice: remember)
                 if case let .needsTwoFA(pendingToken) = outcome {
                     code = ""
                     go(to: .twoFA(pendingToken: pendingToken))
                 }
             }
         }
-        if errorMessage != nil { code = "" }
+        guard let failure, step == .verify(session: session) else { return }
+        // A refused code is cleared for the next one; a code nobody judged is kept for "Try again".
+        if Self.retryable(failure), !registerFlow, submitted.count == 6 {
+            codeRetryable = true
+        } else {
+            code = ""
+        }
     }
 
     private func resendCode() async {
@@ -1157,8 +1616,8 @@ struct FeatureShowcase: View {
     }
 
     private static let slides: [Slide] = [
-        Slide(id: 0, title: "Warm up on autopilot", subtitle: "Every inbox ramps up gradually and builds sender reputation on its own."),
-        Slide(id: 1, title: "Land in the inbox", subtitle: "Watch deliverability live and catch spam placement before it hurts."),
+        Slide(id: 0, title: "Warm up gradually", subtitle: "Every inbox ramps its volume up slowly, at a pace you set."),
+        Slide(id: 1, title: "Watch placement", subtitle: "See where warmup mail lands and spot spam placement early."),
         Slide(id: 2, title: "Every reply, one place", subtitle: "All your mailboxes and your team in a single unified inbox."),
         Slide(id: 3, title: "Know what works", subtitle: "Opens, clicks, and replies per campaign, at a glance."),
     ]
@@ -1246,8 +1705,8 @@ struct FeatureShowcase: View {
 /// feature headlines, for the slim strip of sky left above the keyboard.
 struct FeatureTicker: View {
     private static let items: [(icon: String, text: String)] = [
-        ("chart.line.uptrend.xyaxis", "Warm up on autopilot"),
-        ("checkmark.seal.fill", "Land in the inbox"),
+        ("chart.line.uptrend.xyaxis", "Warm up gradually"),
+        ("checkmark.seal.fill", "Watch placement"),
         ("arrowshape.turn.up.left.fill", "Every reply, one place"),
         ("chart.bar.fill", "Know what works"),
     ]
@@ -1354,11 +1813,9 @@ struct WarmupRampVisual: View {
     }
 }
 
-/// A deliverability gauge sweeping up to 98% inbox placement, with the
-/// folder split alongside.
+/// An illustrative placement gauge with no figures, since nothing on the sign-in screen is measured.
 struct InboxPlacementVisual: View {
     @State private var progress: CGFloat = 0
-    @State private var shownValue = 0
 
     var body: some View {
         HStack(spacing: 26) {
@@ -1369,11 +1826,10 @@ struct InboxPlacementVisual: View {
                     .trim(from: 0, to: progress * 0.98)
                     .stroke(WTheme.onSky, style: StrokeStyle(lineWidth: 9, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                Text("\(shownValue)%")
-                    .font(.system(size: 22, weight: .bold))
+                Image(systemName: "tray.full.fill")
+                    .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(WTheme.onSky)
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
+                    .accessibilityHidden(true)
             }
             .frame(width: 96, height: 96)
 
@@ -1386,7 +1842,6 @@ struct InboxPlacementVisual: View {
         .onAppear {
             withAnimation(.easeOut(duration: 1.3).delay(0.25)) {
                 progress = 1
-                shownValue = 98
             }
         }
     }

@@ -167,6 +167,25 @@ Because it delays sends, a campaign with tight delivery hours and a small mailbo
 
 <Fold>
 
+## On iPhone and iPad
+
+Open **Mailboxes**, choose a sender and open **Sending**, then **Send like a person**. Set the **Sending days**, **Workday** and **Lunch break**, and the **Volume** ranges. Each number can be typed exactly or stepped:
+
+| Setting | Range |
+| --- | --- |
+| **At least, daily** and **At most, daily** | 1 to 500 a day |
+| **At least, hourly** and **At most, hourly** | 1 to 200 an hour |
+| **Shortest delay** and **Longest delay** | 30 to 86,400 seconds |
+| **Shortest break** and **Longest break** | 0 to 240 minutes |
+
+While this is on, it draws a fresh delay for every send instead of the mailbox's minimum gap, and the lower of its daily range and the mailbox's daily cap applies. **Reset to defaults** restores the starting ranges before you save.
+
+Recipient delivery hours are a workspace or campaign setting. Open **Workspace tools > Sending rules**, or a campaign's **Advanced settings**, and edit **Sending hours**. Editing needs permission to manage settings.
+
+</Fold>
+
+<Fold>
+
 ## API
 
 The profile and today's plan are both readable and writable through the API. See [Endpoints](../api/endpoints.mdx) for the scopes.

@@ -20,6 +20,7 @@ type WarmupLineageRepository interface {
 	ExactWarmupParent(context.Context, uuid.UUID) (*WarmupReplyCandidate, error)
 	WarmupExecutionContext(context.Context, uuid.UUID) (uuid.UUID, *WarmupReplyCandidate, error)
 	SaveWarmupLineage(context.Context, uuid.UUID, WarmupLineage) error
+	WarmupQuoteChain(context.Context, uuid.UUID) ([]WarmupQuotedTurn, error)
 	ClaimWarmupTask(context.Context, uuid.UUID, time.Time) (bool, error)
 	ReleaseUnpublishedWarmupTask(context.Context, uuid.UUID, time.Time) error
 	RescheduleWarmupTask(context.Context, uuid.UUID, time.Time) error
@@ -33,6 +34,18 @@ type WarmupLineage struct {
 	ScenarioVersion  string
 	RenderingVersion string
 	MaxTurns         int
+	// QuotedParent records that this send carries its parent quoted underneath.
+	QuotedParent bool
+}
+
+// WarmupQuotedTurn is one send in the history a warmup reply quotes.
+type WarmupQuotedTurn struct {
+	SenderName, SenderEmail string
+	// SenderZone is the sender mailbox's clock, which reads the attribution it wrote.
+	SenderZone   string
+	SentAt       time.Time
+	Turn         int
+	QuotedParent bool
 }
 
 type WarmupQueueRevision struct {
@@ -308,6 +321,41 @@ func (r *taskRepository) ExactWarmupParent(ctx context.Context, successor uuid.U
 	return c, err
 }
 
+// WarmupQuoteChain is the history a warmup reply quotes, parent first: the parent, then each
+// earlier send the one after it carried quoted. It ends at the first send that quoted nothing.
+func (r *taskRepository) WarmupQuoteChain(ctx context.Context, successor uuid.UUID) ([]WarmupQuotedTurn, error) {
+	rows, err := r.db.Query(ctx, `WITH RECURSIVE chain AS (
+            SELECT w.task_id, w.parent_task_id, w.quoted_parent, 0 AS depth
+            FROM warmup_tasks reply JOIN warmup_tasks w ON w.task_id=reply.parent_task_id
+            WHERE reply.task_id=$1
+            UNION ALL
+            SELECT p.task_id, p.parent_task_id, p.quoted_parent, c.depth+1
+            FROM chain c JOIN warmup_tasks p ON p.task_id=c.parent_task_id
+            WHERE c.quoted_parent AND c.depth<6)
+        SELECT ea.name, ea.email, COALESCE(NULLIF(ea.timezone,''),NULLIF(o.timezone,''),'UTC'),
+            COALESCE(t.confirmed_sent_at,t.completed_at,t.updated_at), wt.conversation_turn, c.quoted_parent
+        FROM chain c JOIN tasks t ON t.id=c.task_id
+        JOIN email_accounts ea ON ea.id=t.email_account_id
+        LEFT JOIN organizations o ON o.id=ea.organization_id
+        JOIN LATERAL (SELECT conversation_turn FROM warmup_tokens
+            WHERE task_id=c.task_id AND sender_account_id=t.email_account_id
+            ORDER BY created_at DESC LIMIT 1) wt ON true
+        ORDER BY c.depth`, successor)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var chain []WarmupQuotedTurn
+	for rows.Next() {
+		var q WarmupQuotedTurn
+		if err := rows.Scan(&q.SenderName, &q.SenderEmail, &q.SenderZone, &q.SentAt, &q.Turn, &q.QuotedParent); err != nil {
+			return nil, err
+		}
+		chain = append(chain, q)
+	}
+	return chain, rows.Err()
+}
+
 func (r *taskRepository) WarmupExecutionContext(ctx context.Context, task uuid.UUID) (uuid.UUID, *WarmupReplyCandidate, error) {
 	var recipient uuid.UUID
 	c := &WarmupReplyCandidate{}
@@ -327,7 +375,7 @@ func (r *taskRepository) SaveWarmupLineage(ctx context.Context, taskID uuid.UUID
 	if _, err := mailhdr.References(l.References); err != nil {
 		return err
 	}
-	tag, err := r.db.Exec(ctx, `UPDATE warmup_tasks SET lineage_version=1,subject=$2,reference_ids=$3,scenario_version=$4,rendering_version=$5,max_turns=$6 WHERE task_id=$1 AND dispatch_nonce IS NULL`, taskID, l.Subject, l.References, l.ScenarioVersion, l.RenderingVersion, l.MaxTurns)
+	tag, err := r.db.Exec(ctx, `UPDATE warmup_tasks SET lineage_version=1,subject=$2,reference_ids=$3,scenario_version=$4,rendering_version=$5,max_turns=$6,quoted_parent=$7 WHERE task_id=$1 AND dispatch_nonce IS NULL`, taskID, l.Subject, l.References, l.ScenarioVersion, l.RenderingVersion, l.MaxTurns, l.QuotedParent)
 	if err != nil {
 		return err
 	}

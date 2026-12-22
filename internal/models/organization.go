@@ -46,11 +46,11 @@ type Organization struct {
 	VoiceProfile       string `json:"voice_profile"`
 	AILanguage         string `json:"ai_language"`
 
-	// InboxAgentEnabled opts the org into the inbox agent: on an inbound human
-	// reply it drafts a suggested reply for review. Off by default; paid-only and
-	// admin-controlled (manage_settings). The agent never sends on its own.
-	InboxAgentEnabled    bool `json:"inbox_agent_enabled"`
-	InboxAgentAllReplies bool `json:"inbox_agent_all_replies"`
+	// Drafting and automatic replies are separate workspace opt-ins.
+	InboxAgentEnabled      bool            `json:"inbox_agent_enabled"`
+	InboxAgentAllReplies   bool            `json:"inbox_agent_all_replies"`
+	InboxReplyRules        InboxReplyRules `json:"inbox_reply_rules"`
+	InboxReplyAuthorizedBy *uuid.UUID      `json:"-"`
 
 	// AssistantSharedHistory makes assistant conversations workspace-shared:
 	// every member with the use-AI permission sees and can continue every
@@ -202,8 +202,10 @@ type UpdateOrganizationRequest struct {
 	VoiceProfile       *string `json:"voice_profile,omitempty"`
 	AILanguage         *string `json:"ai_language,omitempty"`
 	// InboxAgentEnabled opts the org in/out of the inbox agent (manage_settings).
-	InboxAgentEnabled    *bool `json:"inbox_agent_enabled,omitempty"`
-	InboxAgentAllReplies *bool `json:"inbox_agent_all_replies,omitempty"`
+	InboxAgentEnabled      *bool            `json:"inbox_agent_enabled,omitempty"`
+	InboxAgentAllReplies   *bool            `json:"inbox_agent_all_replies,omitempty"`
+	InboxReplyRules        *InboxReplyRules `json:"inbox_reply_rules,omitempty"`
+	InboxReplyAuthorizedBy *uuid.UUID       `json:"-"`
 	// AssistantSharedHistory toggles workspace-shared assistant conversations
 	// (manage_settings).
 	AssistantSharedHistory *bool `json:"assistant_shared_history,omitempty"`

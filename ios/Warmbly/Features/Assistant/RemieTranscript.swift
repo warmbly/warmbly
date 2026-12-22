@@ -1,4 +1,6 @@
+import Foundation
 import SwiftUI
+import UIKit
 
 // The pieces of a Remie conversation, ported from the web agent panel
 // (AgentPanel, AgentActivity, Markdown) so both read the same.
@@ -168,11 +170,21 @@ struct RemieMarkdown: View {
             markdown: s,
             options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         )) ?? AttributedString(s)
-        // Addresses the parser auto-links read as text, not as mail links.
-        for run in attr.runs where run.link?.scheme == "mailto" {
-            attr[run.range].link = nil
+        // Only named-host web pages stay links; other schemes and purchase or billing pages stay text, so no tap acts.
+        typealias LinkKey = AttributeScopes.FoundationAttributes.LinkAttribute
+        for run in attr.runs {
+            guard let link = run[LinkKey.self] else { continue }
+            if !safeLink(link) {
+                attr[run.range][LinkKey.self] = nil
+            }
         }
         return attr
+    }
+
+    private static func safeLink(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host(), !host.isEmpty, url.user == nil, url.password == nil else { return false }
+        return !RemieApprovalPolicy.isPurchaseLink(url)
     }
 
     private static func parse(_ text: String) -> [Block] {
@@ -496,33 +508,72 @@ struct RemieTurnActions: View {
 // MARK: - Approval
 
 /// A risky tool paused the run. Built for a thumb: what Remie wants to do,
-/// the exact arguments, and full-width answers.
+/// the exact arguments, and full-width answers. Billing actions and anything the
+/// app can't identify exactly offer only Skip (`RemieApprovalPolicy`).
 struct RemieApprovalCard: View {
+    @Environment(AppEnvironment.self) private var env
     let pending: AgentPendingTool
-    let onDecide: (String) -> Void
+    /// A local model is not metered, whatever the server's billing.
+    var freeModel = false
+    /// The answer goes with the call id this card showed, so a stale card can't answer a newer call.
+    let onDecide: (AgentDecision, String) -> Void
+    /// Reads the conversation again when the approval can't be answered as shown.
+    let onReload: () -> Void
+    @State private var confirmAlways = false
+    @State private var showDetails = false
 
+    private var verdict: RemieApprovalVerdict { RemieApprovalPolicy.verdict(pending) }
+    private var held: Bool { !verdict.allowsApproval }
     private var isSend: Bool { pending.risk == "send" }
+    private var offersAlways: Bool { !isSend && RemieApprovalPolicy.offersAlwaysAllow(pending) }
+    private var callID: String { pending.toolCallID ?? "" }
+    private var accent: Color { held ? WTheme.inkSecondary : Remie.amber }
+
+    private var heading: String {
+        switch verdict {
+        case .approvable: isSend ? "Ready to send" : "Needs your approval"
+        case .billing: "Billing is read-only here"
+        case .unidentified, .unanswerable: "Can't be approved here"
+        }
+    }
+
+    private var badge: String {
+        switch verdict {
+        case .approvable: isSend ? "Sends email" : "Changes data"
+        case .billing: "Billing"
+        case .unidentified, .unanswerable: "Unknown action"
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                RemieSpark(size: 14, state: .attention)
-                Text(isSend ? "Ready to send" : "Needs your approval")
+                RemieSpark(size: 14, state: held ? .idle : .attention, muted: held)
+                Text(heading)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Remie.amber)
+                    .foregroundStyle(accent)
                 Spacer(minLength: 6)
-                Text(isSend ? "Sends email" : "Changes data")
+                Text(badge)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Remie.amber)
+                    .foregroundStyle(accent)
                     .padding(.horizontal, 9)
                     .frame(height: 24)
-                    .background(Remie.amber.opacity(0.12), in: Capsule())
+                    .background(accent.opacity(0.12), in: Capsule())
             }
 
-            Text(RemieTool.action(pending.toolName))
+            Text(pending.toolName.map { RemieTool.action($0) } ?? "An action Remie paused on")
                 .font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(WTheme.ink)
                 .padding(.top, 12)
+
+            if let explanation = verdict.explanation {
+                Text(explanation)
+                    .font(.system(size: 14))
+                    .lineSpacing(2)
+                    .foregroundStyle(WTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
 
             if let summary = pending.argsSummary, !summary.isEmpty {
                 Text(summary)
@@ -536,55 +587,117 @@ struct RemieApprovalCard: View {
                     .padding(.top, 12)
             }
 
-            Button {
-                onDecide("approve")
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: isSend ? "paperplane.fill" : "checkmark")
-                        .font(.system(size: 13, weight: .bold))
-                    Text(isSend ? "Send" : "Approve")
-                        .font(.system(size: 16, weight: .semibold))
-                }
-                .foregroundStyle(WTheme.inkInverse)
-                .frame(maxWidth: .infinity)
-                .frame(height: 50)
-                .background(WTheme.ink, in: Capsule())
+            if let preview = pending.preview {
+                RemieSendPreview(preview: preview)
+                    .padding(.top, 12)
             }
-            .buttonStyle(TapScaleStyle())
+
+            if let arguments = pending.arguments, !arguments.isEmpty {
+                DisclosureGroup(isExpanded: $showDetails) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ScrollView(.horizontal) {
+                            Text(arguments)
+                                .font(WFont.code(12))
+                                .foregroundStyle(WTheme.inkSecondary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .frame(maxHeight: 260)
+                        if pending.argumentsTruncated == true {
+                            Text("Long arguments are shortened here.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(WTheme.inkTertiary)
+                        }
+                    }
+                    .padding(.top, 6)
+                } label: {
+                    Text("Every argument")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(WTheme.ink)
+                }
+                .padding(.top, 10)
+            }
+
+            actions
+        }
+        .padding(16)
+        .background(WTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .sensoryFeedback(.warning, trigger: pending.localID)
+        .confirmationDialog(
+            "Let Remie \(RemieTool.action(pending.toolName).lowercased()) without asking, for everyone in the workspace?",
+            isPresented: $confirmAlways,
+            titleVisibility: .visible
+        ) {
+            Button("Always allow and run") {
+                if RemieApprovalPolicy.permits(.alwaysAllow, for: pending) { onDecide(.alwaysAllow, callID) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("A settings manager can make it ask again under Workspace tools, AI skills.")
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if verdict == .unanswerable {
+            secondary("Reload conversation", action: onReload)
+                .padding(.top, 16)
+        } else if held {
+            primary(label: "Skip", symbol: "arrow.uturn.forward") { onDecide(.deny, callID) }
+                .padding(.top, 16)
+                .accessibilityHint("Tells Remie this action wasn't run and continues the conversation")
+        } else {
+            primary(label: isSend ? "Send" : "Approve", symbol: isSend ? "paperplane.fill" : "checkmark") {
+                if RemieApprovalPolicy.permits(.approve, for: pending) { onDecide(.approve, callID) }
+            }
             .padding(.top, 16)
 
+            if !freeModel, let cost = WorkspaceAICost.charge(env.session.aiMetered, "Remie keeps using the workspace's AI balance as it continues.") {
+                Text(cost)
+                    .font(.system(size: 12))
+                    .foregroundStyle(WTheme.inkTertiary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 6)
+            }
+
             HStack(spacing: 10) {
-                Button {
-                    onDecide("deny")
-                } label: {
-                    Text("Skip")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(WTheme.ink)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 46)
-                        .background(WTheme.fill, in: Capsule())
-                }
-                .buttonStyle(TapScaleStyle())
-                if !isSend {
-                    Button {
-                        onDecide("always_allow")
-                    } label: {
-                        Text("Always allow")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(WTheme.ink)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 46)
-                            .background(WTheme.fill, in: Capsule())
-                    }
-                    .buttonStyle(TapScaleStyle())
-                    .accessibilityHint("Run this kind of action without asking, for everyone in the workspace")
+                secondary("Skip") { onDecide(.deny, callID) }
+                if offersAlways {
+                    secondary("Always allow") { confirmAlways = true }
+                        .accessibilityHint("Run this kind of action without asking, for everyone in the workspace")
                 }
             }
             .padding(.top, 8)
         }
-        .padding(16)
-        .background(WTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .sensoryFeedback(.warning, trigger: pending.toolCallID)
+    }
+
+    private func primary(label: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .bold))
+                Text(label)
+                    .font(.system(size: 16, weight: .semibold))
+            }
+            .foregroundStyle(WTheme.inkInverse)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(WTheme.ink, in: Capsule())
+        }
+        .buttonStyle(TapScaleStyle())
+    }
+
+    private func secondary(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(WTheme.ink)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .background(WTheme.fill, in: Capsule())
+        }
+        .buttonStyle(TapScaleStyle())
     }
 }
 

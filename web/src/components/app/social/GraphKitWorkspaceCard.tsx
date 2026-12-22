@@ -6,18 +6,10 @@ import useWorkspaceWritable from "@/hooks/useWorkspaceWritable";
 import { useGraphKitConnection } from "@/lib/api/hooks/app/social/useGraphKitConnection";
 import { cn } from "@/lib/utils";
 
-const reasons = {
-    role: "Ask a workspace administrator with billing and full access to the requested services to connect GraphKit.",
-    other_member: "Ask the teammate who connected GraphKit to restore access.",
-    unavailable: "Your instance administrator has disabled GraphKit workspace connections.",
-    disconnecting: "Disconnecting GraphKit. Refresh in a minute to connect again.",
-    public_https_required: "Two-way access needs public HTTPS addresses for this dashboard and API. Ask your operator to check APP_URL and API_PUBLIC_URL.",
-};
-
 const action = "inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-3 text-[12px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600";
 
-export default function GraphKitWorkspaceCard({ className, children, onMailboxLink }: { className?: string; children?: ReactNode; onMailboxLink?: () => void }) {
-    const connection = useGraphKitConnection(onMailboxLink);
+export default function GraphKitWorkspaceCard({ className, children }: { className?: string; children?: ReactNode }) {
+    const connection = useGraphKitConnection();
     const { writable } = useWorkspaceWritable();
     if (!connection.isEnabled) {
         return (
@@ -31,7 +23,7 @@ export default function GraphKitWorkspaceCard({ className, children, onMailboxLi
     const restoreSocial = row?.can_link_social && !row.social;
     const restoreMailboxes = row?.can_link_mailboxes && !row.mailboxes;
     const restore = row?.connected && (restoreSocial || restoreMailboxes);
-    const canStart = writable && row?.can_connect && row.connect_url?.startsWith("https://app.graphkit.com/connect/warmbly?");
+    const canStart = writable && connection.connectUrl;
     const retry = connection.isError || row?.reason === "disconnecting";
     const pending = connection.waiting && !connection.isError;
 
@@ -54,7 +46,7 @@ export default function GraphKitWorkspaceCard({ className, children, onMailboxLi
                         </>
                     ) : !writable ? <p>This workspace is read-only.</p>
                     : privateSocial ? null
-                    : row.reason ? <p>{reasons[row.reason]}</p>
+                    : row.reason ? <p>{connection.connectReason}</p>
                     : <p>Connect once for campaigns{row.can_link_social && ", social accounts"}{row.can_link_mailboxes && " and mailboxes"}. Agents can make changes directly. No instance API key needed.</p>}
                 {row && !connection.isError && !pending && !row.can_link_social && (
                     row.social_only ? <p>Social accounts are linked separately to <bdi>{row.social_workspace_name}</bdi>.</p>
@@ -70,8 +62,8 @@ export default function GraphKitWorkspaceCard({ className, children, onMailboxLi
                     <button type="button" className={cn(action, "border border-slate-200")} onClick={connection.stop}><Loader2Icon className="size-3 motion-safe:animate-spin" />Stop waiting</button>
                 ) : (
                     <>
-                        {canStart && (!row.connected || restore || onMailboxLink) && (
-                            <a className={cn(action, "bg-sky-700 text-white hover:bg-sky-800")} href={row.connect_url} target="_blank" rel="noopener noreferrer" onClick={connection.start}>
+                        {canStart && row && (!row.connected || restore) && (
+                            <a className={cn(action, "bg-sky-700 text-white hover:bg-sky-800")} href={connection.connectUrl} target="_blank" rel="noopener noreferrer" onClick={connection.start}>
                                 {row.workspace_id ? "Reconnect GraphKit" : "Connect GraphKit"}<ExternalLinkIcon aria-hidden className="size-3.5" />
                             </a>
                         )}

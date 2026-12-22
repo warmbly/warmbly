@@ -93,6 +93,9 @@ var consumerEnvKeys = []string{
 	"CREDENTIALS_ENCRYPTION_KEY",
 	// Earlier keys stay readable on consumers while a rotation reseals.
 	"CREDENTIALS_ENCRYPTION_READ_KEYS",
+	// A consumer stores refreshed tokens and runs the reseal, so it writes the format the backend does.
+	"MAILBOX_CREDENTIALS_SEALING",
+	"MAILBOX_CREDENTIALS_BINDING",
 	"APP_URL",
 	"BACKEND_PUBLIC_URL",
 	"API_PUBLIC_URL",

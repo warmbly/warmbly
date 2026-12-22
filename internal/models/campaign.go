@@ -109,9 +109,13 @@ func (c *Campaign) EffectiveScheduleWindows() ScheduleWindows {
 }
 
 type Campaign struct {
-	ID             uuid.UUID  `json:"id"`
-	UserID         string     `json:"user_id"`
-	OrganizationID *uuid.UUID `json:"organization_id,omitempty"`
+	Priority         string     `json:"priority"`
+	AllocationMode   string     `json:"allocation_mode"`
+	AllocationWeight int        `json:"allocation_weight"`
+	ReservedSlots    int        `json:"reserved_slots"`
+	ID               uuid.UUID  `json:"id"`
+	UserID           string     `json:"user_id"`
+	OrganizationID   *uuid.UUID `json:"organization_id,omitempty"`
 
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -122,6 +126,8 @@ type Campaign struct {
 
 	// StopOnCompanyReply stops a lead when anyone on its company domain replies.
 	StopOnCompanyReply bool `json:"stop_on_company_reply"`
+	ExcludeContacted   bool `json:"exclude_contacted"`
+	MaxPerCompany      int  `json:"max_per_company"`
 
 	OpenTracking      bool `json:"open_tracking"`
 	LinkTracking      bool `json:"link_tracking"`
@@ -297,6 +303,7 @@ type CampaignsOverview struct {
 // contacts a set of segments resolves to and how long a sender pool needs
 // to reach them under the per-mailbox caps. Nothing is written.
 type CampaignEstimate struct {
+	AllocationPatch
 	SegmentIDs  []string   `json:"segment_ids"`
 	EmailTagIDs []string   `json:"email_tag_ids,omitempty"`
 	DailyLimit  *int       `json:"daily_limit,omitempty"`
@@ -462,6 +469,7 @@ type CampaignFolderCount struct {
 }
 
 type UpdateCampaign struct {
+	AllocationPatch
 	Name        *string `json:"name"`
 	Description *string `json:"description"`
 	Status      *string `json:"status,omitempty"`
@@ -470,6 +478,8 @@ type UpdateCampaign struct {
 	StopOnMeeting *bool `json:"stop_on_meeting"`
 
 	StopOnCompanyReply *bool `json:"stop_on_company_reply"`
+	ExcludeContacted   *bool `json:"exclude_contacted"`
+	MaxPerCompany      *int  `json:"max_per_company"`
 
 	OpenTracking      *bool   `json:"open_tracking"`
 	LinkTracking      *bool   `json:"link_tracking"`
@@ -543,12 +553,12 @@ type UpdateCampaign struct {
 func (u *UpdateCampaign) TouchesSchedule() bool {
 	return u.StartDate.Set || u.EndDate.Set || u.Timezone != nil || u.TimezoneMode != nil || u.Days != nil ||
 		u.StartTime != nil || u.EndTime != nil || u.ScheduleWindows != nil ||
-		u.EntryDelayMinutes != nil
+		u.EntryDelayMinutes != nil || u.ExcludeContacted != nil || u.MaxPerCompany != nil
 }
 
 // TouchesPacing reports whether the patch changes how much the campaign may send or from which mailboxes, which a parked wakeup was placed under too.
 func (u *UpdateCampaign) TouchesPacing() bool {
-	return u.DailyLimit != nil || u.EmailTags != nil || u.SenderStrategy != nil || u.RotationMode != nil || u.FollowUpSender != nil ||
+	return !u.AllocationPatch.Empty() || u.DailyLimit != nil || u.EmailTags != nil || u.SenderStrategy != nil || u.RotationMode != nil || u.FollowUpSender != nil ||
 		u.RampEnabled != nil || u.RampStart != nil || u.RampIncrement != nil || u.RampCeiling != nil || u.WarmupGraduation != nil ||
 		u.MaxNewLeadsPerDay != nil || u.ESPMatchMode != nil
 }
@@ -558,6 +568,7 @@ func (u *UpdateCampaign) TouchesPacing() bool {
 // value. The wizard sends everything at once; the simple modal can still send
 // just {name, description} and get sane defaults.
 type CreateCampaign struct {
+	AllocationPatch
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	// Sending rules / tracking
@@ -565,6 +576,8 @@ type CreateCampaign struct {
 	StopOnMeeting *bool `json:"stop_on_meeting,omitempty"`
 
 	StopOnCompanyReply *bool `json:"stop_on_company_reply,omitempty"`
+	ExcludeContacted   *bool `json:"exclude_contacted,omitempty"`
+	MaxPerCompany      *int  `json:"max_per_company,omitempty"`
 
 	OpenTracking      *bool   `json:"open_tracking,omitempty"`
 	LinkTracking      *bool   `json:"link_tracking,omitempty"`
@@ -625,7 +638,7 @@ type CreateCampaign struct {
 	// Initial sequences (in order) — caller can also create them after.
 	Sequences []CreateSequenceInput `json:"steps,omitempty"`
 
-	// A/B variants for the first sequence — useful for "create + test" in one shot.
+	// Legacy campaign-wide variants. New splits belong to individual sequences.
 	Variants []CreateCampaignABVariantRequest `json:"variants,omitempty"`
 
 	// Advanced overrides (bounce/intent/dashboard/etc) — see AdvancedOutreachSettings.
@@ -635,13 +648,14 @@ type CreateCampaign struct {
 // CreateSequenceInput is one step in a sequence. Used during initial campaign
 // creation; matches UpdateSequence shape so the wizard can reuse the editor.
 type CreateSequenceInput struct {
-	Name      string `json:"name"`
-	Subject   string `json:"subject"`
-	BodyPlain string `json:"body_plain"`
-	BodyHTML  string `json:"body_html"`
-	BodySync  *bool  `json:"body_sync,omitempty"`
-	BodyCode  *bool  `json:"body_code,omitempty"`
-	WaitAfter *int   `json:"wait_after,omitempty"`
+	Variants  []CreateCampaignABVariantRequest `json:"variants,omitempty"`
+	Name      string                           `json:"name"`
+	Subject   string                           `json:"subject"`
+	BodyPlain string                           `json:"body_plain"`
+	BodyHTML  string                           `json:"body_html"`
+	BodySync  *bool                            `json:"body_sync,omitempty"`
+	BodyCode  *bool                            `json:"body_code,omitempty"`
+	WaitAfter *int                             `json:"wait_after,omitempty"`
 	// ThreadReply defaults to true: a step written here is a follow-up and
 	// belongs in the conversation the first email started.
 	ThreadReply *bool `json:"thread_reply,omitempty"`

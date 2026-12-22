@@ -22,7 +22,7 @@ const sections = [
   title="Privacy Policy | Warmbly"
   description="How Warmbly collects, uses, stores, and protects your personal data and mailbox information. Read our full privacy policy and the choices you have."
   effective="2026-05-27"
-  updated="2026-12-18"
+  updated="2026-12-19"
   sections={sections}
 >
 
@@ -74,7 +74,13 @@ const sections = [
   </p>
   <h3>Partner referrals</h3>
   <p>
-    If you reach warmbly.com through a link from one of our partners (an address ending in <code>?via=</code> and the partner's name), your browser asks the service that runs our partner program to record the visit, sending it the page address and the page you came from; like any web request, that also shows the service your IP address and browser. The service answers with a click identifier, which replaces the partner's name in the address and, like the campaign parameters described below, travels only in the address of the links you follow (as <code>wb_click</code>). Nothing is stored in your browser for it, so a later visit that does not come through the partner's link is not credited to them, unless you open an address that still carries the identifier, such as a bookmark. When a referred visitor creates an account, we send that service the click identifier, an identifier for the new workspace, and the account owner's name and email address; it uses them to attribute the signup to the partner and to detect partners referring themselves. When that workspace pays for a subscription, the service reads the payment from our Stripe account to calculate the partner's commission, and a refund cancels it.
+    When you follow a partner link with <code>?ref=</code> or <code>?via=</code>, Warmbly sends the partner's link key to Tolt, which runs our partner program. Tolt returns a click identifier. We carry it in the address of the links you follow as <code>wb_click</code>. We use no cookie for this. A later visit only counts if the address still carries the identifier or you follow a partner link again.
+  </p>
+  <p>
+    If you sign up through that link, we share the click identifier, workspace identifier, and account owner's name and email with Tolt for attribution and fraud checks. For commissions we report the Stripe invoice identifier, payment date, billing interval and eligible base subscription amount. We also report full refunds. Mailboxes, domains, credits and other add-ons do not earn commissions. After permanent account or workspace deletion, we remove your name and replace your email on the Tolt customer record. We retain billing references to settle commissions and refunds.
+  </p>
+  <p>
+    During the transition from Dub, we keep clicks from old links for manual review. We only send Dub the click and workspace identifiers for reports already queued by the previous integration.
   </p>
   <h3>Product analytics and session replay</h3>
   <p>
@@ -166,7 +172,7 @@ const sections = [
 <section id="sharing" class="scroll-mt-24">
   <h2>08. Sharing with third parties</h2>
   <p>
-    We share personal data with infrastructure and operational providers that we depend on to run Warmbly. These include AWS for compute, storage, encryption, and queues, Cloudflare for edge security and bot protection, Stripe for billing, our partner-program provider for the partner referrals described above, PostHog for the website measurement, product analytics, session replay and error reporting described above, and the email providers you connect to Warmbly.
+    We share personal data with infrastructure and operational providers that we depend on to run Warmbly. These include AWS for compute, storage, encryption, and queues, Cloudflare for edge security and bot protection, Stripe for billing, Tolt for the partner referrals described above, PostHog for the website measurement, product analytics, session replay and error reporting described above, and the email providers you connect to Warmbly.
   </p>
   <p>
     We do not sell personal data. We do not share personal data with advertisers. We will disclose personal data when required by law, when we have your consent, or when necessary to investigate or stop abuse.

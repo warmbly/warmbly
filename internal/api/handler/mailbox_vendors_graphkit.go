@@ -27,6 +27,28 @@ func (h *Handler) StartGraphKitVendorLink(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
+func (h *Handler) StartGraphKitVendorAccount(c *gin.Context) {
+	orgID, _, ok := h.vendorsReady(c)
+	if !ok {
+		return
+	}
+	var id uuid.UUID
+	if raw, present := c.GetQuery("connection_id"); present {
+		parsed, err := uuid.Parse(raw)
+		if err != nil || parsed == uuid.Nil {
+			errx.Handle(c, errx.ErrUuid)
+			return
+		}
+		id = parsed
+	}
+	out, xerr := h.VendorConnService.StartGraphKitAccount(c.Request.Context(), orgID, id)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
 // PrepareGraphKitVendorLink opens a session for one GraphKit workspace without returning a browser token.
 func (h *Handler) PrepareGraphKitVendorLink(c *gin.Context) {
 	orgID, _, ok := h.vendorsReady(c)
@@ -64,13 +86,15 @@ func (h *Handler) CompleteGraphKitVendorLink(c *gin.Context) {
 		return
 	}
 	var req struct {
-		SessionID string `json:"session_id"`
+		SessionID string    `json:"session_id"`
+		AccountID uuid.UUID `json:"mailbox_link_account"`
+		AutoAdd   *bool     `json:"auto_add"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.SessionID) == "" {
 		errx.Handle(c, errx.ErrInvalid)
 		return
 	}
-	conn, xerr := h.VendorConnService.CompleteGraphKitLink(c.Request.Context(), orgID, userID, strings.TrimSpace(req.SessionID))
+	conn, xerr := h.VendorConnService.CompleteGraphKitLink(c.Request.Context(), orgID, userID, req.AccountID, strings.TrimSpace(req.SessionID), req.AutoAdd)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return

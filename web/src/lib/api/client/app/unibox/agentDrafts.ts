@@ -1,7 +1,7 @@
 import Request from "../../Request";
 
 // AIThreadDraft mirrors the backend models.AIThreadDraft: a suggested reply the
-// inbox agent drafted for an inbound human reply, awaiting human review.
+// inbox agent drafted for an inbound human reply. An automatic reply has a short cancellation window.
 export interface AIThreadDraft {
     id: string
     organization_id: string
@@ -16,6 +16,7 @@ export interface AIThreadDraft {
     in_reply_to: string
     body: string
     intent_class: string
+    automatic_reply?: "interested" | "details" | "meeting"
     confidence: number
     model: string
     status: "pending" | "approved" | "discarded"
@@ -46,7 +47,7 @@ export async function listAgentDrafts(threadId: string, signal?: AbortSignal): P
 }
 
 // approveAgentDraft sends the draft (optionally with an edited body) through the
-// normal reply path and marks it approved. Never sends until called.
+// normal reply path and marks it approved.
 export async function approveAgentDraft(id: string, body?: string): Promise<{ task_id: string }> {
     return await Request<{ task_id: string }>({
         method: "POST",

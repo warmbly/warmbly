@@ -233,11 +233,8 @@ type fakeTicketRepo struct {
 	links map[uuid.UUID]string
 }
 
-func (f *fakeTicketRepo) GetByID(_ context.Context, id uuid.UUID) (*repository.TrackedLink, error) {
-	if d, ok := f.links[id]; ok {
-		return &repository.TrackedLink{ID: id, Destination: d}, nil
-	}
-	return nil, nil
+func (f *fakeTicketRepo) QuotedDestination(_ context.Context, id, _ uuid.UUID, _ string, _ bool) (string, error) {
+	return f.links[id], nil
 }
 
 // A forwarded Warmbly send must not credit the new recipient's clicks to the
@@ -252,7 +249,7 @@ func TestUntrackForwardedRestoresDestinations(t *testing.T) {
 
 	htmlIn := `<a href="` + ticket(known) + `">Pricing</a> <a href="` + ticket(unknown) + `">Old</a> <a href="` + ticket(script) + `">x</a>`
 	plainIn := "Pricing: " + ticket(known)
-	h, p := svc.untrackForwarded(context.Background(), htmlIn, plainIn)
+	h, p := svc.untrackForwarded(context.Background(), uuid.New(), htmlIn, plainIn)
 
 	if !strings.Contains(h, `href="https://acme.com/pricing?a=1&amp;b=2"`) || strings.Contains(h, ticket(known)) {
 		t.Fatalf("known ticket not restored in html:\n%s", h)

@@ -56,13 +56,15 @@ type ImapConn interface {
 	// MoveUIDs is the unibox's filing relay: many UIDs out of one folder in
 	// one command, answering old UID -> new UID when the server reports it.
 	MoveUIDs(ctx context.Context, src, dst string, uids []uint32) (map[uint32]uint32, uint32, error)
-	RemoveFromSpam(ctx context.Context, sourceMailbox, inboxName string, uid uint32) error
+	RemoveFromSpam(ctx context.Context, sourceMailbox, inboxName string, uid, uidValidity uint32) error
 	// MarkNotJunk swaps the junk keywords for the not-junk ones before a
 	// warmup message is moved out of Junk.
 	MarkNotJunk(ctx context.Context, mailboxName string, uid uint32) error
 	// FindUIDByMessageID relocates a warmup message whose UID went void when an
 	// earlier engagement leg moved it.
 	FindUIDByMessageID(ctx context.Context, mailboxName, rfcMessageID string) (uint32, error)
+	// FindUIDInFolder reports a failed SELECT so callers can distinguish it from absence.
+	FindUIDInFolder(ctx context.Context, mailboxName, rfcMessageID string) (uint32, error)
 	// FindUIDsByMessageIDs answers which of many ids one folder holds, with
 	// one SELECT: the skipped-folder reconciliation's lookup.
 	FindUIDsByMessageIDs(ctx context.Context, mailboxName string, rfcMessageIDs []string) (map[string]uint32, error)

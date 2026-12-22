@@ -5,6 +5,8 @@ description: "Invite members and control access with roles, permissions, and res
 
 Share a workspace with your team: invite people by email and give each one a role that decides what they can see and change.
 
+On iPhone or iPad, open **Teams and roles** under **More** or **Settings** to [invite someone and choose what they can access](./mobile.mdx#share-access-with-a-client). **Invite member** takes several addresses at once. Choose the role and any access limits before sending. Addresses that fail stay in the field so you can try them again without inviting the others twice. Before you grant a high-impact permission, the app names it and asks you to confirm. **Copy invite link** makes a new link and retires the previous one. Nobody can change their own roles or access.
+
 ## Invite a teammate
 
 <Steps>
@@ -140,7 +142,7 @@ A restricted member's roles apply only inside their grants, and only as far as t
 | **View campaigns** | Read granted campaigns, their steps, schedule and activity | Same |
 | **View analytics** | Reports over granted campaigns and mailboxes | Same |
 | **Use unified inbox** | Read the granted mailboxes' conversations | Also reply and forward from a granted mailbox, label, mark read or unread, archive, delete, snooze, and cancel a scheduled reply |
-| **Manage campaigns** | Nothing | Edit a granted campaign's name, description, schedule, sending options and steps |
+| **Manage campaigns** | Nothing | Edit a granted campaign's name, description, schedule, sending options and steps. Record or undo [external replies](./campaigns.mdx#mark-a-lead-as-replied) through the API for that campaign only |
 | **Send campaigns** | Nothing | Start and pause a granted campaign |
 
 Every other permission is set aside while the scope is restricted: team, billing, settings, API keys, integrations, AI, contacts and mailbox settings never apply to a client, whatever their role. A role lets clients act when **Clients can act inside what is shared with them** is on in its editor; it is off for every role until you turn it on, so a role a client already holds keeps them read-only until then. Turning it on or off needs every permission the role grants.

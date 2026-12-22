@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -123,6 +124,26 @@ func isDashboardState(state string) bool {
 	return email.IsWebState(state) || strings.HasPrefix(state, delegation.GoogleStatePrefix) || strings.HasPrefix(state, delegation.MicrosoftStatePrefix)
 }
 
+// nativeReturnContext honours ?return=native on an authorized start; a browser request keeps its web return.
+func nativeReturnContext(c *gin.Context) context.Context {
+	ctx := c.Request.Context()
+	if c.Query("return") == "native" && c.GetHeader("Origin") == "" {
+		return config.WithNativeReturn(ctx)
+	}
+	return ctx
+}
+
+// mailboxReturnOrigin is the trusted origin a live mailbox or grant state was started for, else empty.
+func (h *Handler) mailboxReturnOrigin(ctx context.Context, state string) string {
+	origin := ""
+	if (email.IsWebState(state) || email.IsNativeState(state)) && h.EmailService != nil {
+		origin = h.EmailService.OAuthReturnOrigin(ctx, state)
+	} else if h.DelegationService != nil {
+		origin = h.DelegationService.OAuthReturnOrigin(ctx, state)
+	}
+	return config.TrustedOrigin(origin)
+}
+
 func (h *Handler) EmailOAuthCallbackGmail(c *gin.Context) {
 	h.renderOAuthCallback(c, "gmail")
 }
@@ -198,14 +219,12 @@ func (h *Handler) renderOAuthCallback(c *gin.Context, provider string) {
 		Web:            isDashboardState(state),
 		NoOriginNotice: callbackNoOriginNotice,
 	}
-	if data.Web {
-		origin := ""
-		if email.IsWebState(state) && h.EmailService != nil {
-			origin = h.EmailService.OAuthReturnOrigin(c.Request.Context(), state)
-		} else if h.DelegationService != nil {
-			origin = h.DelegationService.OAuthReturnOrigin(c.Request.Context(), state)
-		}
-		data.AppOrigin = config.TrustedOrigin(origin)
+	if email.IsNativeState(state) || delegation.IsNativeState(state) {
+		// Only a live state minted for the app reaches its scheme, and never an opener.
+		data.AppOrigin, data.Relay = "", ""
+		data.Web = h.mailboxReturnOrigin(c.Request.Context(), state) == ""
+	} else if data.Web {
+		data.AppOrigin = h.mailboxReturnOrigin(c.Request.Context(), state)
 		data.Relay = ""
 		if data.AppOrigin != "" {
 			data.Relay = data.AppOrigin + "/oauth-return"

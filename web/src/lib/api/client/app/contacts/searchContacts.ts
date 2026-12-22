@@ -3,7 +3,7 @@ import type SearchContactsResult from "@/lib/api/models/app/contacts/SearchConta
 import Request from "../../Request";
 import { DEFAULT_PAGINATION_LIMIT } from "@/lib/information";
 
-export default async function searchContacts(options: SearchContacts, cursor: string | null, limit: number = DEFAULT_PAGINATION_LIMIT): Promise<SearchContactsResult> {
+export default async function searchContacts(options: SearchContacts, cursor: string | null, limit: number = DEFAULT_PAGINATION_LIMIT, signal?: AbortSignal): Promise<SearchContactsResult> {
     const params = new URLSearchParams();
 
     if (cursor) params.append("cursor", cursor);
@@ -16,5 +16,6 @@ export default async function searchContacts(options: SearchContacts, cursor: st
         url,
         data: options,
         authorization: true,
+        signal,
     })
 }

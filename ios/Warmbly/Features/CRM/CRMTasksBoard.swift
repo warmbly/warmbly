@@ -62,6 +62,7 @@ struct CRMTasksBoard<Empty: View>: View {
     let shown: Bool
     let celebrate: Int
     let onToggle: (CRMTask) -> Void
+    let onOpen: (CRMTask) -> Void
     @ViewBuilder let empty: () -> Empty
 
     private var lanes: [CRMTasksBucket] {
@@ -83,6 +84,8 @@ struct CRMTasksBoard<Empty: View>: View {
                 alert: { $0 == .overdue && store.count(for: .overdue) > 0 }
             )
             .padding(.horizontal, 20)
+            CRMTaskFinderLink(store: store)
+                .padding(.horizontal, 20)
             let lanes = lanes
             if isEmpty || lanes.isEmpty {
                 ScrollView { empty() }
@@ -258,7 +261,10 @@ struct CRMTasksBoard<Empty: View>: View {
         .padding(.bottom, 10)
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: task.isDone)
         .crmBoardCard()
+        .contentShape(Rectangle())
+        .onTapGesture { onOpen(task) }
         .contextMenu {
+            Button { onOpen(task) } label: { Label("Open task", systemImage: "checklist") }
             if canWrite {
                 Button {
                     onToggle(task)

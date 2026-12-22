@@ -30,7 +30,7 @@ const LIMIT_META: Record<SendLimitKind, LimitMeta> = {
     },
     warmup_graduation: {
         label: "Easing out of warmup",
-        hint: "A mailbox that warmed starts cold at 5 to 20 a day and adds 5 each clean day until it reaches its cap.",
+        hint: "A mailbox that warmed starts cold at 5 a day and adds at most 5 each clean day, as recipients reply, until it reaches its cap.",
         to: "/app/emails",
     },
     workspace_risk: {
@@ -69,9 +69,9 @@ const LIMIT_META: Record<SendLimitKind, LimitMeta> = {
         to: "/app/emails",
     },
     other_campaigns: {
-        label: "Used by other campaigns",
-        hint: "A mailbox's daily cap is shared by every campaign it is on; these sends went to another one today.",
-        to: "/app/campaigns",
+        label: "Shared with other campaigns",
+        hint: "Other campaigns have sent or reserved these slots. Open Shared senders to see the forecast and adjust priority.",
+        to: "preferences#capacity",
     },
     warmup_health_pace: {
         label: "Slowed by warmup health",
@@ -347,6 +347,11 @@ export default function SendPlanCard({ campaignId }: { campaignId: string }) {
                         className="overflow-hidden"
                     >
                 <div className="border-t border-slate-200/60">
+                    <div className="px-4 pt-3 text-[12px] text-slate-600">
+                        Due follow-ups go first across campaigns.{" "}
+                        <Link to="/app/campaigns/$id/preferences" params={{ id: campaignId }} hash="capacity"
+                            className="font-medium text-sky-700 hover:underline">View priority and shared capacity</Link>
+                    </div>
                     <div className="grid md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200/60">
                         {/* Left: from the settings to today. */}
                         <div className="px-4 py-3">
@@ -440,6 +445,11 @@ export default function SendPlanCard({ campaignId }: { campaignId: string }) {
                                         const sentTitle = m.sent_by_other_campaigns
                                             ? `${m.sent_today} from this campaign, ${m.sent_by_other_campaigns} from other campaigns`
                                             : `${m.sent_today} from this campaign`;
+                                        const g = m.graduation;
+                                        // -1 days means no full-cap date is known: the ceiling climbs only with confirmed replies.
+                                        const graduation = g
+                                            ? ` · ${g.days_to_full_cap >= 0 ? `${g.days_to_full_cap} clean ${g.days_to_full_cap === 1 ? "day" : "days"} to ${g.mailbox_cap}` : `ramping to ${g.mailbox_cap} as recipients reply`}${g.held ? ", climb paused" : ""}`
+                                            : "";
                                         return (
                                             <div key={m.id} className="py-1.5 flex items-center gap-2 min-w-0">
                                                 <span className="flex-1 min-w-0">
@@ -447,9 +457,7 @@ export default function SendPlanCard({ campaignId }: { campaignId: string }) {
                                                     <span className="block text-[10.5px] text-slate-400 truncate">
                                                         {m.limited_by !== "mailbox_daily_cap" ? `${LIMITED_BY[m.limited_by]} · ` : ""}
                                                         gap {Math.round(m.min_gap_seconds / 60)}m
-                                                        {m.graduation
-                                                            ? ` · ${m.graduation.days_to_full_cap} clean ${m.graduation.days_to_full_cap === 1 ? "day" : "days"} to ${m.graduation.mailbox_cap}${m.graduation.held ? ", climb paused" : ""}`
-                                                            : ""}
+                                                        {graduation}
                                                         {m.health ? ` · warmup ${m.health}` : ""}
                                                         {m.reopens_at ? ` · reopens ${fmtDay(m.reopens_at, plan.timezone)}` : ""}
                                                     </span>

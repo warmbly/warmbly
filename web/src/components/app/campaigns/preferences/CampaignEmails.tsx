@@ -193,7 +193,7 @@ export function EspMatchingSection({
     );
 }
 
-/** Lead flow — new-lead throttle, prioritization, and risky-address policy. */
+/** Lead flow, new-lead throttle and risky-address policy. */
 export function LeadFlowSection({
     newCampaign,
     setNewCampaign,
@@ -219,17 +219,6 @@ export function LeadFlowSection({
                     big blast. Follow-ups to people already in the campaign still send and don't count against this.
                 </p>
             </div>
-            <SettingRow
-                title="Prioritize new leads"
-                description="Send to newly added leads before resuming the existing queue."
-                control={
-                    <Toggle
-                        id="campaign-pref-prioritize-new"
-                        value={newCampaign.prioritize_new_leads}
-                        onChange={(v) => setNewCampaign((bef) => ({ ...bef, prioritize_new_leads: v }))}
-                    />
-                }
-            />
             <SettingRow
                 title="Keep running for new leads"
                 description="Out of leads, the campaign stays active and waits instead of finishing, so leads from a linked segment, a form, the API or an automation keep getting the sequence. Linking a segment, a form or an automation to this campaign turns it on, and so does starting the campaign once every lead has finished."

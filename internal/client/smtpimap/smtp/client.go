@@ -18,12 +18,14 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/warmbly/warmbly/internal/client/mailtls"
 	"github.com/warmbly/warmbly/internal/client/netbind"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
+	"golang.org/x/net/idna"
 	"golang.org/x/oauth2"
 )
 
@@ -71,13 +73,21 @@ func dialCause(err error) error {
 	return err
 }
 
-// ehloName is the domain to announce in EHLO, taken from the sender's own
+// EHLOName is the domain to announce in EHLO, taken from the sender's own
 // address. Empty leaves net/smtp's default in place.
-func ehloName(address string) string {
-	if at := strings.LastIndex(address, "@"); at >= 0 && at+1 < len(address) {
-		return address[at+1:]
+func EHLOName(address string) string {
+	at := strings.LastIndex(address, "@")
+	if at < 0 || at+1 >= len(address) {
+		return ""
 	}
-	return ""
+	name := address[at+1:]
+	// EHLO is ASCII only (RFC 6531 3.7.1), so an internationalised domain goes as its A-labels.
+	if strings.IndexFunc(name, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 {
+		if ascii, err := idna.Lookup.ToASCII(name); err == nil {
+			return ascii
+		}
+	}
+	return name
 }
 
 type Client struct {
@@ -423,7 +433,7 @@ func (c *Client) sendRaw(ctx context.Context, from string, to []string, data []b
 
 	// Announce the sender's own domain. net/smtp says "localhost" when left
 	// alone, which relays read as a spam signal.
-	if name := ehloName(c.Email); name != "" {
+	if name := EHLOName(c.Email); name != "" {
 		if err := client.Hello(name); err != nil {
 			return sendFailure(errx.ErrMailServerUnreachable, err, "ehlo", "mailbox")
 		}

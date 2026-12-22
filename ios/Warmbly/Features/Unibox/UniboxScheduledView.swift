@@ -9,7 +9,7 @@ struct UniboxScheduledView: View {
     @State private var cancelTarget: ScheduledSend?
     @State private var cancelError: String?
 
-    private var canCancel: Bool { env.session.can(.accessUnibox) }
+    private var canCancel: Bool { env.session.canAct(.accessUnibox) }
 
     var body: some View {
         content
@@ -62,9 +62,7 @@ struct UniboxScheduledView: View {
         } else {
             List {
                 ForEach(store.items) { item in
-                    ScheduledRow(item: item, showThread: true) {
-                        if canCancel { cancelTarget = item }
-                    }
+                    scheduledRow(item)
                     .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
                     .listRowBackground(WTheme.canvas)
                     .listRowSeparatorTint(WTheme.hairline)
@@ -85,6 +83,21 @@ struct UniboxScheduledView: View {
         }
     }
 
+    /// A send in a conversation opens that conversation; a new message has none to open.
+    @ViewBuilder
+    private func scheduledRow(_ item: ScheduledSend) -> some View {
+        let row = ScheduledRow(item: item, showThread: true, canCancel: canCancel) { cancelTarget = item }
+        if let thread = item.threadID, !thread.isEmpty {
+            NavigationLink {
+                UniboxThreadView(threadID: thread, subject: item.subject, mailboxID: item.accountID)
+            } label: {
+                row
+            }
+        } else {
+            row
+        }
+    }
+
     private func cancel(_ item: ScheduledSend) async {
         do {
             try await store.cancel(env.api, taskID: item.taskID)
@@ -101,6 +114,8 @@ struct UniboxScheduledView: View {
 struct ScheduledRow: View {
     let item: ScheduledSend
     var showThread: Bool = true
+    /// Hides the cancel control for a member who reads the inbox but does not act in it.
+    var canCancel = true
     var onCancel: () -> Void
 
     private var recipients: String {
@@ -142,7 +157,8 @@ struct ScheduledRow: View {
                 .padding(.top, 4)
             }
             Spacer(minLength: 6)
-            Button(action: onCancel) {
+            if canCancel {
+                Button(action: onCancel) {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(WTheme.inkSecondary)
@@ -151,7 +167,8 @@ struct ScheduledRow: View {
                     .overlay(Circle().strokeBorder(WTheme.hairlineStrong, lineWidth: 1))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Cancel scheduled send")
+                .accessibilityLabel("Cancel scheduled send")
+            }
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())

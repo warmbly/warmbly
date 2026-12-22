@@ -1472,7 +1472,7 @@ function StorePricingGroup({
             <NumberRow
                 id="store-social-seat"
                 label="Social account price ($ per month)"
-                help="What one connected social account costs each month, on any channel and every plan except the agency plans. A workspace that links its own GraphKit workspace pays GraphKit instead and nothing here."
+                help="Monthly rate per paid account on any channel outside the agency plans. Business includes one account per workspace and pays this rate for each extra account. Linked workspaces pay GraphKit directly."
                 range={`Between $0 and $${SOCIAL_USD_MAX}.`}
                 value={store.socialSeat}
                 onChange={(v) => onChange({ ...store, socialSeat: v })}
@@ -1526,7 +1526,7 @@ function StorePricingGroup({
             <NumberRow
                 id="store-bill-lead"
                 label="Mailbox billing lead (days)"
-                help="A workspace's mailboxes are charged together this many days before its monthly billing day, so a failed payment has time to be fixed before the provider bills the next month."
+                help="Mailboxes are billed together this many days before the workspace billing day. With auto top-up off, billing starts at least 7 days ahead to allow time to fix a failed payment."
                 range={`Between ${STORE_LEAD_MIN} and ${STORE_LEAD_MAX}.`}
                 value={store.billLead}
                 onChange={(v) => onChange({ ...store, billLead: v })}
@@ -1536,7 +1536,7 @@ function StorePricingGroup({
             <NumberRow
                 id="store-min-card"
                 label="Minimum card charge ($)"
-                help="When a store charge needs the card, it is charged at least this, and the rest stays on the workspace balance. Fewer, larger card charges cost less in card fees."
+                help="When the balance falls short, the card pays at least this amount. Mailbox renewals with auto top-up off have a $10 minimum. Extra funds stay on the workspace balance."
                 range={`Between $${STORE_MIN_CARD_FLOOR.toFixed(2)} and $${STORE_USD_MAX}.`}
                 value={store.minCard}
                 onChange={(v) => onChange({ ...store, minCard: v })}

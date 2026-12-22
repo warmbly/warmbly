@@ -157,6 +157,9 @@ export default function ReviewStep({
 
             <OnExistingChoice source="file" value={onExisting} onChange={setOnExisting} />
 
+            {batch.updateExisting && batch.settings.warmup !== false && Object.values(preview.mapping ?? {}).includes("warmup_days") && (
+                <p className="text-xs text-slate-600">The file’s warmup sending days will replace the schedule on each matching mailbox with a value in that column.</p>
+            )}
             <SettingsSection batch={batch} fromFile note="A value in the file wins over these for its row, except warmup set to Off." />
         </div>
     );

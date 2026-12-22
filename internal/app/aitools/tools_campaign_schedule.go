@@ -31,14 +31,13 @@ func scheduleProps() map[string]any {
 	return map[string]any{
 		"timezone": strProp("IANA timezone the schedule is read in, such as Europe/Paris or America/New_York. " +
 			"An empty string follows the workspace timezone; get_campaign reports the zone in use as effective_timezone."),
-		"timezone_mode": enumProp("Whose clock the schedule follows: campaign (its timezone) or recipient (each lead's own, "+
-			"falling back to the campaign's when a lead's is unknown).", string(models.TimezoneModeCampaign), string(models.TimezoneModeRecipient)),
+		"timezone_mode": recipientClockProp(),
 		"days": map[string]any{
 			"type":        []any{"array", "integer"},
 			"description": daysHelp + " Days, start_time and end_time together set one window on each of those days and replace schedule_windows; one left out keeps its current value.",
 			"items":       map[string]any{"type": "string"},
 		},
-		"start_time": strProp("Daily window start, HH:MM in 24-hour time, read in the campaign's timezone."),
+		"start_time": strProp("Daily window start, HH:MM in 24-hour time, on the selected clock."),
 		"end_time":   strProp("Daily window end, HH:MM in 24-hour time, after start_time."),
 		"schedule_windows": map[string]any{
 			"type": "object",

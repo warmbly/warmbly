@@ -40,6 +40,7 @@ export function textResponse(body: string, type: 'text/plain' | 'text/markdown')
 
 const pages: [string, string, string][] = [
   ['Pricing', '/pricing/', 'Plans, daily send volumes, agency plans and what each includes'],
+  ['Affiliates', '/affiliates/', 'Referral commissions, earnings calculator and partner application'],
   ['Email warmup', '/warmup/', 'How the warmup ramp, pools and health rules work'],
   ['Sending engine', '/sending/', 'Per-mailbox limits, pacing and sending windows'],
   ['Unified inbox', '/inbox/', 'Every mailbox’s replies in one inbox'],

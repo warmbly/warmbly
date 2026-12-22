@@ -21,7 +21,7 @@ func (r *contactRepository) ListCampaignStates(ctx context.Context, orgID, conta
 	campQuery := `
 		SELECT cam.id, cam.name, cam.status, c.subscribed, ` + undeliverableClause("cam.id") + `,
 		       cl.email_account_id, COALESCE(sender.email, ''), cam.follow_up_sender,
-		       ` + leadHoldColumns + `
+		       ` + leadHoldColumns + `, ` + externalReplyJSON("cl") + `
 		FROM campaign_leads cl
 		JOIN campaigns cam ON cam.id = cl.campaign_id AND cam.organization_id = $2
 		JOIN contacts c ON c.id = cl.contact_id AND c.organization_id = $2
@@ -47,7 +47,7 @@ func (r *contactRepository) ListCampaignStates(ctx context.Context, orgID, conta
 		var pausedAt, pausedUntil *time.Time
 		var pauseReason, pauseSource string
 		if err := rows.Scan(&cr.state.CampaignID, &cr.state.CampaignName, &cr.state.CampaignStatus, &cr.subscribed, &cr.undeliverable,
-			&cr.state.SenderID, &cr.state.SenderEmail, &cr.state.FollowUpSender, &pausedAt, &pausedUntil, &pauseReason, &pauseSource); err != nil {
+			&cr.state.SenderID, &cr.state.SenderEmail, &cr.state.FollowUpSender, &pausedAt, &pausedUntil, &pauseReason, &pauseSource, &cr.state.ExternalReply); err != nil {
 			rows.Close()
 			db.CaptureError(err, "", nil, "ListCampaignStates campaigns scan")
 			return nil, errx.InternalError()
@@ -125,6 +125,9 @@ func (r *contactRepository) ListCampaignStates(ctx context.Context, orgID, conta
 				failed = true
 				st.FailureReason = failureReason
 			}
+		}
+		if reply := st.ExternalReply; reply != nil && reply.RecordedAt.After(lastAt) {
+			st.LastAction, st.LastActionAt = "External reply", &reply.RecordedAt
 		}
 		// Same priority as leadStatusClause: unsubscribed > bounced > replied >
 		// failed > completed > paused > active > undeliverable > pending.

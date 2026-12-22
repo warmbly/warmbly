@@ -182,9 +182,15 @@ extension View {
             .hoverEffect(.lift)
     }
 
+    /// `onStart` runs when the system lifts the card; it uses the same plain-text item the lanes accept.
     @ViewBuilder
-    func crmDraggable(_ id: String, enabled: Bool) -> some View {
-        if enabled {
+    func crmDraggable(_ id: String, enabled: Bool, onStart: (() -> Void)? = nil) -> some View {
+        if enabled, let onStart {
+            onDrag {
+                onStart()
+                return NSItemProvider(object: id as NSString)
+            }
+        } else if enabled {
             draggable(id)
         } else {
             self
@@ -249,10 +255,15 @@ struct CRMDealsBoard<Empty: View>: View {
     let canWrite: Bool
     let shown: Bool
     let onSelectScope: (CRMDealScope) -> Void
+    let onOpen: (CRMDeal) -> Void
     let onEdit: (CRMDeal) -> Void
     let onSetStatus: (CRMDeal, String) -> Void
     let onMoveStage: (CRMDeal, String) -> Void
     let onDrop: (String, CRMDealsBoardTarget) -> Void
+    /// Deals a teammate is dragging on this pipeline, by deal id.
+    var dragCues: [String: LiveDragCue] = [:]
+    /// Called when this member lifts a card, so teammates see it moving.
+    var onDragStart: ((String) -> Void)? = nil
     @ViewBuilder let empty: () -> Empty
 
     private struct Lane: Identifiable {
@@ -514,12 +525,12 @@ struct CRMDealsBoard<Empty: View>: View {
         }
         .padding(14)
         .crmBoardCard()
-        .onTapGesture {
-            if canWrite { onEdit(deal) }
-        }
+        .liveDragRing(dragCues[deal.id])
+        .onTapGesture { onOpen(deal) }
         .animation(.snappy, value: status)
-        .crmDraggable(deal.id, enabled: canWrite)
+        .crmDraggable(deal.id, enabled: canWrite, onStart: onDragStart.map { start in { start(deal.id) } })
         .contextMenu {
+            Button { onOpen(deal) } label: { Label("Open deal", systemImage: "briefcase") }
             if canWrite {
                 Button {
                     onEdit(deal)
@@ -548,7 +559,7 @@ struct CRMDealsBoard<Empty: View>: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(canWrite ? .isButton : [])
+        .accessibilityAddTraits(.isButton)
     }
 
     @ViewBuilder

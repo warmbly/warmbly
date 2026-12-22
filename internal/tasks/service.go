@@ -51,7 +51,8 @@ type TasksService interface {
 
 	// Test email and preview support. Both are org-scoped: the mailbox has to
 	// belong to orgID, and the contact (optional) is resolved by the caller.
-	SendTestEmail(ctx context.Context, orgID uuid.UUID, accountID uuid.UUID, recipient string, campaign *models.Campaign, sequence *models.Sequence, contact *models.Contact) *errx.Error
+	// expectedAttachments, when non-nil, is the exact set of attachment ids the caller reviewed; nil sends unguarded.
+	SendTestEmail(ctx context.Context, orgID uuid.UUID, accountID uuid.UUID, recipient string, campaign *models.Campaign, sequence *models.Sequence, contact *models.Contact, expectedAttachments *[]uuid.UUID) *errx.Error
 	PreviewEmail(ctx context.Context, orgID uuid.UUID, in EmailPreviewInput) *EmailPreview
 	GetCampaignSequences(ctx context.Context, campaignID uuid.UUID) ([]models.Sequence, error)
 
@@ -96,6 +97,8 @@ type TasksService interface {
 	// SetCloudLink wires the self-hosted side of the warmup pool link: a
 	// mailbox the cloud warms gets no local warmup chain.
 	SetCloudLink(r CloudLinkReader)
+	// SetSentCopies wires the synced Sent copies a threaded follow-up quotes; nil sends follow-ups unquoted.
+	SetSentCopies(r SentCopyReader)
 
 	// SetFormLinks wires the minter that resolves {{form_link:...}} markers
 	// into per-recipient form URLs. Nil-safe: markers drop with a warning.
@@ -107,6 +110,11 @@ type TasksService interface {
 	// SetUniboxAttachments wires the store a unibox send resolves its files
 	// from. Without it a send that names files is refused, not sent bare.
 	SetUniboxAttachments(repo repository.UniboxAttachmentRepository)
+}
+
+// SentCopyReader reads a campaign send's synced Sent copy with its whole body, nil when there is none.
+type SentCopyReader interface {
+	CampaignSentCopy(ctx context.Context, orgID, contactID, taskID uuid.UUID) (*models.ForwardedMessage, error)
 }
 
 // CloudLinkReader reports whether Warmbly Cloud warms a mailbox.
@@ -195,6 +203,8 @@ type tasksService struct {
 	domainAuth DomainAuthPolicy
 	// cloudLink is nil on instances that are not linked to Warmbly Cloud.
 	cloudLink CloudLinkReader
+	// sentCopies is what a threaded follow-up quotes; nil sends it unquoted.
+	sentCopies SentCopyReader
 
 	// unsubLinks builds the per-recipient unsubscribe addresses. Nil or
 	// disabled means no link can be minted: the List-Unsubscribe header is
@@ -318,6 +328,10 @@ func (s *tasksService) SetFormLinks(m FormLinkMinter) {
 
 func (s *tasksService) SetCloudLink(r CloudLinkReader) {
 	s.cloudLink = r
+}
+
+func (s *tasksService) SetSentCopies(r SentCopyReader) {
+	s.sentCopies = r
 }
 
 // domainAuthBlocked reports whether this mailbox may not send because its

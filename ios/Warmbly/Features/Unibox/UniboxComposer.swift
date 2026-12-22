@@ -19,11 +19,73 @@ struct UniboxComposer: View {
     var agentDraft: AgentThreadDraft?
     /// Hands the edited text back when the sheet closes without sending.
     var onKeepDraft: ((String) -> Void)?
+    /// The workspace mailboxes a non-agent reply or forward may leave from; nil keeps the context's sender.
+    var senders: UniboxSenderDirectory?
     /// Called after a successful send with the snapshot of what went out, so
     /// the thread can refresh and offer undo-with-restore.
     var onSent: (UniboxSendResponse, UniboxReplySnapshot) -> Void
 
     @State private var store = UniboxComposerStore()
+    /// The mailbox this reply leaves from: the context's default until the member picks another.
+    @State private var senderID: String
+    @State private var showSenderPicker = false
+    /// A send is rechecking its mailbox; a second tap waits.
+    @State private var checkingSender = false
+    /// The address the member saw for the chosen mailbox when it was chosen; a send refuses a different one.
+    @State private var chosenAddress: String?
+    /// Why the last send stopped at its mailbox check; cleared when the member picks again.
+    @State private var senderAlert: String?
+    /// The address a restored draft showed for its mailbox, applied once the pick it restores lands.
+    @State private var pendingSenderAddress: String?
+
+    /// Where this reply's draft is kept on this device; nil for the agent's draft or a reply naming no message.
+    @State private var savedDraftScope: EditorDraftScope?
+    /// A draft found on this device as the sheet opened, waiting for the member to restore or set it aside.
+    @State private var savedDraftOffer: SavedDraftOffer?
+    /// The draft as last written to this device.
+    @State private var lastSavedDraft: UniboxReplyDraft?
+    @State private var draftSaveStatus: DraftSaveStatus = .idle
+    @State private var autosaveTask: Task<Void, Never>?
+    /// Sent or discarded: this sheet writes nothing more to this device.
+    @State private var draftClosed = false
+    @State private var draftScopeChecked = false
+    /// What a send in flight carried, so a late success clears only that exact draft.
+    @State private var sendingDraft: UniboxReplyDraft?
+    @State private var confirmSetAsideSaved = false
+    /// How far an earlier send of this text got, kept with the draft so it never reads as plainly unsent.
+    @State private var sendMark: UniboxReplyDraft.SendMark?
+    /// The member confirmed sending text that may already have gone out.
+    @State private var duplicateConfirmed = false
+    @State private var confirmPossibleDuplicate = false
+    /// A file is saved for this reply but couldn't be read (device locked, damaged): nothing is written over it.
+    @State private var savedDraftUnreadable = false
+    /// The member signed out or another account signed in since the sheet opened: nothing more is written to this device.
+    @State private var sessionLost = false
+
+    /// The reply recipient's campaigns with a follow-up still queued, and the pause the member armed for them.
+    @State private var followUps = UniboxFollowUpTargets()
+    @State private var followUpChoice: UniboxFollowUpPauseChoice?
+    @State private var followUpSelected: Set<String> = []
+    @State private var showFollowUpSheet = false
+    @State private var followUpNote: String?
+
+    private struct SavedDraftOffer: Equatable {
+        var draft: UniboxReplyDraft
+        var savedAt: Date
+        /// The sheet opened on an undone send, and the saved draft differs from it.
+        var conflict: Bool
+    }
+
+    private enum DraftSaveStatus: Equatable {
+        case idle
+        case saved(Date)
+        /// What failed, and what Try again repeats.
+        case failed(String, DraftRetry)
+    }
+
+    private enum DraftRetry: Equatable {
+        case save, setAside, discard, recheck
+    }
     @State private var to: [String]
     @State private var toText = ""
     @State private var cc: [String]
@@ -32,12 +94,36 @@ struct UniboxComposer: View {
     @State private var bccText = ""
     @State private var subject: String
     @State private var messageBody: String
+    /// The HTML part; nil while the reply is plain text only (web parity: `ComposerBody.html`).
+    @State private var bodyHTML: String?
+    @State private var preDraftHTML: String?
+    @State private var booking = ComposeBookingLink()
+    @State private var confirmPlainMode = false
+    @State private var showForwarded = false
+    @State private var forwardedHeight: CGFloat = 80
+    @State private var forwardedDetail: UniboxMessageDetail?
     @State private var showCcBcc: Bool
     @State private var sendMode: UniboxSendMode = .instant
     @State private var scheduledAt = Date().addingTimeInterval(3600)
     @State private var showSchedulePicker = false
     @State private var showTemplateBrowser = false
     @State private var didSend = false
+    /// The member and workspace this sheet opened in; its sends and AI calls reach only that one.
+    @State private var owner: WorkspaceOwner?
+    /// The sign-in and server the sheet opened under; a later sign-in, even the same member's, sends nothing from it.
+    @State private var identity: Int?
+    @State private var origin = APIClient.originKey()
+    @State private var fillTemplate: EmailTemplate?
+    @State private var confirmUnresolvedSend = false
+    @State private var confirmSendAgain = false
+    @State private var confirmClose = false
+    /// The agent's draft was claimed for a reply sent another way; a retry does not claim it again.
+    @State private var agentClaimed = false
+    /// The agent's draft was sent, dismissed or replaced elsewhere; nothing here approves or claims it.
+    @State private var agentGone = false
+    /// Asks before a reply sent another way dismisses the agent's pending draft.
+    @State private var confirmDismissAgentDraft = false
+    @State private var agentDismissConfirmed = false
 
     /// AI is inline, not a sheet: a prompt bar above the keyboard plus
     /// rewrite actions on the current draft or just the selected text,
@@ -93,6 +179,7 @@ struct UniboxComposer: View {
         restore: UniboxReplySnapshot? = nil,
         agentDraft: AgentThreadDraft? = nil,
         onKeepDraft: ((String) -> Void)? = nil,
+        senders: UniboxSenderDirectory? = nil,
         onSent: @escaping (UniboxSendResponse, UniboxReplySnapshot) -> Void
     ) {
         self.context = context
@@ -101,28 +188,160 @@ struct UniboxComposer: View {
         self.restore = restore
         self.agentDraft = agentDraft
         self.onKeepDraft = onKeepDraft
+        self.senders = senders
+        // The inbox agent's draft leaves from its reviewed mailbox; anything else keeps an earlier pick.
+        _senderID = State(initialValue: agentDraft?.emailAccountID ?? restore?.senderMailboxID ?? context.chosenSenderID ?? context.defaultSenderID)
+        _chosenAddress = State(initialValue: restore?.senderEmail)
         self.onSent = onSent
         _to = State(initialValue: restore?.to ?? context.to)
         _cc = State(initialValue: restore?.cc ?? context.cc)
         _bcc = State(initialValue: restore?.bcc ?? [])
         _subject = State(initialValue: restore?.subject ?? context.subject)
         _messageBody = State(initialValue: restore?.body ?? "")
+        _bodyHTML = State(initialValue: restore?.html)
         _showCcBcc = State(initialValue: restore.map { !$0.cc.isEmpty || !$0.bcc.isEmpty } ?? !context.cc.isEmpty)
         _aiBarVisible = State(initialValue: openAIOnAppear)
     }
 
-    private var canAI: Bool { env.session.can(.useAI) }
+    /// Generation spends workspace credit, so it takes the action gate: off while a partner pauses the workspace.
+    private var canAI: Bool { inOwnWorkspace && env.session.canAct(.useAI) }
+    /// The workspace open now is the one this sheet was opened in.
+    private var inOwnWorkspace: Bool { owner != nil && owner == env.session.workspaceOwner }
+    /// The thread the AI drafts a reply from; a forward note is not a reply, so it has none.
+    private var threadDraftID: String? { context.forward == nil ? context.threadID : nil }
     /// `/generation/edit` and `/generation/write` also require managing campaigns.
-    private var canRewrite: Bool { canAI && env.session.can(.manageCampaigns) }
+    private var canRewrite: Bool { canAI && !env.session.restricted && env.session.canAct(.manageCampaigns) && bodyHTML == nil }
     /// The prompt bar drafts through the thread when there is one, so it needs only AI.
-    private var canPrompt: Bool { canAI && (context.threadID != nil || canRewrite) }
-    private var canTemplates: Bool { env.session.can(.viewCampaigns) }
+    private var canPrompt: Bool { canAI && (threadDraftID != nil || canRewrite) }
+    /// Templates are a workspace registry a restricted member does not reach.
+    private var canTemplates: Bool { inOwnWorkspace && !env.session.restricted && env.session.can(.viewCampaigns) }
 
+    /// A forward's note is optional: the forwarded message is the content.
     private var canSend: Bool {
-        !recipients.isEmpty
-            && !subject.trimmingCharacters(in: .whitespaces).isEmpty
-            && !messageBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        inOwnWorkspace
+            // Rechecked at every send, so a role change or a partner pause while the sheet is open stops it here.
+            && env.session.canAct(.accessUnibox)
+            && !recipients.isEmpty
+            && (context.forward != nil || !subject.trimmingCharacters(in: .whitespaces).isEmpty)
+            && (composerBody.hasContent || context.forward != nil)
+            // An approval sends the plain text through the agent's endpoint, whose cap is the draft's.
+            && (sendsAsApproval ? AgentDraftApproval.problem(messageBody) == nil : !composerBody.blocksSend)
             && !store.isSending
+            && !store.settled
+            // The message answered must be fully known, and the sender settled and able to send.
+            && context.problem == nil
+            && (sendsAsApproval || senderProblem == nil)
+            && !showSenderPicker
+            && !showFollowUpSheet
+            && !checkingSender
+            && !scheduleBlocked
+            // A draft still arriving, or a rewrite on its way, would send half a reply.
+            && draftPhase != .generating
+            && !isGenerating
+    }
+
+    // MARK: Sender
+
+    /// A plain reply or forward picks its mailbox; the agent's draft stays on the one it was reviewed for.
+    private var canPickSender: Bool {
+        agentDraft == nil && !context.senderLocked && senders?.readable == true && inOwnWorkspace
+            && !store.isSending && !store.settled
+    }
+
+    /// Why the chosen mailbox cannot send, from the directory read for this workspace.
+    private var senderProblem: String? {
+        guard let senders else { return nil }
+        // Without the directory only the mailbox holding the conversation can be checked, so nothing else is sent from.
+        if senders.holderOnly, agentDraft == nil, senderID != (context.holderMailboxID ?? context.defaultSenderID) {
+            return "Your role doesn't list the workspace's mailboxes, so this can only go from the mailbox holding the conversation."
+        }
+        return senders.senderProblem(senderID)
+    }
+
+    /// Where a reply goes back to when the directory can't vouch for the pick: the holder when listing isn't permitted.
+    private var fallbackSenderID: String {
+        senders?.holderOnly == true ? (context.holderMailboxID ?? context.defaultSenderID) : context.defaultSenderID
+    }
+
+    /// Why nothing can be sent or generated from this sheet right now, though what is written stays.
+    private var actionPause: String? {
+        guard inOwnWorkspace, owner != nil else { return nil }
+        if !env.session.workspaceWritable {
+            return "This workspace is paused by its partner, so nothing can be sent and AI writing is off. What you wrote stays here and can be kept on this device."
+        }
+        if !env.session.canAct(.accessUnibox) {
+            return "Your role can't send replies in this workspace any more. What you wrote stays here and can be kept on this device."
+        }
+        return nil
+    }
+
+    /// The address the reply leaves from, as shown before and after a pick.
+    private var senderAddress: String {
+        if let address = senders?.address(of: senderID) { return address }
+        return senderID == context.defaultSenderID ? (context.accountEmail ?? "This mailbox") : "Another mailbox"
+    }
+
+    /// Says why the sender is the mailbox it is, or that a pick moved it off the default.
+    private var senderNote: String? {
+        let holder = context.holderMailboxID.flatMap { senders?.address(of: $0) }
+        if senderID != context.defaultSenderID {
+            let usual = senders?.address(of: context.defaultSenderID) ?? context.accountEmail
+            return usual.map { "Sending from a different mailbox than usual (\($0)). The reply comes from \(senderAddress)." }
+                ?? "Sending from a different mailbox than usual."
+        }
+        if context.senderReason == .answersFromSender, let holder {
+            return "From the mailbox that emailed them. Their replies come to \(holder)."
+        }
+        return nil
+    }
+
+    private var signatureState: UniboxSignatureState {
+        // The approve endpoint sends the reviewed draft through the agent's own path.
+        guard !sendsAsApproval, let senders else { return .unknown }
+        return senders.signature(of: senderID)
+    }
+
+    /// A scheduled send while the workspace's queue is full would be refused.
+    private var scheduleBlocked: Bool { sendMode == .scheduled && senders?.atScheduleCap == true }
+
+    /// Typed or changed text that closing would throw away. The agent's draft is handed back instead.
+    private var hasMeaningfulEdits: Bool {
+        guard !didSend, onKeepDraft == nil else { return false }
+        // Already kept on this device exactly as shown: closing loses nothing.
+        if savedDraftScope != nil, savedDraftOffer == nil, let lastSavedDraft, Self.sameContent(lastSavedDraft, currentReplyDraft) {
+            return false
+        }
+        // Recipients, subject and From count as much as the body: closing must not drop them unasked.
+        return !currentReplyDraft.sameContent(as: initialDraft)
+    }
+
+    /// The fields as the sheet opened.
+    private var initialDraft: UniboxReplyDraft {
+        UniboxReplyDraft(to: restore?.to ?? context.to, toText: "", cc: restore?.cc ?? context.cc, ccText: "",
+                         bcc: restore?.bcc ?? [], bccText: "", showCcBcc: false,
+                         subject: restore?.subject ?? context.subject, body: restore?.body ?? "", html: restore?.html,
+                         senderMailboxID: agentDraft?.emailAccountID ?? restore?.senderMailboxID ?? context.chosenSenderID ?? context.defaultSenderID,
+                         senderEmail: nil)
+    }
+
+    /// The inbox agent's draft is approved as plain text, so it stays plain.
+    private var canFormat: Bool { agentDraft == nil }
+    /// The image library is a workspace registry; a restricted member does not reach it.
+    private var canUseImageLibrary: Bool { inOwnWorkspace && !env.session.restricted && env.session.can(.viewCampaigns) }
+
+    private var composerBody: ComposerBody {
+        guard let html = bodyHTML else { return ComposerBody(plain: messageBody) }
+        let text = messageBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ComposerBody(plain: messageBody, html: html, sync: text.isEmpty || text == EmailPlainText.outreach(html: html))
+    }
+
+    private func apply(_ next: ComposerBody) {
+        messageBody = next.plain
+        bodyHTML = next.html
+    }
+
+    private var htmlBinding: Binding<String> {
+        Binding(get: { bodyHTML ?? "" }, set: { bodyHTML = $0 })
     }
 
     private var recipients: [String] {
@@ -130,15 +349,22 @@ struct UniboxComposer: View {
     }
 
     var body: some View {
+        withSetUp
+    }
+
+    private var replyStack: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                labeledRow("From") {
-                    Text(context.accountEmail ?? "This mailbox")
-                        .font(.system(size: 15))
-                        .foregroundStyle(WTheme.ink)
-                        .lineLimit(1)
-                }
+                fromRow
                 hairline
+                if let info = sourceSummary {
+                    noteStrip(info)
+                    hairline
+                }
+                if let offer = savedDraftOffer {
+                    savedDraftBanner(offer)
+                    hairline
+                }
                 RecipientField(label: "To", addresses: $to, text: $toText) {
                     if !showCcBcc {
                         Button {
@@ -173,8 +399,43 @@ struct UniboxComposer: View {
                     agentBanner(agentDraft)
                     hairline
                 }
+                if let forward = context.forward {
+                    forwardedBlock(forward)
+                    hairline
+                }
                 if sendMode != .instant {
                     scheduleBanner
+                    hairline
+                }
+                if followUpEligible, !followUps.campaigns.isEmpty || followUpChoice != nil || followUpNote != nil {
+                    followUpRow
+                    hairline
+                }
+                if let actionPause {
+                    Text(actionPause)
+                        .font(.system(size: 13))
+                        .foregroundStyle(WTheme.negative)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                    hairline
+                }
+                if owner != nil, !inOwnWorkspace {
+                    Text("This reply belongs to another workspace. Switch back to send it.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(WTheme.negative)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                    hairline
+                }
+                if !unresolvedFields.isEmpty, agentDraft == nil {
+                    Text("Unfilled: \(unresolvedFields.joined(separator: ", ")). Replies send these as typed.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(WTheme.inkSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
                     hairline
                 }
                 if let error = store.errorMessage {
@@ -186,50 +447,314 @@ struct UniboxComposer: View {
                         .padding(.vertical, 8)
                     hairline
                 }
+                if let status = store.attempt.status, !store.settled {
+                    // Unknown: only a new send is left, after confirming. Otherwise the unchanged retry asks for the first answer.
+                    ComposeLimitBanner(text: status, actionTitle: store.attempt.outcomeUnknown ? "Send as new" : "Retry",
+                                       action: { if store.attempt.outcomeUnknown { confirmSendAgain = true } else { requestSend() } })
+                    hairline
+                }
+                if sendsAsApproval {
+                    if AgentDraftApproval.length(messageBody) > AgentDraftApproval.bodyLimit, let problem = AgentDraftApproval.problem(messageBody) {
+                        ComposeLimitBanner(text: problem, actionTitle: nil) {}
+                        hairline
+                    }
+                } else if let problem = composerBody.limitProblem {
+                    ComposeLimitBanner(text: agentDraft != nil && composerBody.overPlainLimit
+                                           ? "Sent as a new reply, this is plain text up to \(ComposerBody.plainLimit.formatted()) characters. Shorten it by \((composerBody.plainLength - ComposerBody.plainLimit).formatted()) to send, or keep the drafted recipient and subject to send it through the inbox agent."
+                                           : problem,
+                                       actionTitle: canFormat && composerBody.overPlainLimit && !composerBody.tooLong ? "Use formatting" : nil) {
+                        withAnimation(.snappy) { apply(composerBody.toHTML()) }
+                    }
+                    hairline
+                }
+                if savedDraftScope != nil, draftSaveStatus != .idle, savedDraftOffer == nil || draftFailed {
+                    draftStatusLine
+                    hairline
+                }
                 editor
             }
             .background(WTheme.canvas)
-            .navigationTitle(agentDraft == nil ? "Reply" : "Drafted reply")
+            .navigationTitle(context.forward != nil ? "Forward" : agentDraft == nil ? "Reply" : "Drafted reply")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(WTheme.canvas, for: .navigationBar)
             .toolbar { toolbarContent }
             .safeAreaInset(edge: .bottom) { helperBar }
         }
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .interactiveDismissDisabled(store.isSending)
-        .sensoryFeedback(.impact(weight: .light), trigger: draftDonePulse)
-        .sensoryFeedback(.selection, trigger: reviewActionPulse)
-        .onDisappear {
-            draftTask?.cancel()
-            if !didSend { onKeepDraft?(messageBody) }
-        }
-        .sheet(isPresented: $showSchedulePicker) {
-            ComposeScheduleSheet(isPresented: $showSchedulePicker, scheduledAt: $scheduledAt) {
-                withAnimation(.snappy) { sendMode = .scheduled }
+    }
+
+    private var withPresentation: some View {
+        replyStack
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            .interactiveDismissDisabled(store.isSending || hasMeaningfulEdits)
+            .sensoryFeedback(.impact(weight: .light), trigger: draftDonePulse)
+            .sensoryFeedback(.selection, trigger: reviewActionPulse)
+            .onDisappear {
+                draftTask?.cancel()
+                if !didSend { onKeepDraft?(messageBody) }
+                // A sheet torn down without Send or Discard (an iPad resize, a swipe) keeps what was typed on this device.
+                autosaveTask?.cancel()
+                if !draftClosed, !didSend { _ = persistDraft() }
             }
-        }
-        .sheet(isPresented: $showTemplateBrowser) {
-            UniboxTemplatePicker { template in
-                if let body = template.bodyPlain, !body.isEmpty {
-                    insert(body)
+    }
+
+    private var withDraftTracking: some View {
+        withPresentation
+            .onChange(of: currentReplyDraft) { _, _ in scheduleAutosave() }
+            .task(id: followUpLoadKey) {
+                // Typing settles before the recipient is looked up.
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled else { return }
+                await followUps.load(env.api, scope: followUpEligible ? pickerScope : nil, recipient: followUpRecipient,
+                                     threadID: answersOriginalSender ? context.threadID : nil,
+                                     accountID: answersOriginalSender ? context.holderMailboxID : nil)
+            }
+            .onChange(of: followUpRecipient) { _, _ in
+                // A pause is approved for one person; another recipient never inherits it.
+                guard followUpChoice != nil else { return }
+                followUpChoice = nil
+                followUpSelected = []
+                followUpNote = "The recipient changed, so the follow-up pause is off. Choose again if you want it."
+            }
+            .onChange(of: followUps.campaigns) { _, campaigns in
+                // Refreshed campaigns never widen a pause: only the ones chosen and still listed stay chosen.
+                followUpSelected.formIntersection(campaigns.map(\.id))
+                if followUpChoice != nil, followUpSelected.isEmpty {
+                    followUpChoice = nil
+                    followUpNote = "None of the campaigns you chose has a follow-up queued any more, so the pause is off."
                 }
             }
-        }
-        .task {
-            if autoDraft, canAI, context.threadID != nil, restore == nil {
-                startDraftReply(instruction: nil)
+            .onChange(of: followUpChoice) { _, choice in
+                if choice == nil { followUpSelected = [] } else { followUpNote = nil }
             }
-            if canTemplates { await templates.load(env.api) }
-        }
+            .onChange(of: draftPhase) { _, _ in scheduleAutosave() }
+            .onChange(of: isGenerating) { _, _ in scheduleAutosave() }
+            .onChange(of: env.session.workspaceOwner) { _, current in
+                // Another member or workspace: nothing pending is written for this one.
+                if current != owner { autosaveTask?.cancel() }
+                // Signed out (even if the same member signs in again) or another account: this sheet never writes again.
+                if current == nil || current?.userID != owner?.userID { sessionLost = true }
+            }
+            .task(id: senderID) {
+                // A From outside the loaded pages (a restored draft, an earlier pick) is read exactly, so it shows as it is.
+                guard let senders, pickerScope != nil, senders.account(senderID) == nil, !senders.holderOnly else { return }
+                await senders.resolve(env.api, ids: [senderID])
+            }
+    }
+
+    private var withSavedDraftPrompts: some View {
+        withDraftTracking
+            .confirmationDialog("This reply may already have been sent", isPresented: $confirmPossibleDuplicate, titleVisibility: .visible) {
+                Button("Send it anyway") {
+                    duplicateConfirmed = true
+                    requestSend()
+                }
+                Button("Don't send", role: .cancel) {}
+            } message: {
+                Text(sendMarkWarning ?? "")
+            }
+            .confirmationDialog(savedDraftOffer?.conflict == true ? "Replace the saved version?" : "Discard the saved draft?",
+                                isPresented: $confirmSetAsideSaved, titleVisibility: .visible) {
+                Button(savedDraftOffer?.conflict == true ? "Replace saved version" : "Discard saved draft", role: .destructive) {
+                    setAsideSavedDraft()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(savedDraftOffer?.conflict == true
+                     ? "The version saved on this device is replaced by what's shown now. It can't be brought back."
+                     : "The draft saved on this device is removed. It can't be brought back.")
+            }
+            .sheet(isPresented: $showSchedulePicker) {
+                ComposeScheduleSheet(isPresented: $showSchedulePicker, scheduledAt: $scheduledAt) {
+                    withAnimation(.snappy) { sendMode = .scheduled }
+                }
+            }
+            .sheet(isPresented: $showTemplateBrowser) {
+                UniboxTemplatePicker { template in insertTemplate(template) }
+            }
+    }
+
+    private var withClosePrompts: some View {
+        withSavedDraftPrompts
+            .confirmationDialog("Switch to plain text?", isPresented: $confirmPlainMode, titleVisibility: .visible) {
+                Button("Use plain text", role: .destructive) {
+                    withAnimation(.snappy) { apply(composerBody.toPlain()) }
+                }
+            } message: {
+                Text(plainModeMessage)
+            }
+            .confirmationDialog(canSaveOnClose ? "Keep this \(draftNoun)?" : "Discard this \(draftNoun)?", isPresented: $confirmClose, titleVisibility: .visible) {
+                if canSaveOnClose {
+                    Button("Save draft on this device") { saveDraftAndClose() }
+                }
+                Button("Discard \(draftNoun)", role: .destructive) { discardReplyAndClose() }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text(canSaveOnClose
+                     ? "A saved draft stays on this device only, for this account and workspace, until you send or discard it. Nothing was sent."
+                     : savedDraftOffer != nil
+                     ? "What you wrote here isn't saved. The other draft saved on this device stays. Nothing was sent."
+                     : "What you wrote isn't saved anywhere else. Nothing was sent.")
+            }
+            .confirmationDialog("Send this reply again?", isPresented: $confirmSendAgain, titleVisibility: .visible) {
+                Button("Send as a new reply") {
+                    store.sendAgainAnyway()
+                    requestSend()
+                }
+                Button("Don't send", role: .cancel) {}
+            } message: {
+                Text(store.attempt.outcomeUnknown
+                     ? "Warmbly couldn't confirm whether the last attempt went out. Check the thread first: if it did, the recipient gets this twice."
+                     : "The last attempt may already have gone out, and this reply changed since. Sending it now is a new reply: if the first went out, the recipient gets both. To check instead, put it back as it was and tap Retry.")
+            }
+            .onAppear { if owner == nil { owner = env.session.workspaceOwner } }
+            .task(id: env.session.shellIdentity) { await booking.load(env.api, session: env.session) }
+    }
+
+    private var withAgentPrompts: some View {
+        withClosePrompts
+            .sheet(item: $fillTemplate) { template in
+                TemplateFieldsSheet(template: template, contact: nil, render: { values in
+                    try await bound { try await env.api.post("templates/\(template.id)/render", body: TemplateRenderBody(variables: values)) }
+                }, onInsert: { rendered in
+                    applyTemplate(html: rendered.bodyHTML, plain: rendered.bodyPlain)
+                }, onInsertUnfilled: {
+                    applyTemplate(html: template.bodyHTML, plain: template.bodyPlain)
+                })
+            }
+            .confirmationDialog("Dismiss the agent's draft and send this reply?", isPresented: $confirmDismissAgentDraft, titleVisibility: .visible) {
+                Button("Dismiss draft and send") {
+                    agentDismissConfirmed = true
+                    requestSend()
+                }
+                if let agentDraft {
+                    Button("Restore the drafted recipient and subject") {
+                        withAnimation(.snappy) {
+                            to = [agentDraft.toAddr]
+                            toText = ""
+                            cc = []
+                            ccText = ""
+                            bcc = []
+                            bccText = ""
+                            subject = agentDraft.subject
+                            sendMode = .instant
+                        }
+                    }
+                }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text("The recipient, copies, subject or timing differ from the inbox agent's draft, so this goes out as a new reply. The draft is dismissed first so it can't also be sent. If the reply then fails, the draft stays dismissed and your text stays here to send again.")
+            }
+            .confirmationDialog("Send with unfilled fields?", isPresented: $confirmUnresolvedSend, titleVisibility: .visible) {
+                Button("Send as written") { Task { await send() } }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text("\(unresolvedFields.joined(separator: ", ")) will reach the recipient exactly as typed. Replies don't fill template fields.")
+            }
+    }
+
+    private var withSetUp: some View {
+        withAgentPrompts
+            .task {
+                if owner == nil { owner = env.session.workspaceOwner }
+                if chosenAddress == nil {
+                    chosenAddress = senders?.address(of: senderID) ?? (senderID == context.defaultSenderID ? context.accountEmail : nil)
+                }
+                setUpSavedDraft()
+                if identity == nil {
+                    let pinned = await env.api.identity
+                    if owner == env.session.workspaceOwner { identity = pinned }
+                }
+                if autoDraft, canAI, threadDraftID != nil, restore == nil {
+                    startDraftReply(instruction: nil)
+                }
+                if canTemplates { await templates.load(env.api) }
+            }
     }
 
     /// Inserts assistant/template text: replaces an empty draft, appends after
     /// a blank line otherwise.
     private func insert(_ text: String) {
-        let trimmed = messageBody.trimmingCharacters(in: .whitespacesAndNewlines)
-        withAnimation(.snappy) {
-            messageBody = trimmed.isEmpty ? text : messageBody + "\n\n" + text
+        aiUndo = nil
+        withAnimation(.snappy) { apply(composerBody.appending(text)) }
+    }
+
+    /// A template with `{{.Field}}` tokens opens the fill-in sheet first, since replies send them as typed.
+    private func insertTemplate(_ template: EmailTemplate) {
+        guard canTemplates else { return }
+        if template.mergeFields.isEmpty {
+            applyTemplate(html: template.bodyHTML, plain: template.bodyPlain)
+        } else {
+            fillTemplate = template
+        }
+    }
+
+    /// A template carries its HTML verbatim, like the web; the agent's plain draft takes its text.
+    private func applyTemplate(html: String?, plain: String?) {
+        guard inOwnWorkspace else { return }
+        let next = composerBody.applying(templateHTML: html, templatePlain: plain)
+        if canFormat, next.tooLong {
+            store.setError("This template is too long to add to this email.")
+            return
+        }
+        aiUndo = nil
+        selection = nil
+        if canFormat {
+            withAnimation(.snappy) { apply(next) }
+        } else {
+            insert(plain.flatMap { $0.isEmpty ? nil : $0 } ?? EmailPlainText.outreach(html: html ?? ""))
+        }
+    }
+
+    /// `{{...}}` tokens still in the subject or body; the reply sends them as typed.
+    private var unresolvedFields: [String] {
+        let text = [subject, bodyHTML ?? messageBody].joined(separator: "\n")
+        guard text.contains("{{") else { return [] }
+        return TemplateVariables.tokens(in: text).map { "{{\($0)}}" }
+    }
+
+    /// Runs a request in the workspace this sheet opened in.
+    private func bound<T: Sendable>(_ operation: () async throws -> T) async throws -> T {
+        guard let owner, owner == env.session.workspaceOwner else { throw RequestScopeError.workspaceChanged }
+        guard origin == APIClient.originKey() else { throw RequestScopeError.serverChanged }
+        return try await WorkspaceContext.$identity.withValue(identity) {
+            try await WorkspaceContext.$owner.withValue(owner) { try await operation() }
+        }
+    }
+
+    /// Says what plain text keeps, and when the result needs shortening before it can be sent.
+    private var plainModeMessage: String {
+        let next = composerBody.toPlain()
+        guard next.overPlainLimit else { return "Formatting, links and images are removed. All the text is kept." }
+        return "Formatting, links and images are removed. All the text is kept, but at \(next.plainLength.formatted()) characters "
+            + "it's over the \(ComposerBody.plainLimit.formatted()) plain-text limit, so it needs shortening before it can be sent."
+    }
+
+    /// Formatting on keeps the typed text; formatting off asks first when it would drop markup.
+    private func toggleFormatting() {
+        guard canFormat else { return }
+        if bodyHTML == nil {
+            selection = nil
+            aiUndo = nil
+            withAnimation(.snappy) { apply(composerBody.toHTML()) }
+        } else if composerBody.hasContent {
+            confirmPlainMode = true
+        } else {
+            withAnimation(.snappy) { apply(composerBody.toPlain()) }
+        }
+    }
+
+    /// Appends the workspace's scheduling link, prefilled with the first recipient, like the web.
+    private func insertBookingLink() {
+        guard inOwnWorkspace, let link = booking.link(for: recipients.first, session: env.session) else { return }
+        insert(link)
+        reviewActionPulse += 1
+    }
+
+    private func restorePreDraft() {
+        if let preDraftBody {
+            messageBody = preDraftBody
+            bodyHTML = preDraftHTML
         }
     }
 
@@ -241,10 +766,11 @@ struct UniboxComposer: View {
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
             Button {
-                dismiss()
+                if hasMeaningfulEdits { confirmClose = true } else { closeKeepingDraft() }
             } label: {
                 Image(systemName: "xmark")
             }
+            .disabled(store.isSending)
             .accessibilityLabel("Close")
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -289,8 +815,9 @@ struct UniboxComposer: View {
                 enabled: canSend,
                 busy: store.isSending
             ) {
-                Task { await send() }
+                requestSend()
             }
+            .keyboardShortcut(.return, modifiers: .command)
             .accessibilityLabel(sendLabel)
         }
         .sharedBackgroundVisibility(.hidden)
@@ -313,6 +840,156 @@ struct UniboxComposer: View {
 
     private var hairline: some View {
         Hairline()
+    }
+
+    /// From, as a picker when the member may choose, with why it is this mailbox and its signature below.
+    private var fromRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if canPickSender {
+                Button {
+                    showSenderPicker = true
+                } label: {
+                    labeledRow("From") {
+                        Text(senderAddress)
+                            .font(.system(size: 15))
+                            .foregroundStyle(WTheme.ink)
+                            .lineLimit(2)
+                        Spacer(minLength: 6)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(WTheme.inkTertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("From \(senderAddress)")
+                .accessibilityHint("Choose the mailbox this sends from")
+            } else {
+                labeledRow("From") {
+                    Text(senderAddress)
+                        .font(.system(size: 15))
+                        .foregroundStyle(WTheme.ink)
+                        .lineLimit(2)
+                }
+            }
+            Group {
+                if let senderNote {
+                    Text(senderNote).foregroundStyle(WTheme.inkSecondary)
+                }
+                if let senderProblem, !sendsAsApproval {
+                    Text(senderProblem).foregroundStyle(WTheme.negative)
+                }
+                if let senderAlert, !sendsAsApproval {
+                    Text(senderAlert).foregroundStyle(WTheme.negative)
+                }
+                // Without the directory only the usual mailbox can be offered, and only the member moves the reply to it.
+                if !sendsAsApproval, agentDraft == nil, senderID != fallbackSenderID, senders?.readable != true,
+                   senderAlert != nil || senderProblem != nil {
+                    Button("Send from \(senders?.address(of: fallbackSenderID) ?? (fallbackSenderID == context.defaultSenderID ? context.accountEmail : nil) ?? "the mailbox holding the conversation") instead") {
+                        senderID = fallbackSenderID
+                    }
+                    .buttonStyle(OutlineButtonStyle(size: .small))
+                    .frame(minHeight: 44)
+                }
+                signatureLine
+            }
+            .font(.system(size: 12.5))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+        }
+        .padding(.bottom, 8)
+        .onChange(of: senderID) { _, id in
+            // What the member saw when choosing is what a send later holds the mailbox to.
+            chosenAddress = pendingSenderAddress ?? senders?.address(of: id) ?? (id == context.defaultSenderID ? context.accountEmail : nil)
+            pendingSenderAddress = nil
+            senderAlert = nil
+        }
+        .sheet(isPresented: $showSenderPicker) {
+            if let senders {
+                UniboxSenderPicker(senders: senders, defaultID: context.defaultSenderID, holderID: context.holderMailboxID,
+                                   defaultReason: context.senderReason, selection: $senderID)
+                    .task {
+                        // The list is read again as it opens, so a mailbox paused meanwhile shows as it is.
+                        guard let scope = pickerScope else { return }
+                        await senders.ensureLoaded(env.api, scope: scope, canReadDirectory: senders.readable, force: true)
+                    }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var signatureLine: some View {
+        switch signatureState {
+        case let .on(preview):
+            VStack(alignment: .leading, spacing: 2) {
+                Label(UniboxSignatureState.on(preview: nil).label, systemImage: "signature")
+                    .foregroundStyle(WTheme.inkSecondary)
+                if let preview {
+                    Text(preview)
+                        .foregroundStyle(WTheme.inkTertiary)
+                        .lineLimit(3)
+                }
+            }
+        case .off, .absent:
+            Label(signatureState.label, systemImage: "signature").foregroundStyle(WTheme.inkTertiary)
+        case .unknown:
+            if sendsAsApproval {
+                Text(AgentDraftApproval.deliveryNote).foregroundStyle(WTheme.inkSecondary)
+            }
+        }
+    }
+
+    /// The scope the directory was read under, while it is still the workspace this sheet belongs to.
+    private var pickerScope: UniboxActionScope? {
+        guard inOwnWorkspace, let scope = senders?.scope, scope.owner == owner else { return nil }
+        return scope
+    }
+
+    /// What this reply answers, and anything the member should know before sending.
+    private var sourceSummary: [String]? {
+        var lines: [String] = []
+        if let source = context.source {
+            let who = source.from.isEmpty ? "an unknown sender" : UniboxAddress.display(source.from)
+            let when = source.date.map { " · \(UniboxFormat.absoluteTime($0))" } ?? ""
+            if context.forward != nil {
+                lines.append("Forwarding the message from \(who)\(when)")
+            } else if source.direction == .sentCopy {
+                lines.append("Replying to the message you sent\(when)\(source.isNewest ? "" : ", an earlier one in this conversation")")
+            } else {
+                lines.append("Replying to \(who)\(when)\(source.isNewest ? "" : ", an earlier message in this conversation")")
+            }
+        }
+        if agentDraft == nil { lines += context.notes }
+        if let problem = context.problem { lines.append(problem) }
+        if scheduleBlocked, let max = senders?.scheduledMax {
+            lines.append("The workspace's schedule queue is full (\(senders?.scheduledPending ?? max)/\(max)). Send now, or cancel a scheduled send first.")
+        }
+        return lines.isEmpty ? nil : lines
+    }
+
+    private func noteStrip(_ lines: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                Text(line)
+                    .font(.system(size: 13, weight: index == 0 && context.source != nil ? .medium : .regular))
+                    .foregroundStyle(line == context.problem ? WTheme.negative : WTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let address = context.replyToAddress, agentDraft == nil, context.forward == nil,
+               !recipients.contains(where: { $0.lowercased() == address.lowercased() }) {
+                Button("Reply to \(address) instead") {
+                    withAnimation(.snappy) {
+                        to = [address]
+                        toText = ""
+                    }
+                }
+                .buttonStyle(OutlineButtonStyle(size: .small))
+                .frame(minHeight: 44)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 
     /// Schedule strip under the fields: names the chosen timing, tap to
@@ -353,7 +1030,10 @@ struct UniboxComposer: View {
     private func agentBanner(_ draft: AgentThreadDraft) -> some View {
         HStack(spacing: 9) {
             RemieSpark(size: 13, state: .idle)
-            Text(approvesDraft ? "Drafted by the inbox agent" : "Sends as a new reply")
+            Text(agentGone ? "Sends as a new reply. The agent's draft was handled elsewhere"
+                 : agentClaimed ? "Sends as a new reply. The agent's draft was dismissed"
+                 : sendsAsApproval ? "Drafted by the inbox agent"
+                 : "Sends as a new reply and dismisses the agent's draft")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(WTheme.inkSecondary)
                 .contentTransition(.opacity)
@@ -373,14 +1053,99 @@ struct UniboxComposer: View {
         .padding(.horizontal, 16)
         .frame(minHeight: 40)
         .background(Remie.sky500.opacity(0.06))
-        .animation(.snappy, value: approvesDraft)
+        .animation(.snappy, value: sendsAsApproval)
         .animation(.snappy, value: messageBody == draft.body)
+    }
+
+    /// The forwarded message, read-only and in send order under the note; the preview loads no remote content.
+    private func forwardedBlock(_ forward: UniboxForwardSource) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.snappy) { showForwarded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrowshape.turn.up.right")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(WTheme.special)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Forwarded message")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(WTheme.ink)
+                        Text("\(UniboxAddress.display(forward.from)) · \(forward.subject.isEmpty ? "(no subject)" : forward.subject)")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(WTheme.inkTertiary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(WTheme.inkTertiary)
+                        .rotationEffect(.degrees(showForwarded ? 180 : 0))
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 46)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(showForwarded ? "Hides the forwarded message" : "Shows the forwarded message")
+            if forwardedDetail?.bodyTruncated == true {
+                Label("Only a preview of this message is stored, so the forward carries that preview.",
+                      systemImage: "exclamationmark.circle")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(WTheme.warning)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            }
+            if showForwarded {
+                Group {
+                    if let detail = forwardedDetail {
+                        UniboxWebView(html: detail.bodyHTML, plain: detail.bodyPlain, height: $forwardedHeight, isPreview: true)
+                            .frame(height: min(forwardedHeight, 320))
+                            .clipped()
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity, minHeight: 60)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+                .transition(.opacity)
+            }
+        }
+        .background(WTheme.surface)
+        .task(id: forward.messageID) {
+            // A read of the stored copy; it marks nothing seen.
+            forwardedDetail = try? await env.api.get("unibox/\(forward.messageID)")
+        }
     }
 
     // MARK: Editor
 
     /// The draft takes all remaining space, borderless, aligned with the rows.
+    @ViewBuilder
     private var editor: some View {
+        if bodyHTML != nil {
+            ScrollView {
+                NativeEmailEditor(
+                    plain: $messageBody,
+                    html: htmlBinding,
+                    title: context.forward != nil ? "Note" : "Reply",
+                    style: .inline,
+                    showLibrary: canUseImageLibrary,
+                    htmlLimit: ComposerBody.partByteLimit,
+                    plainLimit: ComposerBody.partByteLimit,
+                    placeholder: context.forward != nil ? "Add a note (optional)" : "Write your reply",
+                    toPlain: { EmailPlainText.outreach(html: $0) }
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        } else {
+            plainEditor
+        }
+    }
+
+    private var plainEditor: some View {
         TextEditor(text: $messageBody, selection: $selection)
             .font(.system(size: 16))
             .foregroundStyle(WTheme.ink)
@@ -391,17 +1156,12 @@ struct UniboxComposer: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .overlay(alignment: .topLeading) {
                 if messageBody.isEmpty {
-                    Text("Write your reply")
+                    Text(context.forward != nil ? "Add a note (optional)" : "Write your reply")
                         .font(.system(size: 16))
                         .foregroundStyle(WTheme.inkTertiary)
                         .padding(.top, 14)
                         .padding(.leading, 16)
                         .allowsHitTesting(false)
-                }
-            }
-            .onChange(of: messageBody) {
-                if messageBody.count > UniboxComposerStore.bodyLimit {
-                    messageBody = String(messageBody.prefix(UniboxComposerStore.bodyLimit))
                 }
             }
     }
@@ -559,10 +1319,51 @@ struct UniboxComposer: View {
         }
     }
 
+    /// The chips scroll sideways on a phone so the size readout keeps its place.
     private var helperRow: some View {
         HStack(spacing: 8) {
-            if canAI { aiMenu }
+            ScrollView(.horizontal, showsIndicators: false) {
+                helperChips
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            if isGenerating {
+                ProgressView().controlSize(.small)
+            } else {
+                Text(composerBody.sizeLabel)
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(composerBody.blocksSend ? WTheme.negative : WTheme.inkTertiary)
+                    .accessibilityLabel(composerBody.sizeAccessibilityLabel)
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private var helperChips: some View {
+        HStack(spacing: 8) {
+            if canPrompt { aiMenu }
             if canTemplates { templatesMenu }
+            if canFormat {
+                Button {
+                    toggleFormatting()
+                } label: {
+                    replyChip(icon: bodyHTML == nil ? "textformat" : "text.alignleft", title: bodyHTML == nil ? "Format" : "Plain",
+                              iconTint: bodyHTML == nil ? WTheme.inkSecondary : WTheme.accent)
+                }
+                .buttonStyle(TapScaleStyle())
+                .accessibilityLabel(bodyHTML == nil ? "Use formatting" : "Use plain text")
+            }
+            if inOwnWorkspace, booking.link(for: nil, session: env.session) != nil {
+                Button {
+                    insertBookingLink()
+                } label: {
+                    replyChip(icon: "calendar.badge.plus", title: "Booking")
+                }
+                .buttonStyle(TapScaleStyle())
+                .accessibilityLabel("Insert booking link")
+            }
             if aiUndo != nil {
                 Button {
                     withAnimation(.snappy) {
@@ -575,18 +1376,8 @@ struct UniboxComposer: View {
                 .buttonStyle(TapScaleStyle())
                 .transition(.opacity)
             }
-            Spacer(minLength: 0)
-            if isGenerating {
-                ProgressView().controlSize(.small)
-            } else {
-                Text("\(messageBody.count) / \(UniboxComposerStore.bodyLimit)")
-                    .font(.system(size: 12))
-                    .monospacedDigit()
-                    .foregroundStyle(WTheme.inkTertiary)
-            }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, 1)
     }
 
     /// Text the user has highlighted in the editor, if any; AI actions then
@@ -602,18 +1393,20 @@ struct UniboxComposer: View {
     /// selection when there is one, or rewrite the whole draft.
     private var aiMenu: some View {
         Menu {
-            if context.threadID != nil {
-                Button {
-                    startDraftReply(instruction: nil)
-                } label: {
-                    Label("Draft a reply from this thread", systemImage: "sparkles")
+            Section(WorkspaceAICost.menuHeader(env.session.aiMetered, rewritesNeedText: bodyHTML != nil)) {
+                if threadDraftID != nil {
+                    Button {
+                        startDraftReply(instruction: nil)
+                    } label: {
+                        Label("Draft a reply from this thread", systemImage: "sparkles")
+                    }
                 }
-            }
-            if canPrompt {
-                Button {
-                    withAnimation(.snappy) { aiBarVisible = true }
-                } label: {
-                    Label(context.threadID != nil ? "Draft with instructions" : "Draft with AI", systemImage: "square.and.pencil")
+                if canPrompt {
+                    Button {
+                        withAnimation(.snappy) { aiBarVisible = true }
+                    } label: {
+                        Label(threadDraftID != nil ? "Draft with instructions" : "Draft with AI", systemImage: "square.and.pencil")
+                    }
                 }
             }
             // Capture the range at menu build: opening the menu can drop the
@@ -660,9 +1453,7 @@ struct UniboxComposer: View {
     private var templatesMenu: some View {
         Menu {
             ForEach(templates.templates.prefix(8)) { template in
-                Button(template.name) {
-                    if let body = template.bodyPlain, !body.isEmpty { insert(body) }
-                }
+                Button(template.name) { insertTemplate(template) }
             }
             if !templates.templates.isEmpty { Divider() }
             Button {
@@ -699,7 +1490,7 @@ struct UniboxComposer: View {
     /// "Editing selection" chip when a custom selection edit is in flight.
     private var aiPromptBar: some View {
         VStack(spacing: 8) {
-            if editingSelection == nil, context.threadID != nil,
+            if editingSelection == nil, threadDraftID != nil,
                messageBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button {
                     startDraftReply(instruction: nil)
@@ -729,7 +1520,7 @@ struct UniboxComposer: View {
             }
             ReplyPromptBox(
                 text: $aiPrompt,
-                placeholder: editingSelection != nil ? "Describe the edit" : (context.threadID != nil ? "What should the reply say?" : "Tell AI what to write"),
+                placeholder: editingSelection != nil ? "Describe the edit" : (threadDraftID != nil ? "What should the reply say?" : "Tell AI what to write"),
                 focus: $aiFocused,
                 busy: isGenerating,
                 sendLabel: editingSelection == nil ? "Generate draft" : "Rewrite selection",
@@ -803,7 +1594,7 @@ struct UniboxComposer: View {
                     aiPrompt = ""
                 }
             }
-        } else if context.threadID != nil {
+        } else if threadDraftID != nil {
             withAnimation(.snappy) { aiPrompt = "" }
             startDraftReply(instruction: prompt)
         } else {
@@ -881,7 +1672,8 @@ struct UniboxComposer: View {
         do {
             var body = ["prompt": prompt]
             if aiTone != .standard { body["tone"] = aiTone.rawValue }
-            return try await env.api.post("generation/write", body: body, idempotent: true)
+            let request = body
+            return try await bound { try await env.api.post("generation/write", body: request, idempotent: true) }
         } catch {
             handleAIError(error)
         }
@@ -894,16 +1686,8 @@ struct UniboxComposer: View {
         isGenerating = true
         defer { isGenerating = false }
         do {
-            return try await env.api.post(
-                "generation/edit",
-                body: AIEditRequest(
-                    text: text,
-                    instruction: instruction,
-                    context: editContext,
-                    tone: aiTone == .standard ? nil : aiTone.rawValue
-                ),
-                idempotent: true
-            )
+            let request = AIEditRequest(text: text, instruction: instruction, context: editContext, tone: aiTone == .standard ? nil : aiTone.rawValue)
+            return try await bound { try await env.api.post("generation/edit", body: request, idempotent: true) }
         } catch {
             handleAIError(error)
         }
@@ -914,7 +1698,7 @@ struct UniboxComposer: View {
         if let apiError = error as? APIError {
             switch apiError {
             case let .server(status, _) where status == 402:
-                store.setError("The workspace balance is too low for AI. Add money on the web.")
+                store.setError("AI writing is paused: the workspace AI balance is used up.")
             case .rateLimited:
                 store.setError("AI usage limit reached, try again later.")
             default:
@@ -986,9 +1770,10 @@ struct UniboxComposer: View {
     /// Discard/Retry, swaps the helper bar for the status row, and reveals
     /// the result with a typewriter before the review bar springs in.
     private func startDraftReply(instruction: String?) {
-        guard let threadID = context.threadID, draftPhase != .generating else { return }
+        guard let threadID = threadDraftID, draftPhase != .generating else { return }
         selection = nil
         preDraftBody = messageBody
+        preDraftHTML = bodyHTML
         withAnimation(.snappy) {
             aiBarVisible = false
             adjustOpen = false
@@ -1008,11 +1793,8 @@ struct UniboxComposer: View {
             }
             defer { cycler.cancel() }
             do {
-                let response: AIWriteResponse = try await env.api.post(
-                    "unibox/reply/draft",
-                    body: AIDraftReplyRequest(threadID: threadID, instruction: instruction),
-                    idempotent: true
-                )
+                let request = AIDraftReplyRequest(threadID: threadID, instruction: instruction)
+                let response: AIWriteResponse = try await bound { try await env.api.post("unibox/reply/draft", body: request, idempotent: true) }
                 guard !Task.isCancelled else { return }
                 cycler.cancel()
                 draftUsage = response.usage
@@ -1037,6 +1819,11 @@ struct UniboxComposer: View {
     /// at ~1.2s total; instant under reduce-motion.
     private func revealDraft(_ text: String) async {
         selection = nil
+        // A formatted reply takes the draft as new paragraphs, in one step.
+        if bodyHTML != nil {
+            apply(composerBody.appending(text))
+            return
+        }
         let trimmed = messageBody.trimmingCharacters(in: .whitespacesAndNewlines)
         let prefix = trimmed.isEmpty ? "" : messageBody + "\n\n"
         if reduceMotion {
@@ -1064,7 +1851,7 @@ struct UniboxComposer: View {
     private func cancelDraft() {
         draftTask?.cancel()
         draftTask = nil
-        if let preDraftBody { messageBody = preDraftBody }
+        restorePreDraft()
         preDraftBody = nil
         draftUsage = nil
         selection = nil
@@ -1085,7 +1872,7 @@ struct UniboxComposer: View {
 
     private func discardDraft() {
         reviewActionPulse += 1
-        if let preDraftBody { messageBody = preDraftBody }
+        restorePreDraft()
         preDraftBody = nil
         draftUsage = nil
         selection = nil
@@ -1096,7 +1883,7 @@ struct UniboxComposer: View {
     }
 
     private func retryDraft() {
-        if let preDraftBody { messageBody = preDraftBody }
+        restorePreDraft()
         selection = nil
         withAnimation(.snappy) { draftPhase = .idle }
         startDraftReply(instruction: nil)
@@ -1106,7 +1893,7 @@ struct UniboxComposer: View {
         let instruction = adjustText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !instruction.isEmpty else { return }
         adjustText = ""
-        if let preDraftBody { messageBody = preDraftBody }
+        restorePreDraft()
         selection = nil
         withAnimation(.snappy) {
             draftPhase = .idle
@@ -1137,60 +1924,611 @@ struct UniboxComposer: View {
             && subject.trimmingCharacters(in: .whitespaces) == agentDraft.subject.trimmingCharacters(in: .whitespaces)
     }
 
+    /// Send approves the agent's still-pending draft rather than sending a new reply.
+    private var sendsAsApproval: Bool { agentDraft != nil && approvesDraft && !agentClaimed && !agentGone }
+
+    /// A reply sent another way first dismisses the agent's pending draft.
+    private var dismissesAgentDraft: Bool { agentDraft != nil && !sendsAsApproval && !agentClaimed && !agentGone }
+
+    /// The one way a send starts (button, Cmd-Return, confirmations): refused while one runs or after one went out.
+    private func requestSend() {
+        guard canSend else { return }
+        if sendMark != nil, !duplicateConfirmed, !sendsAsApproval {
+            confirmPossibleDuplicate = true
+            return
+        }
+        if dismissesAgentDraft, !agentDismissConfirmed {
+            confirmDismissAgentDraft = true
+            return
+        }
+        if unresolvedFields.isEmpty || sendsAsApproval {
+            Task { await send() }
+        } else {
+            confirmUnresolvedSend = true
+        }
+    }
+
     private func send() async {
+        guard canSend else { return }
+        // A new reply reads its chosen mailbox exactly; nothing goes out while it is refused or sends as another address.
+        if !sendsAsApproval, let senders, pickerScope != nil {
+            let chosen = senderID
+            let expected = chosenAddress ?? senders.address(of: chosen) ?? (chosen == context.defaultSenderID ? context.accountEmail : nil)
+            senderAlert = nil
+            checkingSender = true
+            let check = await senders.verify(env.api, id: chosen, expectedAddress: expected)
+            checkingSender = false
+            // A pick made while the check ran waits for its own Send.
+            guard inOwnWorkspace, chosen == senderID else { return }
+            switch check {
+            case .ok, .serverDecides:
+                break
+            case let .refused(reason):
+                senderAlert = reason
+                return
+            case let .addressChanged(now):
+                chosenAddress = now
+                senderAlert = "This mailbox now sends as \(now)\(expected.map { " instead of \($0)" } ?? ""), so nothing was sent. Check From, then tap Send again."
+                return
+            }
+            guard canSend else { return }
+        }
+        let sentFrom = sendsAsApproval ? (agentDraft?.emailAccountID ?? senderID) : senderID
         let snapshot = UniboxReplySnapshot(
             to: recipients,
             cc: showCcBcc ? cc + addresses(ccText) : [],
             bcc: showCcBcc ? bcc + addresses(bccText) : [],
             subject: subject,
-            body: messageBody
+            body: messageBody,
+            html: bodyHTML,
+            forward: context.forward,
+            sourceMessageID: context.sourceMessageID,
+            senderMailboxID: sentFrom,
+            senderEmail: senders?.address(of: sentFrom) ?? (sentFrom == context.defaultSenderID ? context.accountEmail : nil),
+            holderMailboxID: context.holderMailboxID,
+            inReplyTo: context.forward == nil ? context.inReplyTo : nil
         )
-        if let agentDraft, approvesDraft {
+        draftTask?.cancel()
+        if let agentDraft, sendsAsApproval {
+            let text = messageBody
+            if let problem = AgentDraftApproval.problem(text) {
+                store.setError(problem)
+                return
+            }
+            // A different approval while an earlier send may have gone out is the member's choice, never a silent new key.
+            guard !store.needsConfirmation(draftID: agentDraft.id, request: AgentDraftApproval.request(agentDraft, text: text)) else {
+                confirmSendAgain = true
+                return
+            }
             do {
-                let text = messageBody.trimmingCharacters(in: .whitespacesAndNewlines)
-                let response = try await store.approve(env.api, draftID: agentDraft.id, body: text == agentDraft.body ? nil : text)
-                didSend = true
-                onSent(response, snapshot)
-                dismiss()
-            } catch let error as APIError where error.code == "conflict" {
-                store.setError("This draft was already handled. Close to see the thread as it is now.")
+                // Approve only the version this sheet opened on; a retry skips the check, since the draft reading as gone may be the earlier attempt.
+                let check: AgentDraftApproval.Check = store.attempt.mayHaveSent
+                    ? .same : try await bound { try await AgentDraftApproval.check(env.api, reviewed: agentDraft) }
+                guard inOwnWorkspace, text == messageBody else { return }
+                switch check {
+                case .same, .unverified:
+                    break
+                case let .changed(current), let .replaced(current):
+                    store.setError("The inbox agent's draft changed while you were editing, so nothing was sent. \(current.changes(since: agentDraft)) Close to review the new version; your text goes back to the thread.")
+                    return
+                case .gone:
+                    agentGone = true
+                    store.setError("The inbox agent's draft was already sent or dismissed, so nothing was sent. Your text is still here: tap Send to send it as a new reply.")
+                    return
+                }
+                // Always the exact reviewed text and subject: the claim refuses a draft that moved on from them.
+                let approval = AgentDraftApproval.request(agentDraft, text: text)
+                // The check above can take a while: a pause or role change meanwhile stops the approval here.
+                guard env.session.canAct(.accessUnibox) else {
+                    store.setError(actionPause ?? "Your role can't send replies here any more, so nothing was sent.")
+                    return
+                }
+                let response = try await bound { try await store.approve(env.api, draftID: agentDraft.id, request: approval) }
+                finishSend(response, snapshot)
+            } catch UniboxSendError.alreadySending {
+                return
+            } catch UniboxSendError.draftChanged {
+                store.setError("The inbox agent's draft changed while you were editing, so nothing was sent. Close to review the new version; your text goes back to the thread.")
+            } catch UniboxSendError.alreadyHandled {
+                agentGone = true
+                store.setError("The inbox agent's draft was already sent or dismissed, so nothing was sent. Your text is still here: tap Send to send it as a new reply.")
             } catch {
-                store.setError(error.localizedDescription)
+                showSendError(error)
             }
             return
         }
+        let parts = composerBody.outgoing
+        let trimmedSubject = subject.trimmingCharacters(in: .whitespaces)
         let request = UniboxReplyRequest(
-            emailAccountID: context.accountID,
+            emailAccountID: senderID,
             to: recipients,
             cc: showCcBcc ? (cc + addresses(ccText)).nilIfEmpty : nil,
             bcc: showCcBcc ? (bcc + addresses(bccText)).nilIfEmpty : nil,
-            subject: subject.trimmingCharacters(in: .whitespaces),
-            bodyHTML: htmlBody,
-            bodyPlain: messageBody,
-            inReplyTo: context.inReplyTo.nilIfEmpty,
-            threadID: context.threadID,
+            subject: trimmedSubject.isEmpty ? (context.forward != nil ? "Fwd:" : "Re:") : trimmedSubject,
+            bodyHTML: parts.html,
+            bodyPlain: parts.plain,
+            inReplyTo: context.forward == nil ? context.inReplyTo.nilIfEmpty : nil,
+            threadID: context.forward == nil ? threadDraftID : nil,
             sendMode: sendMode.rawValue,
-            scheduledAt: sendMode == .scheduled ? scheduledAt : nil
+            scheduledAt: sendMode == .scheduled ? scheduledAt : nil,
+            forwardMessageID: context.forward?.messageID
         )
+        // Checked before the agent's draft is set aside, so a declined confirmation changes nothing.
+        guard !store.needsConfirmation(request) else {
+            confirmSendAgain = true
+            return
+        }
+        // The pause approved now goes with the reply; one that can't be confirmed stops the send rather than vanish.
+        let pausePlan: UniboxFollowUpPausePlan?
+        switch followUpPlan() {
+        case let .success(plan):
+            pausePlan = plan
+        case .failure:
+            store.setError("The follow-up pause couldn't be confirmed for this recipient, so nothing was sent. Open Pause follow-ups to choose again, or turn it off.")
+            return
+        }
+        var sentSnapshot = snapshot
+        sentSnapshot.followUpPause = pausePlan
+        // Saved on device first and marked handed off, so a failed or lost send loses nothing and never reads as unsent.
+        autosaveTask?.cancel()
+        let priorMark = sendMark
+        sendMark = UniboxReplyDraft.SendMark(state: .handedOff, at: .now)
+        _ = persistDraft()
+        sendingDraft = currentReplyDraft
+        defer { if !didSend { sendingDraft = nil } }
+        /// Nothing left the device: the mark goes back to what it was.
+        func notSent() {
+            guard !store.attempt.mayHaveSent else { return }
+            sendMark = priorMark
+            _ = persistDraft()
+        }
         do {
-            let response = try await store.send(env.api, request: request)
-            didSend = true
-            // The reply went out its own way, so the agent's draft is settled.
-            if let agentDraft { await store.discard(env.api, draftID: agentDraft.id) }
-            onSent(response, snapshot)
-            dismiss()
+            // Sent another way, the agent's draft is claimed first so nobody can also approve it.
+            if let agentDraft, !agentClaimed, !agentGone {
+                try await bound { try await store.settleAgentDraft(env.api, draftID: agentDraft.id) }
+                agentClaimed = true
+            }
+            // Rechecked as close to the post as possible: a pause or role change during the checks stops it here.
+            guard inOwnWorkspace, env.session.canAct(.accessUnibox) else {
+                store.setError(actionPause ?? "Your role can't send replies here any more, so nothing was sent.")
+                notSent()
+                return
+            }
+            let response = try await bound { try await store.send(env.api, request: request) }
+            finishSend(response, sentSnapshot)
+        } catch UniboxSendError.alreadySending {
+            notSent()
+            return
+        } catch UniboxSendError.alreadyHandled {
+            // Someone may have sent the agent's reply already, so this one waits for a look at the thread.
+            agentGone = true
+            notSent()
+            store.setError("The inbox agent's draft was already sent or dismissed, so your reply wasn't sent. Check the thread; tap Send to send yours anyway.")
         } catch {
+            notSent()
+            showSendError(error)
+        }
+    }
+
+    /// Undo and toasts belong to the workspace the reply went out in; after a switch or sign-out it only closes.
+    private func finishSend(_ response: UniboxSendResponse, _ snapshot: UniboxReplySnapshot) {
+        didSend = true
+        var snapshot = snapshot
+        snapshot.draftNotice = settleDraftAfterSend()
+        if inOwnWorkspace { onSent(response, snapshot) }
+        dismiss()
+    }
+
+    private func showSendError(_ error: Error) {
+        guard inOwnWorkspace else { return }
+        // A partner pause the server confirmed, typed from a send or raw from the agent-draft claim, updates the session.
+        var pauseCode = (error as? APIError)?.code
+        if case let UniboxSendError.partnerPaused(code, _) = error { pauseCode = code }
+        if let pauseCode, !store.attempt.mayHaveSent {
+            env.session.notePartnerRefusal(pauseCode, in: owner?.orgID)
+        }
+        if agentClaimed, agentDraft != nil, !store.settled {
+            store.setError(error.localizedDescription + " The inbox agent's draft was set aside so it can't also be sent; your text is still here.")
+        } else {
             store.setError(error.localizedDescription)
         }
     }
 
-    /// `body_html` is the plaintext with newlines turned into `<br />` (web parity).
-    private var htmlBody: String {
-        messageBody
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\n", with: "<br />")
+    // MARK: Follow-up pause
+
+    /// A reply to a stored message by a member who reads contacts and manages campaigns, with no restricted scope.
+    private var followUpEligible: Bool {
+        agentDraft == nil && context.forward == nil && context.source != nil && inOwnWorkspace
+            && env.session.workspaceWritable && UniboxFollowUpTargets.allowed(env.session)
+    }
+
+    /// The reply's first recipient, bare and lowercased.
+    private var followUpRecipient: String? {
+        guard followUpEligible, let first = recipients.first else { return nil }
+        let bare = UniboxAddress.bare(first).lowercased()
+        return bare.isEmpty ? nil : bare
+    }
+
+    /// Replying to the person who wrote the message answered, so the thread can name the lead behind an alias.
+    private var answersOriginalSender: Bool {
+        guard let source = context.source, source.direction == .received, let followUpRecipient else { return false }
+        return UniboxAddress.bare(source.from).lowercased() == followUpRecipient
+    }
+
+    private var followUpLoadKey: String {
+        [followUpRecipient ?? "", pickerScope.map { "\($0.identity)|\($0.owner.orgID)" } ?? ""].joined(separator: "|")
+    }
+
+    private var followUpSendsAt: Date { sendMode == .scheduled ? scheduledAt : .now }
+
+    private var followUpRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !followUps.campaigns.isEmpty || followUpChoice != nil {
+                Button {
+                    showFollowUpSheet = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: followUpChoice == nil ? "pause.circle" : "pause.circle.fill")
+                            .foregroundStyle(followUpChoice == nil ? WTheme.inkSecondary : WTheme.accent)
+                            .accessibilityHidden(true)
+                        Text(followUpLabel)
+                            .font(.system(size: 14))
+                            .foregroundStyle(WTheme.ink)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(WTheme.inkTertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isSending || store.settled)
+                .accessibilityHint("Choose whether this reply pauses their campaign follow-ups")
+            }
+            if let followUpNote {
+                Text(followUpNote)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(WTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .sheet(isPresented: $showFollowUpSheet) {
+            UniboxFollowUpPauseSheet(targets: followUps, sendsAt: followUpSendsAt, scheduled: sendMode == .scheduled,
+                                     choice: $followUpChoice, selected: $followUpSelected)
+        }
+    }
+
+    private var followUpLabel: String {
+        guard let choice = followUpChoice else {
+            let count = followUps.campaigns.count
+            return "Pause follow-ups? \(count) campaign\(count == 1 ? " has" : "s have") a follow-up queued for them."
+        }
+        let names = followUps.campaigns.filter { followUpSelected.contains($0.id) }.map(\.name)
+        return "Pauses follow-ups \(choice.short) in \(names.joined(separator: ", ")) once this is sent."
+    }
+
+    /// The pause exactly as shown, for the recipient it was read for; nil when none is armed.
+    private func followUpPlan() -> Result<UniboxFollowUpPausePlan?, UniboxFollowUpPauseError> {
+        guard let choice = followUpChoice else { return .success(nil) }
+        let chosen = followUps.campaigns.filter { followUpSelected.contains($0.id) }
+        guard followUpEligible, let scope = followUps.scope, scope == pickerScope, let contactID = followUps.contactID,
+              followUps.recipient == followUpRecipient, !followUps.isLoading, !chosen.isEmpty else {
+            return .failure(UniboxFollowUpPauseError())
+        }
+        return .success(UniboxFollowUpPausePlan(scope: scope, contactID: contactID, contactLabel: followUps.contactLabel ?? "",
+                                                campaigns: chosen, choice: choice, until: choice.until(from: followUpSendsAt)))
+    }
+
+    // MARK: Draft on this device
+
+    private var draftFailed: Bool {
+        if case .failed = draftSaveStatus { return true }
+        return false
+    }
+
+    private var draftNoun: String { context.forward != nil ? "forward" : "reply" }
+
+    /// The fields exactly as the member left them, with the mailbox picked and the address it showed.
+    private var currentReplyDraft: UniboxReplyDraft {
+        UniboxReplyDraft(to: to, toText: toText, cc: cc, ccText: ccText, bcc: bcc, bccText: bccText, showCcBcc: showCcBcc,
+                         subject: subject, body: messageBody, html: bodyHTML, senderMailboxID: senderID, senderEmail: chosenAddress,
+                         sendMark: sendMark)
+    }
+
+    /// Equal for keeping: the shown address, the Cc row being open and the send mark are not something typed.
+    private static func sameContent(_ lhs: UniboxReplyDraft, _ rhs: UniboxReplyDraft?) -> Bool {
+        lhs.sameContent(as: rhs)
+    }
+
+    /// What the member is told about text an earlier send may already have delivered.
+    private var sendMarkWarning: String? {
+        guard let sendMark else { return nil }
+        let when = sendMark.at == .distantPast ? "" : " at \(sendMark.at.formatted(date: .abbreviated, time: .shortened))"
+        switch sendMark.state {
+        case .handedOff:
+            return "This \(draftNoun) was handed to Warmbly to send\(when), and whether it went out wasn't confirmed. Check the conversation and Scheduled first: if it went, sending again reaches them twice."
+        case .accepted:
+            return "A \(draftNoun) on this message was sent\(when); this is the text kept on this device. Check the conversation first: sending it again reaches them twice."
+        }
+    }
+
+    /// Nothing changed from how a fresh reply on this message opens, so there is nothing to keep.
+    private var isPristine: Bool {
+        let fresh = UniboxReplyDraft(to: context.to, toText: "", cc: context.cc, ccText: "", bcc: [], bccText: "", showCcBcc: false,
+                                     subject: context.subject, body: "", html: nil,
+                                     senderMailboxID: context.chosenSenderID ?? context.defaultSenderID, senderEmail: nil)
+        return Self.sameContent(currentReplyDraft, fresh)
+    }
+
+    /// Reading the inbox is enough to keep a draft on this device: a pause stops sending, not writing locally.
+    private var canKeepDraft: Bool {
+        savedDraftScope != nil && !draftClosed && !didSend && savedDraftOffer == nil && !savedDraftUnreadable && !sessionLost
+            && inOwnWorkspace && env.session.can(.accessUnibox) && draftPhase != .generating && !isGenerating
+    }
+
+    private var canSaveOnClose: Bool {
+        savedDraftScope != nil && savedDraftOffer == nil && !savedDraftUnreadable && !sessionLost && inOwnWorkspace
+    }
+
+    /// Offers (never applies) this reply's saved draft; an undone send's text stays, with a different saved version offered beside it.
+    private func setUpSavedDraft() {
+        guard !draftScopeChecked else { return }
+        draftScopeChecked = true
+        guard agentDraft == nil, env.session.can(.accessUnibox), let current = env.session.workspaceOwner, owner == current,
+              let key = UniboxReplyDraftKey(context: context), let scope = UniboxReplyDrafts.scope(key, owner: current) else { return }
+        savedDraftScope = scope
+        checkSavedDraft(scope)
+    }
+
+    private func checkSavedDraft(_ scope: EditorDraftScope) {
+        switch UniboxReplyDrafts.stored(scope) {
+        case .absent:
+            savedDraftUnreadable = false
+        case .unreadable:
+            // Locked or damaged: never written over, and never reported as gone.
+            savedDraftUnreadable = true
+            draftSaveStatus = .failed("A draft of this \(draftNoun) is saved on this device but can't be read right now, so nothing is saved over it. Unlock the device and try again.", .recheck)
+            return
+        case let .draft(draft, savedAt):
+            savedDraftUnreadable = false
+            if draft.sendMark != nil, restore != nil, Self.sameContent(draft, currentReplyDraft) {
+                // The undone send itself: unsent text again, so its mark goes.
+                lastSavedDraft = nil
+            } else if draft.sendMark == nil, Self.sameContent(draft, currentReplyDraft) {
+                lastSavedDraft = draft
+                draftSaveStatus = .saved(savedAt)
+            } else {
+                // A copy that may already have gone out is always offered with that said, never applied unasked.
+                savedDraftOffer = SavedDraftOffer(draft: draft, savedAt: savedAt,
+                                                  conflict: restore != nil || !(isPristine || Self.sameContent(draft, currentReplyDraft)))
+            }
+        }
+        // An undone send is unsent text again, so it is kept from the start.
+        scheduleAutosave()
+    }
+
+    private func scheduleAutosave() {
+        autosaveTask?.cancel()
+        autosaveTask = nil
+        guard canKeepDraft else { return }
+        autosaveTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            _ = persistDraft()
+        }
+    }
+
+    /// Writes the fields as they are now, bound to this reply's exact scope; false when the device refused.
+    @discardableResult
+    private func persistDraft() -> Bool {
+        guard canKeepDraft, let scope = savedDraftScope else { return false }
+        let draft = currentReplyDraft
+        if Self.sameContent(draft, lastSavedDraft), draft.sendMark == lastSavedDraft?.sendMark { return true }
+        if isPristine, sendMark == nil {
+            // Back to how it opened: the earlier copy goes, so nothing stale is offered next time.
+            guard lastSavedDraft != nil else { return true }
+            if UniboxReplyDrafts.clear(scope) {
+                lastSavedDraft = nil
+                draftSaveStatus = .idle
+                return true
+            }
+            draftSaveStatus = .failed("Couldn't remove the earlier copy of this draft from this device.", .save)
+            return false
+        }
+        if UniboxReplyDrafts.save(draft, scope: scope, current: env.session.workspaceOwner) {
+            lastSavedDraft = draft
+            draftSaveStatus = .saved(.now)
+            return true
+        }
+        draftSaveStatus = .failed("Couldn't save this draft on this device. Your text is still here.", .save)
+        return false
+    }
+
+    /// Puts the saved draft's fields back exactly, replacing (never appending to) what is shown.
+    private func restoreSavedDraft(_ offer: SavedDraftOffer) {
+        let draft = offer.draft
+        autosaveTask?.cancel()
+        aiUndo = nil
+        selection = nil
+        withAnimation(.snappy) {
+            to = draft.to
+            toText = draft.toText
+            cc = draft.cc
+            ccText = draft.ccText
+            bcc = draft.bcc
+            bccText = draft.bccText
+            showCcBcc = draft.showCcBcc || !draft.cc.isEmpty || !draft.bcc.isEmpty || !draft.ccText.isEmpty || !draft.bccText.isEmpty
+            subject = draft.subject
+            messageBody = draft.body
+            bodyHTML = draft.html
+        }
+        // The saved From comes back as it was saved; a mailbox that can't send or changed address stops Send and says so.
+        if senderID == draft.senderMailboxID {
+            if let email = draft.senderEmail { chosenAddress = email }
+        } else {
+            pendingSenderAddress = draft.senderEmail
+            senderID = draft.senderMailboxID
+        }
+        // Text that may already have gone out keeps saying so, and Send asks first.
+        sendMark = draft.sendMark
+        duplicateConfirmed = false
+        lastSavedDraft = draft
+        savedDraftOffer = nil
+        draftSaveStatus = .saved(offer.savedAt)
+    }
+
+    /// Discards the saved draft, or, beside an undone send, replaces it with what is shown.
+    private func setAsideSavedDraft() {
+        guard let offer = savedDraftOffer, let scope = savedDraftScope else { return }
+        if offer.conflict {
+            savedDraftOffer = nil
+            lastSavedDraft = nil
+            if !persistDraft() {
+                savedDraftOffer = offer
+                draftSaveStatus = .failed("Couldn't replace the version saved on this device, so both are as they were.", .setAside)
+            }
+        } else if UniboxReplyDrafts.clear(scope) {
+            savedDraftOffer = nil
+            lastSavedDraft = nil
+            draftSaveStatus = .idle
+            scheduleAutosave()
+        } else {
+            draftSaveStatus = .failed("Couldn't remove the saved draft from this device.", .setAside)
+        }
+    }
+
+    /// Close with nothing worth asking about: whatever was changed is still kept on this device.
+    private func closeKeepingDraft() {
+        autosaveTask?.cancel()
+        if !draftClosed { _ = persistDraft() }
+        draftClosed = true
+        dismiss()
+    }
+
+    private func saveDraftAndClose() {
+        autosaveTask?.cancel()
+        guard persistDraft() else { return }
+        draftClosed = true
+        dismiss()
+    }
+
+    /// The member threw this reply away: its copy on this device goes too, and the sheet stays if that fails.
+    private func discardReplyAndClose() {
+        autosaveTask?.cancel()
+        // A file that couldn't be read was never this sheet's to remove: it stays for when it can be read.
+        if savedDraftOffer == nil, !savedDraftUnreadable, let scope = savedDraftScope,
+           lastSavedDraft != nil || UniboxReplyDrafts.exists(scope) {
+            guard UniboxReplyDrafts.clear(scope) else {
+                draftSaveStatus = .failed("Couldn't remove the saved draft from this device, so the \(draftNoun) wasn't discarded.", .discard)
+                return
+            }
+        }
+        draftClosed = true
+        dismiss()
+    }
+
+    /// After acceptance: clears the sent draft only if the file still holds it and keeps newer text; a cleanup failure is never a failed send.
+    private func settleDraftAfterSend() -> String? {
+        autosaveTask?.cancel()
+        defer {
+            draftClosed = true
+            sendingDraft = nil
+        }
+        // Signed out, moved on, or an unresolved different draft: leave the file alone; its handed-off mark keeps it from reading as unsent.
+        guard let scope = savedDraftScope, let sent = sendingDraft, savedDraftOffer == nil, !savedDraftUnreadable,
+              inOwnWorkspace, !sessionLost else { return nil }
+        let current = env.session.workspaceOwner
+        let accepted = UniboxReplyDraft.SendMark(state: .accepted, at: .now)
+        var typed = currentReplyDraft
+        typed.sendMark = accepted
+        let editedDuringSend = !typed.sameContent(as: sent)
+        switch UniboxReplyDrafts.clear(scope, ifStill: sent) {
+        case .removed:
+            guard editedDuringSend else { return nil }
+            return UniboxReplyDrafts.save(typed, scope: scope, current: current)
+                ? "The \(draftNoun) was sent. What you typed while it sent is kept on this device, marked as following the sent reply."
+                : "The \(draftNoun) was sent. What you typed while it sent couldn't be kept on this device."
+        case .keptNewer:
+            return "The \(draftNoun) was sent. A different draft of it saved in another window was left on this device."
+        case .failed:
+            if UniboxReplyDrafts.mark(scope, accepted, on: sent, current: current) {
+                return "The \(draftNoun) was sent. Its draft couldn't be removed from this device, so it's kept marked as sent."
+            }
+            return "The \(draftNoun) was sent. Its draft on this device couldn't be read or removed right now; when it opens again it says it may already have been sent."
+        }
+    }
+
+    private func savedDraftBanner(_ offer: SavedDraftOffer) -> some View {
+        let when = offer.savedAt.formatted(date: .abbreviated, time: .shortened)
+        let restoreButton = Button(offer.conflict ? "Use saved version" : "Restore draft") { restoreSavedDraft(offer) }
+            .buttonStyle(OutlineButtonStyle(size: .small))
+            .frame(minHeight: 44)
+        let asideButton = Button(offer.conflict ? "Keep what's shown" : "Discard saved", role: .destructive) { confirmSetAsideSaved = true }
+            .buttonStyle(OutlineButtonStyle(size: .small))
+            .frame(minHeight: 44)
+        return VStack(alignment: .leading, spacing: 6) {
+            Label(offer.draft.sendMark != nil
+                  ? "A copy of this \(draftNoun) that may already have been sent is saved on this device (\(when))."
+                  : offer.conflict
+                  ? "A different version of this \(draftNoun) is saved on this device (\(when))."
+                  : "A draft of this \(draftNoun) is saved on this device (\(when)).",
+                  systemImage: offer.draft.sendMark != nil ? "exclamationmark.triangle" : "lock.doc")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(WTheme.ink)
+            Text(offer.draft.sendMark != nil
+                 ? "Check the conversation and Scheduled before sending it: if it went, sending again reaches them twice."
+                 : offer.conflict && restore != nil
+                 ? "What's shown is the reply you just undid. New edits are kept once you choose."
+                 : "It isn't on any other device. New edits are kept once you choose.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(WTheme.inkSecondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    restoreButton
+                    asideButton
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    restoreButton
+                    asideButton
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private var draftStatusLine: some View {
+        switch draftSaveStatus {
+        case .idle:
+            EmptyView()
+        case let .saved(date):
+            Label("Draft saved on this device only · \(date.formatted(date: .omitted, time: .shortened))", systemImage: "lock")
+                .font(.system(size: 12.5))
+                .foregroundStyle(WTheme.inkTertiary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+        case let .failed(message, retry):
+            ComposeLimitBanner(text: message, actionTitle: "Try again") {
+                switch retry {
+                case .save: _ = persistDraft()
+                case .setAside: setAsideSavedDraft()
+                case .discard: discardReplyAndClose()
+                case .recheck:
+                    if let scope = savedDraftScope { checkSavedDraft(scope) }
+                }
+            }
+        }
     }
 
     private func addresses(_ raw: String) -> [String] {
@@ -1213,7 +2551,27 @@ struct UniboxReplySnapshot {
     var bcc: [String]
     var subject: String
     var body: String
+    /// The HTML part when the reply was formatted.
+    var html: String? = nil
+    /// The forwarded message, so an undone forward reopens as a forward.
+    var forward: UniboxForwardSource? = nil
+    /// The stored message the reply answered or the forward carried, so an undone send reopens on it.
+    var sourceMessageID: String? = nil
+    /// The mailbox it went out from, and its address as shown.
+    var senderMailboxID: String? = nil
+    var senderEmail: String? = nil
+    /// The mailbox holding the answered message, the conversation's side of the reply.
+    var holderMailboxID: String? = nil
+    /// The parent header the reply named; empty when the server linked it to the newest message.
+    var inReplyTo: [String]? = nil
+    /// The follow-up pause approved with this send, applied once the server accepts; a reply reopened from undo never re-arms it.
+    var followUpPause: UniboxFollowUpPausePlan? = nil
+    /// Said once the send is accepted when its copy on this device couldn't be settled as expected.
+    var draftNotice: String? = nil
 }
+
+/// An armed follow-up pause no longer matches the recipient or campaigns it was approved for.
+struct UniboxFollowUpPauseError: Error {}
 
 /// Selection quick actions; instruction parity with the web composer.
 /// Shared by the reply composer and the compose window.
@@ -1274,7 +2632,7 @@ struct UniboxTemplatePicker: View {
                     EmptyStateView(
                         title: query.isEmpty ? "No templates yet" : "No matches",
                         message: query.isEmpty
-                            ? "Save reply templates from the More tab or the web dashboard."
+                            ? "Templates saved in this workspace show up here. Add one under Settings > Templates."
                             : "No template matches \"\(query)\"."
                     )
                 } else {

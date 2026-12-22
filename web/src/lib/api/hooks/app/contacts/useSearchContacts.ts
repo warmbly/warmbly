@@ -22,7 +22,7 @@ export const contactsSearchQuery = ({ options, limit = DEFAULT_PAGINATION_LIMIT 
         string | null
     >({
         queryKey: ["contacts", "list", options, limit],
-        queryFn: async ({ pageParam }) => searchContacts(options, pageParam, limit),
+        queryFn: async ({ pageParam, signal }) => searchContacts(options, pageParam, limit, signal),
 
         initialPageParam: null,
         getNextPageParam: (lastPage) => {

@@ -77,6 +77,8 @@ The **score** is a `0-100` composite starting at `100`: bounce rate subtracts up
 
 Use **Customize** to pick which sections show. Your choices and time window persist per browser.
 
+On [iPhone and iPad](./mobile.mdx), open **Analytics** and pick **Deliverability** from the menu, or open **Workspace tools > Analytics > Deliverability**. A link to the Deliverability page opens the same screen. It needs full workspace access and the View analytics permission. Tap **Customize** under the score to show or hide the same six sections, or **Show all cards** to bring them back. The score, the rates, reply intent, suppressions and warnings always show. In the app these choices and the chart's series last until you sign out and stay with the workspace and role you made them in.
+
 <Callout type="info" title="Placement needs a sample">
 Seed placement figures appear once a dedicated test has results in the window. Read managed reports on each individual test. Small samples carry more uncertainty. Warmbly waits for a meaningful sample before acting.
 </Callout>
@@ -159,6 +161,8 @@ When DNS finds no key, delivered mail can still prove signing. If a Warmbly work
 So DNS discovery can be Passing with DKIM unverified. Missing selector discovery does not prevent sending. Confirm signing in your provider's console and inspect the receiving provider's own trusted message-authentication diagnostics. A copied header or arbitrary `Authentication-Results` value is not proof of authentication.
 
 The readiness explanation lists DNS discovery, receiver authentication, delivery TLS, and eligible bulk-mail one-click unsubscribe separately. Retrieved message headers provide bounded diagnostic claims for visible From, envelope domain, and signing domain/selector when available, with source and observation time. They are unverified claims: actual SPF/DKIM/DMARC verdicts, alignment, and TLS remain **unknown** without a trusted receiving-boundary evaluation. Unknown message evidence does not add a new sending prerequisite for existing mailboxes.
+
+A `TXT` record counts as SPF only when its first term is exactly `v=spf1`, in either letter case, as RFC 7208 defines it. A record that starts `v=spf10` or runs the version into the next term (`v=spf1-all`) is not an SPF record under that rule and reads as no SPF here.
 
 A DMARC record on the parent domain covers its subdomains, so a dedicated sending subdomain like `mail.yourdomain.com` passes on the record published at `yourdomain.com`. Where the parent sets `sp=`, that is the policy shown, because `sp=` is what the parent publishes for its subdomains. SPF works the other way: it never inherits, so every sending subdomain needs its own SPF record.
 
