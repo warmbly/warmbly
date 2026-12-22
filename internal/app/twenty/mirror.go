@@ -174,10 +174,17 @@ func BuildCompanyMirrorSet(orgID uuid.UUID, companies []Company) (*MirrorWriteSe
 // writes against the virtual Twenty pipeline and its stage options.
 func BuildOpportunityMirrorSet(ctx context.Context, repo repository.CRMProviderRepository, orgID, pipelineID uuid.UUID, stageMap map[string]uuid.UUID, opps []Opportunity) (*MirrorWriteSet, error) {
 	set := &MirrorWriteSet{}
+	contactExtIDs := make([]string, 0, len(opps))
 	for _, opp := range opps {
 		if opp.ID == uuid.Nil {
 			return nil, errors.New("Twenty Opportunity page contains a nil id")
 		}
+		if opp.DeletedAt == nil && opp.PointOfContact != nil && *opp.PointOfContact != uuid.Nil {
+			contactExtIDs = append(contactExtIDs, opp.PointOfContact.String())
+		}
+	}
+	contactLinks, _ := repo.LinksForExternal(ctx, orgID, provider, kindContact, contactExtIDs)
+	for _, opp := range opps {
 		if opp.DeletedAt != nil {
 			set.DeletedDeals = append(set.DeletedDeals, opp.ID.String())
 			continue
@@ -189,7 +196,7 @@ func BuildOpportunityMirrorSet(ctx context.Context, repo repository.CRMProviderR
 		}
 		var contactID *uuid.UUID
 		if opp.PointOfContact != nil && *opp.PointOfContact != uuid.Nil {
-			if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, kindContact, opp.PointOfContact.String()); lerr == nil && link != nil {
+			if link, ok := contactLinks[opp.PointOfContact.String()]; ok && link.LocalID != uuid.Nil {
 				cid := link.LocalID
 				contactID = &cid
 			}

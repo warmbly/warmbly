@@ -26,10 +26,25 @@ func (s *Service) ContactView(ctx context.Context, orgID, contactID uuid.UUID) (
 	if rec == nil {
 		return &models.CRMContactView{Linked: false, Provider: provider}, nil
 	}
-	props := make([]models.CRMPropertyView, 0, len(rec.Properties))
-	for k, v := range rec.Properties {
-		if strings.TrimSpace(v) != "" {
-			props = append(props, models.CRMPropertyView{Name: k, Label: k, Value: v})
+	props := make([]models.CRMPropertyView, 0, len(o.Config.DisplayProperties)+len(rec.Properties))
+	seenProps := make(map[string]struct{}, len(o.Config.DisplayProperties))
+	for _, name := range o.Config.DisplayProperties {
+		if v := strings.TrimSpace(rec.Properties[name]); v != "" {
+			props = append(props, models.CRMPropertyView{Name: name, Label: name, Value: v})
+			seenProps[name] = struct{}{}
+		}
+	}
+	if len(props) == 0 {
+		for _, k := range []string{"primary_email", "first_name", "last_name", "phone", "job_title"} {
+			if v := strings.TrimSpace(rec.Properties[k]); v != "" {
+				props = append(props, models.CRMPropertyView{Name: k, Label: k, Value: v})
+				seenProps[k] = struct{}{}
+			}
+		}
+		for k, v := range rec.Properties {
+			if _, seen := seenProps[k]; !seen && strings.TrimSpace(v) != "" {
+				props = append(props, models.CRMPropertyView{Name: k, Label: k, Value: v})
+			}
 		}
 	}
 	view := &models.CRMContactView{
@@ -74,6 +89,14 @@ func (s *Service) ContactView(ctx context.Context, orgID, contactID uuid.UUID) (
 	return view, nil
 }
 
+func (s *Service) debounce(ctx context.Context, key string, ttl time.Duration) bool {
+	if s == nil || s.d.Cache == nil {
+		return true
+	}
+	ok, err := s.d.Cache.SetNX(ctx, "twenty:db:"+key, "1", ttl).Result()
+	return err != nil || ok
+}
+
 func (s *Service) RefreshContact(ctx context.Context, orgID, contactID uuid.UUID) (*models.CRMContactView, *errx.Error) {
 	client, target, xerr := s.selectedClient(ctx, orgID)
 	if xerr != nil {
@@ -84,7 +107,13 @@ func (s *Service) RefreshContact(ctx context.Context, orgID, contactID uuid.UUID
 		return nil, errx.InternalError()
 	}
 	if rec == nil || rec.ExternalID == "" {
+		if !s.debounce(ctx, "lookup:"+contactID.String(), 5*time.Minute) {
+			return s.ContactView(ctx, orgID, contactID)
+		}
 		return s.LinkContact(ctx, orgID, contactID)
+	}
+	if !s.debounce(ctx, "refresh:"+contactID.String(), time.Minute) {
+		return s.ContactView(ctx, orgID, contactID)
 	}
 	extID, perr := uuid.Parse(rec.ExternalID)
 	if perr != nil || extID == uuid.Nil {
