@@ -194,10 +194,6 @@ func (c *CutoverService) Activate(ctx context.Context, orgID, runID, reviewToken
 	row.OrganizationID = orgID
 	row.Provider = provider
 	row.ConnectionID = &connID
-	if row.SetupCompletedAt == nil {
-		now := time.Now().UTC()
-		row.SetupCompletedAt = &now
-	}
 	if _, err := c.Repo.ActivateTwentyCutoverTx(ctx, orgID, runID, connID, target.WorkspaceID, target.Origin, row); err != nil {
 		_, _ = c.Repo.UpdateTwentyCutoverRunState(ctx, orgID, runID, models.TwentyCutoverPublishing, models.TwentyCutoverFailed, run.Counts, err.Error())
 		return nil, errx.InternalError()

@@ -211,7 +211,7 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 			}
 			var ownerID string
 			if settings != nil && person.RawFields != nil {
-				if ownerField := firstNonEmpty(strings.TrimSpace(settings.Config.FieldMap["owner_id"]), strings.TrimSpace(settings.Config.FieldMap["owner"])); ownerField != "" {
+				if ownerField := firstNonEmpty(strings.TrimSpace(settings.Config.FieldMap["owner"]), strings.TrimSpace(settings.Config.FieldMap["owner_id"])); ownerField != "" {
 					if rawOwner, ok := person.RawFields[ownerField].(string); ok {
 						ownerID = strings.TrimSpace(rawOwner)
 					}
@@ -240,8 +240,8 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 	}
 
 	if req.ApplyGuards && settings != nil && settings.Config.Guards.SkipOtherOwners && len(collected) > 0 {
-		if firstNonEmpty(strings.TrimSpace(settings.Config.FieldMap["owner_id"]), strings.TrimSpace(settings.Config.FieldMap["owner"])) == "" {
-			return nil, nil, errx.New(errx.BadRequest, "owner_id field mapping is required when SkipOtherOwners is enabled for Twenty")
+		if firstNonEmpty(strings.TrimSpace(settings.Config.FieldMap["owner"]), strings.TrimSpace(settings.Config.FieldMap["owner_id"])) == "" {
+			return nil, nil, errx.New(errx.BadRequest, "owner field mapping is required when SkipOtherOwners is enabled for Twenty")
 		}
 		owners, _ := s.d.Repo.ListOwners(ctx, orgID, provider)
 		mapped := map[string]bool{}
@@ -250,18 +250,15 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 				mapped[ow.ExternalID] = true
 			}
 		}
-		if len(mapped) > 0 {
-			// Filter only when explicit owner mappings exist; unmapped external owners are skipped.
-			kept := collected[:0]
-			for _, r := range collected {
-				if r.ownerID != "" && !mapped[r.ownerID] {
-					addSkip("other_owner")
-					continue
-				}
-				kept = append(kept, r)
+		kept := collected[:0]
+		for _, r := range collected {
+			if r.ownerID != "" && !mapped[r.ownerID] {
+				addSkip("other_owner")
+				continue
 			}
-			collected = kept
+			kept = append(kept, r)
 		}
+		collected = kept
 	}
 	if req.ApplyGuards && settings != nil && settings.Config.Guards.SkipOpenDeals && len(collected) > 0 {
 		emails := make([]string, len(collected))

@@ -35,8 +35,16 @@ func (s *Service) ContactView(ctx context.Context, orgID, contactID uuid.UUID) (
 		Linked:     true,
 		Provider:   provider,
 		ExternalID: rec.ExternalID,
+		OptedOut:   rec.OptedOut,
 		Properties: props,
 		SyncedAt:   &rec.SyncedAt,
+	}
+	if rec.CompanyExternalID != "" || rec.CompanyName != "" || rec.CompanyDomain != "" {
+		view.Company = &models.CRMCompanyRef{
+			ExternalID: rec.CompanyExternalID,
+			Name:       rec.CompanyName,
+			Domain:     rec.CompanyDomain,
+		}
 	}
 	if rec.OwnerExternalID != "" {
 		view.Owner = &models.CRMOwner{ExternalID: rec.OwnerExternalID}
@@ -162,7 +170,7 @@ func (s *Service) UpdateContactRecord(ctx context.Context, orgID, contactID uuid
 	if upd.OwnerExternalID != nil {
 		var prop string
 		if settings != nil {
-			prop = firstNonEmpty(strings.TrimSpace(settings.Config.FieldMap["owner_id"]), strings.TrimSpace(settings.Config.FieldMap["owner"]))
+			prop = firstNonEmpty(strings.TrimSpace(settings.Config.FieldMap["owner"]), strings.TrimSpace(settings.Config.FieldMap["owner_id"]))
 		}
 		if prop == "" {
 			return nil, errx.New(errx.BadRequest, "owner field is not mapped for Twenty")
@@ -242,6 +250,9 @@ func applyMappedPersonFields(rec *models.CRMContactRecord, settings *repository.
 	if rec == nil {
 		return
 	}
+	if person.CompanyID != nil && *person.CompanyID != uuid.Nil {
+		rec.CompanyExternalID = person.CompanyID.String()
+	}
 	props := personProperties(person)
 	if settings != nil && len(settings.Config.FieldMap) > 0 && len(person.RawFields) > 0 {
 		readMapped := func(keys ...string) string {
@@ -279,6 +290,18 @@ func applyMappedPersonFields(rec *models.CRMContactRecord, settings *repository.
 		applyMapped(&rec.OwnerExternalID, "owner", "owner_id")
 		applyMapped(&rec.LifecycleStage, "lifecycle_stage")
 		applyMapped(&rec.LeadStatus, "lead_status")
+		if optProp := strings.TrimSpace(settings.Config.FieldMap["opted_out"]); optProp != "" {
+			if raw, present := person.RawFields[optProp]; present {
+				switch v := raw.(type) {
+				case bool:
+					rec.OptedOut = v
+				case string:
+					rec.OptedOut = strings.EqualFold(strings.TrimSpace(v), "true") || strings.TrimSpace(v) == "1"
+				default:
+					rec.OptedOut = false
+				}
+			}
+		}
 	}
 	rec.Properties = props
 }

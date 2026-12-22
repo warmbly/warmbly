@@ -50,9 +50,10 @@ type Importer interface {
 	Create(ctx context.Context, orgID, userID uuid.UUID, r io.Reader, filename string) (*models.ContactImport, *errx.Error)
 }
 
-// Suppressor checks workspace suppression state before importing.
+// Suppressor checks and updates workspace suppression state.
 type Suppressor interface {
 	IsRecipientSuppressed(ctx context.Context, orgID uuid.UUID, email string) (*models.SuppressedRecipient, error)
+	UpsertSuppressedRecipient(ctx context.Context, entry *models.SuppressedRecipient) error
 }
 
 // Contacts reads local Warmbly contacts for ContactView and LinkContact.
@@ -122,9 +123,7 @@ type Deps struct {
 type Service struct {
 	d Deps
 
-	*CRMExternal
-	puller  *Puller
-	drainer *Drainer
+	puller *Puller
 
 	mu       sync.Mutex
 	settings map[uuid.UUID]cachedSettings
@@ -151,16 +150,12 @@ const (
 	clientIdleTTL     = 15 * time.Minute
 )
 
-// New constructs the Twenty CRM service and its internal puller, drainer, and
-// write-through external adapter.
+// New constructs the Twenty CRM service and its internal puller.
 func New(d Deps) *Service {
-	ext := NewCRMExternalWithCache(d.Repo, d.Connections, d.Cache)
-	ext.realtime = d.Realtime
 	s := &Service{
-		d:           d,
-		CRMExternal: ext,
-		settings:    map[uuid.UUID]cachedSettings{},
-		clients:     map[uuid.UUID]*orgClient{},
+		d:        d,
+		settings: map[uuid.UUID]cachedSettings{},
+		clients:  map[uuid.UUID]*orgClient{},
 	}
 	s.puller = &Puller{Deps: PullDeps{
 		CRM:         d.Repo,
@@ -171,22 +166,6 @@ func New(d Deps) *Service {
 		Checkpoints: d.Repo,
 		Cache:       d.Cache,
 	}}
-	s.drainer = &Drainer{
-		Repo:        d.Repo,
-		CRM:         d.CRM,
-		Contacts:    d.Contacts,
-		Connections: d.Connections,
-		Holds:       d.Holds,
-		Realtime:    d.Realtime,
-		Cache:       d.Cache,
-		ClientFactory: func(ctx context.Context, orgID, connID uuid.UUID) (*Client, error) {
-			client, xerr := s.client(ctx, orgID, connID)
-			if xerr != nil {
-				return nil, xerr
-			}
-			return client, nil
-		},
-	}
 	return s
 }
 
@@ -244,14 +223,35 @@ func (s *Service) Forget(orgID uuid.UUID) {
 
 // PeoplePusher returns the narrow integration boundary for explicit People writes.
 func (s *Service) PeoplePusher() PeoplePusher {
-	return PeoplePusher{Repo: s.d.Repo, Connections: s.d.Connections, Cache: s.d.Cache}
+	return PeoplePusher{
+		Repo:        s.d.Repo,
+		Connections: s.d.Connections,
+		Cache:       s.d.Cache,
+		ClientFactory: func(ctx context.Context, orgID, connID uuid.UUID) (*Client, error) {
+			client, xerr := s.client(ctx, orgID, connID)
+			if xerr != nil {
+				return nil, xerr
+			}
+			return client, nil
+		},
+	}
 }
 
-// RunDrainer runs the Twenty outbox drainer loop.
-func (s *Service) RunDrainer(ctx context.Context) {
-	if s != nil && s.drainer != nil {
-		s.drainer.RunDrainer(ctx)
+func (s *Service) notify(ctx context.Context, orgID uuid.UUID, contactID string, objects ...string) {
+	if s != nil && s.d.Realtime != nil {
+		s.d.Realtime.PublishCRMSynced(ctx, orgID, objects, contactID)
 	}
+}
+
+func (s *Service) targetOrigin(ctx context.Context, orgID uuid.UUID) string {
+	if s == nil || s.d.Repo == nil {
+		return ""
+	}
+	target, err := s.d.Repo.GetTwentyTarget(ctx, orgID)
+	if err != nil || target == nil {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimSpace(target.Origin), "/")
 }
 
 // RunPuller runs the Twenty periodic pull loop.

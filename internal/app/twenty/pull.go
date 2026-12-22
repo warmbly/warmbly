@@ -3,6 +3,7 @@ package twenty
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -364,7 +365,7 @@ func (p *Puller) pullCompanies(ctx context.Context, orgID uuid.UUID, target *mod
 			return nil
 		}
 		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
-			return nil
+			return errors.New("Twenty Company cursor did not advance")
 		}
 		after = page.PageInfo.EndCursor
 	}
@@ -469,7 +470,7 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 			return nil
 		}
 		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
-			return nil
+			return errors.New("Twenty Opportunity cursor did not advance")
 		}
 		after = page.PageInfo.EndCursor
 	}
@@ -522,7 +523,7 @@ func (p *Puller) pullNotes(ctx context.Context, orgID uuid.UUID, target *models.
 			return nil
 		}
 		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
-			return nil
+			return errors.New("Twenty Note cursor did not advance")
 		}
 		after = page.PageInfo.EndCursor
 	}
@@ -575,7 +576,7 @@ func (p *Puller) pullTasks(ctx context.Context, orgID uuid.UUID, target *models.
 			return nil
 		}
 		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
-			return nil
+			return errors.New("Twenty Task cursor did not advance")
 		}
 		after = page.PageInfo.EndCursor
 	}
@@ -645,7 +646,7 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 			return nil
 		}
 		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
-			return nil
+			return errors.New("Twenty task_target cursor did not advance")
 		}
 		after = page.PageInfo.EndCursor
 	}
@@ -715,7 +716,7 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 			return nil
 		}
 		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
-			return nil
+			return errors.New("Twenty note_target cursor did not advance")
 		}
 		after = page.PageInfo.EndCursor
 	}
@@ -832,16 +833,19 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 		return nil
 	}
 	emails := make([]string, 0, len(people))
+	extIDs := make([]string, 0, len(people))
 	for _, person := range people {
 		if person.ID == uuid.Nil {
 			return errors.New("Twenty People page contains a nil person id")
 		}
 		if person.DeletedAt == nil {
+			extIDs = append(extIDs, person.ID.String())
 			if e := NormalizeEmail(person.Emails.PrimaryEmail); e != "" {
 				emails = append(emails, e)
 			}
 		}
 	}
+	linksByExt, _ := p.Deps.CRM.LinksForExternal(ctx, orgID, provider, kindContact, extIDs)
 	localIDs, err := p.Deps.CRM.ContactIDsByEmail(ctx, orgID, emails)
 	if err != nil {
 		return err
@@ -861,7 +865,7 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 			continue
 		}
 		var localID uuid.UUID
-		if link, lerr := p.Deps.CRM.GetLinkByExternal(ctx, orgID, provider, kindContact, person.ID.String()); lerr == nil && link != nil && link.LocalID != uuid.Nil {
+		if link, ok := linksByExt[person.ID.String()]; ok && link.LocalID != uuid.Nil {
 			localID = link.LocalID
 		} else if email := NormalizeEmail(person.Emails.PrimaryEmail); email != "" {
 			localID = localIDs[email]
@@ -920,7 +924,7 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 			if uerr := syncMappedContactFields(ctx, tx, p.Deps.CRM, settings, orgID, localID, person); uerr != nil {
 				return uerr
 			}
-			if err := applyPersonExitRules(ctx, p.Deps.Holds, settings, rec, person, localID); err != nil {
+			if err := applyPersonExitRules(ctx, p.Deps.Holds, p.Deps.Suppress, settings, rec, person, localID); err != nil {
 				return err
 			}
 		}
@@ -928,18 +932,39 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 	return nil
 }
 
-func applyPersonExitRules(ctx context.Context, holds LeadHolder, settings *repository.CRMSettingsRow, rec *models.CRMContactRecord, person Person, localID uuid.UUID) error {
-	if holds == nil || settings == nil || localID == uuid.Nil {
+func applyPersonExitRules(ctx context.Context, holds LeadHolder, suppress Suppressor, settings *repository.CRMSettingsRow, rec *models.CRMContactRecord, person Person, localID uuid.UUID) error {
+	if settings == nil || localID == uuid.Nil {
 		return nil
 	}
-	if settings.Config.ExitRules.OptedOut && person.RawFields != nil {
+	optedOut := rec != nil && rec.OptedOut
+	if !optedOut && person.RawFields != nil {
 		if optField := settings.Config.FieldMap["opted_out"]; optField != "" {
 			if b, ok := person.RawFields[optField].(bool); ok && b {
-				if _, err := holds.HoldLeadEverywhere(ctx, localID, nil, "Opted out in Twenty", "crm"); err != nil {
-					return err
-				}
+				optedOut = true
 			}
 		}
+	}
+	if settings.Config.ExitRules.OptedOut && optedOut {
+		if holds != nil {
+			if _, err := holds.HoldLeadEverywhere(ctx, localID, nil, "Opted out in Twenty", "crm"); err != nil {
+				return err
+			}
+		}
+		if suppress != nil {
+			if email := NormalizeEmail(person.Emails.PrimaryEmail); email != "" {
+				_ = suppress.UpsertSuppressedRecipient(ctx, &models.SuppressedRecipient{
+					OrganizationID: settings.OrganizationID,
+					Email:          email,
+					Kind:           models.SuppressionKindEmail,
+					Reason:         "Opted out of email in Twenty",
+					Source:         models.DeliverabilityEventUnsubscribe,
+					Metadata:       map[string]any{"provider": string(provider), "contact_id": localID.String()},
+				})
+			}
+		}
+	}
+	if holds == nil {
+		return nil
 	}
 	if len(settings.Config.ExitRules.LifecycleStages) > 0 && rec != nil && strings.TrimSpace(rec.LifecycleStage) != "" {
 		stage := strings.TrimSpace(rec.LifecycleStage)
@@ -983,6 +1008,8 @@ func syncMappedContactFields(ctx context.Context, tx pgx.Tx, crmRepo repository.
 						val, present = "", true
 					} else if s, ok := rawVal.(string); ok {
 						val, present = strings.TrimSpace(s), true
+					} else if formatted := strings.TrimSpace(fmt.Sprint(rawVal)); formatted != "" && formatted != "<nil>" {
+						val, present = formatted, true
 					}
 				}
 			}

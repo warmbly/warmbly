@@ -42,6 +42,9 @@ func (r *pullCRMRepo) SetCursor(context.Context, uuid.UUID, models.CRMProvider, 
 func (r *pullCRMRepo) GetLinkByExternal(context.Context, uuid.UUID, models.CRMProvider, string, string) (*models.CRMExternalLink, error) {
 	return nil, nil
 }
+func (r *pullCRMRepo) LinksForExternal(context.Context, uuid.UUID, models.CRMProvider, string, []string) (map[string]models.CRMExternalLink, error) {
+	return map[string]models.CRMExternalLink{}, nil
+}
 func (r *pullCRMRepo) UpsertLink(context.Context, *models.CRMExternalLink) error {
 	return nil
 }

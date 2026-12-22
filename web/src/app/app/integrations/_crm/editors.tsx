@@ -564,9 +564,10 @@ export function ExitRulesEditor({
     metadata?: CRMMetadata;
     disabled?: boolean;
 }) {
-    const crm = usePageCrm();
-    const pd = crm.id === "pipedrive";
-    const e = config.exit_rules;
+       const crm = usePageCrm();
+       const pd = crm.id === "pipedrive";
+       const tw = crm.id === "twenty";
+       const e = config.exit_rules;
     const set = (next: Partial<CRMProviderConfig["exit_rules"]>) => patch((c) => ({ ...c, exit_rules: { ...c.exit_rules, ...next } }));
     return (
         <div className="space-y-3.5">
@@ -594,11 +595,13 @@ export function ExitRulesEditor({
                 }
             />
             <ToggleSetting
-                title={pd ? "They unsubscribe in Pipedrive" : "They opt out of email in HubSpot"}
+                title={pd ? "They unsubscribe in Pipedrive" : tw ? "They opt out of email in Twenty" : "They opt out of email in HubSpot"}
                 description={
                     pd
                         ? "An unsubscribe recorded by Pipedrive Campaigns stops Warmbly too."
-                        : "An unsubscribe recorded in HubSpot stops Warmbly too."
+                        : tw
+                          ? "An opt-out recorded in Twenty stops Warmbly too."
+                          : "An unsubscribe recorded in HubSpot stops Warmbly too."
                 }
                 value={e.opted_out}
                 onChange={(v) => set({ opted_out: v })}
@@ -621,6 +624,7 @@ export function GuardsEditor({
 }) {
     const crm = usePageCrm();
     const pd = crm.id === "pipedrive";
+    const tw = crm.id === "twenty";
     const g = config.guards;
     const set = (next: Partial<CRMProviderConfig["guards"]>) => patch((c) => ({ ...c, guards: { ...c.guards, ...next } }));
     return (
@@ -660,7 +664,7 @@ export function GuardsEditor({
                 disabled={disabled}
             />
             <ToggleSetting
-                title={pd ? "Unsubscribed in Pipedrive" : "Opted out of email in HubSpot"}
+                title={pd ? "Unsubscribed in Pipedrive" : tw ? "Opted out of email in Twenty" : "Opted out of email in HubSpot"}
                 description="Respects unsubscribes collected outside Warmbly."
                 value={g.skip_opted_out}
                 onChange={(v) => set({ skip_opted_out: v })}

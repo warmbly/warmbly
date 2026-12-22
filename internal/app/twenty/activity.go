@@ -86,8 +86,8 @@ func (s *Service) OnEvent(ctx context.Context, orgID uuid.UUID, eventType models
 	}
 }
 
-func (d *Drainer) replyOutcome(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, p map[string]any) error {
-	settings, err := d.Repo.GetSettings(ctx, orgID)
+func (s *Service) replyOutcome(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, p map[string]any) error {
+	settings, err := s.d.Repo.GetSettings(ctx, orgID)
 	if err != nil || settings == nil {
 		return err
 	}
@@ -97,7 +97,7 @@ func (d *Drainer) replyOutcome(ctx context.Context, orgID uuid.UUID, target *mod
 	}
 	cfg := settings.Config.PositiveReply
 	if (cfg.LifecycleStage != "" || cfg.LeadStatus != "") && target != nil && target.ConnectionID != nil {
-		rec, rerr := d.Repo.GetContactRecord(ctx, orgID, contactID, provider)
+		rec, rerr := s.d.Repo.GetContactRecord(ctx, orgID, contactID, provider)
 		if rerr != nil {
 			return rerr
 		}
@@ -107,70 +107,59 @@ func (d *Drainer) replyOutcome(ctx context.Context, orgID uuid.UUID, target *mod
 				if cfg.LifecycleStage != "" {
 					if prop := strings.TrimSpace(settings.Config.FieldMap["lifecycle_stage"]); prop != "" {
 						patch.CustomFields[prop] = cfg.LifecycleStage
-						rec.LifecycleStage = cfg.LifecycleStage
 					}
 				}
 				if cfg.LeadStatus != "" {
 					if prop := strings.TrimSpace(settings.Config.FieldMap["lead_status"]); prop != "" {
 						patch.CustomFields[prop] = cfg.LeadStatus
-						rec.LeadStatus = cfg.LeadStatus
 					}
 				}
 				if len(patch.CustomFields) > 0 {
-					var client *Client
-					if d.ClientFactory != nil {
-						client, err = d.ClientFactory(ctx, orgID, *target.ConnectionID)
-					} else if d.Connections != nil {
-						cfgMap, conn, cerr := d.Connections.ConnectionConfig(ctx, orgID, *target.ConnectionID)
-						if cerr != nil || conn == nil {
-							return cerr
-						}
-						origin, _ := cfgMap["origin"].(string)
-						apiKey, _ := cfgMap["api_key"].(string)
-						client, err = NewClientForWorkspace(origin, apiKey, workspaceBudgetKey(target, *target.ConnectionID), d.Cache)
+					client, xerr := s.clientWithTarget(ctx, orgID, *target.ConnectionID, target)
+					if xerr != nil {
+						return xerr
 					}
-					if err != nil {
-						return err
+					person, uerr := client.UpdatePerson(ctx, extID, patch)
+					if uerr != nil {
+						markAuthError(ctx, s.d.Connections, *target.ConnectionID, uerr)
+						return uerr
 					}
-					if client != nil {
-						person, uerr := client.UpdatePerson(ctx, extID, patch)
-						if uerr != nil {
-							markAuthError(ctx, d.Connections, *target.ConnectionID, uerr)
-							return uerr
-						}
-						applyMappedPersonFields(rec, settings, person)
-						rec.SyncedAt = time.Now().UTC()
-						_ = d.Repo.UpsertContactRecord(ctx, rec)
-						if d.Realtime != nil {
-							d.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, contactID.String())
-						}
+					if cfg.LifecycleStage != "" {
+						rec.LifecycleStage = cfg.LifecycleStage
 					}
+					if cfg.LeadStatus != "" {
+						rec.LeadStatus = cfg.LeadStatus
+					}
+					applyMappedPersonFields(rec, settings, person)
+					rec.SyncedAt = time.Now().UTC()
+					if uerr := s.d.Repo.UpsertContactRecord(ctx, rec); uerr != nil {
+						return uerr
+					}
+					s.notify(ctx, orgID, contactID.String(), kindContact)
 				}
 			}
 		}
 	}
-	if cfg.CreateDeal && cfg.DealPipelineID != nil && cfg.DealStageID != nil && d.CRM != nil {
-		deals, err := d.CRM.GetDealsByContact(ctx, orgID, contactID)
+	if cfg.CreateDeal && cfg.DealPipelineID != nil && cfg.DealStageID != nil && s.d.CRM != nil {
+		deals, err := s.d.CRM.GetDealsByContact(ctx, orgID, contactID)
 		if err != nil {
 			return err
 		}
 		for _, dl := range deals {
 			if dl.Status == models.DealStatusOpen {
-				if link, lerr := d.Repo.GetLinkByLocal(ctx, orgID, provider, models.CRMObjectDeal, dl.ID); lerr == nil && link != nil && link.ExternalID != "" {
+				if link, lerr := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, models.CRMObjectDeal, dl.ID); lerr == nil && link != nil && link.ExternalID != "" {
 					return nil
 				}
 				// Retained unlinked open deal: resume its Twenty push before skipping.
-				if ext := d.external(); ext != nil {
-					if xerr := ext.PushDealCreate(ctx, orgID, &dl); xerr != nil {
-						return xerr
-					}
+				if xerr := s.PushDealCreate(ctx, orgID, &dl); xerr != nil {
+					return xerr
 				}
 				return nil
 			}
 		}
 		name := str(p, "contact_email")
-		if d.Contacts != nil {
-			if rows, xerr := d.Contacts.GetByIDsAndOrganization(ctx, orgID, []uuid.UUID{contactID}); xerr == nil && len(rows) > 0 {
+		if s.d.Contacts != nil {
+			if rows, xerr := s.d.Contacts.GetByIDsAndOrganization(ctx, orgID, []uuid.UUID{contactID}); xerr == nil && len(rows) > 0 {
 				c := rows[0]
 				if n := strings.TrimSpace(firstNonEmpty(c.Company, strings.TrimSpace(c.FirstName+" "+c.LastName), c.Email)); n != "" {
 					name = n
@@ -188,26 +177,22 @@ func (d *Drainer) replyOutcome(ctx context.Context, orgID uuid.UUID, target *mod
 		}
 		if acct, err := uuid.Parse(str(p, "email_account_id")); err == nil {
 			create.SourceMailboxID = &acct
-			if uid, _ := d.Repo.MailboxUser(ctx, orgID, acct); uid != nil {
+			if uid, _ := s.d.Repo.MailboxUser(ctx, orgID, acct); uid != nil {
 				create.AssignedTo = uid
 			}
 		}
-		deal, derr := d.CRM.CreateDeal(ctx, orgID, create)
+		deal, derr := s.d.CRM.CreateDeal(ctx, orgID, create)
 		if derr != nil {
 			return derr
 		}
-		ext := d.external()
-		if xerr := ext.PushDealCreate(ctx, orgID, deal); xerr != nil {
+		if xerr := s.PushDealCreate(ctx, orgID, deal); xerr != nil {
 			if xerr.Identifier != "crm_sync_pending" {
-				_ = d.CRM.DeleteDeal(ctx, orgID, deal.ID)
+				_ = s.d.CRM.DeleteDeal(ctx, orgID, deal.ID)
 			}
 			return xerr
 		}
-		if d.Realtime != nil {
-			d.Realtime.PublishCRMSynced(ctx, orgID, []string{"deal", "contact"}, contactID.String())
-		}
+		s.notify(ctx, orgID, contactID.String(), "deal", kindContact)
 	}
-	_ = target
 	return nil
 }
 

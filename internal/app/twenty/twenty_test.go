@@ -357,7 +357,7 @@ func TestServiceClientRefreshesOnAPIKeyRotation(t *testing.T) {
 	}
 }
 
-func TestDrainerWiredWithClientFactory(t *testing.T) {
+func TestPeoplePusherWiredWithClientFactory(t *testing.T) {
 	orgID := uuid.New()
 	connID := uuid.New()
 	conns := &updateContactConns{
@@ -370,12 +370,13 @@ func TestDrainerWiredWithClientFactory(t *testing.T) {
 		},
 	}
 	svc := New(Deps{Connections: conns})
-	if svc.drainer == nil || svc.drainer.ClientFactory == nil {
-		t.Fatal("expected Service.New to wire Drainer.ClientFactory")
+	pusher := svc.PeoplePusher()
+	if pusher.ClientFactory == nil {
+		t.Fatal("expected Service.PeoplePusher to wire ClientFactory")
 	}
-	c, err := svc.drainer.ClientFactory(context.Background(), orgID, connID)
+	c, err := pusher.ClientFactory(context.Background(), orgID, connID)
 	if err != nil || c == nil {
-		t.Fatalf("Drainer.ClientFactory failed: err=%v c=%v", err, c)
+		t.Fatalf("PeoplePusher.ClientFactory failed: err=%v c=%v", err, c)
 	}
 }
 
@@ -691,6 +692,9 @@ func (r *pullOppRepo) MirrorStage(_ context.Context, _ uuid.UUID, _ uuid.UUID, _
 func (r *pullOppRepo) GetLinkByExternal(context.Context, uuid.UUID, models.CRMProvider, string, string) (*models.CRMExternalLink, error) {
 	return nil, nil
 }
+func (r *pullOppRepo) LinksForExternal(context.Context, uuid.UUID, models.CRMProvider, string, []string) (map[string]models.CRMExternalLink, error) {
+	return map[string]models.CRMExternalLink{}, nil
+}
 
 func (r *pullOppRepo) MirrorDealTx(_ context.Context, _ pgx.Tx, d *repository.MirrorDeal) (uuid.UUID, bool, error) {
 	r.mirroredDeal = d
@@ -852,7 +856,7 @@ func TestPushDealCreateEnqueuesReconcileOnSyncPending(t *testing.T) {
 			Provider:       models.IntegrationTwenty,
 		},
 	}
-	ext := NewCRMExternal(repo, conns)
+	ext := New(Deps{Repo: repo, Connections: conns})
 	xerr := ext.PushDealCreate(context.Background(), orgID, &models.Deal{
 		ID:      dealID,
 		Name:    "Acme Deal",
@@ -1055,6 +1059,9 @@ func (r *auditBatchRepo) ContactIDsByEmail(context.Context, uuid.UUID, []string)
 }
 func (r *auditBatchRepo) GetLinkByExternal(context.Context, uuid.UUID, models.CRMProvider, string, string) (*models.CRMExternalLink, error) {
 	return nil, nil
+}
+func (r *auditBatchRepo) LinksForExternal(context.Context, uuid.UUID, models.CRMProvider, string, []string) (map[string]models.CRMExternalLink, error) {
+	return map[string]models.CRMExternalLink{}, nil
 }
 func (r *auditBatchRepo) GetContactRecord(context.Context, uuid.UUID, uuid.UUID, models.CRMProvider) (*models.CRMContactRecord, error) {
 	r.singleCalls++
@@ -1267,12 +1274,9 @@ func TestRefreshFromWebhookPersonPreservesMappedFields(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"data":{"person":{"id":"`+extID.String()+`","emails":{"primaryEmail":"ada@example.test"},"warmblyStatus":"INTERESTED"}},"errors":[]}`)
 	})
-	d := &Drainer{
-		Repo: repo,
-		ClientFactory: func(context.Context, uuid.UUID, uuid.UUID) (*Client, error) {
-			return client, nil
-		},
-	}
+	d := New(Deps{Repo: repo})
+	d.clients[orgID] = &orgClient{Client: client, connID: connID, credDigest: credentialDigest("", ""), workspaceKey: connID.String(), lastUsed: time.Now()}
+	d.d.Connections = &auditHealthConn{conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}}
 	target := &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, Generation: 1, State: models.TwentyTargetActive}
 	if err := d.refreshFromWebhook(context.Background(), orgID, target, map[string]any{
 		"object_type": "person",
@@ -1439,30 +1443,16 @@ func TestReplyOutcomeMarksAuthError(t *testing.T) {
 			contactID: {ContactID: contactID, ExternalID: extID.String()},
 		},
 	}
-	conns := &auditHealthConn{}
+	conns := &auditHealthConn{
+		conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty},
+	}
 	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = io.WriteString(w, `{"messages":["invalid token"]}`)
 	})
-	d := &Drainer{
-		Repo:        repo,
-		Connections: conns,
-		ClientFactory: func(context.Context, uuid.UUID, uuid.UUID) (*Client, error) {
-			return client, nil
-		},
-	}
-	// Make GetContactRecord return the record for replyOutcome.
-	repo2 := &struct {
-		*auditBatchRepo
-		rec *models.CRMContactRecord
-	}{
-		auditBatchRepo: repo,
-		rec:            &models.CRMContactRecord{ContactID: contactID, ExternalID: extID.String()},
-	}
-	_ = repo2
-	// Use updateContactRepo-style override via custom wrapper:
 	authRepo := &replyOutcomeAuthRepo{auditBatchRepo: repo, rec: &models.CRMContactRecord{ContactID: contactID, ExternalID: extID.String()}}
-	d.Repo = authRepo
+	d := New(Deps{Repo: authRepo, Connections: conns})
+	d.clients[orgID] = &orgClient{Client: client, connID: connID, credDigest: credentialDigest("", ""), workspaceKey: connID.String(), lastUsed: time.Now()}
 	target := &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, Generation: 1, State: models.TwentyTargetActive}
 	err := d.replyOutcome(context.Background(), orgID, target, map[string]any{"contact_id": contactID.String()})
 	if err == nil {
@@ -1502,11 +1492,14 @@ func TestPushDealUpdateAndDecorateParity(t *testing.T) {
 		owners: []models.CRMOwner{{ExternalID: "owner-1", FirstName: "Ada", LastName: "Lovelace"}},
 	}
 	rt := &auditRealtime{}
-	ext := NewCRMExternal(repo, &auditHealthConn{
-		config: map[string]any{"origin": "https://twenty.example.test", "api_key": "secret"},
-		conn:   &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty},
+	ext := New(Deps{
+		Repo: repo,
+		Connections: &auditHealthConn{
+			config: map[string]any{"origin": "https://twenty.example.test", "api_key": "secret"},
+			conn:   &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty},
+		},
+		Realtime: rt,
 	})
-	ext.realtime = rt
 
 	deal := &models.Deal{ID: dealID, OrganizationID: orgID, Currency: "USD"}
 	_, xerr := ext.PushDealUpdate(context.Background(), orgID, deal, &models.UpdateDeal{AssignedTo: &unmappedUser})
@@ -1646,11 +1639,12 @@ func TestDrainerRefreshCompanyAndDelete(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"errors":[{"message":"not found"}]}`)
 	})
-	d := &Drainer{
-		Repo:          repo,
-		Realtime:      &auditRealtime{},
-		ClientFactory: func(context.Context, uuid.UUID, uuid.UUID) (*Client, error) { return client, nil },
-	}
+	d := New(Deps{
+		Repo:        repo,
+		Connections: &auditHealthConn{conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}},
+		Realtime:    &auditRealtime{},
+	})
+	d.clients[orgID] = &orgClient{Client: client, connID: connID, credDigest: credentialDigest("", ""), workspaceKey: connID.String(), lastUsed: time.Now()}
 	if err := d.refreshFromWebhook(context.Background(), orgID, repo.target, map[string]any{
 		"object_type": kindCompany,
 		"external_id": coID.String(),
@@ -1667,5 +1661,223 @@ func TestDrainerRefreshCompanyAndDelete(t *testing.T) {
 	}
 	if len(repo.deletedMirrored) != 2 || repo.deletedMirrored[0] != "company:"+coID.String() {
 		t.Fatalf("expected 2 company DeleteMirrored calls, got %+v", repo.deletedMirrored)
+	}
+}
+
+type taskAndDeleteRepo struct {
+	*auditBatchRepo
+	relationLinks []*models.TwentyRelationLink
+	deletedLinks  []string
+}
+
+func (r *taskAndDeleteRepo) PrepareTwentyOperation(_ context.Context, orgID uuid.UUID, generation, revision int64, kind string, localID uuid.UUID) (*models.TwentyOperation, error) {
+	return &models.TwentyOperation{
+		ID:               uuid.New(),
+		OrganizationID:   orgID,
+		Generation:       generation,
+		ConfigurationRev: revision,
+		ObjectKind:       kind,
+		LocalOperationID: localID,
+		State:            models.TwentyOperationPrepared,
+	}, nil
+}
+
+func (r *taskAndDeleteRepo) AdvanceTwentyOperation(context.Context, uuid.UUID, uuid.UUID, int64, int64, models.TwentyOperationState, models.TwentyOperationState, *uuid.UUID, string, string) (bool, error) {
+	return true, nil
+}
+
+func (r *taskAndDeleteRepo) UpsertLink(context.Context, *models.CRMExternalLink) error {
+	return nil
+}
+
+func (r *taskAndDeleteRepo) DeleteLinkByLocal(_ context.Context, _ uuid.UUID, _ models.CRMProvider, objectType string, localID uuid.UUID) error {
+	r.deletedLinks = append(r.deletedLinks, objectType+":"+localID.String())
+	return nil
+}
+
+func (r *taskAndDeleteRepo) ListTwentyRelationLinks(context.Context, uuid.UUID, int64, string, uuid.UUID) ([]models.TwentyRelationLink, error) {
+	return nil, nil
+}
+
+func (r *taskAndDeleteRepo) UpsertTwentyRelationLink(_ context.Context, rl *models.TwentyRelationLink) error {
+	r.relationLinks = append(r.relationLinks, rl)
+	return nil
+}
+
+func TestPushTaskCreateLinksBothContactAndDealAndDeletesRemoveLinks(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	contactID := uuid.New()
+	dealID := uuid.New()
+	taskID := uuid.New()
+	noteID := uuid.New()
+	personExtID := uuid.New()
+	dealExtID := uuid.New()
+	taskExtID := uuid.New()
+	noteExtID := uuid.New()
+
+	var targetBodies []map[string]any
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/rest/tasks"):
+			_, _ = io.WriteString(w, `{"data":{"createTask":{"id":"`+taskExtID.String()+`","title":"Follow up"}},"errors":[]}`)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/rest/taskTargets"):
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			targetBodies = append(targetBodies, body)
+			_, _ = io.WriteString(w, `{"data":{"createTaskTarget":{"id":"`+uuid.NewString()+`","taskId":"`+taskExtID.String()+`","targetPersonId":"`+personExtID.String()+`"}},"errors":[]}`)
+		case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/rest/opportunities/"):
+			_, _ = io.WriteString(w, `{"data":{"deleteOpportunity":{"id":"`+dealExtID.String()+`"}},"errors":[]}`)
+		case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/rest/tasks/"):
+			_, _ = io.WriteString(w, `{"data":{"deleteTask":{"id":"`+taskExtID.String()+`"}},"errors":[]}`)
+		case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/rest/notes/"):
+			_, _ = io.WriteString(w, `{"data":{"deleteNote":{"id":"`+noteExtID.String()+`"}},"errors":[]}`)
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	})
+
+	repo := &taskAndDeleteRepo{
+		auditBatchRepo: &auditBatchRepo{
+			settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+			target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 1},
+			linksByLocal: map[uuid.UUID]*models.CRMExternalLink{
+				contactID: {LocalID: contactID, ExternalID: personExtID.String()},
+				dealID:    {LocalID: dealID, ExternalID: dealExtID.String()},
+				taskID:    {LocalID: taskID, ExternalID: taskExtID.String()},
+				noteID:    {LocalID: noteID, ExternalID: noteExtID.String()},
+			},
+		},
+	}
+	svc := New(Deps{
+		Repo:        repo,
+		Connections: &auditHealthConn{conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}},
+		Realtime:    &auditRealtime{},
+	})
+	svc.clients[orgID] = &orgClient{Client: client, connID: connID, credDigest: credentialDigest("", ""), workspaceKey: connID.String(), lastUsed: time.Now()}
+
+	if xerr := svc.PushTaskCreate(context.Background(), orgID, &models.CRMTask{
+		ID:        taskID,
+		Title:     "Follow up",
+		ContactID: &contactID,
+		DealID:    &dealID,
+	}); xerr != nil {
+		t.Fatalf("PushTaskCreate failed: %v", xerr)
+	}
+	if len(targetBodies) != 2 || len(repo.relationLinks) != 2 {
+		t.Fatalf("expected 2 taskTarget links (person + opportunity), got bodies=%d links=%d", len(targetBodies), len(repo.relationLinks))
+	}
+
+	if xerr := svc.PushDealDelete(context.Background(), orgID, dealID); xerr != nil {
+		t.Fatalf("PushDealDelete failed: %v", xerr)
+	}
+	if xerr := svc.PushTasksDelete(context.Background(), orgID, []uuid.UUID{taskID}); xerr != nil {
+		t.Fatalf("PushTasksDelete failed: %v", xerr)
+	}
+	if xerr := svc.PushNoteDelete(context.Background(), orgID, noteID); xerr != nil {
+		t.Fatalf("PushNoteDelete failed: %v", xerr)
+	}
+	if len(repo.deletedLinks) != 3 {
+		t.Fatalf("expected 3 DeleteLinkByLocal calls, got %+v", repo.deletedLinks)
+	}
+}
+
+func TestApplyMappedPersonFieldsExtractsOptedOutAndCompany(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	contactID := uuid.New()
+	companyID := uuid.New()
+	rec := &models.CRMContactRecord{
+		OrganizationID: orgID,
+		ContactID:      contactID,
+		Provider:       provider,
+		ExternalID:     uuid.NewString(),
+		CompanyName:    "Acme Corp",
+		CompanyDomain:  "acme.test",
+	}
+	settings := &repository.CRMSettingsRow{
+		OrganizationID: orgID,
+		Provider:       provider,
+		ConnectionID:   &connID,
+		Config: models.CRMProviderConfig{
+			For:      provider,
+			FieldMap: map[string]string{"opted_out": "emailOptOut"},
+		},
+	}
+	person := Person{
+		ID:        uuid.New(),
+		CompanyID: &companyID,
+		RawFields: map[string]any{"emailOptOut": true},
+	}
+	applyMappedPersonFields(rec, settings, person)
+	if !rec.OptedOut || rec.CompanyExternalID != companyID.String() {
+		t.Fatalf("expected OptedOut=true and CompanyExternalID=%s, got optedOut=%v company=%q", companyID, rec.OptedOut, rec.CompanyExternalID)
+	}
+
+	repo := &updateContactRepo{
+		settings: settings,
+		target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 1},
+		rec:      rec,
+	}
+	svc := New(Deps{
+		Repo:        repo,
+		Connections: &updateContactConns{origin: "https://crm.example.test", conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}},
+	})
+	view, xerr := svc.ContactView(context.Background(), orgID, contactID)
+	if xerr != nil {
+		t.Fatalf("ContactView failed: %v", xerr)
+	}
+	if !view.OptedOut || view.Company == nil || view.Company.Name != "Acme Corp" || view.Company.ExternalID != companyID.String() {
+		t.Fatalf("expected OptedOut and Company in ContactView, got %+v", view)
+	}
+}
+
+func TestSecondaryPullErrorsOnStalledCursor(t *testing.T) {
+	orgID := uuid.New()
+	repo := &pullOppRepo{pipelineID: uuid.New()}
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":{"companies":[{"id":"`+uuid.NewString()+`","name":"Acme"}]},"pageInfo":{"hasNextPage":true,"endCursor":""},"errors":[]}`)
+	})
+	p := &Puller{Deps: PullDeps{CRM: repo, Checkpoints: repo}}
+	target := &models.TwentyTargetBinding{OrganizationID: orgID, Generation: 1, ConfigurationRevision: 1, State: models.TwentyTargetActive}
+	if err := p.pullCompanies(context.Background(), orgID, target, client); err == nil {
+		t.Fatal("expected pullCompanies to error on empty EndCursor with hasNextPage=true")
+	}
+}
+
+func TestSkipOtherOwnersFiltersWhenZeroOwnersMapped(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":{"people":[{"id":"`+uuid.NewString()+`","emails":{"primaryEmail":"owned@example.test"},"owner":"ext-owner-1"},{"id":"`+uuid.NewString()+`","emails":{"primaryEmail":"unowned@example.test"}}]},"pageInfo":{"hasNextPage":false},"errors":[]}`)
+	})
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{
+			OrganizationID: orgID,
+			Provider:       provider,
+			ConnectionID:   &connID,
+			Config: models.CRMProviderConfig{
+				For:      provider,
+				FieldMap: map[string]string{"owner": "owner"},
+				Guards:   models.CRMEnrollmentGuards{SkipOtherOwners: true},
+			},
+		},
+		target: &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 1},
+	}
+	svc := New(Deps{
+		Repo:        repo,
+		Connections: &auditHealthConn{conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}},
+	})
+	svc.clients[orgID] = &orgClient{Client: client, connID: connID, credDigest: credentialDigest("", ""), workspaceKey: connID.String(), lastUsed: time.Now()}
+
+	preview, xerr := svc.PreviewImport(context.Background(), orgID, &models.CRMImportRequest{ListID: allPeopleListID, ApplyGuards: true})
+	if xerr != nil {
+		t.Fatalf("PreviewImport failed: %v", xerr)
+	}
+	if preview.Included != 1 {
+		t.Fatalf("expected 1 included (unowned only) when 0 owners mapped, got %d (skipped=%+v)", preview.Included, preview.Skipped)
 	}
 }

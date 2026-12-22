@@ -15,9 +15,10 @@ import (
 // PeoplePusher is the narrow integration boundary for explicit Twenty person
 // writes. The caller supplies a projected contact, never provider credentials.
 type PeoplePusher struct {
-	Repo        repository.CRMProviderRepository
-	Connections Connections
-	Cache       *cache.Cache
+	Repo          repository.CRMProviderRepository
+	Connections   Connections
+	Cache         *cache.Cache
+	ClientFactory func(ctx context.Context, orgID, connID uuid.UUID) (*Client, error)
 }
 
 // PushContact executes an explicit People write against a verified Twenty
@@ -34,15 +35,23 @@ func (p PeoplePusher) PushContact(ctx context.Context, orgID, connectionID uuid.
 	if target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != connectionID {
 		return PeopleMutationResult{}, ErrScopeRequired
 	}
-	config, conn, err := p.Connections.ConnectionConfig(ctx, orgID, connectionID)
-	if err != nil || conn == nil || conn.OrganizationID != orgID || conn.Provider != models.IntegrationTwenty {
-		return PeopleMutationResult{}, ErrScopeRequired
-	}
-	origin, _ := config["origin"].(string)
-	apiKey, _ := config["api_key"].(string)
-	client, err := NewClientForWorkspace(origin, apiKey, workspaceBudgetKey(target, connectionID), p.Cache)
-	if err != nil {
-		return PeopleMutationResult{}, err
+	var client *Client
+	if p.ClientFactory != nil {
+		client, err = p.ClientFactory(ctx, orgID, connectionID)
+		if err != nil {
+			return PeopleMutationResult{}, err
+		}
+	} else {
+		config, conn, cerr := p.Connections.ConnectionConfig(ctx, orgID, connectionID)
+		if cerr != nil || conn == nil || conn.OrganizationID != orgID || conn.Provider != models.IntegrationTwenty {
+			return PeopleMutationResult{}, ErrScopeRequired
+		}
+		origin, _ := config["origin"].(string)
+		apiKey, _ := config["api_key"].(string)
+		client, err = NewClientForWorkspace(origin, apiKey, workspaceBudgetKey(target, connectionID), p.Cache)
+		if err != nil {
+			return PeopleMutationResult{}, err
+		}
 	}
 	revision := target.ConfigurationRevision
 	if revision <= 0 {

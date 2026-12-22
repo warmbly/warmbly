@@ -63,14 +63,19 @@ func BuildPeopleMirrorSet(ctx context.Context, repo repository.CRMProviderReposi
 		return set, nil
 	}
 	emails := make([]string, 0, len(people))
+	extIDs := make([]string, 0, len(people))
 	for _, person := range people {
 		if person.ID == uuid.Nil {
 			return nil, errors.New("Twenty People page contains a nil id")
 		}
-		if e := NormalizeEmail(person.Emails.PrimaryEmail); e != "" {
-			emails = append(emails, e)
+		if person.DeletedAt == nil {
+			extIDs = append(extIDs, person.ID.String())
+			if e := NormalizeEmail(person.Emails.PrimaryEmail); e != "" {
+				emails = append(emails, e)
+			}
 		}
 	}
+	linksByExt, _ := repo.LinksForExternal(ctx, orgID, provider, kindContact, extIDs)
 	localIDs, err := repo.ContactIDsByEmail(ctx, orgID, emails)
 	if err != nil {
 		return nil, err
@@ -88,9 +93,8 @@ func BuildPeopleMirrorSet(ctx context.Context, repo repository.CRMProviderReposi
 			set.DeletedContacts = append(set.DeletedContacts, person.ID.String())
 			continue
 		}
-		link, _ := repo.GetLinkByExternal(ctx, orgID, provider, kindContact, person.ID.String())
 		var localID uuid.UUID
-		if link != nil && link.LocalID != uuid.Nil {
+		if link, ok := linksByExt[person.ID.String()]; ok && link.LocalID != uuid.Nil {
 			localID = link.LocalID
 		} else {
 			email := NormalizeEmail(person.Emails.PrimaryEmail)

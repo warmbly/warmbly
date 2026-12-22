@@ -29,6 +29,7 @@ type CRMProviderRepository interface {
 	GetLinkByLocal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string, localID uuid.UUID) (*models.CRMExternalLink, error)
 	GetLinkByExternal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType, externalID string) (*models.CRMExternalLink, error)
 	LinksForLocal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string, ids []uuid.UUID) (map[uuid.UUID]models.CRMExternalLink, error)
+	LinksForExternal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string, externalIDs []string) (map[string]models.CRMExternalLink, error)
 	ListLinks(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string) ([]models.CRMExternalLink, error)
 	UpsertLink(ctx context.Context, l *models.CRMExternalLink) error
 	UpsertLinkTx(ctx context.Context, tx pgx.Tx, l *models.CRMExternalLink) error
@@ -396,6 +397,27 @@ func (r *crmProviderRepository) LinksForLocal(ctx context.Context, orgID uuid.UU
 			return nil, err
 		}
 		out[l.LocalID] = *l
+	}
+	return out, rows.Err()
+}
+
+func (r *crmProviderRepository) LinksForExternal(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType string, externalIDs []string) (map[string]models.CRMExternalLink, error) {
+	out := map[string]models.CRMExternalLink{}
+	if len(externalIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.db.Query(ctx, `SELECT `+linkCols+` FROM crm_external_links
+		WHERE organization_id = $1 AND provider = $2 AND object_type = $3 AND external_id = ANY($4)`, orgID, provider, objectType, externalIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		l, err := scanLink(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[l.ExternalID] = *l
 	}
 	return out, rows.Err()
 }
