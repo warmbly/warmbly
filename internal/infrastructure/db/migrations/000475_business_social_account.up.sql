@@ -1,3 +1,5 @@
+SET LOCAL lock_timeout = '10s';
+
 -- A removal can be dated before a prepaid month even if it acquires the row after a covered renewal.
 ALTER TABLE public.social_accounts
     ADD COLUMN prior_paid_key text,

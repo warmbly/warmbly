@@ -19,7 +19,7 @@ import (
 type demandRepository interface {
 	DemandOrganizations(context.Context, uuid.UUID) ([]uuid.UUID, error)
 	DemandCampaigns(context.Context, uuid.UUID, uuid.UUID) ([]models.Campaign, error)
-	SocialDemand(context.Context, uuid.UUID, uuid.UUID, time.Time) (map[repository.SocialDemandGroup]int, error)
+	SocialDemand(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, time.Time) (map[repository.SocialDemandGroup]int, error)
 	SocialFollowUp(context.Context, models.SocialStepRequest, uuid.UUID) (bool, error)
 	SocialCampaignNames(context.Context, uuid.UUID, []uuid.UUID) (map[string]string, error)
 }
@@ -196,15 +196,19 @@ func (s *Service) demandFor(ctx context.Context, repo demandRepository, org, pre
 			return nil, err
 		}
 		attached := false
+		invitesPaused := map[uuid.UUID]bool{}
 		for j := range pool {
 			if pool[j].ID == account {
 				attached = true
+			}
+			if pool[j].Channel == models.SocialLinkedIn && accountSnapshot(&pool[j]).InvitePause != nil {
+				invitesPaused[pool[j].ID] = true
 			}
 		}
 		if preview != uuid.Nil && !attached {
 			return nil, errNotFound
 		}
-		groups, err := repo.SocialDemand(ctx, org, c.ID, until)
+		groups, err := repo.SocialDemand(ctx, org, c.ID, account, until)
 		if err != nil {
 			return nil, err
 		}
@@ -213,7 +217,7 @@ func (s *Service) demandFor(ctx context.Context, repo demandRepository, org, pre
 			if !sendable(a) || account != uuid.Nil && a.ID != account {
 				continue
 			}
-			for _, row := range demandOnSender(c, groups, pool, a, now, until) {
+			for _, row := range demandOnSender(c, groups, pool, invitesPaused, a, now, until) {
 				out[a.ID] = append(out[a.ID], row)
 			}
 		}
@@ -224,14 +228,18 @@ func (s *Service) demandFor(ctx context.Context, repo demandRepository, org, pre
 // A contact bound to an account stays there. Divide the remaining candidates
 // over connected senders on the same channel, once per group. Only the next
 // window is advertised. The following pass advances it as windows close.
-func demandOnSender(c *models.Campaign, groups map[repository.SocialDemandGroup]int, pool []models.SocialAccount, a *models.SocialAccount, now, until time.Time) map[string]graphkit.SocialDemand {
-	var index, total int
+func demandOnSender(c *models.Campaign, groups map[repository.SocialDemandGroup]int, pool []models.SocialAccount, invitesPaused map[uuid.UUID]bool, a *models.SocialAccount, now, until time.Time) map[string]graphkit.SocialDemand {
+	var index, total, inviteIndex, inviteTotal int
 	for i := range pool {
 		if pool[i].Channel == a.Channel && sendable(&pool[i]) {
 			if pool[i].ID == a.ID {
 				index = total
+				inviteIndex = inviteTotal
 			}
 			total++
+			if !invitesPaused[pool[i].ID] {
+				inviteTotal++
+			}
 		}
 	}
 	type candidate struct {
@@ -244,8 +252,22 @@ func demandOnSender(c *models.Campaign, groups map[repository.SocialDemandGroup]
 		if g.Channel != a.Channel || g.Bound != uuid.Nil && g.Bound != a.ID {
 			continue
 		}
+		if g.AllocationOnly {
+			windows = append(windows, candidate{g.Action, now, until, 0})
+			continue
+		}
+		slot, count := index, total
+		if g.Action == graphkit.ActionInvite {
+			if invitesPaused[a.ID] {
+				continue
+			}
+			slot, count = inviteIndex, inviteTotal
+		}
 		if g.Bound == uuid.Nil {
-			n = (n + total - 1 - index) / total
+			if count == 0 {
+				continue
+			}
+			n = (n + count - 1 - slot) / count
 			if n == 0 {
 				continue
 			}
@@ -255,12 +277,8 @@ func demandOnSender(c *models.Campaign, groups map[repository.SocialDemandGroup]
 			at = g.Due
 		}
 		start, end, ok := scheduler.SocialDemandWindow(c, g.Zone, at, until)
-		if !ok && n > 0 {
-			continue
-		}
 		if !ok {
-			// A queued action already has a schedule at GraphKit.
-			start, end = now, until
+			continue
 		}
 		windows = append(windows, candidate{g.Action, start, end, n})
 	}
@@ -315,17 +333,23 @@ func (s *Service) Capacity(ctx context.Context, org, id, preview uuid.UUID) (*gr
 	if !ok {
 		return nil, errUnavailable
 	}
-	var demand []graphkit.SocialDemand
-	if preview != uuid.Nil {
-		plans, err := s.demandFor(ctx, repo, org, preview, id)
-		if err != nil {
-			return nil, err
-		}
-		demand = plans[id]
-	}
 	var out *graphkit.SocialCapacity
-	if len(demand) > 0 {
-		out, err = client.PreviewSocialCapacity(ctx, ext(org), a.GraphKitID, demand, opKey("capacity-preview"))
+	if preview != uuid.Nil {
+		plans, planErr := s.demandFor(ctx, repo, org, preview, id)
+		if planErr != nil {
+			return nil, planErr
+		}
+		if len(plans[id]) == 0 {
+			// The sender is unavailable or the campaign has no steps on this channel.
+			zone := accountSnapshot(a).Timezone
+			if _, err := time.LoadLocation(zone); err != nil || zone == "" {
+				zone = "UTC"
+			}
+			empty := &graphkit.SocialCapacity{AccountID: id.String(), Timezone: zone, Status: a.Status, AsOf: s.now()}
+			empty.Actions, empty.Campaigns, empty.Queue = nonNil(empty.Actions), nonNil(empty.Campaigns), nonNil(empty.Queue)
+			return empty, nil
+		}
+		out, err = client.PreviewSocialCapacity(ctx, ext(org), a.GraphKitID, plans[id], opKey("capacity-preview"))
 	} else {
 		out, err = client.SocialCapacity(ctx, ext(org), a.GraphKitID)
 	}

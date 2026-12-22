@@ -1,3 +1,5 @@
+SET LOCAL lock_timeout = '10s';
+
 DROP TRIGGER guard_social_connection ON public.social_connect_sessions;
 DROP FUNCTION public.guard_social_connection();
 DROP TRIGGER resolve_social_prepayment ON public.social_accounts;

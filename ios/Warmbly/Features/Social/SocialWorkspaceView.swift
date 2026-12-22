@@ -153,7 +153,8 @@ private struct SocialAccountList: View {
                 NavigationLink { SocialAccountDetail(id: account.recordID, workspace: workspace) } label: {
                     WorkspaceRow(account.displayTitle, SocialAccountFacts.channelName(account.text("channel")),
                                  symbol: SocialAccountFacts.statusSymbol(account.text("status")),
-                                 value: SocialAccountFacts.statusLabel(account.text("status"), channel: account.text("channel")))
+                                 value: SocialAccountFacts.invitesPaused(account) ? "Active · Invites paused"
+                                     : SocialAccountFacts.statusLabel(account.text("status"), channel: account.text("channel")))
                 }
             }
         }
@@ -198,6 +199,18 @@ private struct SocialAccountDetail: View {
                 if !removed { NavigationLink("Account settings") { SocialAccountEditor(account: row, saved: load.reload) } }
                 if env.session.can(.accessUnibox) {
                     NavigationLink("Conversations") { SocialInbox(account: id) }
+                }
+            }
+            if SocialAccountFacts.invitesPaused(row) {
+                Section {
+                    Text(row.text("invite_pause"))
+                    Text("Messages and follow-ups to existing connections continue. Review your audience before resuming.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    WorkspaceButton("Resume invites", symbol: "play",
+                                    confirmation: "Resume LinkedIn invites on \(row.displayTitle)? Only invites sent after you resume count toward the next check.") {
+                        try await act("resume-invites", expecting: status, path: path, reload: load.reload)
+                    }
+                    .disabled(!canAct)
                 }
             }
             SocialAccountActivity(account: row)
@@ -288,6 +301,10 @@ private struct SocialAccountDetail: View {
             reload()
             let now = SocialAccountFacts.statusLabel(fresh.text("status"), channel: fresh.text("channel"))
             throw WorkspaceIssue("This account is now “\(now)”, so nothing was changed. Check it and try again.")
+        }
+        if action == "resume-invites", !SocialAccountFacts.invitesPaused(fresh) {
+            reload()
+            throw WorkspaceIssue("Invites are no longer paused on this account.")
         }
         guard env.session.canAct(.manageEmails) else { throw WorkspaceIssue(refused) }
         try await env.api.change(.post, "\(path)/\(action)")

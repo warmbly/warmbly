@@ -307,13 +307,13 @@ export function usePatchSocialAccount() {
     });
 }
 
-/** Pause and resume are predictable and flip the status first; a resync only asks, so it waits. */
+/** Only account-wide actions change the sender's status. */
 export function useSocialAccountAction() {
     const qc = useQueryClient();
     return useMutation({
         mutationFn: ({ id, action }: { id: string; action: AccountAction }) => socialAccountAction(id, action),
         onMutate: async ({ id, action }) => {
-            if (action === "resync") return undefined;
+            if (action !== "pause" && action !== "resume") return undefined;
             await qc.cancelQueries({ queryKey: [...SOCIAL_KEY, "accounts"] });
             const ctx = snapshotAccount(qc, id);
             patchAccountInCache(qc, id, (a) => ({ ...a, status: action === "pause" ? "paused" : "active" }));
@@ -326,6 +326,11 @@ export function useSocialAccountAction() {
         onSuccess: (a, { action }) => {
             if (a && typeof a === "object" && "id" in a) patchAccountInCache(qc, a.id, () => a);
             if (action === "resync") toast.success("Refreshing this account.");
+            if (action === "resume-invites") {
+                // Unbound invitations are redistributed across the campaign's senders.
+                void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "capacity"] });
+                toast.success("LinkedIn invites resumed.");
+            }
         },
         onSettled: () => void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "accounts"] }),
     });

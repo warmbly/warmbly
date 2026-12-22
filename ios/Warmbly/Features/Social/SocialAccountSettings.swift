@@ -54,6 +54,9 @@ enum SocialAccountFacts {
     static func needsSignIn(_ status: String) -> Bool { ["reconnect_required", "disconnected"].contains(status) }
     static func canPause(_ status: String) -> Bool { ["active", "connecting"].contains(status) }
     static func canResume(_ status: String) -> Bool { status == "paused" }
+    static func invitesPaused(_ account: WorkspaceDocument) -> Bool {
+        account.text("channel") == "linkedin" && account.text("status") == "active" && !account.text("invite_pause").isEmpty
+    }
 
     /// ISO weekdays in this device's week order.
     static var localWeek: [Int] {
@@ -171,7 +174,7 @@ struct SocialAccountActivity: View {
             if linkedin, let pending = SocialAccountFacts.whole(account["pending_invites"]) {
                 LabeledContent("Invites waiting for an answer", value: pending.formatted())
             }
-            if linkedin, let rate = Double(account["acceptance_rate"]?.text ?? "") {
+            if linkedin, !SocialAccountFacts.invitesPaused(account), let rate = Double(account["acceptance_rate"]?.text ?? "") {
                 LabeledContent("Invites accepted", value: (rate <= 1 ? rate : rate / 100).formatted(.percent.precision(.fractionLength(0...1))))
             }
             if linkedin, case .object(let credits)? = account["inmail_credits"] {

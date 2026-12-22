@@ -283,3 +283,42 @@ test("give a contact a LinkedIn profile and a WhatsApp number with its consent b
   await proof.dwell(500);
   await proof.shot("contact-social", { caption: "WhatsApp asks for the consent basis before campaigns can reach the number" });
 });
+
+test("resume LinkedIn invites while the account stays active", async ({ page, proof }) => {
+  test.setTimeout(120_000);
+  await page.goto("/app/settings/social?connect=linkedin");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /Continue/ }).click();
+  await acceptTerms(page, dialog);
+  await dialog.getByLabel("LinkedIn email").fill("avery.reed.invitespaused@example.com");
+  await dialog.getByLabel("Password").fill("local-simulator");
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await dialog.getByRole("button", { name: "Done" }).click({ timeout: 20_000 });
+
+  const badge = page.getByRole("button", { name: /^Invites paused for / });
+  const row = page.getByRole("row").filter({ has: badge });
+  await expect(row.getByText("Active", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await proof.chapter("Only invites are paused", "The local GraphKit simulator keeps this sender active for messages and follow-ups.");
+  await proof.shot("linkedin-invites-paused", { caption: "An active LinkedIn sender with a separate invitation pause" });
+  await badge.click();
+  const drawer = page.getByRole("complementary", { name: "LinkedIn account" });
+  await expect(drawer.getByRole("status").filter({ hasText: /4\/30 invites.*13\.3%.*15%/ })).toBeVisible();
+  await proof.dwell();
+  await proof.shot("linkedin-invite-rate", { caption: "Four of 30 eligible invitations were accepted. Only new invites are on hold.", target: drawer });
+
+  const resumed = page.waitForResponse((response) =>
+    response.request().method() === "POST" && response.url().endsWith("/resume-invites") && response.ok(),
+  );
+  await drawer.getByRole("button", { name: "Resume invites" }).click();
+  const account = await (await resumed).json();
+  expect(account.status).toBe("active");
+  expect(account.invite_pause).toBeFalsy();
+  await expect(drawer.getByRole("button", { name: "Resume invites" })).toBeHidden();
+  await drawer.getByRole("button", { name: "Close", exact: true }).click();
+  await page.reload();
+  const refreshed = page.getByRole("row").filter({ hasText: account.display_name });
+  await expect(refreshed.getByText("Active", { exact: true })).toBeVisible();
+  await expect(refreshed.getByText("Invites paused")).toHaveCount(0);
+  await proof.dwell();
+  await proof.shot("linkedin-invites-resumed", { caption: "After reloading, the sender is active and the pause has cleared" });
+});

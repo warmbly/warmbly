@@ -382,6 +382,7 @@ The [social accounts](../guides/social.mdx) add-on: LinkedIn, Instagram, WhatsAp
 | GET | `/social/accounts/:id/capacity` | `READ_SOCIAL`, `READ_CAMPAIGNS` | `manage_emails`, `view_campaigns` | Optional `campaign_id` for a launch preview |
 | PATCH | `/social/accounts/:id` | `MANAGE_SOCIAL` | `manage_emails` | |
 | POST | `/social/accounts/:id/pause`, `/resume`, `/resync` | `MANAGE_SOCIAL` | `manage_emails` | |
+| POST | `/social/accounts/:id/resume-invites` | `MANAGE_SOCIAL` | `manage_emails` | Resume invitations on an active LinkedIn account |
 | DELETE | `/social/accounts/:id` | `MANAGE_SOCIAL` | `manage_emails`, `manage_billing` | recent confirmation |
 | POST | `/social/audio` | `MANAGE_SOCIAL` | `manage_campaigns` | |
 | DELETE | `/social/audio/:audio_id` | `MANAGE_SOCIAL` | `manage_campaigns` | |
@@ -407,7 +408,11 @@ Every `POST`, `PATCH` and `DELETE` accepts an `Idempotency-Key`; send one with a
 
 Lead search (`/social/search/*`, `/social/saved-searches`, `/social/imports/:id`) is LinkedIn only and runs from LinkedIn accounts.
 
+Social accounts can include `invite_pause`, the reason [LinkedIn invites paused](../guides/social.mdx#when-linkedin-invites-pause) with the accepted count, total and threshold at the time. The account stays `active` for other actions. `POST /social/accounts/:id/resume-invites` takes no body and returns the updated account. It starts a fresh sample and cannot clear an account-wide pause.
+
 `GET /social/accounts/:id/capacity` returns the sender’s `timezone`, `asOf` time, `status`, per-action limits and usage in `actions`, estimates in `campaigns` and upcoming actions in `queue`. Use the Warmbly account ID. Pass `?campaign_id=<uuid>` for a saved campaign attached to that account to compare `previousExpectedToday` with `expectedToday` across campaigns. Both totals include actions already used. Previewing leaves the live queue unchanged. Campaigns outside this workspace appear as `other`.
+
+A preview projects zero new invitations on a sender with `invite_pause`. Queued and running actions keep their campaign’s allocation settings even after you remove the step. The preview returns empty `actions`, `campaigns` and `queue` lists if the sender is unavailable or if there are no saved steps on that channel and no outstanding actions for that sender in the campaign.
 
 - `GET /social/status` sets `stale: true` if GraphKit does not answer in time and Warmbly returns saved information. Retry before treating that response as confirmation of access. The response includes `available`, `mode` (`none`, `managed` for accounts Warmbly bills, `linked` for a linked GraphKit workspace), `linked_workspace` (`{"name"}` or `null`), `linked_at`, `can_buy` and `buy_blocked_reason` (`plan_required` or `partner_managed`, or `null`), `price` (`monthly_micros` per paid account on any channel, `tier` of `standard`, `agency` or `agency_pro`, and optional `included_accounts` for the total workspace allowance, `1` on Business), `acknowledgement_version`, `accounts` (the count of connected accounts) and `metered` (false on an instance that does not bill, where accounts are charged nothing).
 - `GET /social/channels` answers `{"channels": [...]}`, one entry per channel: `channel` (`linkedin`, `instagram`, `whatsapp`, `telegram` or `facebook`), `label`, `auth_methods` (`password`, `cookie`, `qr`, `pairing_code`), `cookie_names` (`{"required", "optional"}` or `null`), `actions` (the step actions the channel offers), `signals` (what a branch can check), `consent_required`, `consent_bases`, `message_max_chars`, `comment_max_chars`, `voice_note_max_seconds`, `voice_script_max_chars`, `invite_note_max_chars`, `inmail_subject_max_chars`, `inmail_body_max_chars`, `max_post_age_days` and `reactions`.

@@ -19,6 +19,7 @@ type Account struct {
 	Channel                  string                               `json:"channel"`
 	Status                   string                               `json:"status"`
 	StatusReason             *string                              `json:"status_reason"`
+	InvitePause              *string                              `json:"invite_pause,omitempty"`
 	DisplayName              string                               `json:"display_name"`
 	Headline                 string                               `json:"headline"`
 	AvatarURL                string                               `json:"avatar_url"`
@@ -54,21 +55,26 @@ type Billing struct {
 	UnpaidSince   *time.Time `json:"unpaid_since"`
 }
 
-func toAccount(a *models.SocialAccount) *Account {
-	if a == nil {
-		return nil
-	}
+func accountSnapshot(a *models.SocialAccount) graphkit.SocialAccount {
 	var snap graphkit.SocialAccount
 	if len(a.Snapshot) > 0 {
 		_ = json.Unmarshal(a.Snapshot, &snap)
 	}
+	return snap
+}
+
+func toAccount(a *models.SocialAccount) *Account {
+	if a == nil {
+		return nil
+	}
+	snap := accountSnapshot(a)
 	out := &Account{
 		ID: a.ID, Channel: a.Channel, Status: a.Status, StatusReason: a.StatusReason, DisplayName: a.DisplayName, Headline: a.Headline,
 		AvatarURL: a.AvatarURL, ProfileURL: a.ProfileURL, PublicID: a.PublicID, Licences: a.Licences,
 		Limits: nonNilLimits(snap.Limits), WeeklyLimits: nonNilLimits(snap.WeeklyLimits), LimitCeilings: nonNilLimits(snap.LimitCeilings),
 		WeeklyLimitCeilings: nonNilLimits(snap.WeeklyLimitCeilings), Capabilities: snap.Capabilities, Voice: snap.Voice, WorkingHours: snap.WorkingHours,
 		Timezone: snap.Timezone, Warmup: snap.Warmup, Usage: snap.Usage, InmailCredits: snap.InmailCredits,
-		PendingInvites: snap.PendingInvites, AcceptanceRate: snap.AcceptanceRate, WithdrawInvitesAfterDays: snap.WithdrawInvitesAfterDays,
+		PendingInvites: snap.PendingInvites, AcceptanceRate: snap.AcceptanceRate, InvitePause: snap.InvitePause, WithdrawInvitesAfterDays: snap.WithdrawInvitesAfterDays,
 		Billing:     Billing{Mode: a.BillingMode, PaidThrough: a.PaidThrough, UnpaidSince: a.UnpaidSince},
 		ConnectedBy: a.UserID, ConnectedAt: a.ConnectedAt, UpdatedAt: a.UpdatedAt,
 	}
@@ -162,15 +168,37 @@ func (s *Service) snapshot(orgID uuid.UUID, sa *graphkit.SocialAccount, userID *
 }
 
 func (s *Service) record(ctx context.Context, orgID uuid.UUID, source repository.SocialSource, sa *graphkit.SocialAccount, userID *uuid.UUID, revive bool) (*models.SocialAccount, error) {
-	if sa == nil || sa.ID == "" {
-		return nil, nil
+	write, err := s.saveAccount(ctx, orgID, source, sa, userID, revive)
+	if write.Changed {
+		s.publishAccount(ctx, write.Account)
 	}
-	got, err := s.Repo.UpsertSocialAccounts(ctx, orgID, source, []repository.SocialSnapshot{s.snapshot(orgID, sa, userID)}, revive)
+	return write.Account, err
+}
+
+func (s *Service) saveAccount(ctx context.Context, orgID uuid.UUID, source repository.SocialSource, sa *graphkit.SocialAccount, userID *uuid.UUID, revive bool) (repository.SocialAccountWrite, error) {
+	if sa == nil || sa.ID == "" {
+		return repository.SocialAccountWrite{}, nil
+	}
+	got, err := s.saveSnapshots(ctx, orgID, source, []repository.SocialSnapshot{s.snapshot(orgID, sa, userID)}, revive)
 	if err != nil || len(got) == 0 {
+		return repository.SocialAccountWrite{}, err
+	}
+	return got[0], nil
+}
+
+func (s *Service) saveSnapshots(ctx context.Context, orgID uuid.UUID, source repository.SocialSource, snaps []repository.SocialSnapshot, revive bool) ([]repository.SocialAccountWrite, error) {
+	writes, err := s.Repo.UpsertSocialAccounts(ctx, orgID, source, snaps, revive)
+	if err != nil {
 		return nil, err
 	}
-	s.publishAccount(ctx, got[0])
-	return got[0], nil
+	// Refresh the shared pool once before dashboards fetch the new split.
+	for _, w := range writes {
+		if w.EligibilityChanged {
+			s.RefreshDemand(ctx, orgID)
+			break
+		}
+	}
+	return writes, nil
 }
 
 // owned is the workspace's account by Warmbly id; nil with errNotFound otherwise.
@@ -205,12 +233,14 @@ func (s *Service) RecordLinkedAccounts(ctx context.Context, orgID uuid.UUID, sou
 		}
 		snaps = append(snaps, s.snapshot(orgID, &accounts[i], nil))
 	}
-	got, err := s.Repo.UpsertSocialAccounts(ctx, orgID, source, snaps, true)
+	got, err := s.saveSnapshots(ctx, orgID, source, snaps, true)
 	if err != nil {
 		return err
 	}
-	for _, a := range got {
-		s.publishAccount(ctx, a)
+	for _, w := range got {
+		if w.Changed {
+			s.publishAccount(ctx, w.Account)
+		}
 	}
 	return nil
 }
@@ -306,9 +336,10 @@ func (s *Service) UpdateAccount(ctx context.Context, orgID, id uuid.UUID, patch 
 
 // Account actions.
 const (
-	ActionPause  = "pause"
-	ActionResume = "resume"
-	ActionResync = "resync"
+	ActionPause         = "pause"
+	ActionResume        = "resume"
+	ActionResumeInvites = "resume-invites"
+	ActionResync        = "resync"
 )
 
 // AccountAction pauses, resumes or resyncs an account at GraphKit.
@@ -325,11 +356,15 @@ func (s *Service) AccountAction(ctx context.Context, orgID, id uuid.UUID, action
 	switch action {
 	case ActionPause:
 		sa, err = api.PauseSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.pause"))
-	case ActionResume:
+	case ActionResume, ActionResumeInvites:
 		if a.UnpaidPaused {
 			return nil, errUnpaid
 		}
-		sa, err = api.ResumeSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.resume"))
+		if action == ActionResumeInvites {
+			sa, err = api.ResumeSocialInvites(ctx, ext(orgID), a.GraphKitID, opKey("account.resume-invites"))
+		} else {
+			sa, err = api.ResumeSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.resume"))
+		}
 	case ActionResync:
 		sa, err = api.ResyncSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.resync"))
 	default:
