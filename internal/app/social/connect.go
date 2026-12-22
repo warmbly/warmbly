@@ -460,7 +460,7 @@ func (s *Service) observe(ctx context.Context, row *models.SocialConnectSession,
 	}
 	// Keep the session open for reconciliation until the account has a billing period, even at zero cost.
 	succeeded := gs.Status == graphkit.ConnectSucceeded
-	settled := !succeeded || row.AccountID != nil
+	settled := !succeeded || row.Kind == graphkit.ConnectKindReconnect
 	if succeeded && acct != nil {
 		got, ok := s.startSeat(ctx, row, acct)
 		if got != nil {
@@ -503,15 +503,19 @@ func (s *Service) observe(ctx context.Context, row *models.SocialConnectSession,
 // startSeat starts the month a connect paid for. An account already paid ahead gives the new charge back;
 // a charge that never landed leaves the seat due at once, so the next billing run collects it.
 func (s *Service) startSeat(ctx context.Context, row *models.SocialConnectSession, acct *models.SocialAccount) (*models.SocialAccount, bool) {
-	if row.Kind != graphkit.ConnectKindConnect || row.AccountID != nil || acct.BillingMode != models.SocialBillingStore {
+	if row.Kind != graphkit.ConnectKindConnect || acct.BillingMode != models.SocialBillingStore {
+		return nil, true
+	}
+	// Older backends could attach the account during a checkpoint, before starting its first period.
+	if row.AccountID != nil && (row.Status == graphkit.ConnectSucceeded || acct.PaidThrough != nil || acct.RemovedAt != nil) {
 		return nil, true
 	}
 	orgID := row.OrganizationID
 	if row.ChargeKey != nil && acct.PaidKey != nil && *acct.PaidKey == *row.ChargeKey {
 		return nil, true
 	}
-	// A previously included month cannot cover a second account after removal and reactivation.
-	if acct.PaidThrough != nil && acct.PaidThrough.After(s.now()) && (acct.PaidMicros > 0 || row.ChargedMicros == 0) {
+	// Reactivation clears a prior free period in the database, so a live account keeps its coverage.
+	if acct.PaidThrough != nil && acct.PaidThrough.After(s.now()) {
 		s.refundSession(ctx, row)
 		return nil, true
 	}
@@ -538,7 +542,7 @@ func (s *Service) startSeat(ctx context.Context, row *models.SocialConnectSessio
 	}
 	got, err := s.Repo.GetAccount(ctx, orgID, acct.ID)
 	if err != nil || got == nil {
-		return nil, true
+		return nil, false
 	}
 	s.publishAccount(ctx, got)
 	return got, true

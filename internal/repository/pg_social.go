@@ -61,6 +61,8 @@ type SocialRepository interface {
 	// ReleaseSeats ends the reservation under key as unpaid; it returns the seats it released.
 	ReleaseSeats(ctx context.Context, orgID uuid.UUID, key string) ([]models.SocialAccount, error)
 	UnpaidSeats(ctx context.Context, orgID uuid.UUID) ([]models.SocialAccount, error)
+	ClaimUnpaidRemoval(ctx context.Context, a *models.SocialAccount, retryBefore time.Time) (*time.Time, error)
+	FinishUnpaidRemoval(ctx context.Context, a *models.SocialAccount, claim time.Time, removed bool) (bool, error)
 	SetUnpaidPaused(ctx context.Context, orgID, id uuid.UUID, paused bool) error
 	ExtendUnmeteredSeats(ctx context.Context, orgID uuid.UUID, dueBefore time.Time) error
 	SeatsDue(ctx context.Context, orgID uuid.UUID, dueBefore time.Time) ([]models.SocialAccount, error)
@@ -442,9 +444,13 @@ func retireLinkedAccounts(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (bool
 }
 
 func (r *socialRepository) SetSeatBilling(ctx context.Context, orgID, id uuid.UUID, mode string, monthly models.Micro, paidThrough *time.Time, paidKey *string, paidMicros models.Micro) error {
-	return r.exec(ctx, `UPDATE social_accounts SET billing_mode = $3, monthly_retail_micros = $4, paid_through = $5,
+	n, err := r.affected(ctx, `UPDATE social_accounts SET billing_mode = $3, monthly_retail_micros = $4, paid_through = $5,
 		paid_key = $6, paid_micros = $7, billing_failures = 0, unpaid_since = NULL, updated_at = now()
-		WHERE organization_id = $1 AND id = $2`, orgID, id, mode, monthly, paidThrough, paidKey, paidMicros)
+		WHERE organization_id = $1 AND id = $2 AND unpaid_removal_at IS NULL`, orgID, id, mode, monthly, paidThrough, paidKey, paidMicros)
+	if err == nil && n == 0 {
+		return ErrSocialSeatChanged
+	}
+	return err
 }
 
 // ---- seat billing ---------------------------------------------------------
@@ -504,7 +510,7 @@ func (r *socialRepository) PendingSeatKeys(ctx context.Context, orgID uuid.UUID,
 	return out, rows.Err()
 }
 
-const reservableSocialSeats = `organization_id = $1 AND ` + socialSeat + ` AND pending_charge_key IS NULL`
+const reservableSocialSeats = `organization_id = $1 AND ` + socialSeat + ` AND pending_charge_key IS NULL AND unpaid_removal_at IS NULL`
 
 const socialPaymentDue = `(deferred_paid_through = paid_through OR (billing_failures = 0 AND paid_through < $2)
 		OR (billing_failures > 0 AND (billing_attempted_at IS NULL OR billing_attempted_at < $3)))`
@@ -576,6 +582,34 @@ func (r *socialRepository) UnpaidSeats(ctx context.Context, orgID uuid.UUID) ([]
 		ORDER BY paid_through, id`, orgID)
 }
 
+// Claim the same unpaid period the sweep saw. A lost provider response is retried under the original removal key.
+func (r *socialRepository) ClaimUnpaidRemoval(ctx context.Context, a *models.SocialAccount, retryBefore time.Time) (*time.Time, error) {
+	var claim time.Time
+	err := r.db.QueryRow(ctx, `UPDATE social_accounts SET unpaid_removal_at = statement_timestamp()
+		WHERE organization_id = $1 AND id = $2 AND billing_mode = 'store' AND removed_at IS NULL
+			AND paid_through = $3 AND unpaid_since IS NOT DISTINCT FROM $4 AND billing_failures > 0 AND pending_charge_key IS NULL
+			AND (unpaid_removal_at < $5 OR (unpaid_removal_at IS NULL AND NOT
+				(lock_social_allowance($1) AND id IS NOT DISTINCT FROM (SELECT id FROM first_social_seat($1)))))
+		RETURNING unpaid_removal_at`, a.OrganizationID, a.ID, a.PaidThrough, a.UnpaidSince, retryBefore).Scan(&claim)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &claim, nil
+}
+
+// Only the current claim can finish the removal or release the account after a definite refusal.
+func (r *socialRepository) FinishUnpaidRemoval(ctx context.Context, a *models.SocialAccount, claim time.Time, removed bool) (bool, error) {
+	n, err := r.affected(ctx, `UPDATE social_accounts SET unpaid_removal_at = NULL, updated_at = now(),
+		status = CASE WHEN $5 THEN 'removed' ELSE status END,
+		removed_at = CASE WHEN $5 THEN COALESCE(removed_at, $4) ELSE removed_at END
+		WHERE organization_id = $1 AND id = $2 AND paid_through = $3 AND unpaid_removal_at = $4`,
+		a.OrganizationID, a.ID, a.PaidThrough, claim, removed)
+	return n > 0, err
+}
+
 func (r *socialRepository) PausedPaidSeats(ctx context.Context, orgID uuid.UUID) ([]models.SocialAccount, error) {
 	return r.accounts(ctx, `SELECT `+socialAccountColumns+` FROM social_accounts
 		WHERE organization_id = $1 AND `+socialSeat+` AND unpaid_paused AND billing_failures = 0 AND pending_charge_key IS NULL
@@ -590,12 +624,12 @@ func (r *socialRepository) SetUnpaidPaused(ctx context.Context, orgID, id uuid.U
 func (r *socialRepository) ExtendUnmeteredSeats(ctx context.Context, orgID uuid.UUID, dueBefore time.Time) error {
 	return r.exec(ctx, `UPDATE social_accounts SET paid_through = paid_through + interval '1 month', billing_failures = 0,
 		unpaid_since = NULL, updated_at = now()
-		WHERE organization_id = $1 AND `+socialSeat+` AND pending_charge_key IS NULL AND paid_through < $2`, orgID, dueBefore)
+		WHERE `+reservableSocialSeats+` AND paid_through < $2`, orgID, dueBefore)
 }
 
 func (r *socialRepository) SeatsDue(ctx context.Context, orgID uuid.UUID, dueBefore time.Time) ([]models.SocialAccount, error) {
 	return r.accounts(ctx, `SELECT `+socialAccountColumns+` FROM social_accounts
-		WHERE organization_id = $1 AND `+socialSeat+` AND pending_charge_key IS NULL AND paid_through < $2 ORDER BY paid_through, id`, orgID, dueBefore)
+		WHERE `+reservableSocialSeats+` AND paid_through < $2 ORDER BY paid_through, id`, orgID, dueBefore)
 }
 
 // paidAheadOfRemoval is a removed seat whose last paid month starts after it was removed.

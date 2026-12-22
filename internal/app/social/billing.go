@@ -3,6 +3,7 @@ package social
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"time"
@@ -19,6 +20,9 @@ import (
 
 // unpaidRemoveAfter is how long past its paid month an unpaid seat stays paused before it is removed.
 const unpaidRemoveAfter = 7 * 24 * time.Hour
+
+// Allow GraphKit's four 20-second attempts and three backoffs of up to 15 seconds to finish.
+const unpaidRemovalRetry = 3 * time.Minute
 
 // FirstSeatAt implements store.Social.
 func (s *Service) FirstSeatAt(ctx context.Context, orgID uuid.UUID) (*time.Time, error) {
@@ -224,25 +228,8 @@ func (s *Service) EnforceUnpaidSeats(ctx context.Context, orgID uuid.UUID) error
 		}
 		stamp := strconv.FormatInt(a.PaidThrough.Unix(), 10)
 		if !now.Before(a.PaidThrough.Add(unpaidRemoveAfter)) {
-			sa, err := s.api(ctx, orgID).RemoveSocialAccount(ctx, ext(orgID), a.GraphKitID, "social:unpaid-remove:"+a.ID.String()+":"+stamp)
-			if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeNotFound {
-				err = nil
-			}
-			if err != nil {
-				log.Warn().Err(err).Str("account_id", a.ID.String()).Msg("social: removing an unpaid seat failed; retried on the next pass")
-				continue
-			}
-			if sa != nil {
-				_, _ = s.record(ctx, orgID, repository.SocialSource{}, sa, nil, false)
-			}
-			if err := s.Repo.MarkRemoved(ctx, orgID, a.ID, now); err != nil {
+			if err := s.removeUnpaid(ctx, a, stamp); err != nil {
 				return err
-			}
-			if won, _ := s.Repo.SetSeatNotice(ctx, a.ID, "removed:"+stamp); won {
-				s.Store.NotifyBilling(ctx, orgID, models.SocialChannelLabel(channelOr(a.Channel))+" account "+accountName(a)+" was removed",
-					fmt.Sprintf("Its seat stayed unpaid for a week after %s, so the account was disconnected from Warmbly. Connect it again once your card is updated.",
-						a.PaidThrough.Format("Jan 2, 2006")),
-					"/app/settings/social", "social_seat_removed_"+a.ID.String())
 			}
 			continue
 		}
@@ -265,6 +252,46 @@ func (s *Service) EnforceUnpaidSeats(ctx context.Context, orgID uuid.UUID) error
 				store.PayLink, "social_seat_paused_"+a.ID.String())
 		}
 	}
+	return nil
+}
+
+func (s *Service) removeUnpaid(ctx context.Context, a *models.SocialAccount, stamp string) error {
+	orgID := a.OrganizationID
+	api, err := s.resolveAPI(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	claim, err := s.Repo.ClaimUnpaidRemoval(ctx, a, s.now().Add(-unpaidRemovalRetry))
+	if err != nil || claim == nil {
+		return err
+	}
+	sa, err := api.RemoveSocialAccount(ctx, ext(orgID), a.GraphKitID, "social:unpaid-remove:"+a.ID.String()+":"+stamp)
+	ge, ok := graphkit.AsError(err)
+	if err != nil && (!ok || ge.Code != graphkit.CodeNotFound) {
+		log.Warn().Err(err).Str("account_id", a.ID.String()).Msg("social: removing an unpaid seat failed; retried on the next pass")
+		// Keep an ambiguous outcome reserved until GraphKit answers the same request.
+		if ok && ge.Status >= http.StatusBadRequest && ge.Status < http.StatusInternalServerError && ge.Status != http.StatusRequestTimeout && ge.Status != http.StatusConflict {
+			_, err = s.Repo.FinishUnpaidRemoval(ctx, a, *claim, false)
+			return err
+		}
+		return nil
+	}
+	removed, err := s.Repo.FinishUnpaidRemoval(ctx, a, *claim, true)
+	if err != nil || !removed {
+		return err
+	}
+	if sa != nil && !sa.UpdatedAt.IsZero() {
+		_, _ = s.saveAccount(ctx, orgID, api.source, sa, nil, false)
+	}
+	if a.Status == graphkit.SocialActive {
+		s.RefreshDemand(ctx, orgID)
+	}
+	a.Status = graphkit.SocialRemoved
+	s.publishAccount(ctx, a)
+	s.Store.NotifyBilling(ctx, orgID, models.SocialChannelLabel(channelOr(a.Channel))+" account "+accountName(a)+" was removed",
+		fmt.Sprintf("Its seat stayed unpaid for a week after %s, so the account was disconnected from Warmbly. Connect it again once your card is updated.",
+			a.PaidThrough.Format("Jan 2, 2006")),
+		"/app/settings/social", "social_seat_removed_"+a.ID.String())
 	return nil
 }
 

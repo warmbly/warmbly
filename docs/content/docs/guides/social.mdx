@@ -60,9 +60,9 @@ The password, cookie, phone number or code you enter goes to GraphKit once, to s
 
 If starting a connection takes more than 15 seconds, select **Hide for now**. Stay on **Social accounts** and choose **Return to connection** to pick up the same sign-in.
 
-If you lose the response, **Check again** retries the same request. The original request may already have reached Warmbly. If Warmbly cannot confirm what happened, check your accounts and billing before starting over.
+If you lose the response while starting a connection, before you enter sign-in details, **Check again** retries the same request. If Warmbly cannot confirm whether the connection started, check your accounts and billing before starting over.
 
-After you sign in, Warmbly may take a little longer to finish setting up the account. The window updates automatically. You do not need to enter your credentials again.
+If you lose the response after submitting your sign-in details or a verification code, leave the window open and watch for the next step. Check **Settings > Social accounts** in another tab to see if the account connected. **Check again** only appears when starting a connection. If the window never updates, let the 20-minute session expire and check your accounts and billing before starting over.
 
 If the sign-in fails, you cancel it, or it expires, the first month it charged is refunded to the balance in full. Start a new connection to try again.
 
@@ -82,12 +82,12 @@ On Starter and Grow, each account costs $49 a month. Agency pays $32 a month per
 - For paid accounts, Warmbly charges the first month when you start the connection. Later months appear on the same bill as your purchased mailboxes. Your billing day is set by your first purchased mailbox or first social account. If a social account price is temporarily unavailable, Warmbly collects the mailbox bill on schedule and charges for the social account separately once it confirms the price.
 - Warmbly uses your plan on the billing date. If you leave Business, the account it covered renews at your new rate. A plan change does not refund a month already paid.
 - Removing an account stops its next charge. The month in progress is not refunded; a month already charged ahead of your billing day that has not started yet is refunded to the balance.
-- Connecting a removed account again uses the current price for a new account. If you already paid for the rest of that month, Warmbly refunds the new charge and keeps the original renewal date.
+- Connecting a removed account again uses the current price for a new account. If you already paid for the rest of that month, Warmbly refunds the new charge and keeps the original renewal date. A free month ends when you remove the account.
 - Self-hosted instances do not charge for accounts by default. Operators who enable billing can set prices in the [admin panel](../development/configuration.mdx).
 
 ### When a payment fails
 
-If an unpaid account becomes the one included with Business, the account list and **Billing** tab show both the allowance and the overdue payment until the next billing check. Warmbly applies the allowance without charging your card and resumes the account if the missed payment paused it.
+If an unpaid account becomes the one included with Business before removal starts, the account list and **Billing** tab show both the allowance and the overdue payment until the next billing check. Warmbly applies the allowance without charging your card and resumes the account if the missed payment paused it. Once removal starts, a plan change cannot stop it. Connect the account again after removal finishes.
 
 If a month cannot be collected, the people who manage billing are told how to fix it and Warmbly tries again every day. The account keeps working until the end of the month it paid for, then pauses. A payment within the following 7 days charges the month and resumes the account; after that the account is removed and has to be connected again. A paused account cannot be resumed by hand while its month is unpaid.
 
