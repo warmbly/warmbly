@@ -2,21 +2,6 @@ package main
 
 import (
 	"context"
-<<<<<<< New base: Merge pull request #1577 from warmbly/feat/unibox-campaign-filter-history
-	"github.com/warmbly/warmbly/internal/app/cloudlink"
-	"github.com/warmbly/warmbly/internal/app/consumermetrics"
-	emailverifyapp "github.com/warmbly/warmbly/internal/app/emailverify"
-	"github.com/warmbly/warmbly/internal/app/mailpush"
-	"github.com/warmbly/warmbly/internal/app/skills"
-	"github.com/warmbly/warmbly/internal/app/slackapp"
-||||||| Common ancestor
-	"github.com/warmbly/warmbly/internal/app/cloudlink"
-	"github.com/warmbly/warmbly/internal/app/consumermetrics"
-	emailverifyapp "github.com/warmbly/warmbly/internal/app/emailverify"
-	"github.com/warmbly/warmbly/internal/app/mailpush"
-	"github.com/warmbly/warmbly/internal/app/slackapp"
-=======
->>>>>>> Current commit: feat: add full Twenty CRM integration
 	"log"
 	"os"
 	"os/signal"
