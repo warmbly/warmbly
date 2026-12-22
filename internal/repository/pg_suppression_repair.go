@@ -286,7 +286,8 @@ func (r *suppressionRepairRepository) repairOnce(ctx context.Context, run *Suppr
 	}
 	// The flag never lapses, so only a newly effective permanent block clears it.
 	clearFlag := merged.ExpiresAt == nil && (existing == nil || !existing.active || existing.ExpiresAt != nil)
-	const contacts = ` WHERE organization_id = $1 AND email <> '' AND LOWER(email) = $2 AND subscribed IS DISTINCT FROM FALSE`
+	const matchContact = ` WHERE organization_id = $1 AND email <> '' AND LOWER(email) = $2`
+	const contacts = matchContact + ` AND subscribed IS TRUE`
 	if !apply {
 		if clearFlag {
 			err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM contacts`+contacts, orgID, addr).Scan(&res.ContactsUnsubscribed)
@@ -314,6 +315,7 @@ func (r *suppressionRepairRepository) repairOnce(ctx context.Context, run *Suppr
 		return none, err
 	}
 	// A stale selection must never remove a newly combined or corrected entry.
+	previousID := merged.ID
 	err = tx.QueryRow(ctx, `
 		UPDATE suppressed_recipients
 		SET id = gen_random_uuid(), email = $3, reason = $4, source = $5, campaign_id = $6, expires_at = $7, metadata = $8, created_at = $9, updated_at = NOW()
@@ -322,8 +324,15 @@ func (r *suppressionRepairRepository) repairOnce(ctx context.Context, run *Suppr
 	if err != nil {
 		return none, err
 	}
+	if existing != nil {
+		// Moving an existing decision to its new ID does not change the preview count.
+		if _, err := tx.Exec(ctx, `UPDATE contacts SET subscription_suppression_id = $3`+matchContact+
+			` AND subscription_suppression_id = $4`, orgID, addr, merged.ID, previousID); err != nil {
+			return none, err
+		}
+	}
 	if clearFlag {
-		tag, err := tx.Exec(ctx, `UPDATE contacts SET subscribed = FALSE, updated_at = NOW()`+contacts, orgID, addr)
+		tag, err := tx.Exec(ctx, `UPDATE contacts SET subscribed = FALSE, subscription_suppression_id = $3, updated_at = NOW()`+contacts, orgID, addr, merged.ID)
 		if err != nil {
 			return none, err
 		}

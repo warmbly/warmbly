@@ -44,7 +44,7 @@ func (d Deps) registerSuppressionTools(r *Registry) {
 
 	r.Register(Tool{
 		Name:        "remove_suppression",
-		Description: "Lift one suppression, letting campaigns mail that recipient again. Check why it was suppressed first: undoing somebody's own unsubscribe or a spam complaint is not something to do on a guess. Requires user approval.",
+		Description: "Lift one suppression. Other blocks and independent contact opt-outs still apply when removing a team entry. Check why it was suppressed first: undoing somebody's own unsubscribe or a spam complaint is not something to do on a guess. Requires user approval.",
 		InputSchema: objectSchema(map[string]any{
 			"suppression_id": strProp("The suppression's UUID, from list_suppressions."),
 		}, "suppression_id"),

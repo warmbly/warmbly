@@ -685,7 +685,7 @@ If you interrupt a scan or an entry fails, the report is partial and the JSON fi
 
 Upgrade every backend first. Review the dry run and [back up](#backup) before using `--apply`. There is no undo command. Repeat the dry run after importing a workspace archive written by an older version.
 
-Each corrected or merged entry gets a new ID. Refresh open suppression lists before removing an entry. The workspace keeps the latest removal time for each stored email value. Upgraded backends also record recipient resubscriptions even when no exact address entry exists. This record travels with [Contacts](../guides/workspace-export-import.mdx) and is independent of audit log retention.
+Each corrected or merged entry gets a new ID. The command carries forward which contacts a team entry switched off. Moving that record alone does not count towards **Contacts off**. Refresh open suppression lists before removing an entry. The workspace keeps the latest removal time for each stored email value. Upgraded backends also record recipient resubscriptions even when no exact address entry exists. This record travels with [Contacts](../guides/workspace-export-import.mdx) and is independent of audit log retention.
 
 Check older entries before applying changes. For removals before migration 000477, the command can only consult the retained audit log. Confirm the recipient's current consent for older entries and resubscriptions handled by a previous backend during an upgrade or rollback. Entries with a recorded removal since creation are left for review in **Contacts > Suppression list**.
 

@@ -220,6 +220,17 @@ func orgAddressHolders(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, userID s
 	return out, nil
 }
 
+// Omit the column for enrichment so only an explicit choice supersedes a suppression.
+func subscriptionAssignment(subscribed *bool) string {
+	if subscribed == nil {
+		return ""
+	}
+	if *subscribed {
+		return "subscribed = TRUE,"
+	}
+	return "subscribed = FALSE,"
+}
+
 func (r *contactRepository) Add(ctx context.Context, userID string, orgID uuid.UUID, contacts []models.AddContact) ([]models.Contact, *errx.Error) {
 	// Validate userID up front. The handler should have caught a
 	// malformed JWT subject, but a defensive check here keeps any
@@ -388,10 +399,6 @@ func (r *contactRepository) Add(ctx context.Context, userID string, orgID uuid.U
 			vStatus, vSub, vReason, vProvider = lead.Verification.Status, lead.Verification.SubStatus, lead.Verification.Reason, lead.Verification.Provider
 		}
 		insertBatch.Queue(
-			// $9 and $10 are the same value: a parameter used both as an
-			// INSERT value and inside the DO UPDATE set gives Postgres two
-			// inference sites for one placeholder, so it is passed twice with
-			// explicit casts. NULL means "leave the flag alone".
 			`INSERT INTO contacts (
 			 id, user_id, organization_id, first_name, last_name, email, company, phone, custom_fields, subscribed,
 			 source, source_detail, first_seen_at,
@@ -399,11 +406,11 @@ func (r *contactRepository) Add(ctx context.Context, userID string, orgID uuid.U
 			 verification_source, is_catch_all, verification_checked_at
 			 ) VALUES (
 			  gen_random_uuid(), $1, $2, $3, $4, LOWER($5), $6, $7, $8, COALESCE($9::boolean, TRUE),
-			  $11, $12, NOW(),
-			  COALESCE(NULLIF($13::text, ''), 'unknown'), $14, $15, $16,
-			  CASE WHEN $13::text <> '' THEN 'imported' ELSE '' END,
-			  ($14::text = 'catch_all'),
-			  CASE WHEN $13::text <> '' THEN NOW() ELSE NULL END
+			  $10, $11, NOW(),
+			  COALESCE(NULLIF($12::text, ''), 'unknown'), $13, $14, $15,
+			  CASE WHEN $12::text <> '' THEN 'imported' ELSE '' END,
+			  ($13::text = 'catch_all'),
+			  CASE WHEN $12::text <> '' THEN NOW() ELSE NULL END
 			 )
 			 ON CONFLICT (user_id, (LOWER(email))) WHERE email <> '' DO UPDATE SET
 			  organization_id = COALESCE(contacts.organization_id, EXCLUDED.organization_id),
@@ -414,16 +421,16 @@ func (r *contactRepository) Add(ctx context.Context, userID string, orgID uuid.U
 			  company = COALESCE(NULLIF(EXCLUDED.company, ''), contacts.company),
 			  phone = COALESCE(NULLIF(EXCLUDED.phone, ''), contacts.phone),
 			  custom_fields = contacts.custom_fields || EXCLUDED.custom_fields,
-			  subscribed = COALESCE($10::boolean, contacts.subscribed),
+			  `+subscriptionAssignment(lead.Subscribed)+`
 			  -- A verdict in the file replaces whatever was recorded; a file
 			  -- without one leaves the existing verdict alone.
-			  verification_status = CASE WHEN $13::text <> '' THEN $13 ELSE contacts.verification_status END,
-			  verification_sub_status = CASE WHEN $13::text <> '' THEN $14 ELSE contacts.verification_sub_status END,
-			  verification_reason = CASE WHEN $13::text <> '' THEN $15 ELSE contacts.verification_reason END,
-			  verification_provider = CASE WHEN $13::text <> '' THEN $16 ELSE contacts.verification_provider END,
-			  verification_source = CASE WHEN $13::text <> '' THEN 'imported' ELSE contacts.verification_source END,
-			  is_catch_all = CASE WHEN $13::text <> '' THEN ($14::text = 'catch_all') ELSE contacts.is_catch_all END,
-			  verification_checked_at = CASE WHEN $13::text <> '' THEN NOW() ELSE contacts.verification_checked_at END,
+			  verification_status = CASE WHEN $12::text <> '' THEN $12 ELSE contacts.verification_status END,
+			  verification_sub_status = CASE WHEN $12::text <> '' THEN $13 ELSE contacts.verification_sub_status END,
+			  verification_reason = CASE WHEN $12::text <> '' THEN $14 ELSE contacts.verification_reason END,
+			  verification_provider = CASE WHEN $12::text <> '' THEN $15 ELSE contacts.verification_provider END,
+			  verification_source = CASE WHEN $12::text <> '' THEN 'imported' ELSE contacts.verification_source END,
+			  is_catch_all = CASE WHEN $12::text <> '' THEN ($13::text = 'catch_all') ELSE contacts.is_catch_all END,
+			  verification_checked_at = CASE WHEN $12::text <> '' THEN NOW() ELSE contacts.verification_checked_at END,
 			  updated_at = NOW()
 			 -- The unique index is per member, so the row it names can sit in
 			 -- another workspace the member belongs to; only this one is written.
@@ -432,7 +439,7 @@ func (r *contactRepository) Add(ctx context.Context, userID string, orgID uuid.U
 			 -- upsert that hit an existing contact is not a creation.
 			 RETURNING id, first_name, last_name, email, company, phone, custom_fields, subscribed, updated_at, created_at, (xmax = 0)`,
 			owner, orgID, lead.FirstName, lead.LastName, lead.Email, lead.Company, lead.Phone, lead.CustomFields,
-			lead.Subscribed, lead.Subscribed, string(lead.Source), lead.SourceDetail,
+			lead.Subscribed, string(lead.Source), lead.SourceDetail,
 			vStatus, vSub, vReason, vProvider,
 		)
 	}
@@ -924,7 +931,7 @@ func (r *contactRepository) SetContactLocations(ctx context.Context, results []C
 func (r *contactRepository) SetSubscribedByEmail(ctx context.Context, orgID uuid.UUID, email string, subscribed bool) error {
 	_, err := resultDB(ctx, r.DB).Exec(ctx,
 		`UPDATE contacts SET subscribed = $3, updated_at = NOW()
-		 WHERE organization_id = $1 AND email <> '' AND LOWER(email) = LOWER($2) AND subscribed IS DISTINCT FROM $3`,
+		 WHERE organization_id = $1 AND email <> '' AND LOWER(email) = LOWER($2) AND (subscribed IS DISTINCT FROM $3 OR subscription_suppression_id IS NOT NULL)`,
 		orgID, email, subscribed)
 	return err
 }
@@ -3704,22 +3711,22 @@ func (r *contactRepository) ImportUpdate(ctx context.Context, orgID uuid.UUID, r
 			  company = COALESCE(NULLIF($5, ''), company),
 			  phone = COALESCE(NULLIF($6, ''), phone),
 			  custom_fields = custom_fields || $7::jsonb,
-			  subscribed = COALESCE($8::boolean, subscribed),
-			  verification_status = CASE WHEN $9::text <> '' THEN $9 ELSE verification_status END,
-			  verification_sub_status = CASE WHEN $9::text <> '' THEN $10 ELSE verification_sub_status END,
-			  verification_reason = CASE WHEN $9::text <> '' THEN $11 ELSE verification_reason END,
-			  verification_provider = CASE WHEN $9::text <> '' THEN $12 ELSE verification_provider END,
-			  verification_source = CASE WHEN $9::text <> '' THEN 'imported' ELSE verification_source END,
-			  is_catch_all = CASE WHEN $9::text <> '' THEN ($10::text = 'catch_all') ELSE is_catch_all END,
-			  verification_checked_at = CASE WHEN $9::text <> '' THEN NOW() ELSE verification_checked_at END,
+			  `+subscriptionAssignment(c.Subscribed)+`
+			  verification_status = CASE WHEN $8::text <> '' THEN $8 ELSE verification_status END,
+			  verification_sub_status = CASE WHEN $8::text <> '' THEN $9 ELSE verification_sub_status END,
+			  verification_reason = CASE WHEN $8::text <> '' THEN $10 ELSE verification_reason END,
+			  verification_provider = CASE WHEN $8::text <> '' THEN $11 ELSE verification_provider END,
+			  verification_source = CASE WHEN $8::text <> '' THEN 'imported' ELSE verification_source END,
+			  is_catch_all = CASE WHEN $8::text <> '' THEN ($9::text = 'catch_all') ELSE is_catch_all END,
+			  verification_checked_at = CASE WHEN $8::text <> '' THEN NOW() ELSE verification_checked_at END,
 			  updated_at = NOW()
 			WHERE id = $1 AND organization_id = $2
-			  AND ($13::timestamp IS NULL OR (updated_at = $13 AND email = $14))
-			  AND ($13::timestamp IS NULL OR octet_length((COALESCE(custom_fields, '{}'::jsonb) || $7::jsonb)::text) <= $15)`,
+			  AND ($12::timestamp IS NULL OR (updated_at = $12 AND email = $13))
+			  AND ($12::timestamp IS NULL OR octet_length((COALESCE(custom_fields, '{}'::jsonb) || $7::jsonb)::text) <= $14)`,
 			row.ID, orgID,
 			strings.TrimSpace(c.FirstName), strings.TrimSpace(c.LastName),
 			strings.TrimSpace(c.Company), strings.TrimSpace(c.Phone),
-			fields, c.Subscribed,
+			fields,
 			vStatus, vSub, vReason, vProvider,
 			expectedAt, expectedEmail, config.MaxContactSize,
 		)

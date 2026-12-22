@@ -42,3 +42,23 @@ $$;
 CREATE TRIGGER remember_suppression_lift AFTER DELETE ON public.suppressed_recipients
 FOR EACH ROW WHEN (OLD.kind = 'email')
 EXECUTE FUNCTION public.remember_suppression_lift();
+
+-- Only the suppression that switched this contact off can restore the flag.
+ALTER TABLE public.contacts ADD COLUMN subscription_suppression_id uuid;
+
+CREATE FUNCTION public.clear_subscription_suppression() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.subscription_suppression_id := NULL;
+    RETURN NEW;
+END;
+$$;
+
+-- An explicit opt-out counts even if the contact was already off, including on older writers.
+CREATE TRIGGER contact_subscription_decision BEFORE UPDATE OF subscribed ON public.contacts
+FOR EACH ROW WHEN (OLD.subscription_suppression_id IS NOT NULL
+                   AND NEW.subscription_suppression_id = OLD.subscription_suppression_id)
+EXECUTE FUNCTION public.clear_subscription_suppression();
+
+CREATE TRIGGER contact_subscription_address BEFORE UPDATE OF email ON public.contacts
+FOR EACH ROW WHEN (OLD.subscription_suppression_id IS NOT NULL AND LOWER(OLD.email) IS DISTINCT FROM LOWER(NEW.email))
+EXECUTE FUNCTION public.clear_subscription_suppression();

@@ -16,13 +16,15 @@ import (
 // maxAddress bounds a stored address, which is also an index key.
 const maxAddress = 320
 
+const mailboxHost = `(?:[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)*|\[[0-9A-Za-z.:]+\])`
+
 var (
 	// domain matches a bare host ("acme.com", "mail.acme.co.uk").
 	domain = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 	// mailDomain is looser than domain: an address may use an internal or non-ASCII host.
-	mailDomain = regexp.MustCompile(`^(?:[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)*|\[[0-9A-Za-z.:]+\])$`)
+	mailDomain = regexp.MustCompile(`^` + mailboxHost + `$`)
 	// addressLike finds addresses written inside a display name or a comment.
-	addressLike = regexp.MustCompile(`[^\s<>()\[\]",;:\\@]+@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+`)
+	addressLike = regexp.MustCompile(`[^\s<>()\[\]",;:\\@]+@` + mailboxHost)
 )
 
 // A display name in an unknown charset is dropped anyway, so it never fails the address.

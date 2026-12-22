@@ -516,12 +516,12 @@ const addTeamSuppressionSQL = `
 			metadata = EXCLUDED.metadata,
 			updated_at = NOW()
 		WHERE suppressed_recipients.source IN ('manual', 'import') OR suppressed_recipients.expires_at <= NOW()
-		RETURNING organization_id, email, kind
+		RETURNING id, organization_id, email, kind
 	), updated AS (
-		UPDATE contacts c SET subscribed = FALSE, updated_at = NOW()
+		UPDATE contacts c SET subscribed = FALSE, subscription_suppression_id = w.id, updated_at = NOW()
 		FROM written w
 		WHERE c.organization_id = w.organization_id AND w.kind = 'email'
-		  AND c.email <> '' AND LOWER(c.email) = w.email AND c.subscribed IS DISTINCT FROM FALSE
+		  AND c.email <> '' AND LOWER(c.email) = w.email AND c.subscribed IS TRUE
 	)
 	SELECT EXISTS (SELECT 1 FROM written)
 	`
@@ -612,12 +612,13 @@ func (r *advancedOutreachRepository) deleteSuppression(ctx context.Context, orga
 			WHERE organization_id = $1 AND id = $2 AND updated_at = $3
 			  AND (NOT $4::boolean OR (kind = 'email' AND source = 'unsubscribe' AND metadata->>'via' = 'reply'
 			       AND metadata->>'`+replyOptOutCheckKey+`' IS NULL))
-			RETURNING email, kind
+			RETURNING id, email, kind, source
 		), restored AS (
-			UPDATE contacts c SET subscribed = TRUE, updated_at = NOW()
+			UPDATE contacts c SET subscribed = TRUE, subscription_suppression_id = NULL, updated_at = NOW()
 			FROM removed r
 			WHERE c.organization_id = $1 AND r.kind = 'email' AND c.email <> ''
 			  AND LOWER(c.email) = LOWER(r.email) AND c.subscribed IS DISTINCT FROM TRUE
+			  AND (r.source NOT IN ('manual', 'import') OR c.subscription_suppression_id = r.id)
 		)
 		SELECT EXISTS (SELECT 1 FROM removed)`, organizationID, id, updatedAt, replyOnly).Scan(&deleted)
 	return deleted, err

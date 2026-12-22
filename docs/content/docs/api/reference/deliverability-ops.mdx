@@ -268,7 +268,7 @@ Auth: **Scope** `READ_CONTACTS` · **Org permission** `view_contacts`
 
 `POST /suppressions`
 
-Adds up to 5000 entries per request. Use a single mailbox such as `jane@intranet` or `Jane Doe <jane@acme.com>`, or a domain such as `acme.com` or `@acme.com`. The service drops display names and matches the plain address. Lists, groups and ambiguous entries appear in `skipped` as submitted. Existing team entries update in place. Active unsubscribes, complaints and bounces keep their original source, reason and expiry.
+Adds up to 5000 entries per request. Use a single mailbox such as `jane@intranet` or `Jane Doe <jane@acme.com>`, or a domain such as `acme.com` or `@acme.com`. The service drops display names and matches the plain address. Lists, groups and ambiguous entries appear in `skipped` as submitted. This includes a different mailbox in a name or comment, such as `jane@intranet (ops@hq)`. Existing team entries update in place. Active unsubscribes, complaints and bounces keep their original source, reason and expiry.
 
 Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 
@@ -299,7 +299,7 @@ Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 
 `DELETE /suppressions/:id`
 
-Lifts one entry, so campaigns can email the address (or every address at the domain) again. Removing an address entry also restores the matching contact's `subscribed` flag. The removal is written to the audit log with the entry's value, kind and source, since lifting an opt-out the recipient made themselves is the action a compliance review looks for.
+Lifts one entry. Other suppressions still apply. Removing a team address entry restores `subscribed` only for contacts it switched off, provided no later subscription decision or address change intervened. When that history is unavailable, the flag stays off. The removal is written to the audit log with the entry's value, kind and source, since lifting an opt-out the recipient made themselves is the action a compliance review looks for.
 
 Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 

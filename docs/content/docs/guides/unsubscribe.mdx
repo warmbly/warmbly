@@ -160,11 +160,11 @@ The list is workspace-wide. An entry stops the address in every campaign, in new
 
 An address copied from a mail client can keep its name. The dialog shows `Jane Doe <jane@acme.com>`, `<jane@acme.com>` and `jane@acme.com (Jane (work))` as `jane@acme.com`. If a name or comment includes a second address, paste just the address you want to add.
 
-Internal addresses such as `jane@intranet` work too. If an address already has an active unsubscribe, complaint or bounce, the dialog reports it as unchanged. The original block keeps its reason and expiry. No additional team block is created for that address.
+Internal addresses such as `jane@intranet` work too. A name or comment that mentions a different address, such as `jane@intranet (ops@hq)`, makes the entry ambiguous. Paste each address separately. If an address already has an active unsubscribe, complaint or bounce, the dialog reports it as unchanged. The original block keeps its reason and expiry. No additional team block is created for that address.
 
 Check that each saved entry shows a plain address or domain before sending. On a self-hosted instance, [`warmblyctl org repair-suppressions`](../development/warmblyctl.mdx#org-repair-suppressions) can check existing entries and flag any that need your review.
 
-**Removing entries.** Each entry has a **Remove** action, and a suppressed contact's drawer shows the same. Removing an entry the recipient made themselves, by unsubscribing, complaining or bouncing, is confirmed with a stronger warning and recorded in the audit log with who lifted it and why the address was listed. Removing an address also restores the contact's **Subscribed** flag, so the two never disagree.
+**Removing entries.** Each entry has a **Remove** action, and a suppressed contact's drawer shows the same. Removing an entry the recipient made themselves, by unsubscribing, complaining or bouncing, is confirmed with a stronger warning and recorded in the audit log with who lifted it and why the address was listed. Removing a team entry restores **Subscribed** only for contacts that entry switched off. Contacts who were already off or opted out later stay off. Older entries without a record of what changed leave the flag alone.
 
 **Contacts and the Subscribed flag.** The contact's own **Subscribed** toggle is a second gate: a contact switched off is skipped by every campaign even with no suppression entry. An opt-out sets both, so a contact who unsubscribed reads as unsubscribed everywhere.
 
