@@ -28,18 +28,18 @@ type SearchResult struct {
 
 // SearchClient is the pluggable web-search backend the search_web tool (M2)
 // calls. Kept an interface so the hosted product and self-hosters can swap
-// backends (Serper, SearXNG, DDGS, Jina, Brave, Tavily, Keenable) without touching the tool.
+// backends (Serper, SearXNG, DDGS, Jina, Brave, Tavily, Keenable, Firecrawl) without touching the tool.
 type SearchClient interface {
 	Search(ctx context.Context, query string, limit int) ([]SearchResult, error)
 }
 
 // SearchProviders are the web-search backends NewSearchClient speaks.
-var SearchProviders = []string{"serper", "searxng", "ddgs", "jina", "brave", "tavily", "keenable"}
+var SearchProviders = []string{"serper", "searxng", "ddgs", "jina", "brave", "tavily", "keenable", "firecrawl"}
 
 // NewSearchClient builds the configured search backend, or nil when search is
 // disabled (empty provider). apiURL overrides the backend endpoint (required for
-// the self-hosted searxng and ddgs); apiKey is the backend key (serper, brave
-// and tavily need one, jina search does too; keenable works without one).
+// the self-hosted searxng and ddgs); apiKey is the backend key (serper, brave,
+// tavily and firecrawl need one, jina search does too; keenable works without one).
 func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	endpoint := strings.TrimRight(strings.TrimSpace(apiURL), "/")
@@ -96,6 +96,14 @@ func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 			}
 		}
 		return &keenableClient{endpoint: endpoint, apiKey: apiKey, http: hc}
+	case "firecrawl":
+		if endpoint == "" {
+			endpoint = "https://api.firecrawl.dev/v2/search"
+		}
+		if apiKey == "" {
+			return nil
+		}
+		return &firecrawlClient{endpoint: endpoint, apiKey: apiKey, http: hc}
 	default:
 		return nil
 	}
@@ -505,6 +513,62 @@ func (c *keenableClient) Search(ctx context.Context, query string, limit int) ([
 	for _, r := range parsed.Results {
 		// The snippet is raw page text, often thousands of characters.
 		snip := truncateRunes(strings.Join(strings.Fields(r.Snippet), " "), 500)
+		out = append(out, SearchResult{Title: r.Title, URL: r.URL, Snippet: snip})
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// firecrawlClient calls Firecrawl's v2 /search endpoint.
+type firecrawlClient struct {
+	endpoint string
+	apiKey   string
+	http     *http.Client
+}
+
+func (c *firecrawlClient) Search(ctx context.Context, query string, limit int) ([]SearchResult, error) {
+	limit = clampSearchLimit(limit)
+	body, _ := json.Marshal(map[string]any{
+		"query":   query,
+		"limit":   limit,
+		"sources": []string{"web"},
+		"origin":  "warmbly",
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	var parsed struct {
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+		Data    struct {
+			Web []struct {
+				Title       string `json:"title"`
+				URL         string `json:"url"`
+				Description string `json:"description"`
+				Markdown    string `json:"markdown"`
+			} `json:"web"`
+		} `json:"data"`
+	}
+	if err := searchJSON(c.http, req, "firecrawl", &parsed); err != nil {
+		return nil, err
+	}
+	if !parsed.Success && parsed.Error != "" {
+		return nil, fmt.Errorf("search: firecrawl error: %s", parsed.Error)
+	}
+	out := make([]SearchResult, 0, limit)
+	for _, r := range parsed.Data.Web {
+		if strings.TrimSpace(r.URL) == "" {
+			continue
+		}
+		snip := strings.TrimSpace(r.Description)
+		if snip == "" {
+			snip = truncateRunes(strings.Join(strings.Fields(r.Markdown), " "), 500)
+		}
 		out = append(out, SearchResult{Title: r.Title, URL: r.URL, Snippet: snip})
 		if len(out) >= limit {
 			break
