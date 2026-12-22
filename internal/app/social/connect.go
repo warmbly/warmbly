@@ -19,46 +19,65 @@ import (
 
 // ConnectQuote is GET /v1/social/connect-quote: what connecting an account takes now.
 type ConnectQuote struct {
-	MonthlyMicros int64         `json:"monthly_micros"`
-	Tier          string        `json:"tier"`
-	DueNowMicros  int64         `json:"due_now_micros"`
-	Payment       store.Payment `json:"payment"`
-	// Free is a reconnect, a linked GraphKit workspace, or an instance that charges nothing.
-	Free bool `json:"free"`
+	MonthlyMicros  int64         `json:"monthly_micros"`
+	Tier           string        `json:"tier"`
+	DueNowMicros   int64         `json:"due_now_micros"`
+	Payment        store.Payment `json:"payment"`
+	Free           bool          `json:"free"`
+	Included       bool          `json:"included,omitempty"`
+	checkAllowance bool
 }
 
-// Quote prices a connect: a new managed seat pays its first month now, a reconnect or a linked workspace nothing.
+// Quote previews a connection without reserving the workspace's allowance.
 func (s *Service) Quote(ctx context.Context, orgID uuid.UUID, accountID *uuid.UUID) (*ConnectQuote, error) {
 	if !s.availableFor(ctx, orgID) {
 		return nil, errUnavailable
 	}
-	price, err := s.seatPrice(ctx, orgID)
-	if err != nil {
-		return nil, err
-	}
-	q := &ConnectQuote{MonthlyMicros: price.MonthlyMicros, Tier: price.Tier, Free: true}
 	if accountID != nil {
 		if _, err := s.live(ctx, orgID, *accountID); err != nil {
 			return nil, err
 		}
-		return q, nil
 	}
 	mode, err := s.mode(ctx, orgID)
 	if err != nil {
 		return nil, err
 	}
-	if mode == models.SocialModeLinked {
+	q, err := s.connectionPrice(ctx, orgID, accountID, mode == models.SocialModeLinked)
+	if err != nil {
+		return nil, err
+	}
+	if !q.Free {
+		q.Payment = s.Store.PaymentFor(ctx, orgID, q.DueNowMicros, 0)
+	}
+	return q, nil
+}
+
+func (s *Service) connectionPrice(ctx context.Context, orgID uuid.UUID, accountID *uuid.UUID, linked bool) (*ConnectQuote, error) {
+	price, first, err := s.seatPricing(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	q := &ConnectQuote{MonthlyMicros: price.MonthlyMicros, Tier: price.Tier, Free: true}
+	if linked {
 		q.MonthlyMicros = 0
 		return q, nil
 	}
-	if err := s.requireBuyer(ctx, orgID); err != nil {
-		return nil, err
+	if accountID == nil {
+		if err := s.requireBuyer(ctx, orgID); err != nil {
+			return nil, err
+		}
 	}
-	if s.Store.Metered() && price.MonthlyMicros > 0 {
+	if price.IncludedAccounts > 0 {
+		q.checkAllowance = accountID == nil && price.MonthlyMicros > 0
+		if (accountID == nil && first == uuid.Nil) || (accountID != nil && first == *accountID) {
+			q.Included, q.MonthlyMicros = true, 0
+			return q, nil
+		}
+	}
+	if accountID == nil && s.Store.Metered() && price.MonthlyMicros > 0 {
 		q.DueNowMicros = price.MonthlyMicros
 		q.Free = false
 	}
-	q.Payment = s.Store.PaymentFor(ctx, orgID, q.DueNowMicros, 0)
 	return q, nil
 }
 
@@ -104,8 +123,7 @@ type ConnectResult struct {
 // seatChargeKey keys a seat's first month to its connect session, so a retry never charges twice.
 func seatChargeKey(sessionID string) string { return "social:seat:" + sessionID }
 
-// CreateConnection starts a connect at GraphKit. A new managed seat's first month is charged here and given
-// back if the session ends without an account; a reconnect and a linked workspace's seat are never charged.
+// CreateConnection collects the first month only for a new paid account.
 func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Requester, in ConnectRequest) (*ConnectResult, error) {
 	if err := s.ready(ctx, orgID); err != nil {
 		return nil, err
@@ -138,23 +156,15 @@ func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Req
 		return nil, s.upstream(ctx, "social.workspace", err)
 	}
 	linked := ws.Mode == graphkit.SocialModeLinked
-	var due int64
-	price, err := s.seatPrice(ctx, orgID)
+	quote, err := s.connectionPrice(ctx, orgID, in.AccountID, linked)
 	if err != nil {
 		return nil, err
 	}
-	if !linked && reconnect == nil {
-		if err := s.requireBuyer(ctx, orgID); err != nil {
-			return nil, err
-		}
-		if s.Store.Metered() && price.MonthlyMicros > 0 {
-			due = price.MonthlyMicros
-		}
-		if due > 0 && !in.Accept {
-			return nil, &AcceptRequiredError{Quote: mustJSON(map[string]any{
-				"monthly_micros": price.MonthlyMicros, "currency": "usd", "billed_by": "warmbly",
-			})}
-		}
+	due := quote.DueNowMicros
+	if due > 0 && !in.Accept {
+		return nil, &AcceptRequiredError{Quote: mustJSON(map[string]any{
+			"monthly_micros": due, "currency": "usd", "billed_by": "warmbly",
+		})}
 	}
 	input := graphkit.ConnectInput{
 		Channel: in.Channel, Timezone: in.Timezone, AcceptCharge: linked && in.Accept,
@@ -169,7 +179,7 @@ func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Req
 	if err != nil {
 		return nil, s.upstream(ctx, "social.connect", err)
 	}
-	row := &models.SocialConnectSession{ID: gs.ID, OrganizationID: orgID, UserID: &who.UserID, Channel: in.Channel, Kind: gs.Kind, Status: gs.Status}
+	row := &models.SocialConnectSession{ID: gs.ID, OrganizationID: orgID, UserID: &who.UserID, Channel: in.Channel, Kind: gs.Kind, Status: graphkit.ConnectSignIn}
 	if reconnect != nil {
 		row.AccountID = &reconnect.ID
 	}
@@ -178,8 +188,11 @@ func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Req
 		row.ChargeKey, row.ChargedMicros = &key, models.Micro(due)
 	}
 	// The row comes first, so a charge that lands is always found and given back if the session fails.
-	if err := s.Repo.CreateSession(ctx, row); err != nil {
+	if err := s.Repo.CreateSession(ctx, row, quote.checkAllowance); err != nil {
 		s.abandon(ctx, orgID, gs.ID)
+		if errors.Is(err, repository.ErrSocialSeatChanged) {
+			return nil, newErr(errx.Conflict, "social_state_conflict", "Another connection changed your included account. Finish or cancel any open sign-in, then check the price again.")
+		}
 		return nil, err
 	}
 	if due > 0 {
@@ -445,19 +458,20 @@ func (s *Service) observe(ctx context.Context, row *models.SocialConnectSession,
 		}
 		acct = a
 	}
-	// A seat whose month did not start keeps the session unsettled, so the reconciler tries again.
-	settled := true
-	if gs.Status == graphkit.ConnectSucceeded && acct != nil {
+	// Keep the session open for reconciliation until the account has a billing period, even at zero cost.
+	succeeded := gs.Status == graphkit.ConnectSucceeded
+	settled := !succeeded || row.AccountID != nil
+	if succeeded && acct != nil {
 		got, ok := s.startSeat(ctx, row, acct)
 		if got != nil {
 			acct = got
 		}
 		settled = ok
 	}
-	if gs.Status != row.Status || (acct != nil && settled && row.AccountID == nil) {
+	if settled && (gs.Status != row.Status || (succeeded && row.AccountID == nil)) {
 		var gkID *string
 		var accountID *uuid.UUID
-		if acct != nil && settled {
+		if succeeded && acct != nil {
 			gkID, accountID = &acct.GraphKitID, &acct.ID
 		}
 		if err := s.Repo.UpdateSession(ctx, orgID, row.ID, gs.Status, gkID, accountID); err != nil {
@@ -470,7 +484,7 @@ func (s *Service) observe(ctx context.Context, row *models.SocialConnectSession,
 		s.publish(ctx, orgID, pubsub.SocialEvent{BaseEvent: pubsub.BaseEvent{EventType: pubsub.EventSocialConnectionUpdated},
 			Channel: row.Channel, SessionID: row.ID, Status: gs.Status})
 	}
-	if gs.Ended() && gs.Status != graphkit.ConnectSucceeded {
+	if gs.Ended() && !succeeded {
 		s.refundSession(ctx, row)
 	}
 	channel := gs.Channel
@@ -478,31 +492,23 @@ func (s *Service) observe(ctx context.Context, row *models.SocialConnectSession,
 		channel = row.Channel
 	}
 	return &ConnectSession{ID: gs.ID, Kind: gs.Kind, Channel: channel, Method: row.Method, Status: gs.Status, Checkpoint: gs.Checkpoint,
-		CanResend: gs.CanResend, Account: toAccount(acct), Error: gs.Error, ExpiresAt: gs.ExpiresAt, CreatedAt: gs.CreatedAt}, nil
+		CanResend: gs.CanResend, Account: s.accountView(ctx, acct), Error: gs.Error, ExpiresAt: gs.ExpiresAt, CreatedAt: gs.CreatedAt}, nil
 }
 
 // startSeat starts the month a connect paid for. An account already paid ahead gives the new charge back;
 // a charge that never landed leaves the seat due at once, so the next billing run collects it.
 func (s *Service) startSeat(ctx context.Context, row *models.SocialConnectSession, acct *models.SocialAccount) (*models.SocialAccount, bool) {
-	if row.Kind != graphkit.ConnectKindConnect || acct.BillingMode != models.SocialBillingStore {
+	if row.Kind != graphkit.ConnectKindConnect || row.AccountID != nil || acct.BillingMode != models.SocialBillingStore {
 		return nil, true
 	}
 	orgID := row.OrganizationID
 	if row.ChargeKey != nil && acct.PaidKey != nil && *acct.PaidKey == *row.ChargeKey {
 		return nil, true
 	}
-	if acct.PaidThrough != nil && acct.PaidThrough.After(s.now()) {
+	// A previously included month cannot cover a second account after removal and reactivation.
+	if acct.PaidThrough != nil && acct.PaidThrough.After(s.now()) && (acct.PaidMicros > 0 || row.ChargedMicros == 0) {
 		s.refundSession(ctx, row)
 		return nil, true
-	}
-	monthly := models.Micro(0)
-	if s.Store.Metered() {
-		price, err := s.seatPrice(ctx, orgID)
-		if err != nil {
-			log.Warn().Err(err).Str("session_id", row.ID).Msg("social: pricing a seat's month failed; retried on the next pass")
-			return nil, false
-		}
-		monthly = models.Micro(price.MonthlyMicros)
 	}
 	// The month starts now (a paid month that already ran out is behind it), so it never lands in the past.
 	start := s.now()
@@ -516,12 +522,12 @@ func (s *Service) startSeat(ctx context.Context, row *models.SocialConnectSessio
 			return nil, false
 		}
 		if charge != nil {
-			paidKey, paid, monthly = row.ChargeKey, row.ChargedMicros, row.ChargedMicros
+			paidKey, paid = row.ChargeKey, row.ChargedMicros
 		} else {
 			through = s.now()
 		}
 	}
-	if err := s.Repo.SetSeatBilling(ctx, orgID, acct.ID, models.SocialBillingStore, monthly, &through, paidKey, paid); err != nil {
+	if err := s.Repo.SetSeatBilling(ctx, orgID, acct.ID, models.SocialBillingStore, row.ChargedMicros, &through, paidKey, paid); err != nil {
 		log.Warn().Err(err).Str("account_id", acct.ID.String()).Msg("social: starting a seat's month failed; retried on the next pass")
 		return nil, false
 	}

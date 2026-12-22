@@ -130,7 +130,7 @@ export const connectQuoteQuery = (accountId: string | null) =>
     queryOptions({
         queryKey: [...SOCIAL_KEY, "quote", accountId ?? "new"],
         queryFn: ({ signal }) => getConnectQuote(accountId, signal),
-        staleTime: 30_000,
+        staleTime: 0,
         retry: false,
     });
 

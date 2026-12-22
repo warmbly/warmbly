@@ -44,8 +44,11 @@ private struct SocialAccounts: View {
             Section("Workspace") {
                 WorkspaceFacts(record: status, keys: ["mode", "accounts"])
                 if status.flag("metered") && status.text("mode") != "linked" {
-                    let monthly = status.object("price").int("monthly_micros")
-                    if monthly > 0 { LabeledContent("Seat price", value: SocialMoney.format(monthly) + " a month") }
+                    let price = status.object("price")
+                    let monthly = price.int("monthly_micros")
+                    let included = price.int("included_accounts")
+                    if included > 0 { LabeledContent("Included with Business", value: "1 social account") }
+                    if monthly > 0 { LabeledContent(included > 0 ? "Each extra account" : "Each account", value: SocialMoney.format(monthly) + " a month") }
                 }
             }
             if status.flag("available") {
@@ -241,7 +244,9 @@ private struct SocialAccountDetail: View {
                 let billing = row.object("billing")
                 LabeledContent("Billed by", value: Self.billedBy(billing))
                 WorkspaceFacts(record: billing, keys: ["paid_through", "unpaid_since"])
-                if billing.int("monthly_micros") > 0 {
+                if billing.flag("included") {
+                    LabeledContent("Monthly", value: "Included with Business")
+                } else if billing.int("monthly_micros") > 0 {
                     LabeledContent("Monthly", value: SocialMoney.format(billing.int("monthly_micros")))
                 }
                 if removed {
@@ -258,7 +263,7 @@ private struct SocialAccountDetail: View {
                     case .linked:
                         Text("This seat belongs to your GraphKit plan. Remove it there, or unlink the GraphKit workspace.").font(.footnote).foregroundStyle(.secondary)
                     case .paid:
-                        Text("This seat is billed by Warmbly. Ending a paid seat is unavailable on mobile, because billing is read-only here.").font(.footnote).foregroundStyle(.secondary)
+                        Text("Billing is read-only on mobile. To remove this account, open Social accounts on the web.").font(.footnote).foregroundStyle(.secondary)
                     case .unknown:
                         Text("Warmbly couldn't confirm how this seat is billed, so it can't be disconnected here. Pause it instead, or check again later.")
                             .font(.footnote).foregroundStyle(.secondary)

@@ -138,6 +138,7 @@ export function billingLine(a: Pick<SocialAccount, "billing">): { text: string; 
     const b = a.billing;
     if (!b) return { text: "", tone: "muted" };
     if (b.mode === "linked") return { text: "Billed by GraphKit", tone: "muted" };
+    if (b.included) return { text: "Included with Business", tone: "muted" };
     if (b.unpaid_since) return { text: `Payment overdue since ${fmtDay(b.unpaid_since)}`, tone: "warn" };
     if (!b.monthly_micros) return { text: "Not charged", tone: "muted" };
     const price = b.monthly_micros ? ` · ${fmtMonthly(b.monthly_micros)}` : "";

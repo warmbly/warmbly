@@ -34,6 +34,93 @@ test("find social accounts under Settings, with nothing added to the sidebar", a
   await proof.shot("social-settings-empty", { caption: "Settings > Social accounts before any account is connected" });
 });
 
+test("Business covers one social account across all channels", async ({ page, proof }) => {
+  test.skip(process.env.QA_BUSINESS_SOCIAL !== "1", "Use a fresh Business workspace with billing enabled and the GraphKit simulator.");
+  const desktop = { width: 1440, height: 960 };
+  const mobile = { width: 390, height: 844 };
+  const dialog = page.getByRole("dialog");
+  const next = dialog.getByRole("button", { name: "Continue" });
+  const included = dialog.getByText("Included with Business", { exact: true });
+  const mobileShot = async (name: string, caption: string) => {
+    await page.setViewportSize(mobile);
+    await proof.dwell(500);
+    await proof.shot(`${name}-mobile`, { caption });
+  };
+
+  await page.goto("/app/settings/social");
+  await expect(page.getByText(/Business includes one social account.*\$49\/mo/)).toBeVisible();
+  await expect(page.getByText(/Choose any one channel/)).toBeVisible();
+  await page.setViewportSize(desktop);
+  await proof.dwell(700);
+  await proof.shot("social-channels", { caption: "Choose a network for the account included with Business" });
+  await mobileShot("social-channels", "The five available networks on mobile");
+  await page.getByRole("button", { name: /Instagram.*Connect/ }).click();
+  await expect(included).toBeVisible();
+  await expect(dialog.getByText("$0.00", { exact: true })).toBeVisible();
+  await proof.dwell(450);
+  await proof.shot("instagram-included-mobile", { caption: "Instagram also qualifies for the free account" });
+  await page.setViewportSize(desktop);
+  await proof.dwell(450);
+  await proof.shot("instagram-included", { caption: "Instagram costs nothing as the first account" });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole("button", { name: /^LinkedIn LinkedIn Connect/ }).click();
+  await expect(included).toBeVisible();
+  await expect(dialog.getByText("$0.00", { exact: true })).toBeVisible();
+  await proof.dwell(450);
+  await proof.shot("linkedin-included", { caption: "The first LinkedIn account costs nothing today or at renewal on Business" });
+  await proof.shot("linkedin-included-detail", { target: dialog, caption: "The included account's price" });
+  await mobileShot("linkedin-included", "The included LinkedIn account on mobile");
+  await page.setViewportSize(desktop);
+  await next.click();
+  await acceptTerms(page, dialog);
+  await dialog.getByLabel("LinkedIn email").fill("grace.hopper.salesnav@example.com");
+  await dialog.getByLabel("Password").fill("correct-horse-battery");
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await expect(dialog.getByText("LinkedIn connected", { exact: true })).toBeVisible();
+  await proof.dwell(550);
+  await proof.shot("linkedin-success", { caption: "Connected to the local LinkedIn simulator" });
+  await mobileShot("linkedin-success", "LinkedIn connection confirmation on mobile");
+  await dialog.getByRole("button", { name: "Done" }).click();
+
+  const account = page.getByRole("row", { name: /Grace Hopper/ });
+  await expect(account.getByText("Included with Business").filter({ visible: true })).toBeInViewport({ ratio: 0.99 });
+  await proof.dwell(500);
+  await proof.shot("social-included-mobile", { caption: "Billing appears below the account name on mobile" });
+  await page.setViewportSize(desktop);
+  await expect(account.getByText("Included with Business").filter({ visible: true })).toBeInViewport({ ratio: 0.99 });
+  await proof.dwell(600);
+  await proof.shot("social-included", { caption: "The account list identifies the included account" });
+  await account.click();
+  const drawer = page.getByRole("complementary", { name: "LinkedIn account" });
+  const billing = drawer.getByRole("button", { name: "Billing" });
+  await billing.click();
+  await expect(drawer.getByText("Included with Business")).toBeVisible();
+  await proof.dwell(450);
+  await proof.shot("social-included-billing", { caption: "Billing explains which account gets the benefit after removal" });
+  await drawer.getByRole("button", { name: "Overview" }).click();
+  await page.setViewportSize(mobile);
+  await drawer.getByRole("button", { name: "Scroll right" }).click();
+  await billing.click();
+  await expect(drawer.getByText("Included with Business")).toBeVisible();
+  await expect(billing).toBeInViewport({ ratio: 0.99 });
+  await proof.dwell(450);
+  await proof.shot("social-included-billing-mobile", { caption: "Billing for the included LinkedIn account on mobile" });
+  await drawer.getByRole("button", { name: "Close" }).click();
+  await expect(drawer).toBeHidden();
+
+  await page.setViewportSize(desktop);
+  await page.getByRole("button", { name: "Connect account", exact: true }).click();
+  await dialog.getByRole("radio", { name: /Instagram/ }).click();
+  await next.click();
+  await expect(dialog.getByText("Additional account · $49/mo")).toBeVisible();
+  await proof.dwell(1100);
+  await proof.shot("social-extra", { caption: "An additional Instagram account costs $49 a month" });
+  await proof.shot("social-extra-detail", { target: dialog, caption: "The price of an extra account before accepting a charge" });
+  await mobileShot("social-extra", "The price for an additional account on mobile");
+});
+
 test("connect a LinkedIn account from Settings, past a two-factor checkpoint", async ({ page, proof }) => {
   test.setTimeout(120_000);
   await page.goto("/app/settings/social");

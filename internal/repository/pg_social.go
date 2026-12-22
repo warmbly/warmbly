@@ -17,6 +17,8 @@ import (
 // SocialContactBackfillKey is the admin_settings row holding the contact identity backfill's place.
 const SocialContactBackfillKey = "social.contact_backfill"
 
+var ErrSocialSeatChanged = errors.New("social account allowance changed or already reserved")
+
 // SocialSessionCursor orders retryable sessions with the same update time.
 type SocialSessionCursor struct {
 	UpdatedAt time.Time
@@ -45,11 +47,11 @@ type SocialRepository interface {
 	// SetSeatBilling starts a store-billed seat's month: paid through until, collected by key for micros.
 	SetSeatBilling(ctx context.Context, orgID, id uuid.UUID, mode string, monthly models.Micro, paidThrough *time.Time, paidKey *string, paidMicros models.Micro) error
 
-	FirstSeatAt(ctx context.Context, orgID uuid.UUID) (*time.Time, error)
+	FirstSeat(ctx context.Context, orgID uuid.UUID) (uuid.UUID, *time.Time, error)
 	OrgsWithSeats(ctx context.Context, limit int) ([]uuid.UUID, error)
 	PendingSeatKeys(ctx context.Context, orgID uuid.UUID, reservedBefore time.Time) ([]string, error)
 	// ReserveSeats reserves under key, at price, the seats due before dueBefore and the unpaid ones last tried before retryBefore.
-	ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time) (int, error)
+	ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.SocialSeatPrice, dueBefore, retryBefore time.Time) (int, error)
 	SeatsByChargeKey(ctx context.Context, orgID uuid.UUID, key string) ([]models.SocialAccount, error)
 	// SettleSeats moves the live seats under key a month on; it returns them.
 	SettleSeats(ctx context.Context, orgID uuid.UUID, key string) ([]models.SocialAccount, error)
@@ -68,7 +70,7 @@ type SocialRepository interface {
 	// PausedPaidSeats are seats unpaid had paused whose month has since been paid.
 	PausedPaidSeats(ctx context.Context, orgID uuid.UUID) ([]models.SocialAccount, error)
 
-	CreateSession(ctx context.Context, s *models.SocialConnectSession) error
+	CreateSession(ctx context.Context, s *models.SocialConnectSession, checkAllowance bool) error
 	GetSession(ctx context.Context, orgID uuid.UUID, id string) (*models.SocialConnectSession, error)
 	// UpdateSession records a session's status and the account it connected.
 	UpdateSession(ctx context.Context, orgID uuid.UUID, id, status string, accountGraphKitID *string, accountID *uuid.UUID) error
@@ -264,7 +266,7 @@ const socialAccountColumns = `id, organization_id, user_id, channel, graphkit_id
 	billing_failures, billing_attempted_at, pending_charge_key, pending_charge_micros, paid_key, paid_micros,
 	unpaid_since, unpaid_paused, last_notice, connected_at, removed_at, created_at, updated_at`
 
-// socialSeat is a seat the workspace pays for here.
+// socialSeat is a managed account with a current billing period, including a plan-covered month.
 const socialSeat = `billing_mode = 'store' AND removed_at IS NULL AND paid_through IS NOT NULL`
 
 func scanSocialAccount(row pgx.Row) (*models.SocialAccount, error) {
@@ -427,11 +429,19 @@ func (r *socialRepository) SetSeatBilling(ctx context.Context, orgID, id uuid.UU
 
 // ---- seat billing ---------------------------------------------------------
 
-func (r *socialRepository) FirstSeatAt(ctx context.Context, orgID uuid.UUID) (*time.Time, error) {
-	var t *time.Time
-	err := r.db.QueryRow(ctx, `SELECT min(COALESCE(connected_at, created_at)) FROM social_accounts
-		WHERE organization_id = $1 AND `+socialSeat, orgID).Scan(&t)
-	return t, err
+// Pick across the workspace, including seats outside this billing window.
+const firstSocialSeats = `SELECT id, COALESCE(connected_at, created_at) AS started
+	FROM social_accounts WHERE organization_id = $1 AND ` + socialSeat + `
+	ORDER BY started, created_at, id`
+
+func (r *socialRepository) FirstSeat(ctx context.Context, orgID uuid.UUID) (uuid.UUID, *time.Time, error) {
+	var id uuid.UUID
+	var started *time.Time
+	err := r.db.QueryRow(ctx, firstSocialSeats+` LIMIT 1`, orgID).Scan(&id, &started)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, nil, nil
+	}
+	return id, started, err
 }
 
 func (r *socialRepository) OrgsWithSeats(ctx context.Context, limit int) ([]uuid.UUID, error) {
@@ -473,12 +483,20 @@ const reservableSocialSeats = `organization_id = $1 AND ` + socialSeat + ` AND p
 		AND (deferred_paid_through = paid_through OR (billing_failures = 0 AND paid_through < $2)
 			OR (billing_failures > 0 AND (billing_attempted_at IS NULL OR billing_attempted_at < $3)))`
 
-const reserveSocialSeats = `UPDATE social_accounts SET pending_charge_key = $4, pending_charge_micros = $5,
+// Renew included seats independently so a declined payment cannot pause them.
+const reserveSocialSeats = `WITH included AS (` + firstSocialSeats + ` LIMIT $7), renewed AS (
+	UPDATE social_accounts SET paid_through = paid_through + interval '1 month', monthly_retail_micros = 0,
+		paid_key = NULL, paid_micros = 0, billing_failures = 0, unpaid_since = NULL, last_notice = '',
+		deferred_paid_through = NULL, updated_at = now()
+	WHERE organization_id = $1 AND id IN (SELECT id FROM included) AND ` + socialSeat + `
+		AND pending_charge_key IS NULL AND (paid_through < $2 OR deferred_paid_through = paid_through OR billing_failures > 0)
+	)
+	UPDATE social_accounts SET pending_charge_key = $4, pending_charge_micros = $5,
 		monthly_retail_micros = $5, deferred_paid_through = NULL, ` + reserveBillingTime + `, updated_at = now()
-		WHERE ` + reservableSocialSeats
+		WHERE ` + reservableSocialSeats + ` AND id NOT IN (SELECT id FROM included)`
 
-func (r *socialRepository) ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time) (int, error) {
-	n, err := r.affected(ctx, reserveSocialSeats, orgID, dueBefore, retryBefore, key, price, false)
+func (r *socialRepository) ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.SocialSeatPrice, dueBefore, retryBefore time.Time) (int, error) {
+	n, err := r.affected(ctx, reserveSocialSeats, orgID, dueBefore, retryBefore, key, price.MonthlyMicros, false, price.IncludedAccounts)
 	return int(n), err
 }
 
@@ -570,10 +588,36 @@ func scanSocialSession(row pgx.Row) (*models.SocialConnectSession, error) {
 	return &s, nil
 }
 
-func (r *socialRepository) CreateSession(ctx context.Context, s *models.SocialConnectSession) error {
-	return r.exec(ctx, `INSERT INTO social_connect_sessions (id, organization_id, user_id, kind, account_id, charge_key,
-		charged_micros, status, channel) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (id) DO NOTHING`,
-		s.ID, s.OrganizationID, s.UserID, s.Kind, s.AccountID, s.ChargeKey, s.ChargedMicros, s.Status, s.Channel)
+func (r *socialRepository) CreateSession(ctx context.Context, s *models.SocialConnectSession, checkAllowance bool) error {
+	const insert = `INSERT INTO social_connect_sessions (id, organization_id, user_id, kind, account_id, charge_key,
+		charged_micros, status, channel) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (id) DO NOTHING`
+	args := []any{s.ID, s.OrganizationID, s.UserID, s.Kind, s.AccountID, s.ChargeKey, s.ChargedMicros, s.Status, s.Channel}
+	if !checkAllowance {
+		return r.exec(ctx, insert, args...)
+	}
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	// Serialize claims with other connects and the account that replaces a successful session.
+	if err := lockSocialSource(ctx, tx, s.OrganizationID, SocialSource{}); err != nil {
+		return err
+	}
+	var occupied, connecting bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM social_accounts WHERE organization_id = $1 AND `+socialSeat+`),
+		EXISTS (SELECT 1 FROM social_connect_sessions WHERE organization_id = $1 AND kind = 'connect'
+			AND account_id IS NULL AND (status IN ('sign_in', 'checkpoint')
+				OR (status = 'succeeded' AND charged_micros > 0 AND refunded_at IS NULL)))`, s.OrganizationID).Scan(&occupied, &connecting); err != nil {
+		return err
+	}
+	if occupied != (s.ChargedMicros > 0) || (!occupied && connecting) {
+		return ErrSocialSeatChanged
+	}
+	if _, err := tx.Exec(ctx, insert, args...); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (r *socialRepository) GetSession(ctx context.Context, orgID uuid.UUID, id string) (*models.SocialConnectSession, error) {

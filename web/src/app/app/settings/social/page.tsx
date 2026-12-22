@@ -38,7 +38,8 @@ function priceLine(s: SocialStatus | undefined): string {
     if (!s) return "Accounts on LinkedIn, Instagram, WhatsApp, Telegram and Facebook that run beside your mailboxes.";
     if (s.mode === "linked") return `Linked to ${s.linked_workspace?.name ?? "GraphKit"}, which bills for the accounts.`;
     if (s.metered === false) return "Accounts are not charged on this instance.";
-    return `${fmtMonthly(s.price.monthly_micros)} per account on any channel · ${TIER_LABEL[s.price.tier] ?? s.price.tier} pricing`;
+    if (s.price.included_accounts) return `Business includes one social account. Each additional account costs ${fmtMonthly(s.price.monthly_micros)}.`;
+    return `${fmtMonthly(s.price.monthly_micros)} per account on any channel · ${TIER_LABEL[s.price.tier] ?? s.price.tier} pricing.`;
 }
 
 function SocialAccounts() {
@@ -229,7 +230,7 @@ function SocialAccounts() {
                             </ScrollStrip>
                         )}
                         <div className="-mx-4 md:-mx-8 overflow-x-auto">
-                            <table className="w-full min-w-[860px] text-left">
+                            <table className="w-full min-w-[700px] md:min-w-[860px] text-left">
                                 <thead>
                                     <tr className="h-9 border-y border-slate-200 text-[10px] uppercase tracking-[0.14em] text-slate-400">
                                         <th className="w-px whitespace-nowrap pl-4 pr-3 md:pl-8">
@@ -246,7 +247,7 @@ function SocialAccounts() {
                                         <th className="w-[360px] font-medium">Account</th>
                                         <th className="w-[136px] font-medium">Status</th>
                                         <th className="w-[272px] font-medium">Today</th>
-                                        <th className="font-medium">Billing</th>
+                                        <th className="hidden md:table-cell font-medium">Billing</th>
                                         <th className="w-12" />
                                     </tr>
                                 </thead>
@@ -400,6 +401,7 @@ function AccountRow({
                         <p className="text-[12.5px] font-medium text-slate-900 truncate">{a.display_name || `${name} account`}</p>
                         {sub && <p className="text-[11.5px] text-slate-500 truncate">{sub}</p>}
                         <LicenceChips licences={a.licences} className="mt-0.5" />
+                        <BillingLine account={a} className="mt-1 block md:hidden" />
                     </div>
                 </div>
             </td>
@@ -427,7 +429,7 @@ function AccountRow({
                     ))}
                 </div>
             </td>
-            <td className="pr-4">
+            <td className="hidden md:table-cell pr-4">
                 <BillingLine account={a} />
             </td>
             <td className="pr-3 text-right" onClick={(e) => e.stopPropagation()}>
@@ -508,11 +510,9 @@ function EmptyState({
                     ))}
                 </div>
                 <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                    {status.mode === "linked"
-                        ? "Your GraphKit workspace pays for the accounts."
-                        : status.metered === false
-                          ? "Accounts are not charged on this instance."
-                          : `${fmtMonthly(status.price.monthly_micros)} per account on any channel, paid from your balance first.`}
+                    {status.price.included_accounts
+                        ? "Choose any one channel for the account included with Business."
+                        : priceLine(status)}
                     {consent.length > 0 && ` ${channelList(consent)} only reach contacts who agreed to hear from you there.`}
                 </p>
                 {blocked && (

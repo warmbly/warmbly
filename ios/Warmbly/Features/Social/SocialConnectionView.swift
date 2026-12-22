@@ -33,6 +33,9 @@ struct SocialConnectionView: View {
                         .id(flow.recordID)
                 } else if Self.free(page.root) {
                     Section("Channel") {
+                        if page.root.flag("included") {
+                            Text("Business includes this account at no extra cost.").font(.footnote).foregroundStyle(.secondary)
+                        }
                         if let error {
                             Text(error).foregroundStyle(WTheme.negative)
                             Button("Try again") { Task { await loadChannels() } }
@@ -119,7 +122,9 @@ struct SocialConnectionView: View {
                         throw WorkspaceIssue("Your permissions changed, so nothing was connected.")
                     }
                 }
-            } catch is WorkspaceIssue where Self.charged(retry.lastCode, connecting: connecting) {
+            } catch is WorkspaceIssue where connecting && retry.lastCode == "social_state_conflict" {
+                throw WorkspaceIssue("The connection changed. Finish or cancel any open sign-in and check the price again.")
+            } catch is WorkspaceIssue where Self.charged(retry.lastCode) {
                 // `accept` is always false here, so a seat that would be charged is refused before anything is bought.
                 throw WorkspaceIssue("This account would add a paid seat. Billing is read-only on mobile, so nothing was charged or connected.")
             }
@@ -138,9 +143,8 @@ struct SocialConnectionView: View {
         }
     }
 
-    /// Refusals for a seat that needs paying: Warmbly's own, or a linked GraphKit plan's (`social_state_conflict` with a quote).
-    private static func charged(_ code: String?, connecting: Bool) -> Bool {
-        ["social_accept_required", "social_checkout_required"].contains(code ?? "") || (connecting && code == "social_state_conflict")
+    private static func charged(_ code: String?) -> Bool {
+        ["social_accept_required", "social_checkout_required"].contains(code ?? "")
     }
 
     private func loadChannels() async {

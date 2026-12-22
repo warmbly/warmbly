@@ -72,6 +72,7 @@ type Deps struct {
 	Repo          repository.SocialRepository
 	Credits       Credits
 	Subscriptions Subscriptions
+	Plans         repository.PlanRepository
 	Publisher     Publisher
 	Contacts      contact.ContactService
 	Cipher        cipher.CipherService
@@ -200,31 +201,56 @@ const (
 	TierAgencyPro = "agency_pro"
 )
 
-// Price is a seat's monthly price for the workspace.
-type Price struct {
-	MonthlyMicros int64  `json:"monthly_micros"`
-	Tier          string `json:"tier"`
-}
-
-// seatPrice resolves the seat price by the plan the workspace pays at; an agency's client pays its agency's rate.
-// A plan that cannot be read is an error, never the standard price.
-func (s *Service) seatPrice(ctx context.Context, orgID uuid.UUID) (Price, error) {
+// SeatPrice resolves the effective plan before the store locks the billing account.
+func (s *Service) SeatPrice(ctx context.Context, orgID uuid.UUID) (*models.SocialSeatPrice, error) {
 	r := s.Store.StoreRetail(ctx)
 	var sub *models.Subscription
 	if s.Subscriptions != nil {
 		got, err := s.Subscriptions.GetByOrganizationID(ctx, orgID)
 		if err != nil {
-			return Price{}, err
+			return nil, err
 		}
 		sub = got
 	}
-	switch sub.EffectivePlanID() {
+	id := sub.EffectivePlanID()
+	switch id {
 	case models.AgencyProPlanID:
-		return Price{MonthlyMicros: r.SocialSeatAgencyPro(), Tier: TierAgencyPro}, nil
+		return &models.SocialSeatPrice{MonthlyMicros: r.SocialSeatAgencyPro(), Tier: TierAgencyPro}, nil
 	case models.AgencyPlanID:
-		return Price{MonthlyMicros: r.SocialSeatAgency(), Tier: TierAgency}, nil
+		return &models.SocialSeatPrice{MonthlyMicros: r.SocialSeatAgency(), Tier: TierAgency}, nil
 	}
-	return Price{MonthlyMicros: r.SocialSeatMonthly(), Tier: TierStandard}, nil
+	price := &models.SocialSeatPrice{MonthlyMicros: r.SocialSeatMonthly(), Tier: TierStandard}
+	if !s.Store.Metered() || sub == nil || !sub.HasPaidSubscription() {
+		return price, nil
+	}
+	plan := sub.Plan
+	if id != models.BusinessPlanID && (plan == nil || plan.ID != id) {
+		if s.Plans == nil {
+			return nil, errors.New("social: missing plan lookup")
+		}
+		var err error
+		plan, err = s.Plans.GetByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if plan == nil {
+			return nil, errors.New("social: effective plan not found")
+		}
+	}
+	if id == models.BusinessPlanID || plan.IsBusiness() {
+		price.IncludedAccounts = 1
+	}
+	return price, nil
+}
+
+// Pricing follows the oldest connected account even when a page or bill only shows newer ones.
+func (s *Service) seatPricing(ctx context.Context, orgID uuid.UUID) (*models.SocialSeatPrice, uuid.UUID, error) {
+	price, err := s.SeatPrice(ctx, orgID)
+	if err != nil || price.IncludedAccounts == 0 {
+		return price, uuid.Nil, err
+	}
+	first, _, err := s.Repo.FirstSeat(ctx, orgID)
+	return price, first, err
 }
 
 // buyBlocked is why the workspace cannot take a managed seat, "" when it can.
@@ -266,7 +292,7 @@ type Status struct {
 	LinkedAt               *time.Time              `json:"linked_at"`
 	CanBuy                 bool                    `json:"can_buy"`
 	BuyBlockedReason       *string                 `json:"buy_blocked_reason"`
-	Price                  Price                   `json:"price"`
+	Price                  models.SocialSeatPrice  `json:"price"`
 	AcknowledgementVersion string                  `json:"acknowledgement_version"`
 	Accounts               int                     `json:"accounts"`
 	// Metered is false on an instance that charges nothing for seats.
@@ -275,7 +301,7 @@ type Status struct {
 
 // Status is the workspace's social state, refreshed from GraphKit when it answers in time.
 func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) {
-	st := &Status{Mode: models.SocialModeNone, Price: Price{Tier: TierStandard}}
+	st := &Status{Mode: models.SocialModeNone, Price: models.SocialSeatPrice{Tier: TierStandard}}
 	if _, err := s.resolveAPI(ctx, orgID); err != nil {
 		if !errors.Is(err, errUnavailable) && !errors.Is(err, graphkitworkspace.ErrInactive) {
 			return nil, err
@@ -283,11 +309,11 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 		return st, nil
 	}
 	st.Available = true
-	price, err := s.seatPrice(ctx, orgID)
+	price, err := s.SeatPrice(ctx, orgID)
 	if err != nil {
 		return nil, err
 	}
-	st.Price, st.Metered = price, s.Store.Metered()
+	st.Price, st.Metered = *price, s.Store.Metered()
 	if ws, err := s.refreshWorkspace(ctx, orgID, 3*time.Second); err != nil {
 		if ge, ok := graphkit.AsError(err); errors.Is(err, errUnavailable) || ok && (ge.Code == graphkit.CodeSocialUnavailable || ge.Status == http.StatusUnauthorized || ge.Status == http.StatusForbidden) {
 			st.Available = false
@@ -317,6 +343,7 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 		s.mu.Unlock()
 	}
 	if st.Mode == models.SocialModeLinked {
+		st.Price.IncludedAccounts = 0
 		st.CanBuy = true
 	} else {
 		why, err := s.buyBlocked(ctx, orgID)

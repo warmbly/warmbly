@@ -3,6 +3,7 @@ package social
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -21,7 +22,8 @@ const unpaidRemoveAfter = 7 * 24 * time.Hour
 
 // FirstSeatAt implements store.Social.
 func (s *Service) FirstSeatAt(ctx context.Context, orgID uuid.UUID) (*time.Time, error) {
-	return s.Repo.FirstSeatAt(ctx, orgID)
+	_, started, err := s.Repo.FirstSeat(ctx, orgID)
+	return started, err
 }
 
 // OrgsWithSeats implements store.Social.
@@ -34,23 +36,13 @@ func (s *Service) PendingSeatKeys(ctx context.Context, orgID uuid.UUID, before t
 	return s.Repo.PendingSeatKeys(ctx, orgID, before)
 }
 
-// SeatPriceForRun resolves the price before Store locks the billing account.
-func (s *Service) SeatPriceForRun(ctx context.Context, orgID uuid.UUID) (*models.Micro, error) {
-	price, err := s.seatPrice(ctx, orgID)
-	if err != nil {
-		return nil, err
-	}
-	micros := models.Micro(price.MonthlyMicros)
-	return &micros, nil
-}
-
 // ReserveSeats implements store.Social, at the price the workspace's plan sets now.
 func (s *Service) ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, dueBefore, retryBefore time.Time) (int, error) {
-	price, err := s.seatPrice(ctx, orgID)
+	price, err := s.SeatPrice(ctx, orgID)
 	if err != nil {
 		return 0, err
 	}
-	return s.Repo.ReserveSeats(ctx, orgID, key, models.Micro(price.MonthlyMicros), dueBefore, retryBefore)
+	return s.Repo.ReserveSeats(ctx, orgID, key, *price, dueBefore, retryBefore)
 }
 
 // SeatBatch implements store.Social.
@@ -68,9 +60,12 @@ func (s *Service) SeatsDue(ctx context.Context, orgID uuid.UUID, dueBefore time.
 	if err != nil || len(rows) == 0 {
 		return store.SeatBatch{}, err
 	}
-	price, err := s.seatPrice(ctx, orgID)
+	price, first, err := s.seatPricing(ctx, orgID)
 	if err != nil {
 		return store.SeatBatch{}, err
+	}
+	if first != uuid.Nil {
+		rows = slices.DeleteFunc(rows, func(a models.SocialAccount) bool { return a.ID == first })
 	}
 	return seatBatch(rows, func(*models.SocialAccount) int64 { return price.MonthlyMicros }), nil
 }

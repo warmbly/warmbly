@@ -49,6 +49,7 @@ type Account struct {
 type Billing struct {
 	Mode          string     `json:"mode"`
 	MonthlyMicros *int64     `json:"monthly_micros"`
+	Included      bool       `json:"included,omitempty"`
 	PaidThrough   *time.Time `json:"paid_through"`
 	UnpaidSince   *time.Time `json:"unpaid_since"`
 }
@@ -85,6 +86,42 @@ func toAccount(a *models.SocialAccount) *Account {
 		out.Capabilities = map[string]graphkit.SocialCapability{}
 	}
 	return out
+}
+
+func (s *Service) accountView(ctx context.Context, a *models.SocialAccount) *Account {
+	out := toAccount(a)
+	if out != nil {
+		s.applySeatPrices(ctx, a.OrganizationID, []*Account{out})
+	}
+	return out
+}
+
+// Show the next renewal price after a plan change or removal without rewriting the previous payment.
+func (s *Service) applySeatPrices(ctx context.Context, orgID uuid.UUID, accounts []*Account) {
+	var price *models.SocialSeatPrice
+	var first uuid.UUID
+	for _, a := range accounts {
+		if a.Billing.Mode != models.SocialBillingStore || a.Status == graphkit.SocialRemoved || a.Billing.PaidThrough == nil {
+			continue
+		}
+		if !s.Store.Metered() {
+			a.Billing.MonthlyMicros = new(int64)
+			continue
+		}
+		if price == nil {
+			var err error
+			price, first, err = s.seatPricing(ctx, orgID)
+			if err != nil {
+				log.Warn().Err(err).Str("org_id", orgID.String()).Msg("social: showing recorded account prices")
+				return
+			}
+		}
+		monthly := price.MonthlyMicros
+		if a.ID == first {
+			monthly, a.Billing.Included = 0, true
+		}
+		a.Billing.MonthlyMicros = &monthly
+	}
 }
 
 func nonNilLimits(l graphkit.SocialLimits) graphkit.SocialLimits {
@@ -208,6 +245,7 @@ func (s *Service) ListAccounts(ctx context.Context, orgID uuid.UUID, cursor stri
 	for i := range rows {
 		out.Data = append(out.Data, toAccount(&rows[i]))
 	}
+	s.applySeatPrices(ctx, orgID, out.Data)
 	if more {
 		last := rows[len(rows)-1]
 		out.Pagination = nextPage(true, last.CreatedAt, last.ID)
@@ -234,7 +272,7 @@ func (s *Service) GetAccount(ctx context.Context, orgID, id uuid.UUID) (*Account
 			log.Debug().Err(gerr).Str("account_id", a.ID.String()).Msg("social: account refresh failed; answering from the last copy")
 		}
 	}
-	return toAccount(a), nil
+	return s.accountView(ctx, a), nil
 }
 
 // AccountPatch is PATCH /v1/social/accounts/:id.
@@ -263,7 +301,7 @@ func (s *Service) UpdateAccount(ctx context.Context, orgID, id uuid.UUID, patch 
 	if err != nil {
 		return nil, err
 	}
-	return toAccount(got), nil
+	return s.accountView(ctx, got), nil
 }
 
 // Account actions.
@@ -304,7 +342,7 @@ func (s *Service) AccountAction(ctx context.Context, orgID, id uuid.UUID, action
 	if err != nil {
 		return nil, err
 	}
-	return toAccount(got), nil
+	return s.accountView(ctx, got), nil
 }
 
 // RemoveAccount removes an account at GraphKit. Its seat stops there; a month paid ahead that had not started is

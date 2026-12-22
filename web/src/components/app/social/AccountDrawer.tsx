@@ -570,14 +570,18 @@ function BillingTab({ account }: { account: SocialAccount }) {
             </div>
         );
     }
-    if (!b.monthly_micros && !b.unpaid_since) {
+    if (b.included || (!b.monthly_micros && !b.unpaid_since)) {
         return (
             <div className="space-y-3">
                 <div className="rounded-lg border border-slate-200 px-3">
-                    <Fact label="Price" value="Not charged" />
+                    <Fact label="Price" value={b.included ? "Included with Business" : "Not charged"} />
                     {account.connected_at && <Fact label="Connected" value={fmtDay(account.connected_at)} />}
                 </div>
-                <p className="text-[11.5px] text-slate-500 leading-relaxed">Nothing is taken from your balance or card for this account.</p>
+                <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                    {b.included
+                        ? "Business covers your longest-connected social account. If you remove it, the next oldest account is included at renewal."
+                        : "Nothing is taken from your balance or card for this account."}
+                </p>
             </div>
         );
     }

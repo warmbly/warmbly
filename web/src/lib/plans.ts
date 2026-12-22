@@ -110,6 +110,7 @@ export const PLAN_CATALOG: Record<PlanID, PlanDef> = {
         sendsPerDay: 15_000,
         bullets: [
             "Everything in Grow",
+            "1 free LinkedIn or other social account",
             "Sending kept apart from other customers",
             "Team roles and audit log",
             "250 Premium pool slots included",
@@ -126,7 +127,7 @@ export const PLAN_CATALOG: Record<PlanID, PlanDef> = {
         priceMonthly: null,
         priceAnnual: null,
         sendsPerDay: Number.POSITIVE_INFINITY,
-        bullets: ["Everything in Business", "Custom volume and contract", "Single sign-on", "Dedicated support"],
+        bullets: ["Business features with custom allowances", "Custom volume and contract", "Single sign-on", "Dedicated support"],
         accent: "ink",
         isolatedSending: true,
     },
