@@ -63,7 +63,7 @@ func isEventStreamContentType(ct string) bool {
 		return false
 	}
 	mediaType, _, err := mime.ParseMediaType(ct)
-	if err != nil {
+	if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {
 		return false
 	}
 	return mediaType == "text/event-stream"
@@ -308,13 +308,12 @@ func (p *openAIProvider) complete(ctx context.Context, model string, maxTokens i
 				return nil, rerr
 			}
 			var parsed oaiResponse
-			if json.Unmarshal(raw, &parsed) == nil {
-				if resp.StatusCode == http.StatusBadRequest && attempt < maxParamAdaptations && p.adaptParams(parsed.Error) {
-					continue
-				}
-				if parsed.Error != nil {
-					return nil, fmt.Errorf("openai: %s: %s", parsed.Error.Type, parsed.Error.Message)
-				}
+			_ = json.Unmarshal(raw, &parsed)
+			if resp.StatusCode == http.StatusBadRequest && attempt < maxParamAdaptations && p.adaptParams(parsed.Error) {
+				continue
+			}
+			if parsed.Error != nil {
+				return nil, fmt.Errorf("openai: %s: %s", parsed.Error.Type, parsed.Error.Message)
 			}
 			return nil, fmt.Errorf("openai: unexpected status %d", resp.StatusCode)
 		}
@@ -433,18 +432,16 @@ func (p *openAIProvider) completeStream(ctx context.Context, model string, maxTo
 	}
 }
 
-// readStream folds the SSE chunk frames into a complete oaiResponse:
-// content deltas are forwarded to onDelta and concatenated, tool-call
-// fragments are stitched together by index, and the trailing usage frame
-// (stream_options.include_usage) fills Usage. When strict is true, malformed
-// chunks and streams ending without [DONE] or finish_reason are rejected.
+// readStream folds SSE chunks into one oaiResponse; strict rejects malformed chunks, missing choices, or EOF without [DONE]/finish_reason.
 func (p *openAIProvider) readStream(body io.Reader, onDelta func(string), strict bool) (*oaiResponse, error) {
 	var out oaiResponse
 	out.Choices = make([]oaiChoice, 1)
 
 	var content strings.Builder
 	var calls []oaiToolCall
+	var callArgs []strings.Builder
 	sawChunk := false
+	sawChoice := false
 	sawDone := false
 
 	sc := bufio.NewScanner(body)
@@ -481,6 +478,7 @@ func (p *openAIProvider) readStream(body io.Reader, onDelta func(string), strict
 		if len(chunk.Choices) == 0 {
 			continue
 		}
+		sawChoice = true
 		ch := chunk.Choices[0]
 		if ch.FinishReason != "" {
 			out.Choices[0].FinishReason = ch.FinishReason
@@ -497,6 +495,7 @@ func (p *openAIProvider) readStream(body io.Reader, onDelta func(string), strict
 			}
 			for len(calls) <= tc.Index {
 				calls = append(calls, oaiToolCall{Type: "function"})
+				callArgs = append(callArgs, strings.Builder{})
 			}
 			if tc.ID != "" {
 				calls[tc.Index].ID = tc.ID
@@ -504,7 +503,9 @@ func (p *openAIProvider) readStream(body io.Reader, onDelta func(string), strict
 			if tc.Function.Name != "" {
 				calls[tc.Index].Function.Name = tc.Function.Name
 			}
-			calls[tc.Index].Function.Arguments += tc.Function.Arguments
+			if tc.Function.Arguments != "" {
+				callArgs[tc.Index].WriteString(tc.Function.Arguments)
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -513,8 +514,14 @@ func (p *openAIProvider) readStream(body io.Reader, onDelta func(string), strict
 	if !sawChunk {
 		return nil, errors.New("openai: empty stream")
 	}
+	if strict && !sawChoice {
+		return nil, errors.New("openai: empty completion")
+	}
 	if strict && !sawDone && out.Choices[0].FinishReason == "" {
 		return nil, errors.New("openai: incomplete SSE stream")
+	}
+	for i := range calls {
+		calls[i].Function.Arguments = callArgs[i].String()
 	}
 	out.Choices[0].Message.Content = content.String()
 	out.Choices[0].Message.ToolCalls = calls

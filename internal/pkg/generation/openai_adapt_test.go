@@ -97,9 +97,10 @@ func TestAdaptParamsRefusesToRepeatAFlag(t *testing.T) {
 
 // complete must send "stream": false and decode SSE if a proxy ignores it.
 func TestCompleteSendsStreamFalseAndDecodesSSE(t *testing.T) {
-	var gotBody []byte
+	reqBodyCh := make(chan []byte, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotBody, _ = io.ReadAll(r.Body)
+		raw, _ := io.ReadAll(r.Body)
+		reqBodyCh <- raw
 
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n")
@@ -115,7 +116,7 @@ func TestCompleteSendsStreamFalseAndDecodesSSE(t *testing.T) {
 		t.Fatalf("complete with SSE response: %v", err)
 	}
 	var body map[string]any
-	if err := json.Unmarshal(gotBody, &body); err != nil {
+	if err := json.Unmarshal(<-reqBodyCh, &body); err != nil {
 		t.Fatalf("unmarshal request: %v", err)
 	}
 	if streamVal, hasStream := body["stream"]; !hasStream || streamVal != false {
