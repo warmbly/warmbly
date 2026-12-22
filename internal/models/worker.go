@@ -186,8 +186,10 @@ type AddWorkerEmail struct {
 	// Brokered: no credential travels; the worker fetches access tokens from the backend.
 	Brokered bool `json:"brokered" avro:"brokered"`
 	// SealedSecrets carries the token or SMTP/IMAP login sealed under the
-	// organization's data key; when set, no credential travels in the clear.
+	// mailbox's delivery key; when set, no credential travels in the clear.
 	SealedSecrets string `json:"sealed_secrets,omitempty" avro:"sealed_secrets"`
+	// Grants is set by the worker for a mailbox that arrived sealed, so its refreshed tokens leave sealed too.
+	Grants GrantKeeper `json:"-" avro:"-"`
 
 	Cfg oauth2.Config `json:"-" avro:"-"`
 	// TokenSource is set by the worker for brokered mailboxes.

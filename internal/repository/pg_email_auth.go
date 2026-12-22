@@ -241,21 +241,11 @@ func (r *emailRepository) RefreshBoxTokenSealed(ctx context.Context, id uuid.UUI
 	if err != nil {
 		return err
 	}
-	if orgID == nil {
-		return errors.New("sealed token for a mailbox with no organization")
-	}
-	c, err := r.Creds.Cipher(ctx, *orgID)
+	token, err := r.openSealedGrant(ctx, orgID, id, sealed)
 	if err != nil {
 		return err
 	}
-	v, err := mailcred.OpenWorkerSecrets(ctx, c, sealed)
-	if err != nil {
-		return err
-	}
-	if v.Token == nil {
-		return errors.New("sealed token update carries no token")
-	}
-	return r.RefreshWorkerBoxToken(ctx, id, v.Token.AccessToken, v.Token.RefreshToken, expiresAt)
+	return r.RefreshWorkerBoxToken(ctx, id, token.AccessToken, token.RefreshToken, expiresAt)
 }
 
 func (r *emailRepository) ReplaceSMTPIMAPCredentials(ctx context.Context, id uuid.UUID, creds *models.SmtpImap) error {

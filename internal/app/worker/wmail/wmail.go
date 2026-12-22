@@ -73,6 +73,7 @@ type WMail struct {
 	executionKeys       map[[32]byte]struct{}
 	initialExecutionKey [32]byte
 	executionData       *models.AddWorkerEmail
+	grant               grantState
 	diagnosticRetries   map[uuid.UUID]diagnosticRetry
 	ExecutorID          uuid.UUID
 	UserID              uuid.UUID

@@ -140,10 +140,10 @@ Consumer nodes hold `CREDENTIALS_ENCRYPTION_KEY` and `CREDENTIALS_ENCRYPTION_REA
 
 | Value | Stored credentials | Credentials sent to workers |
 |---|---|---|
-| `instance` (default) | Sealed with `CREDENTIALS_ENCRYPTION_KEY` | In the worker command, protected by the event bus |
+| `instance` (default) | Sealed with `CREDENTIALS_ENCRYPTION_KEY` | In the worker command, protected by the event bus, unless [`MAILBOX_CREDENTIALS_DELIVERY=sealed`](#seal-mailbox-credentials-on-the-event-bus) |
 | `organization` | Sealed with the workspace's KMS-protected data key | Sealed with the same workspace key, opened only on the worker that runs the mailbox |
 
-Every release that reads this setting opens both formats, so the setting only decides what new writes use. With `organization`, the consumer also moves credentials already stored under the instance key onto workspace keys, in small resumable batches, and skips a mailbox whose stored value no key opens. With `instance`, the same consumer job seals any OAuth token still stored in plaintext under `CREDENTIALS_ENCRYPTION_KEY`. Workspace keys are cached in each process for five minutes and in Redis for fifteen, so a busy workspace costs one KMS decrypt per cache period, not one per mailbox.
+Every release that reads this setting opens both formats, so the setting only decides what new writes use. With `organization`, the consumer also moves credentials already stored under the instance key onto workspace keys, in small resumable batches, and skips a mailbox whose stored value no key opens. With `instance`, the same consumer job seals any OAuth token still stored in plaintext under `CREDENTIALS_ENCRYPTION_KEY`. Workspace keys are cached in each process for five minutes and in Redis for fifteen, so a busy workspace costs one KMS decrypt per cache period, not one per mailbox. A worker also keeps the key that opened a mailbox's credentials for as long as it runs that mailbox. If the workspace key cannot be reached when a refreshed token has to be stored, the token is sealed with `CREDENTIALS_ENCRYPTION_KEY` instead and the same job moves it later.
 
 Set it on the backend and the consumer, and only after every backend, consumer and worker runs a release that reads it. That release becomes the rollback floor: an older release cannot open a workspace-sealed credential. Keep `CREDENTIALS_ENCRYPTION_KEY` configured, because personal mailboxes with no workspace, mailboxes not yet moved and older backups still use it.
 
@@ -175,6 +175,36 @@ What to know before relying on it:
 - **Database backups keep the format they were taken in.** Restore one holding bound values onto a release that reads them, with the same keys.
 - **Key rotation is unchanged.** `warmblyctl keys reseal` keeps each value's binding. Run it from a release that reads the setting: an older one counts bound instance-key values as `workspace` and does not move them to the new key.
 - **Commands to workers are not affected.** This setting covers stored values only.
+
+### Seal mailbox credentials on the event bus
+
+`MAILBOX_CREDENTIALS_DELIVERY` chooses which mailboxes have their credentials sealed between the control plane and the worker. It covers both directions: the credentials in the command that assigns a mailbox, and the OAuth tokens a worker sends back after refreshing them. It does not change how credentials are stored or how a worker signs in to a mail server.
+
+| Value | Sealed on the event bus |
+|---|---|
+| `inherit` (default) | Workspace mailboxes when `MAILBOX_CREDENTIALS_SEALING=organization`, otherwise none |
+| `sealed` | Every mailbox, with either value of `MAILBOX_CREDENTIALS_SEALING` |
+
+A workspace mailbox is sealed with its workspace's data key. A personal mailbox with no workspace gets a data key of its own, used only for delivery. Both come from the configured `KMS_PROVIDER`, so `local` is enough and no external KMS is needed.
+
+With `sealed`, a credential is never sent in the clear to keep things moving:
+
+- When the backend cannot reach a key, it does not publish the command and retries on a later pass.
+- A worker seals refreshed tokens with the key that opened the mailbox, so a key service outage does not affect a mailbox that is already loaded.
+- When the event bus does not accept a refreshed token, the worker hands the sealed token to the backend. When the consumer cannot open one, it keeps it sealed. Both wait in the `mailbox_grant_recovery` table, and the consumer retries until the token is stored, a newer one replaces it or the mailbox is deleted.
+- If the event bus and the backend are both unreachable, the worker keeps the token in memory and offers it again on the mailbox's next request. A worker that stops before either returns loses that copy.
+
+A worker that restarts during a key service outage cannot open its mailboxes until the service returns. They load on the next republish, at most about 30 minutes later.
+
+To turn it on:
+
+1. Upgrade every backend, consumer and worker to a release that reads this setting.
+2. Set `MAILBOX_CREDENTIALS_DELIVERY=sealed` on the backend and restart it. Consumers and workers need no setting.
+3. Allow about 30 minutes for every mailbox to be republished. Each worker then switches to sealed tokens without reconnecting.
+
+Messages already on the event bus keep their original form until the stream's retention removes them.
+
+To roll back to a release without this setting, first set it to `inherit`, restart the backend, wait for the republish, and let the workers and consumers drain. Check that `mailbox_grant_recovery` is empty, because an older consumer does not read it. Do not revoke or delete workspace data keys while the table has rows.
 
 ## Addresses
 

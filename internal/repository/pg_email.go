@@ -180,7 +180,7 @@ type EmailRepository interface {
 	RefreshBoxToken(ctx context.Context, id uuid.UUID, accessToken, refreshToken string, expiresAt time.Time) error
 	// ReplaceBoxToken stores a new consent's tokens with the scopes it granted; nil scopes records them as unknown.
 	ReplaceBoxToken(ctx context.Context, id uuid.UUID, accessToken, refreshToken string, expiresAt time.Time, scopes []string, appID *uuid.UUID) error
-	// RefreshBoxTokenSealed stores a refreshed token a worker sealed under the mailbox's organization key.
+	// RefreshBoxTokenSealed stores a refreshed token a worker sealed under the mailbox's delivery key.
 	RefreshBoxTokenSealed(ctx context.Context, id uuid.UUID, sealed string, expiresAt time.Time) error
 	// RefreshWorkerBoxToken is RefreshBoxToken for a worker's refresh, dropped for a mailbox a workspace app signed in.
 	RefreshWorkerBoxToken(ctx context.Context, id uuid.UUID, accessToken, refreshToken string, expiresAt time.Time) error
