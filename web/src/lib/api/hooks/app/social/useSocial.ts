@@ -130,7 +130,7 @@ export const connectQuoteQuery = (accountId: string | null) =>
     queryOptions({
         queryKey: [...SOCIAL_KEY, "quote", accountId ?? "new"],
         queryFn: ({ signal }) => getConnectQuote(accountId, signal),
-        staleTime: 30_000,
+        staleTime: 0,
         retry: false,
     });
 
@@ -150,10 +150,18 @@ export const isWaitingCheckpoint = (s: ConnectSession | undefined) =>
 /** A QR code rotates, so it is re-read every 2 s; the other waits every 3 s. */
 const waitInterval = (s: ConnectSession | undefined) => (!isWaitingCheckpoint(s) ? false : s?.checkpoint?.type === "qr_code" ? 2_000 : 3_000);
 
+// A previous backend can report provider success before the workspace's first month is recorded.
+function connectionProgress(s: ConnectSession): ConnectSession {
+    if (s.kind === "connect" && s.status === "succeeded" && (!s.account || (s.account.billing.mode === "store" && !s.account.billing.paid_through))) {
+        return { ...s, status: "checkpoint", checkpoint: { type: "loading" }, account: null, can_resend: false };
+    }
+    return s;
+}
+
 export const connectionQuery = (id: string) =>
     queryOptions({
         queryKey: [...SOCIAL_KEY, "connections", id],
-        queryFn: ({ signal }) => getConnection(id, signal),
+        queryFn: ({ signal }) => getConnection(id, signal).then(connectionProgress),
         staleTime: 2_000,
     });
 
@@ -176,7 +184,8 @@ export function useConnection(id: string | null) {
     return q;
 }
 
-function setSession(qc: ReturnType<typeof useQueryClient>, s: ConnectSession) {
+function setSession(qc: ReturnType<typeof useQueryClient>, session: ConnectSession) {
+    const s = connectionProgress(session);
     qc.setQueryData(connectionQuery(s.id).queryKey, s);
     if (s.status === "succeeded") {
         void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "accounts"] });
@@ -189,7 +198,11 @@ function setSession(qc: ReturnType<typeof useQueryClient>, s: ConnectSession) {
 export function useCreateConnection() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: ({ body, idempotencyKey }: { body: CreateConnection; idempotencyKey: string }) => createConnection(body, idempotencyKey),
+        networkMode: "always",
+        mutationFn: async ({ body, idempotencyKey }: { body: CreateConnection; idempotencyKey: string }) => {
+            const result = await createConnection(body, idempotencyKey);
+            return { ...result, session: connectionProgress(result.session) };
+        },
         onSuccess: (r) => {
             setSession(qc, r.session);
             void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "status"] });

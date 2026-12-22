@@ -213,6 +213,15 @@ the flow looks for reads "Set up an agency" only then. Run `QA_BILLING=1 pnpm pr
 `flows/plans-popup.flow.ts` records the plan chooser popup, opened from **Settings > Billing**, and the Plans
 tab's cards, on the same stack: `QA_BILLING=1 pnpm proof plans-popup`.
 
+To capture the included social account, start the billing stack with `GRAPHKIT_API_URL=fake`. Use a fresh
+Business workspace as described below, with the tour complete and no social accounts. The flow drops the
+first local response, delays its replay, then resumes the same simulated LinkedIn sign-in. It stops at
+the price for a second account, before payment.
+
+```bash
+QA_BILLING=1 QA_BUSINESS_SOCIAL=1 pnpm proof 'flows/(social|plans-popup).flow.ts' -g 'Business covers one social account|the plan chooser popup'
+```
+
 For `QA_PREMIUM_POOL=1 pnpm proof premium-pool`, use the Stripe-enabled lite stack above. Leave the seeded
 Grow owner on Grow and set the dev workspace to monthly Business in this stack's isolated database.
 Use the `enterprise` option from the root Makefile's `seed-plan` recipe with the database from
@@ -516,6 +525,7 @@ Use `signedIn: false` for these flows. From `qa/`, run:
 ```bash
 QA_WEB_URL=http://127.0.0.1:<port> QA_SITE=1 pnpm proof site-agencies
 QA_WEB_URL=http://127.0.0.1:<port> QA_SITE=1 pnpm proof site-affiliates
+QA_WEB_URL=http://127.0.0.1:<port> QA_SITE=1 pnpm proof site-business-social
 ```
 
 ## Agency client view proof fixtures

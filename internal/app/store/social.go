@@ -31,6 +31,7 @@ type Social interface {
 	// ReserveSeats reserves under key the seats whose month runs out before dueBefore and the
 	// unpaid ones last tried before retryBefore, at the price in force now; it returns how many.
 	ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, dueBefore, retryBefore time.Time) (int, error)
+	PublishCoveredSeats(ctx context.Context, seats []models.SocialAccount)
 	// SeatBatch is what the seats reserved under key take.
 	SeatBatch(ctx context.Context, orgID uuid.UUID, key string) (SeatBatch, error)
 	// SettleSeats moves the seats key collected a month on and gives back the share of any removed since.

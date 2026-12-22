@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/warmbly/warmbly/internal/infrastructure/db"
 	"github.com/warmbly/warmbly/internal/models"
@@ -16,6 +17,8 @@ import (
 
 // SocialContactBackfillKey is the admin_settings row holding the contact identity backfill's place.
 const SocialContactBackfillKey = "social.contact_backfill"
+
+var ErrSocialSeatChanged = errors.New("social account allowance changed or already reserved")
 
 // SocialSessionCursor orders retryable sessions with the same update time.
 type SocialSessionCursor struct {
@@ -45,11 +48,12 @@ type SocialRepository interface {
 	// SetSeatBilling starts a store-billed seat's month: paid through until, collected by key for micros.
 	SetSeatBilling(ctx context.Context, orgID, id uuid.UUID, mode string, monthly models.Micro, paidThrough *time.Time, paidKey *string, paidMicros models.Micro) error
 
-	FirstSeatAt(ctx context.Context, orgID uuid.UUID) (*time.Time, error)
+	SeatPlan(ctx context.Context, orgID uuid.UUID) (uuid.UUID, bool, error)
+	FirstSeat(ctx context.Context, orgID uuid.UUID) (uuid.UUID, *time.Time, error)
 	OrgsWithSeats(ctx context.Context, limit int) ([]uuid.UUID, error)
 	PendingSeatKeys(ctx context.Context, orgID uuid.UUID, reservedBefore time.Time) ([]string, error)
 	// ReserveSeats reserves under key, at price, the seats due before dueBefore and the unpaid ones last tried before retryBefore.
-	ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time) (int, error)
+	ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time) (BillingReservation, error)
 	SeatsByChargeKey(ctx context.Context, orgID uuid.UUID, key string) ([]models.SocialAccount, error)
 	// SettleSeats moves the live seats under key a month on; it returns them.
 	SettleSeats(ctx context.Context, orgID uuid.UUID, key string) ([]models.SocialAccount, error)
@@ -57,6 +61,8 @@ type SocialRepository interface {
 	// ReleaseSeats ends the reservation under key as unpaid; it returns the seats it released.
 	ReleaseSeats(ctx context.Context, orgID uuid.UUID, key string) ([]models.SocialAccount, error)
 	UnpaidSeats(ctx context.Context, orgID uuid.UUID) ([]models.SocialAccount, error)
+	ClaimUnpaidRemoval(ctx context.Context, a *models.SocialAccount, retryBefore time.Time) (*time.Time, error)
+	FinishUnpaidRemoval(ctx context.Context, a *models.SocialAccount, claim time.Time, removed bool) (bool, error)
 	SetUnpaidPaused(ctx context.Context, orgID, id uuid.UUID, paused bool) error
 	ExtendUnmeteredSeats(ctx context.Context, orgID uuid.UUID, dueBefore time.Time) error
 	SeatsDue(ctx context.Context, orgID uuid.UUID, dueBefore time.Time) ([]models.SocialAccount, error)
@@ -68,7 +74,7 @@ type SocialRepository interface {
 	// PausedPaidSeats are seats unpaid had paused whose month has since been paid.
 	PausedPaidSeats(ctx context.Context, orgID uuid.UUID) ([]models.SocialAccount, error)
 
-	CreateSession(ctx context.Context, s *models.SocialConnectSession) error
+	CreateSession(ctx context.Context, s *models.SocialConnectSession, checkAllowance bool) error
 	GetSession(ctx context.Context, orgID uuid.UUID, id string) (*models.SocialConnectSession, error)
 	// UpdateSession records a session's status and the account it connected.
 	UpdateSession(ctx context.Context, orgID uuid.UUID, id, status string, accountGraphKitID *string, accountID *uuid.UUID) error
@@ -264,7 +270,7 @@ const socialAccountColumns = `id, organization_id, user_id, channel, graphkit_id
 	billing_failures, billing_attempted_at, pending_charge_key, pending_charge_micros, paid_key, paid_micros,
 	unpaid_since, unpaid_paused, last_notice, connected_at, removed_at, created_at, updated_at`
 
-// socialSeat is a seat the workspace pays for here.
+// socialSeat is a managed account with a current billing period, including a plan-covered month.
 const socialSeat = `billing_mode = 'store' AND removed_at IS NULL AND paid_through IS NOT NULL`
 
 func scanSocialAccount(row pgx.Row, extra ...any) (*models.SocialAccount, error) {
@@ -438,18 +444,35 @@ func retireLinkedAccounts(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (bool
 }
 
 func (r *socialRepository) SetSeatBilling(ctx context.Context, orgID, id uuid.UUID, mode string, monthly models.Micro, paidThrough *time.Time, paidKey *string, paidMicros models.Micro) error {
-	return r.exec(ctx, `UPDATE social_accounts SET billing_mode = $3, monthly_retail_micros = $4, paid_through = $5,
+	n, err := r.affected(ctx, `UPDATE social_accounts SET billing_mode = $3, monthly_retail_micros = $4, paid_through = $5,
 		paid_key = $6, paid_micros = $7, billing_failures = 0, unpaid_since = NULL, updated_at = now()
-		WHERE organization_id = $1 AND id = $2`, orgID, id, mode, monthly, paidThrough, paidKey, paidMicros)
+		WHERE organization_id = $1 AND id = $2 AND unpaid_removal_at IS NULL`, orgID, id, mode, monthly, paidThrough, paidKey, paidMicros)
+	if err == nil && n == 0 {
+		return ErrSocialSeatChanged
+	}
+	return err
 }
 
 // ---- seat billing ---------------------------------------------------------
 
-func (r *socialRepository) FirstSeatAt(ctx context.Context, orgID uuid.UUID) (*time.Time, error) {
-	var t *time.Time
-	err := r.db.QueryRow(ctx, `SELECT min(COALESCE(connected_at, created_at)) FROM social_accounts
-		WHERE organization_id = $1 AND `+socialSeat, orgID).Scan(&t)
-	return t, err
+func (r *socialRepository) SeatPlan(ctx context.Context, orgID uuid.UUID) (uuid.UUID, bool, error) {
+	var id uuid.UUID
+	var included bool
+	err := r.db.QueryRow(ctx, `SELECT plan_id, includes_account FROM social_billing_plan($1)`, orgID).Scan(&id, &included)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, false, nil
+	}
+	return id, included, err
+}
+
+func (r *socialRepository) FirstSeat(ctx context.Context, orgID uuid.UUID) (uuid.UUID, *time.Time, error) {
+	var id uuid.UUID
+	var started *time.Time
+	err := r.db.QueryRow(ctx, `SELECT id, started FROM first_social_seat($1)`, orgID).Scan(&id, &started)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, nil, nil
+	}
+	return id, started, err
 }
 
 func (r *socialRepository) OrgsWithSeats(ctx context.Context, limit int) ([]uuid.UUID, error) {
@@ -487,17 +510,47 @@ func (r *socialRepository) PendingSeatKeys(ctx context.Context, orgID uuid.UUID,
 	return out, rows.Err()
 }
 
-const reservableSocialSeats = `organization_id = $1 AND ` + socialSeat + ` AND pending_charge_key IS NULL
-		AND (deferred_paid_through = paid_through OR (billing_failures = 0 AND paid_through < $2)
-			OR (billing_failures > 0 AND (billing_attempted_at IS NULL OR billing_attempted_at < $3)))`
+const reservableSocialSeats = `organization_id = $1 AND ` + socialSeat + ` AND pending_charge_key IS NULL AND unpaid_removal_at IS NULL`
 
-const reserveSocialSeats = `UPDATE social_accounts SET pending_charge_key = $4, pending_charge_micros = $5,
+const socialPaymentDue = `(deferred_paid_through = paid_through OR (billing_failures = 0 AND paid_through < $2)
+		OR (billing_failures > 0 AND (billing_attempted_at IS NULL OR billing_attempted_at < $3)))`
+
+// A recent failure can recover early only for free. With no authorized price the trigger must cover it or skip it.
+const reserveSocialSeats = `UPDATE social_accounts SET pending_charge_key = $4,
+		pending_charge_micros = CASE WHEN ` + socialPaymentDue + ` THEN $5::bigint END,
 		monthly_retail_micros = $5, deferred_paid_through = NULL, ` + reserveBillingTime + `, updated_at = now()
-		WHERE ` + reservableSocialSeats
+		WHERE ` + reservableSocialSeats + ` AND (` + socialPaymentDue + ` OR (billing_failures > 0
+			AND id = (SELECT f.id FROM first_social_seat($1) f, social_billing_plan($1) p WHERE p.includes_account)))
+		RETURNING id, channel, status, pending_charge_key IS NOT DISTINCT FROM $4`
 
-func (r *socialRepository) ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time) (int, error) {
-	n, err := r.affected(ctx, reserveSocialSeats, orgID, dueBefore, retryBefore, key, price, false)
-	return int(n), err
+type seatQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func reserveSeats(ctx context.Context, q seatQuerier, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time, early bool) (BillingReservation, error) {
+	rows, err := q.Query(ctx, reserveSocialSeats, orgID, dueBefore, retryBefore, key, price, early)
+	if err != nil {
+		return BillingReservation{}, err
+	}
+	defer rows.Close()
+	var result BillingReservation
+	for rows.Next() {
+		var pending bool
+		seat := models.SocialAccount{OrganizationID: orgID}
+		if err := rows.Scan(&seat.ID, &seat.Channel, &seat.Status, &pending); err != nil {
+			return BillingReservation{}, err
+		}
+		if pending {
+			result.Pending++
+		} else {
+			result.Covered = append(result.Covered, seat)
+		}
+	}
+	return result, rows.Err()
+}
+
+func (r *socialRepository) ReserveSeats(ctx context.Context, orgID uuid.UUID, key string, price models.Micro, dueBefore, retryBefore time.Time) (BillingReservation, error) {
+	return reserveSeats(ctx, r.db, orgID, key, price, dueBefore, retryBefore, false)
 }
 
 func (r *socialRepository) SeatsByChargeKey(ctx context.Context, orgID uuid.UUID, key string) ([]models.SocialAccount, error) {
@@ -529,6 +582,34 @@ func (r *socialRepository) UnpaidSeats(ctx context.Context, orgID uuid.UUID) ([]
 		ORDER BY paid_through, id`, orgID)
 }
 
+// Claim the same unpaid period the sweep saw. A lost provider response is retried under the original removal key.
+func (r *socialRepository) ClaimUnpaidRemoval(ctx context.Context, a *models.SocialAccount, retryBefore time.Time) (*time.Time, error) {
+	var claim time.Time
+	err := r.db.QueryRow(ctx, `UPDATE social_accounts SET unpaid_removal_at = statement_timestamp()
+		WHERE organization_id = $1 AND id = $2 AND billing_mode = 'store' AND removed_at IS NULL
+			AND paid_through = $3 AND unpaid_since IS NOT DISTINCT FROM $4 AND billing_failures > 0 AND pending_charge_key IS NULL
+			AND (unpaid_removal_at < $5 OR (unpaid_removal_at IS NULL AND NOT
+				(lock_social_allowance($1) AND id IS NOT DISTINCT FROM (SELECT id FROM first_social_seat($1)))))
+		RETURNING unpaid_removal_at`, a.OrganizationID, a.ID, a.PaidThrough, a.UnpaidSince, retryBefore).Scan(&claim)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &claim, nil
+}
+
+// Only the current claim can finish the removal or release the account after a definite refusal.
+func (r *socialRepository) FinishUnpaidRemoval(ctx context.Context, a *models.SocialAccount, claim time.Time, removed bool) (bool, error) {
+	n, err := r.affected(ctx, `UPDATE social_accounts SET unpaid_removal_at = NULL, updated_at = now(),
+		status = CASE WHEN $5 THEN 'removed' ELSE status END,
+		removed_at = CASE WHEN $5 THEN COALESCE(removed_at, $4) ELSE removed_at END
+		WHERE organization_id = $1 AND id = $2 AND paid_through = $3 AND unpaid_removal_at = $4`,
+		a.OrganizationID, a.ID, a.PaidThrough, claim, removed)
+	return n > 0, err
+}
+
 func (r *socialRepository) PausedPaidSeats(ctx context.Context, orgID uuid.UUID) ([]models.SocialAccount, error) {
 	return r.accounts(ctx, `SELECT `+socialAccountColumns+` FROM social_accounts
 		WHERE organization_id = $1 AND `+socialSeat+` AND unpaid_paused AND billing_failures = 0 AND pending_charge_key IS NULL
@@ -543,12 +624,12 @@ func (r *socialRepository) SetUnpaidPaused(ctx context.Context, orgID, id uuid.U
 func (r *socialRepository) ExtendUnmeteredSeats(ctx context.Context, orgID uuid.UUID, dueBefore time.Time) error {
 	return r.exec(ctx, `UPDATE social_accounts SET paid_through = paid_through + interval '1 month', billing_failures = 0,
 		unpaid_since = NULL, updated_at = now()
-		WHERE organization_id = $1 AND `+socialSeat+` AND pending_charge_key IS NULL AND paid_through < $2`, orgID, dueBefore)
+		WHERE `+reservableSocialSeats+` AND paid_through < $2`, orgID, dueBefore)
 }
 
 func (r *socialRepository) SeatsDue(ctx context.Context, orgID uuid.UUID, dueBefore time.Time) ([]models.SocialAccount, error) {
 	return r.accounts(ctx, `SELECT `+socialAccountColumns+` FROM social_accounts
-		WHERE organization_id = $1 AND `+socialSeat+` AND pending_charge_key IS NULL AND paid_through < $2 ORDER BY paid_through, id`, orgID, dueBefore)
+		WHERE `+reservableSocialSeats+` AND paid_through < $2 ORDER BY paid_through, id`, orgID, dueBefore)
 }
 
 // paidAheadOfRemoval is a removed seat whose last paid month starts after it was removed.
@@ -588,10 +669,45 @@ func scanSocialSession(row pgx.Row) (*models.SocialConnectSession, error) {
 	return &s, nil
 }
 
-func (r *socialRepository) CreateSession(ctx context.Context, s *models.SocialConnectSession) error {
-	return r.exec(ctx, `INSERT INTO social_connect_sessions (id, organization_id, user_id, kind, account_id, charge_key,
-		charged_micros, status, channel) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (id) DO NOTHING`,
-		s.ID, s.OrganizationID, s.UserID, s.Kind, s.AccountID, s.ChargeKey, s.ChargedMicros, s.Status, s.Channel)
+func (r *socialRepository) CreateSession(ctx context.Context, s *models.SocialConnectSession, checkAllowance bool) error {
+	const insert = `INSERT INTO social_connect_sessions (id, organization_id, user_id, kind, account_id, charge_key,
+		charged_micros, status, channel) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (id) DO NOTHING`
+	args := []any{s.ID, s.OrganizationID, s.UserID, s.Kind, s.AccountID, s.ChargeKey, s.ChargedMicros, s.Status, s.Channel}
+	if !checkAllowance {
+		_, err := r.db.Exec(ctx, insert, args...)
+		return socialSessionError(err)
+	}
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	// Serialize claims with other connects and the account that replaces a successful session.
+	if err := lockSocialSource(ctx, tx, s.OrganizationID, SocialSource{}); err != nil {
+		return err
+	}
+	var included, occupied, connecting bool
+	if err := tx.QueryRow(ctx, `SELECT lock_social_allowance($1), EXISTS (SELECT 1 FROM first_social_seat($1)),
+		EXISTS (SELECT 1 FROM social_connect_sessions WHERE organization_id = $1 AND kind = 'connect'
+			AND account_id IS NULL AND (status IN ('sign_in', 'checkpoint')
+				OR (status = 'succeeded' AND charged_micros > 0 AND refunded_at IS NULL)))`, s.OrganizationID).Scan(&included, &occupied, &connecting); err != nil {
+		return err
+	}
+	if !included || occupied != (s.ChargedMicros > 0) || (!occupied && connecting) {
+		return ErrSocialSeatChanged
+	}
+	if _, err := tx.Exec(ctx, insert, args...); err != nil {
+		return socialSessionError(err)
+	}
+	return tx.Commit(ctx)
+}
+
+func socialSessionError(err error) error {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.ConstraintName == "social_first_account_included" {
+		return ErrSocialSeatChanged
+	}
+	return err
 }
 
 func (r *socialRepository) GetSession(ctx context.Context, orgID uuid.UUID, id string) (*models.SocialConnectSession, error) {

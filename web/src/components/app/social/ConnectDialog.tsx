@@ -1,6 +1,6 @@
 // Connecting (or reconnecting) a social account: channel, price, the automation acknowledgement, the channel's sign-in,
 // whatever it asks next, and the connected account. Realtime moves the session on; a waiting checkpoint also re-reads.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Link } from "@tanstack/react-router";
 import { QRCodeSVG } from "qrcode.react";
@@ -41,11 +41,12 @@ import {
     useSocialChannels,
 } from "@/lib/api/hooks/app/social/useSocial";
 import { useAddPaymentMethod } from "@/lib/api/hooks/app/subscription/useBalance";
+import type { AppError } from "@/lib/api/client/normalizeError";
 import type { ChannelSpec, ConnectCheckpoint, ConnectChoice, ConnectSession, SignIn, SocialAccount, SocialChannel, SocialStatus } from "@/lib/api/models/app/social/Social";
 import { balanceLine, paymentPlan } from "@/lib/buy/checkout";
 import { cardLabel, fmtMicros, fmtMonthly } from "@/lib/buy/money";
 import { AUTH_METHOD_LABEL, CHANNELS, channelLabel, orderedCatalog } from "@/lib/social/channels";
-import { acceptQuoteMicros, attemptsRemaining, checkoutUrl, socialErrorMessage } from "@/lib/social/errors";
+import { acceptQuoteMicros, attemptsRemaining, checkoutUrl, socialErrorCode, socialErrorMessage } from "@/lib/social/errors";
 import { cn } from "@/lib/utils";
 import ChannelMark from "./ChannelMark";
 import { Avatar, LicenceChips, TIER_LABEL } from "./parts";
@@ -79,12 +80,16 @@ function stepOf(s: ConnectSession | undefined, signingIn: boolean): Step | null 
 
 export default function ConnectDialog({
     open,
+    hidden,
+    onHide,
     onClose,
     status,
     reconnect,
     initialChannel,
 }: {
     open: boolean;
+    hidden?: boolean;
+    onHide: () => void;
     onClose: () => void;
     status: SocialStatus | undefined;
     /** The account being reconnected; a reconnect is never charged and skips the channel and the price. */
@@ -107,10 +112,24 @@ export default function ConnectDialog({
     const [signingIn, setSigningIn] = useState(false);
     const [idemKey, setIdemKey] = useState(() => crypto.randomUUID());
     const [dirty, setDirty] = useState(false);
+    const [slow, setSlow] = useState(false);
+    const attemptStarted = useRef(0);
+    const create = useCreateConnection();
+    const { reset: resetCreate } = create;
 
-    // A fresh dialog every time it opens.
+    useEffect(() => {
+        if (!create.isPending) {
+            setSlow(false);
+            return;
+        }
+        const timer = window.setTimeout(() => setSlow(true), 15_000);
+        return () => window.clearTimeout(timer);
+    }, [create.isPending]);
+
+    // Hiding keeps the mutation observer and its eventual session attached to this attempt.
     useEffect(() => {
         if (!open) return;
+        resetCreate();
         setChannel(presetChannel);
         setStep(first);
         setDir(1);
@@ -120,14 +139,14 @@ export default function ConnectDialog({
         setSigningIn(false);
         setIdemKey(crypto.randomUUID());
         setDirty(false);
-    }, [open, first, presetChannel]);
+    }, [open, first, presetChannel, resetCreate]);
 
     const spec = catalog.data?.find((c) => c.channel === channel);
     const name = channel ? channelLabel(channel, catalog.data) : "social";
 
-    const quote = useConnectQuote(accountId, open && !accountId);
+    // Keep the reviewed price stable while the user accepts the terms.
+    const quote = useConnectQuote(accountId, open && !accountId && step === "price");
     const session = useConnection(open ? sessionId : null);
-    const create = useCreateConnection();
     const cancel = useCancelConnection();
 
     // The session decides where the flow is once it exists.
@@ -145,8 +164,16 @@ export default function ConnectDialog({
     };
 
     const live = !!session.data && !TERMINAL.has(session.data.status);
+    const failure = create.error as Partial<AppError> | null;
+    const unknown = failure?.code === "idempotency_outcome_unknown";
+    const uncertain = create.isError && (unknown || failure?.reason === "idempotency_in_progress" || failure?.error === "Network Error" || (failure?.status ?? 0) >= 500);
+    const canHide = (create.isPending && slow) || uncertain;
 
     const requestClose = () => {
+        if (canHide) {
+            onHide();
+            return;
+        }
         if (live && sessionId) {
             confirm.show(
                 "Stop connecting this account? You can start again at any time.",
@@ -166,7 +193,7 @@ export default function ConnectDialog({
         onClose();
     };
 
-    const free = !!accountId || quote.data?.free === true || status?.mode === "linked";
+    const free = !!accountId || quote.data?.free === true;
     const due = quote.data?.due_now_micros ?? null;
     const payment = quote.data?.payment;
     const needsCard = !free && payment?.needs_payment_method === true;
@@ -185,21 +212,36 @@ export default function ConnectDialog({
                 ? "Add a card to pay for the account."
                 : null;
 
-    // accept is the charge the person saw; a server that prices it differently answers social_accept_required with its quote.
-    const startSession = (accept = !free) => {
+    const acceptsCharge = !free && due !== null && due > 0;
+    const connected = (r: { session: ConnectSession; charged_micros: number }) => {
+        setCharged(r.charged_micros);
+        setSessionId(r.session.id);
+        go(stepOf(r.session, false) ?? "sign_in");
+    };
+    const startSession = (accept = acceptsCharge) => {
         if (!channel) return;
-        const key = accept === !free ? idemKey : crypto.randomUUID();
+        const key = accept === acceptsCharge ? idemKey : crypto.randomUUID();
         if (key !== idemKey) setIdemKey(key);
+        attemptStarted.current = Date.now();
         create.mutate(
             { body: { channel, account_id: accountId, timezone: localTimezone(), accept, acknowledged: true }, idempotencyKey: key },
-            {
-                onSuccess: (r) => {
-                    setCharged(r.charged_micros);
-                    setSessionId(r.session.id);
-                    go(stepOf(r.session, false) ?? "sign_in");
-                },
-            },
+            { onSuccess: connected },
         );
+    };
+
+    const finishAttempt = () => confirm.show(
+        "Warmbly couldn’t confirm whether this connection started. Check Social accounts and Billing before starting another one.",
+        onClose,
+        undefined,
+        { title: "Close this attempt?", confirmLabel: "Close attempt" },
+    );
+    const retryAttempt = () => {
+        // Never replay an expired sign-in as a new purchase.
+        if (!create.variables || Date.now() - attemptStarted.current >= 20 * 60_000) {
+            finishAttempt();
+            return;
+        }
+        create.mutate(create.variables, { onSuccess: connected });
     };
 
     const title = channel ? `${accountId ? "Reconnect" : "Connect"} ${name}` : "Connect a social account";
@@ -231,29 +273,51 @@ export default function ConnectDialog({
                         <ArrowLeftIcon className="w-3.5 h-3.5" /> Back
                     </button>
                 )}
-                <button type="button" disabled={!!priceBlocker || quote.isPending} onClick={() => go("ack")} className={primary}>
+                <button type="button" disabled={!!priceBlocker || quote.isPending || quote.isFetching} onClick={() => go("ack")} className={primary}>
                     Continue <ArrowRightIcon className="w-3.5 h-3.5" />
                 </button>
             </>
         );
+    } else if (step === "ack" && canHide) {
+        footer = (
+            <>
+                <button type="button" onClick={onHide} className={secondary}>Hide for now</button>
+                {uncertain && <button type="button" className={primary} onClick={unknown ? finishAttempt : retryAttempt}>
+                    {unknown ? "Close attempt" : "Check again"}
+                </button>}
+            </>
+        );
     } else if (step === "ack") {
+        const code = socialErrorCode(create.error);
+        const conflict = !accountId && code === "social_state_conflict";
+        const reviewPrice = () => {
+            // A definite refusal is replayed under the old key, even after the price changes.
+            if (conflict || code === "social_accept_required") {
+                resetCreate();
+                setIdemKey(crypto.randomUUID());
+                setAcknowledged(false);
+            }
+            go("price");
+        };
         const payLabel = free || !due ? "Continue" : `Pay ${fmtMicros(due)} and continue`;
         footer = (
             <>
                 {!acknowledged && <span className="mr-auto text-[11.5px] text-slate-500 leading-snug">Tick the box to go on.</span>}
                 {!accountId ? (
-                    <button type="button" onClick={() => go("price")} className={secondary}>
-                        <ArrowLeftIcon className="w-3.5 h-3.5" /> Back
+                    <button type="button" disabled={create.isPending} onClick={reviewPrice} className={secondary}>
+                        <ArrowLeftIcon className="w-3.5 h-3.5" /> {conflict ? "Check price again" : "Back"}
                     </button>
                 ) : (
-                    <button type="button" onClick={requestClose} className={secondary}>
+                    <button type="button" disabled={create.isPending} onClick={requestClose} className={secondary}>
                         Cancel
                     </button>
                 )}
-                <button type="button" disabled={!acknowledged || create.isPending} onClick={() => startSession()} className={primary}>
-                    {create.isPending && <Loader2Icon className="w-3.5 h-3.5 animate-spin" />}
-                    {payLabel}
-                </button>
+                {!conflict && (
+                    <button type="button" disabled={!acknowledged || create.isPending} onClick={() => startSession()} className={primary}>
+                        {create.isPending && <Loader2Icon className="w-3.5 h-3.5 animate-spin" />}
+                        {create.isPending ? "Starting connection…" : payLabel}
+                    </button>
+                )}
             </>
         );
     } else if (step === "done") {
@@ -274,7 +338,7 @@ export default function ConnectDialog({
                         setSessionId(null);
                         setIdemKey(crypto.randomUUID());
                         setAcknowledged(false);
-                        go("ack");
+                        go(accountId ? "ack" : "price");
                     }}
                     className={primary}
                 >
@@ -292,8 +356,8 @@ export default function ConnectDialog({
 
     return (
         <LeadDialog
-            open={open}
-            onClose={requestClose}
+            open={open && !hidden}
+            onClose={create.isPending && !slow ? undefined : requestClose}
             icon={channel ? <ChannelMark channel={channel} className="w-3.5 h-3.5" /> : <QrCodeIcon className="w-3.5 h-3.5 text-slate-500" />}
             eyebrow={eyebrow}
             title={title}
@@ -334,9 +398,10 @@ export default function ConnectDialog({
                                 name={name}
                                 channel={channel}
                                 status={status}
-                                loading={quote.isPending}
+                                loading={quote.isPending || quote.isFetching}
                                 error={quote.isError ? quote.error : null}
                                 free={free}
+                                included={quote.data?.included === true}
                                 monthly={quote.data?.monthly_micros ?? status?.price.monthly_micros ?? 0}
                                 tier={quote.data?.tier ?? status?.price.tier ?? "standard"}
                                 due={due}
@@ -345,7 +410,16 @@ export default function ConnectDialog({
                                 partnerBlocked={partnerBlocked}
                             />
                         )}
-                        {step === "ack" && (
+                        {step === "ack" && canHide && (
+                            <Notice tone={uncertain ? "error" : "info"}>
+                                {unknown
+                                    ? "Warmbly couldn’t confirm whether this connection started. Check Social accounts and Billing before trying again."
+                                    : uncertain
+                                      ? "The connection may already have started. Check again to retry the same request, or hide this window to check Social accounts and Billing."
+                                      : "This is taking longer than usual. You can hide this window and return to the same connection from Social accounts."}
+                            </Notice>
+                        )}
+                        {step === "ack" && !canHide && (
                             <AckStep
                                 name={name}
                                 spec={spec}
@@ -466,6 +540,7 @@ function PriceStep({
     loading,
     error,
     free,
+    included,
     monthly,
     tier,
     due,
@@ -479,6 +554,7 @@ function PriceStep({
     loading: boolean;
     error: unknown;
     free: boolean;
+    included: boolean;
     monthly: number;
     tier: string;
     due: number | null;
@@ -514,6 +590,12 @@ function PriceStep({
     }
     if (error) return <Notice tone="error">{socialErrorMessage(error)}</Notice>;
 
+    if (loading) return <div role="status" className="p-3.5 text-[12px] text-slate-500">Checking the price…</div>;
+
+    const rate = status?.price.included_accounts ? "Additional account" : `${TIER_LABEL[tier] ?? tier} pricing`;
+    let priceLabel = `${rate} · ${fmtMonthly(monthly)}`;
+    if (free) priceLabel = status?.mode === "linked" ? "Billed by your GraphKit workspace" : "No charge on this instance";
+    if (included) priceLabel = "Included with Business";
     const plan = payment ? paymentPlan(payment, payment.balance_micros, due) : null;
     const paidHow = plan && due ? balanceLine(plan, due) : null;
 
@@ -523,15 +605,9 @@ function PriceStep({
                 {channel && <ChannelMark channel={channel} className="w-7 h-7" />}
                 <div className="min-w-0 flex-1">
                     <p className="text-[12.5px] font-medium text-slate-900">One {name} account</p>
-                    <p className="text-[11.5px] text-slate-500">
-                        {free
-                            ? status?.mode === "linked"
-                                ? "Billed by your GraphKit workspace"
-                                : "Seats are not charged on this instance"
-                            : `${TIER_LABEL[tier] ?? tier} pricing · ${fmtMonthly(monthly)}`}
-                    </p>
+                    <p className="text-[11.5px] text-slate-500">{priceLabel}</p>
                 </div>
-                {loading ? <span className="h-3.5 w-14 rounded skeleton-shimmer" /> : <span className="text-[12.5px] font-medium tabular-nums text-slate-900">{free ? "Free" : fmtMicros(monthly)}</span>}
+                <span className="text-[12.5px] font-medium tabular-nums text-slate-900">{free ? "Free" : fmtMicros(monthly)}</span>
             </div>
             <div className="px-3.5 py-3 border-t border-slate-100 bg-slate-50/60">
                 <div className="flex items-end justify-between gap-3">
@@ -540,6 +616,11 @@ function PriceStep({
                         {free ? fmtMicros(0) : due === null ? <span className="inline-block h-6 w-20 rounded skeleton-shimmer align-bottom" /> : <RollingNumber value={due} format={fmtMicros} />}
                     </span>
                 </div>
+                {included && (
+                    <p className="mt-2 text-[11.5px] text-slate-500 leading-snug">
+                        Business covers one account across all channels. If you switch plans, the new rate applies at the next renewal.
+                    </p>
+                )}
                 {!free && (
                     <div className="mt-2 space-y-1">
                         <p className="text-[12px] text-slate-700 leading-snug">
@@ -636,7 +717,7 @@ function AckStep({
                 </div>
             )}
             <label className="flex items-start gap-2.5 cursor-pointer select-none">
-                <Checkbox tone="slate" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5" />
+                <Checkbox tone="slate" checked={checked} disabled={pending} onChange={(e) => onChange(e.target.checked)} className="mt-0.5" />
                 <span className="text-[12px] text-slate-700 leading-relaxed">I understand {name} may restrict an automated account, and I accept that risk for this account.</span>
             </label>
             {quote !== null ? (
@@ -655,7 +736,9 @@ function AckStep({
                 </div>
             ) : !!error && (
                 <Notice tone="error">
-                    {socialErrorMessage(error)}
+                    {!reconnect && socialErrorCode(error) === "social_state_conflict"
+                        ? "The connection changed. Finish or cancel any open sign-in, then go back to check the price again."
+                        : socialErrorMessage(error)}
                     {url && (
                         <a href={url} target="_blank" rel="noopener noreferrer" className="ml-1 inline-flex items-center gap-1 font-medium underline underline-offset-2">
                             Open GraphKit <ExternalLinkIcon className="w-3 h-3" />
@@ -1016,8 +1099,8 @@ function CheckpointStep({
     if (type === "loading") {
         return (
             <div className="space-y-3">
-                <Heading icon={SmartphoneIcon} title={`${name} is getting ready`}>
-                    {name} is preparing the linked session. This takes a few seconds and moves on by itself.
+                <Heading icon={SmartphoneIcon} title={`Finishing your ${name} connection`}>
+                    This window will update when the account is ready. You don’t need to sign in again.
                 </Heading>
                 <Waiting>Preparing</Waiting>
                 {errorLine}
@@ -1325,4 +1408,3 @@ export function Notice({ tone, children }: { tone: "error" | "info"; children: R
         </div>
     );
 }
-

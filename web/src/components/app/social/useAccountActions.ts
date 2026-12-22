@@ -31,8 +31,13 @@ export default function useAccountActions(): AccountActions {
         resumeInvites: (a) => action.mutate({ id: a.id, action: "resume-invites" }),
         resync: (a) => action.mutate({ id: a.id, action: "resync" }),
         remove: (a, after) => {
-            const store = a.billing?.mode === "store";
-            const kept = store && a.billing.paid_through ? ` The seat stays paid through ${fmtDay(a.billing.paid_through)} and is not renewed.` : "";
+            const billing = a.billing;
+            let kept = "";
+            if (billing?.included) {
+                kept = " Business will cover your next oldest social account at renewal.";
+            } else if (billing?.mode === "store" && billing.monthly_micros && billing.paid_through) {
+                kept = ` The seat stays paid through ${fmtDay(billing.paid_through)} and is not renewed.`;
+            }
             confirm.show(
                 `Remove ${a.display_name || "this account"}? Warmbly stops everything it runs and disconnects it.${kept}`,
                 async () => {

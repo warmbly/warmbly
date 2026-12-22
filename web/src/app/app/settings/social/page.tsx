@@ -19,6 +19,7 @@ import useAccountActions, { canPause, canResume, invitesPaused, needsReconnect }
 import { usePermission } from "@/hooks/usePermission";
 import useWorkspaceWritable from "@/hooks/useWorkspaceWritable";
 import { useSearchParams } from "@/hooks/useSearchParams";
+import { useAppStore } from "@/stores";
 import { useGraphKitConnectionStatus } from "@/lib/api/hooks/app/social/useGraphKitConnection";
 import { SOCIAL_KEY, socialStatusQuery, useCompleteSocialLink, useSocialAccountAction, useSocialAccounts, useSocialChannels, useSocialStatus } from "@/lib/api/hooks/app/social/useSocial";
 import type { ChannelSpec, SocialAccount, SocialChannel, SocialStatus } from "@/lib/api/models/app/social/Social";
@@ -30,15 +31,17 @@ import { Section, SectionShell } from "../_components/SectionShell";
 
 export default function SocialAccountsPage() {
     const canManage = usePermission("MANAGE_EMAILS");
+    const workspace = useAppStore((s) => s.currentOrganization?.id);
     if (!canManage) return <NoAccess feature="Social accounts" permissionLabel="Manage mailboxes" />;
-    return <SocialAccounts />;
+    return <SocialAccounts key={workspace} />;
 }
 
 function priceLine(s: SocialStatus | undefined): string {
     if (!s) return "Accounts on LinkedIn, Instagram, WhatsApp, Telegram and Facebook that run beside your mailboxes.";
     if (s.mode === "linked") return `Linked to ${s.linked_workspace?.name ?? "GraphKit"}, which bills for the accounts.`;
     if (s.metered === false) return "Accounts are not charged on this instance.";
-    return `${fmtMonthly(s.price.monthly_micros)} per account on any channel · ${TIER_LABEL[s.price.tier] ?? s.price.tier} pricing`;
+    if (s.price.included_accounts) return `Business includes one social account. Each additional account costs ${fmtMonthly(s.price.monthly_micros)}.`;
+    return `${fmtMonthly(s.price.monthly_micros)} per account on any channel · ${TIER_LABEL[s.price.tier] ?? s.price.tier} pricing.`;
 }
 
 function SocialAccounts() {
@@ -51,7 +54,9 @@ function SocialAccounts() {
     const { writable } = useWorkspaceWritable();
     const [params, setParams] = useSearchParams();
 
-    const [connect, setConnect] = useState<{ open: boolean; reconnect: SocialAccount | null; channel: SocialChannel | null }>({ open: false, reconnect: null, channel: null });
+    const [connect, setConnect] = useState<{ open: boolean; hidden?: boolean; reconnect: SocialAccount | null; channel: SocialChannel | null }>({
+        open: false, reconnect: null, channel: null,
+    });
     const [drawer, setDrawer] = useState<{ id: string; tab: DrawerTab } | null>(null);
     const [selected, setSelected] = useState<Set<string>>(new Set());
     const [filter, setFilter] = useState<SocialChannel | "all">("all");
@@ -99,7 +104,8 @@ function SocialAccounts() {
                 ? "Adding a social account needs a Warmbly plan, or a linked GraphKit workspace."
                 : "Your partner adds social accounts for this workspace.";
 
-    const openConnect = (reconnect: SocialAccount | null = null, channel: SocialChannel | null = null) => setConnect({ open: true, reconnect, channel });
+    const openConnect = (reconnect: SocialAccount | null = null, channel: SocialChannel | null = null) =>
+        setConnect((current) => current.open ? { ...current, hidden: false } : { open: true, reconnect, channel });
 
     // A setup link elsewhere lands here with ?connect=<channel> (or "any"): open the dialog once the status is known.
     const connectParam = params.get("connect");
@@ -185,6 +191,14 @@ function SocialAccounts() {
 
     return (
         <SectionShell title="Social accounts" description={priceLine(s?.available ? s : undefined)} actions={s?.available ? headerActions : undefined}>
+            {connect.hidden && (
+                <div role="status" className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md bg-sky-50 px-3 py-2 text-[12px] text-sky-950 md:mx-8">
+                    You have an unfinished social connection.
+                    <button type="button" className="min-h-8 font-medium text-sky-800 hover:underline" onClick={() => openConnect()}>
+                        Return to connection
+                    </button>
+                </div>
+            )}
             {s?.available && (s.stale || status.isError) && (
                 <p role="status" className="mx-4 mt-4 rounded-md bg-amber-50 px-3 py-2 text-[12px] text-amber-900 md:mx-8">
                     Couldn’t check access to GraphKit. Showing saved information. Use Refresh to try again.
@@ -229,7 +243,7 @@ function SocialAccounts() {
                             </ScrollStrip>
                         )}
                         <div className="-mx-4 md:-mx-8 overflow-x-auto">
-                            <table className="w-full min-w-[860px] text-left">
+                            <table className="w-full min-w-[700px] md:min-w-[860px] text-left">
                                 <thead>
                                     <tr className="h-9 border-y border-slate-200 text-[10px] uppercase tracking-[0.14em] text-slate-400">
                                         <th className="w-px whitespace-nowrap pl-4 pr-3 md:pl-8">
@@ -246,7 +260,7 @@ function SocialAccounts() {
                                         <th className="w-[360px] font-medium">Account</th>
                                         <th className="w-[136px] font-medium">Status</th>
                                         <th className="w-[272px] font-medium">Today</th>
-                                        <th className="font-medium">Billing</th>
+                                        <th className="hidden md:table-cell font-medium">Billing</th>
                                         <th className="w-12" />
                                     </tr>
                                 </thead>
@@ -334,7 +348,9 @@ function SocialAccounts() {
 
             <ConnectDialog
                 open={connect.open}
-                onClose={() => setConnect((c) => ({ ...c, open: false }))}
+                hidden={connect.hidden}
+                onHide={() => setConnect((c) => ({ ...c, hidden: true }))}
+                onClose={() => setConnect((c) => ({ ...c, open: false, hidden: false }))}
                 status={s}
                 reconnect={connect.reconnect}
                 initialChannel={connect.channel}
@@ -400,6 +416,7 @@ function AccountRow({
                         <p className="text-[12.5px] font-medium text-slate-900 truncate">{a.display_name || `${name} account`}</p>
                         {sub && <p className="text-[11.5px] text-slate-500 truncate">{sub}</p>}
                         <LicenceChips licences={a.licences} className="mt-0.5" />
+                        <BillingLine account={a} className="mt-1 block md:hidden" />
                     </div>
                 </div>
             </td>
@@ -440,7 +457,7 @@ function AccountRow({
                     ))}
                 </div>
             </td>
-            <td className="pr-4">
+            <td className="hidden md:table-cell pr-4">
                 <BillingLine account={a} />
             </td>
             <td className="pr-3 text-right" onClick={(e) => e.stopPropagation()}>
@@ -521,11 +538,9 @@ function EmptyState({
                     ))}
                 </div>
                 <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                    {status.mode === "linked"
-                        ? "Your GraphKit workspace pays for the accounts."
-                        : status.metered === false
-                          ? "Accounts are not charged on this instance."
-                          : `${fmtMonthly(status.price.monthly_micros)} per account on any channel, paid from your balance first.`}
+                    {status.price.included_accounts
+                        ? "Choose any one channel for the account included with Business."
+                        : priceLine(status)}
                     {consent.length > 0 && ` ${channelList(consent)} only reach contacts who agreed to hear from you there.`}
                 </p>
                 {blocked && (
