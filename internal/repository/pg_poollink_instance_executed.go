@@ -117,7 +117,7 @@ func (r *emailRepository) RestoreMailboxCredential(ctx context.Context, id uuid.
 	}
 	switch {
 	case oauth != nil && oauth.RefreshToken != "":
-		sealed, err := r.sealCredentials(ctx, orgID, oauth.AccessToken, oauth.RefreshToken)
+		sealed, err := r.sealTokens(ctx, orgID, id, oauth.AccessToken, oauth.RefreshToken)
 		if err != nil {
 			return err
 		}
@@ -126,7 +126,7 @@ func (r *emailRepository) RestoreMailboxCredential(ctx context.Context, id uuid.
 			id, sealed[0], sealed[1], oauth.ExpiresAt)
 		return err
 	case creds != nil && creds.SMTP != nil && creds.IMAP != nil:
-		sealed, err := r.sealCredentials(ctx, orgID, creds.SMTP.Host, creds.SMTP.Username, creds.SMTP.Password, creds.IMAP.Host, creds.IMAP.Username, creds.IMAP.Password)
+		sealed, err := r.sealServers(ctx, orgID, id, creds.SMTP, creds.IMAP)
 		if err != nil {
 			return err
 		}

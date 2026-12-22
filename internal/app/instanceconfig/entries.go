@@ -690,6 +690,17 @@ var table = []Entry{
 		Resolve:    envValue("CREDENTIALS_ENCRYPTION_READ_KEYS"),
 	},
 	{
+		Key: "MAILBOX_CREDENTIALS_BINDING", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "on seals each stored mailbox credential so it opens only for its own mailbox and field, and converts the stored ones; unbind converts them back ahead of a rollback. Every format stays readable.",
+		DocsAnchor: docsEncryption, WhenUnset: SourceDefault,
+		Resolve: func(*Runtime) string {
+			if v := trimmed("MAILBOX_CREDENTIALS_BINDING"); v != "" {
+				return v
+			}
+			return "off"
+		},
+	},
+	{
 		Key: "KMS_PROVIDER", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
 		Effect:     "local wraps organization keys with the master key below; aws wraps them with AWS KMS; brokered holds no key material and asks this instance to unwrap, which is what a node off this machine should run.",
 		DocsAnchor: docsEncryption,

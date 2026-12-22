@@ -321,7 +321,7 @@ func (s *service) exportRow(
 			}
 		}
 		if openErr == nil && stored != "" {
-			plain, openErr = s.openSecret(ctx, sc, stored, orgCipher)
+			plain, openErr = s.openSecret(ctx, sc, mailboxSlot(obj, sc), stored, orgCipher)
 		}
 		if (stored == "" || openErr != nil) && clear != "" {
 			plain, openErr = clear, nil
@@ -404,9 +404,19 @@ func excludeExportJSONKeys(raw json.RawMessage, keys []string) (json.RawMessage,
 	}
 }
 
+// mailboxSlot is where a mailbox credential on this row belongs; empty for any other secret.
+func mailboxSlot(obj map[string]json.RawMessage, sc SecretColumn) mailcred.Slot {
+	if sc.Domain != KeyDomainMailbox {
+		return mailcred.Slot{}
+	}
+	// An unusable id leaves uuid.Nil, which a bound value refuses.
+	mailbox, _ := uuid.Parse(jsonString(obj["email_account_id"]))
+	return mailcred.Slot{Mailbox: mailbox, Field: mailcred.Field(sc.Column)}
+}
+
 // openSecret returns the plaintext behind one stored value, using whichever
 // key domain sealed it.
-func (s *service) openSecret(ctx context.Context, sc SecretColumn, stored string, orgCipher *cipher.Cipher) (string, error) {
+func (s *service) openSecret(ctx context.Context, sc SecretColumn, slot mailcred.Slot, stored string, orgCipher *cipher.Cipher) (string, error) {
 	if sc.PlaintextPrefix != "" && strings.HasPrefix(stored, sc.PlaintextPrefix) {
 		return stored, nil
 	}
@@ -422,7 +432,7 @@ func (s *service) openSecret(ctx context.Context, sc SecretColumn, stored string
 		}
 		return orgCipher.Decrypt(ctx, stored)
 	case KeyDomainMailbox:
-		return mailcred.OpenWith(ctx, orgCipher, s.creds, stored)
+		return mailcred.OpenWith(ctx, orgCipher, s.creds, slot, stored)
 	}
 	return "", fmt.Errorf("column %s has no key domain", sc.Column)
 }

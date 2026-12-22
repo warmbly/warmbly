@@ -84,7 +84,7 @@ Warmbly seals outbound text and HTML with AES-256-GCM under the organization's D
 
 Instance-level secrets that are not owned by any organization are encrypted under a platform DEK (key ID = `uuid.Nil`): the same envelope as organization secrets, the same trust boundary, a different identity. See `internal/app/cipher/`.
 
-Mailbox credentials (`KeyDomainMailbox`) are sealed under the organization DEK when `MAILBOX_CREDENTIALS_SEALING=organization`, at rest and inside the `ADD_EMAIL` command, so a worker opens them through the same brokered DEK path it uses for message bodies. Values written before that, and mailboxes with no organization, stay under `CREDENTIALS_ENCRYPTION_KEY`; a stored value carries a `dek1:` prefix when it uses the organization key, and readers accept both. The DEK is cached in process for five minutes in front of Redis, and concurrent first uses share one KMS call.
+Mailbox credentials (`KeyDomainMailbox`) are sealed under the organization DEK when `MAILBOX_CREDENTIALS_SEALING=organization`, at rest and inside the `ADD_EMAIL` command, so a worker opens them through the same brokered DEK path it uses for message bodies. Values written before that, and mailboxes with no organization, stay under `CREDENTIALS_ENCRYPTION_KEY`; a stored value carries a `dek1:` prefix when it uses the organization key, and readers accept both. With `MAILBOX_CREDENTIALS_BINDING=on`, the mailbox ID and field name are the AES-GCM associated data, and the prefix is `dek1:o.` under the organization key or `dek1:i.` under the instance key. A release without binding refuses both prefixes. See `internal/app/mailcred/`. The DEK is cached in process for five minutes in front of Redis, and concurrent first uses share one KMS call.
 
 ## Worker model
 

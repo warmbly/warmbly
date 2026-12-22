@@ -26,7 +26,7 @@ const (
 	KeyDomainInstance
 	// KeyDomainOrgDEK is the per-organization data encryption key.
 	KeyDomainOrgDEK
-	// KeyDomainMailbox is a mailbox credential: org DEK when prefixed mailcred.OrgPrefix, else the instance key.
+	// KeyDomainMailbox is a mailbox credential in any mailcred format; its table names the mailbox in email_account_id.
 	KeyDomainMailbox
 )
 
