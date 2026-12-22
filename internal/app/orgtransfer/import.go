@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -149,17 +150,14 @@ func (s *service) ImportFrom(
 		return nil, err
 	}
 
-	roles := &roleMatch{ids: map[uuid.UUID]uuid.UUID{}, archiveMembers: map[uuid.UUID]bool{}}
+	roles := &roleMatch{ids: map[uuid.UUID]uuid.UUID{}}
 	if roles.byName, err = s.repo.OrganizationRoleIDs(ctx, tx, orgID); err != nil {
 		return nil, err
 	}
 	if opts.Conflict != models.OrgImportConflictOverwrite {
-		members, err := s.repo.OrganizationMemberIDs(ctx, tx, orgID)
-		if err != nil {
+		if roles.keepMembers, err = s.repo.OrganizationMemberIDs(ctx, tx, orgID, false); err != nil {
 			return nil, err
 		}
-		roles.keepMembers = make(map[uuid.UUID]bool, len(members))
-		roles.keep(members)
 	}
 
 	byName := manifestTables(manifest)
@@ -205,12 +203,12 @@ func (s *service) ImportFrom(
 			return nil, err
 		}
 		if t.Name == "organization_members" && roles.keepMembers != nil {
-			// Someone who joined while the import ran holds a membership the archive did not write.
-			members, err := s.repo.OrganizationMemberIDs(ctx, tx, orgID)
+			// Someone who joined while the import ran holds a membership this import did not write.
+			joined, err := s.repo.OrganizationMemberIDs(ctx, tx, orgID, true)
 			if err != nil {
 				return nil, err
 			}
-			roles.keep(members)
+			maps.Copy(roles.keepMembers, joined)
 		}
 		if t.Name == "oauth_applications" {
 			if err := holdImportedApps(ctx, tx, orgID, rules.heldApps); err != nil {
@@ -285,17 +283,6 @@ type roleMatch struct {
 	ids map[uuid.UUID]uuid.UUID
 	// keepMembers are people already in the workspace, whose roles stay as they are.
 	keepMembers map[uuid.UUID]bool
-	// archiveMembers are the membership ids the archive carries.
-	archiveMembers map[uuid.UUID]bool
-}
-
-// keep protects everyone whose membership, given by person, did not come from this import.
-func (m *roleMatch) keep(members map[uuid.UUID]uuid.UUID) {
-	for userID, membership := range members {
-		if !m.archiveMembers[membership] {
-			m.keepMembers[userID] = true
-		}
-	}
 }
 
 func (m *roleMatch) matched() []uuid.UUID {
@@ -315,11 +302,6 @@ func (m *roleMatch) apply(table string, columns []string, obj map[string]json.Ra
 			return false
 		}
 		return true
-	}
-	if table == "organization_members" {
-		if id, err := uuid.Parse(jsonString(obj["id"])); err == nil {
-			m.archiveMembers[id] = true
-		}
 	}
 	for _, c := range columns {
 		if id, err := uuid.Parse(jsonString(obj[c])); err == nil {

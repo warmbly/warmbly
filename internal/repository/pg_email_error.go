@@ -31,8 +31,6 @@ type EmailAccountError struct {
 	Operation         models.MailTransportOperation         `json:"operation"`
 	ObservationSource models.MailTransportObservationSource `json:"observation_source"`
 	ReceivedAt        *time.Time                            `json:"received_at,omitempty"`
-	// CauseChanged marks a row CreateOnce returned because an open error became one the owner has to act on.
-	CauseChanged bool `json:"-"`
 }
 
 // TransientBlip reports a temporary failure on a mailbox that still worked within the grace window.
@@ -62,7 +60,7 @@ type CreateEmailAccountError struct {
 // EmailAccountErrorRepository defines operations for email account errors
 type EmailAccountErrorRepository interface {
 	// CreateOnce deduplicates unresolved reports by mailbox, code and operation. It returns a row it opened, or one
-	// whose cause became an administrator's approval (CauseChanged), and nil for a repeat.
+	// whose cause became an administrator's approval, and nil for a repeat.
 	CreateOnce(ctx context.Context, err *CreateEmailAccountError) (*EmailAccountError, *errx.Error)
 	GetByAccountID(ctx context.Context, accountID uuid.UUID, unresolvedOnly bool) ([]EmailAccountError, *errx.Error)
 	// GetByAccountIDs is the batched form, keyed by account id, so a status list
@@ -275,14 +273,9 @@ func (r *emailAccountErrorRepository) CreateOnce(ctx context.Context, data *Crea
 	if err := tx.Commit(ctx); err != nil {
 		return nil, errx.InternalError()
 	}
-	if e.ResolvedAt != nil {
+	becameApproval := !approvalBefore && data.Message == errx.MailAdminApprovalMessage && e.Message == data.Message
+	if e.ResolvedAt != nil || (e.ID != recordID && !becameApproval) {
 		return nil, nil
-	}
-	if e.ID != recordID {
-		if approvalBefore || data.Message != errx.MailAdminApprovalMessage || e.Message != data.Message {
-			return nil, nil
-		}
-		e.CauseChanged = true
 	}
 
 	return &e, nil

@@ -75,8 +75,8 @@ type OrgTransferRepository interface {
 	MissingTargets(ctx context.Context, tx pgx.Tx, table string, fk ForeignKey, rows []json.RawMessage) (map[string]bool, error)
 	// OrganizationRoleIDs maps the workspace's role names to their ids.
 	OrganizationRoleIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (map[string]uuid.UUID, error)
-	// OrganizationMemberIDs maps the people in the workspace to their membership ids.
-	OrganizationMemberIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
+	// OrganizationMemberIDs is the set of people in the workspace, or only those whose membership tx did not write.
+	OrganizationMemberIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, writtenElsewhere bool) (map[uuid.UUID]bool, error)
 	// RecomputeRoleHolders rebuilds the stored permissions of everyone holding one of roleIDs, except the people in keep.
 	RecomputeRoleHolders(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, roleIDs []uuid.UUID, keep map[uuid.UUID]bool) error
 	// InsertBatch writes rows into table, honouring the conflict strategy. An
@@ -594,19 +594,20 @@ func (r *orgTransferRepository) OrganizationRoleIDs(ctx context.Context, tx pgx.
 	return out, rows.Err()
 }
 
-func (r *orgTransferRepository) OrganizationMemberIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
-	rows, err := tx.Query(ctx, `SELECT user_id, id FROM organization_members WHERE organization_id = $1`, orgID)
+func (r *orgTransferRepository) OrganizationMemberIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, writtenElsewhere bool) (map[uuid.UUID]bool, error) {
+	rows, err := tx.Query(ctx, `SELECT user_id FROM organization_members
+		WHERE organization_id = $1 AND (NOT $2::boolean OR xmin <> pg_current_xact_id()::xid)`, orgID, writtenElsewhere)
 	if err != nil {
 		return nil, fmt.Errorf("read destination members: %w", err)
 	}
 	defer rows.Close()
-	out := map[uuid.UUID]uuid.UUID{}
+	out := map[uuid.UUID]bool{}
 	for rows.Next() {
-		var userID, id uuid.UUID
-		if err := rows.Scan(&userID, &id); err != nil {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		out[userID] = id
+		out[id] = true
 	}
 	return out, rows.Err()
 }
@@ -614,6 +615,10 @@ func (r *orgTransferRepository) OrganizationMemberIDs(ctx context.Context, tx pg
 func (r *orgTransferRepository) RecomputeRoleHolders(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, roleIDs []uuid.UUID, keep map[uuid.UUID]bool) error {
 	if len(roleIDs) == 0 {
 		return nil
+	}
+	// A role being edited right now either finishes first and is read below, or waits and then sees these holders.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM organization_roles WHERE organization_id = $1 AND id = ANY($2) ORDER BY id FOR SHARE`, orgID, roleIDs); err != nil {
+		return fmt.Errorf("lock imported roles: %w", err)
 	}
 	rows, err := tx.Query(ctx, `SELECT DISTINCT user_id FROM organization_member_roles WHERE organization_id = $1 AND role_id = ANY($2)`, orgID, roleIDs)
 	if err != nil {
