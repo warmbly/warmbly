@@ -311,7 +311,11 @@ func (s *Service) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 			s.notify(ctx, orgID, "", kindContact)
 			return nil
 		}
-		if settings, serr := s.d.Repo.GetSettings(ctx, orgID); serr == nil && settings != nil {
+		settings, serr := s.d.Repo.GetSettings(ctx, orgID)
+		if serr != nil {
+			return serr
+		}
+		if settings != nil {
 			for _, rec := range set.Contacts {
 				if uerr := syncMappedContactFields(ctx, nil, s.d.Repo, settings, orgID, rec.ContactID, person); uerr != nil {
 					return uerr
@@ -660,7 +664,7 @@ func (s *Service) backfill(ctx context.Context, orgID uuid.UUID, p map[string]an
 				if terr != nil {
 					return terr
 				}
-				if task != nil {
+				if task != nil && task.Status != models.CRMTaskStatusCancelled {
 					if xerr := s.PushTaskCreate(ctx, orgID, task); xerr != nil {
 						return xerr
 					}

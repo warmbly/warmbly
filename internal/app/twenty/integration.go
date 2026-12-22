@@ -59,7 +59,11 @@ func (p PeoplePusher) PushContact(ctx context.Context, orgID, connectionID uuid.
 			return PeopleMutationResult{}, err
 		}
 	}
-	if settings, serr := p.Repo.GetSettings(ctx, orgID); serr == nil && settings != nil && len(settings.Config.FieldDirection) > 0 {
+	settings, serr := p.Repo.GetSettings(ctx, orgID)
+	if serr != nil {
+		return PeopleMutationResult{}, serr
+	}
+	if settings != nil && len(settings.Config.FieldDirection) > 0 {
 		if settings.Config.FieldDirection["first_name"] == models.CRMFieldPull {
 			contact.FirstName = nil
 		}

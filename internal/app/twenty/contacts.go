@@ -509,6 +509,9 @@ func (s *PeopleService) UpsertPerson(ctx context.Context, orgID uuid.UUID, targe
 		if fetched.DeletedAt != nil {
 			return PeopleMutationResult{}, fmt.Errorf("%w: completed person is archived", ErrOperationNeedsReview)
 		}
+		if NormalizeEmail(fetched.Emails.PrimaryEmail) != "" && NormalizeEmail(fetched.Emails.PrimaryEmail) != wantEmail {
+			return PeopleMutationResult{}, fmt.Errorf("%w: completed person email differs from local contact", ErrOperationNeedsReview)
+		}
 		patch := personPatch(contact, fetched)
 		if patch == nil {
 			if err := s.saveLink(ctx, orgID, contact.LocalID, fetched.ID); err != nil {

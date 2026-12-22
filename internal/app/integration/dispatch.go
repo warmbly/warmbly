@@ -285,9 +285,6 @@ func (s *service) execAction(ctx context.Context, target repository.DispatchTarg
 		return hubspotUpsertContact(ctx, token, contactEmail(data), props, msg.plainText())
 
 	case models.IntegrationActionTwentyUpsert:
-		if s.crmMode != nil && s.crmMode(ctx, target.Secrets.Conn.OrganizationID) == models.CRMProviderTwenty {
-			return nil
-		}
 		if s.twentyPeople == nil {
 			return ErrTwentyWritesUnavailable
 		}

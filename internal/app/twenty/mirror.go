@@ -275,22 +275,32 @@ func BuildTaskMirrorSet(ctx context.Context, repo repository.CRMProviderReposito
 		}
 		var contactID, dealID *uuid.UUID
 		if twRepo != nil && generation > 0 {
-			if edges, err := twRepo.ListTwentyRelationLinks(ctx, orgID, generation, kindTaskTarget, task.ID); err == nil {
-				for _, edge := range edges {
-					switch edge.TargetKind {
-					case kindPerson:
-						if contactID == nil {
-							if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, kindContact, edge.TargetRemoteID.String()); lerr == nil && link != nil {
-								id := link.LocalID
-								contactID = &id
-							}
+			edges, err := twRepo.ListTwentyRelationLinks(ctx, orgID, generation, kindTaskTarget, task.ID)
+			if err != nil {
+				return nil, err
+			}
+			for _, edge := range edges {
+				switch edge.TargetKind {
+				case kindPerson:
+					if contactID == nil {
+						link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, kindContact, edge.TargetRemoteID.String())
+						if lerr != nil {
+							return nil, lerr
 						}
-					case kindOpportunity:
-						if dealID == nil {
-							if link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, models.CRMObjectDeal, edge.TargetRemoteID.String()); lerr == nil && link != nil {
-								id := link.LocalID
-								dealID = &id
-							}
+						if link != nil {
+							id := link.LocalID
+							contactID = &id
+						}
+					}
+				case kindOpportunity:
+					if dealID == nil {
+						link, lerr := repo.GetLinkByExternal(ctx, orgID, provider, models.CRMObjectDeal, edge.TargetRemoteID.String())
+						if lerr != nil {
+							return nil, lerr
+						}
+						if link != nil {
+							id := link.LocalID
+							dealID = &id
 						}
 					}
 				}

@@ -664,8 +664,9 @@ function ReviewStep({
                     {result.truncated && (
                         <p className="flex items-start gap-1.5 text-[11px] text-slate-500 leading-snug">
                             <AlertTriangleIcon className="w-3 h-3 text-amber-500 mt-px shrink-0" />
-                            This {crm.words.list} is larger than one import takes, so the first{" "}
-                            {(crm.id === "twenty" ? 500 : MAX_LIST_IMPORT).toLocaleString()} members are read. Import again later for the rest.
+                            {crm.id === "twenty"
+                                ? `This ${crm.words.list} has more than 500 people, so only the first 500 are read.`
+                                : `This ${crm.words.list} is larger than one import takes, so the first ${MAX_LIST_IMPORT.toLocaleString()} members are read. Import again later for the rest.`}
                         </p>
                     )}
 

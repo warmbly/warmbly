@@ -757,7 +757,9 @@ func (p *Puller) releaseKindLease(orgID uuid.UUID, generation int64, kind string
 	if rel, ok := p.Deps.Checkpoints.(interface {
 		ReleaseTwentyCheckpoint(context.Context, uuid.UUID, int64, string, uuid.UUID) error
 	}); ok {
-		_ = rel.ReleaseTwentyCheckpoint(context.Background(), orgID, generation, kind, lease)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = rel.ReleaseTwentyCheckpoint(ctx, orgID, generation, kind, lease)
 	}
 }
 
@@ -993,14 +995,16 @@ func applyPersonExitRules(ctx context.Context, holds LeadHolder, suppress Suppre
 		}
 		if suppress != nil {
 			if email := NormalizeEmail(person.Emails.PrimaryEmail); email != "" {
-				_ = suppress.UpsertSuppressedRecipient(ctx, &models.SuppressedRecipient{
+				if err := suppress.UpsertSuppressedRecipient(ctx, &models.SuppressedRecipient{
 					OrganizationID: settings.OrganizationID,
 					Email:          email,
 					Kind:           models.SuppressionKindEmail,
 					Reason:         "Opted out of email in Twenty",
 					Source:         models.DeliverabilityEventUnsubscribe,
 					Metadata:       map[string]any{"provider": string(provider), "contact_id": localID.String()},
-				})
+				}); err != nil {
+					return err
+				}
 			}
 		}
 	}

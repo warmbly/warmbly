@@ -347,9 +347,11 @@ func (s *Service) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal *mod
 			patch.Stage = &st
 			hasPatch = true
 		case models.DealStatusOpen:
-			st := "NEW"
-			patch.Stage = &st
-			hasPatch = true
+			if deal.Status != models.DealStatusOpen {
+				st := "NEW"
+				patch.Stage = &st
+				hasPatch = true
+			}
 		case models.DealStatusLost:
 			return nil, errx.New(errx.BadRequest, "Twenty opportunities cannot be marked lost via status alone; move to a lost stage in Twenty")
 		default:
