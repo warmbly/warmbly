@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -50,6 +51,23 @@ type openAIProvider struct {
 // number of flags above, because a model can reject one parameter per 400 and
 // a model that rejects every one of them must still reach a working shape.
 const maxParamAdaptations = 4
+
+// maxOAIResponseBytes caps buffered non-streaming responses (JSON, errors, and SSE fallback).
+const maxOAIResponseBytes = 4 << 20
+
+// maxSSEToolCalls bounds the tool-call slice index from an upstream SSE delta.
+const maxSSEToolCalls = 256
+
+func isEventStreamContentType(ct string) bool {
+	if ct == "" {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {
+		return false
+	}
+	return mediaType == "text/event-stream"
+}
 
 // defaultOpenAIBaseURL is the public OpenAI API. Overridable for
 // OpenAI-compatible self-hosted endpoints (Ollama, vLLM, LocalAI, OpenRouter).
@@ -145,7 +163,7 @@ type oaiRequest struct {
 	Tools               []oaiTool         `json:"tools,omitempty"`
 	ToolChoice          string            `json:"tool_choice,omitempty"`
 	Temperature         *float64          `json:"temperature,omitempty"`
-	Stream              bool              `json:"stream,omitempty"`
+	Stream              bool              `json:"stream"`
 	StreamOptions       *oaiStreamOptions `json:"stream_options,omitempty"`
 	ReasoningEffort     string            `json:"reasoning_effort,omitempty"`
 }
@@ -282,16 +300,15 @@ func (p *openAIProvider) complete(ctx context.Context, model string, maxTokens i
 		if err != nil {
 			return nil, err
 		}
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-		resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		var parsed oaiResponse
-		if err := json.Unmarshal(raw, &parsed); err != nil {
-			return nil, fmt.Errorf("openai: decode response: %w", err)
-		}
+
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxOAIResponseBytes))
+			resp.Body.Close()
+			if rerr != nil {
+				return nil, rerr
+			}
+			var parsed oaiResponse
+			_ = json.Unmarshal(raw, &parsed)
 			if resp.StatusCode == http.StatusBadRequest && attempt < maxParamAdaptations && p.adaptParams(parsed.Error) {
 				continue
 			}
@@ -299,6 +316,27 @@ func (p *openAIProvider) complete(ctx context.Context, model string, maxTokens i
 				return nil, fmt.Errorf("openai: %s: %s", parsed.Error.Type, parsed.Error.Message)
 			}
 			return nil, fmt.Errorf("openai: unexpected status %d", resp.StatusCode)
+		}
+
+		// Some OpenAI-compatible proxies answer with SSE even when stream=false.
+		if isEventStreamContentType(resp.Header.Get("Content-Type")) {
+			limited := &io.LimitedReader{R: resp.Body, N: maxOAIResponseBytes + 1}
+			out, serr := p.readStream(limited, nil, true)
+			resp.Body.Close()
+			if limited.N == 0 {
+				return nil, errors.New("openai: SSE response exceeds 4 MiB")
+			}
+			return out, serr
+		}
+
+		raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxOAIResponseBytes))
+		resp.Body.Close()
+		if rerr != nil {
+			return nil, rerr
+		}
+		var parsed oaiResponse
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			return nil, fmt.Errorf("openai: decode response: %w", err)
 		}
 		if len(parsed.Choices) == 0 {
 			return nil, errors.New("openai: empty completion")
@@ -369,8 +407,8 @@ func (p *openAIProvider) completeStream(ctx context.Context, model string, maxTo
 		}
 
 		// A compatible backend may ignore stream=true and answer JSON.
-		if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "text/event-stream") {
-			raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		if !isEventStreamContentType(resp.Header.Get("Content-Type")) {
+			raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxOAIResponseBytes))
 			resp.Body.Close()
 			if rerr != nil {
 				return nil, rerr
@@ -388,23 +426,23 @@ func (p *openAIProvider) completeStream(ctx context.Context, model string, maxTo
 			return &parsed, nil
 		}
 
-		out, serr := p.readStream(resp.Body, onDelta)
+		out, serr := p.readStream(resp.Body, onDelta, false)
 		resp.Body.Close()
 		return out, serr
 	}
 }
 
-// readStream folds the SSE chunk frames into a complete oaiResponse:
-// content deltas are forwarded to onDelta and concatenated, tool-call
-// fragments are stitched together by index, and the trailing usage frame
-// (stream_options.include_usage) fills Usage.
-func (p *openAIProvider) readStream(body io.Reader, onDelta func(string)) (*oaiResponse, error) {
+// readStream folds SSE chunks into one oaiResponse; strict rejects malformed chunks, missing choices, or EOF without [DONE]/finish_reason.
+func (p *openAIProvider) readStream(body io.Reader, onDelta func(string), strict bool) (*oaiResponse, error) {
 	var out oaiResponse
 	out.Choices = make([]oaiChoice, 1)
 
 	var content strings.Builder
 	var calls []oaiToolCall
+	var callArgs []*strings.Builder
 	sawChunk := false
+	sawChoice := false
+	sawDone := false
 
 	sc := bufio.NewScanner(body)
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
@@ -414,11 +452,18 @@ func (p *openAIProvider) readStream(body io.Reader, onDelta func(string)) (*oaiR
 			continue
 		}
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "" || data == "[DONE]" {
+		if data == "" {
 			continue
+		}
+		if data == "[DONE]" {
+			sawDone = true
+			break
 		}
 		var chunk oaiStreamChunk
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			if strict {
+				return nil, fmt.Errorf("openai: decode stream chunk: %w", err)
+			}
 			continue
 		}
 		if chunk.Error != nil {
@@ -433,6 +478,7 @@ func (p *openAIProvider) readStream(body io.Reader, onDelta func(string)) (*oaiR
 		if len(chunk.Choices) == 0 {
 			continue
 		}
+		sawChoice = true
 		ch := chunk.Choices[0]
 		if ch.FinishReason != "" {
 			out.Choices[0].FinishReason = ch.FinishReason
@@ -444,8 +490,12 @@ func (p *openAIProvider) readStream(body io.Reader, onDelta func(string)) (*oaiR
 			}
 		}
 		for _, tc := range ch.Delta.ToolCalls {
+			if tc.Index < 0 || tc.Index >= maxSSEToolCalls {
+				return nil, fmt.Errorf("openai: invalid stream tool_call index %d", tc.Index)
+			}
 			for len(calls) <= tc.Index {
 				calls = append(calls, oaiToolCall{Type: "function"})
+				callArgs = append(callArgs, &strings.Builder{})
 			}
 			if tc.ID != "" {
 				calls[tc.Index].ID = tc.ID
@@ -453,7 +503,9 @@ func (p *openAIProvider) readStream(body io.Reader, onDelta func(string)) (*oaiR
 			if tc.Function.Name != "" {
 				calls[tc.Index].Function.Name = tc.Function.Name
 			}
-			calls[tc.Index].Function.Arguments += tc.Function.Arguments
+			if tc.Function.Arguments != "" {
+				callArgs[tc.Index].WriteString(tc.Function.Arguments)
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -461,6 +513,15 @@ func (p *openAIProvider) readStream(body io.Reader, onDelta func(string)) (*oaiR
 	}
 	if !sawChunk {
 		return nil, errors.New("openai: empty stream")
+	}
+	if strict && !sawChoice {
+		return nil, errors.New("openai: empty completion")
+	}
+	if strict && !sawDone && out.Choices[0].FinishReason == "" {
+		return nil, errors.New("openai: incomplete SSE stream")
+	}
+	for i := range calls {
+		calls[i].Function.Arguments = callArgs[i].String()
 	}
 	out.Choices[0].Message.Content = content.String()
 	out.Choices[0].Message.ToolCalls = calls
