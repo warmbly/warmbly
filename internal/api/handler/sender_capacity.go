@@ -43,10 +43,20 @@ func (h *Handler) SenderCapacity(c *gin.Context) {
 		return
 	}
 	out.Senders = slices.DeleteFunc(out.Senders, func(a models.SenderDay) bool { return !middleware.EmailAccountAllowed(c, a.AccountID) })
+	unrestricted := middleware.AllowedCampaigns(c) == nil
 	for i := range out.Senders {
 		a := &out.Senders[i]
 		a.Campaigns = slices.DeleteFunc(a.Campaigns, func(row models.SenderCampaign) bool { return !middleware.CampaignAllowed(c, row.CampaignID) })
 		a.Queue = slices.DeleteFunc(a.Queue, func(row models.SenderAction) bool { return !middleware.CampaignAllowed(c, row.CampaignID) })
+		// Only describe the whole campaign pool to users who can see it.
+		if unrestricted && a.Reason == "" {
+			switch {
+			case len(a.Campaigns) == 0:
+				a.Reason = "No active campaigns use this mailbox."
+			case len(a.Queue) == 0:
+				a.Reason = "No more eligible sends today."
+			}
+		}
 	}
 	c.JSON(http.StatusOK, out)
 }

@@ -15,10 +15,13 @@ export function senderAllocation(value: Partial<SenderAllocation> = {}): SenderA
 }
 
 export function sameAllocation(a: Partial<SenderAllocation>, b: Partial<SenderAllocation>) {
-    const left = senderAllocation(a);
-    const right = senderAllocation(b);
-    return left.priority === right.priority && left.allocation_mode === right.allocation_mode
-        && left.allocation_weight === right.allocation_weight && left.reserved_slots === right.reserved_slots;
+    return allocationSaved(senderAllocation(a), senderAllocation(b));
+}
+
+// Older servers omit these fields. Even a reset to defaults needs an explicit acknowledgement.
+export function allocationSaved(requested: SenderAllocation, saved: Partial<SenderAllocation> | undefined) {
+    return saved?.priority === requested.priority && saved.allocation_mode === requested.allocation_mode
+        && saved.allocation_weight === requested.allocation_weight && saved.reserved_slots === requested.reserved_slots;
 }
 
 export function allocationLabel(value: Partial<SenderAllocation>) {

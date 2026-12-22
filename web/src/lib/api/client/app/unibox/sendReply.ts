@@ -14,6 +14,8 @@ export interface SendUniboxReplyRequest {
     forward_message_id?: string
     /** Quotes this stored message under the body and signature. Ignored on a forward. */
     quote_message_id?: string
+    /** Reviewed direct parents from the selected message's reply history, newest first. */
+    quote_history_ids?: string[]
     // "instant" → send right away
     // "smart"   → next slot picked by the per-mailbox scheduler
     // "scheduled" → use scheduled_at verbatim (must be future)

@@ -216,10 +216,9 @@ struct CampaignSettingsPage: View {
                 value: campaign.maxNewLeadsPerDay ?? 0, range: 0...10000, step: 5, zeroLabel: "Off",
                 body: { CampaignUpdateBody(maxNewLeadsPerDay: $0) }, mutate: { $0.maxNewLeadsPerDay = $1 }
             )
-            toggleRow(
-                "Prioritize new leads", subtitle: "Send to fresh leads before follow-ups", icon: "arrow.up.circle.fill", tone: .sky,
-                value: campaign.prioritizeNewLeads ?? false,
-                body: { CampaignUpdateBody(prioritizeNewLeads: $0) }, mutate: { $0.prioritizeNewLeads = $1 }
+            rowLabel(
+                "Follow-ups first", subtitle: "Due follow-ups go before new leads across campaigns sharing a mailbox.",
+                icon: "arrow.up.circle.fill", tone: .sky
             )
         } header: {
             Text("Lead flow")

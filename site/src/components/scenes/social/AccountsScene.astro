@@ -12,7 +12,7 @@ import { socialPrice, type SocialChannelId } from '../../../lib/addons';
 const price = `$${socialPrice.standard}/mo`;
 type Meter = [string, number, number];
 const rows: { who: string; sub: string; initials: string; channel: SocialChannelId; chip?: string; status: 'active' | 'reconnect'; meters: Meter[]; billing: string }[] = [
-  { who: 'Dana Reyes', sub: 'Head of Sales at Northwind', initials: 'DR', channel: 'linkedin', chip: 'Sales Navigator', status: 'active', meters: [['Invites', 12, 25], ['Messages', 31, 80], ['InMail', 4, 20], ['Visits', 38, 100]], billing: `Paid through Jan 8 · ${price}` },
+  { who: 'Dana Reyes', sub: 'Head of Sales at Northwind', initials: 'DR', channel: 'linkedin', chip: 'Sales Navigator', status: 'active', meters: [['Invites', 12, 25], ['Messages', 31, 80], ['InMail', 4, 20], ['Visits', 38, 100]], billing: 'Included with Business' },
   { who: 'Northwind Sales', sub: '+1 415 555 0134', initials: 'NS', channel: 'whatsapp', status: 'reconnect', meters: [['Messages', 0, 40]], billing: `Paid through Jan 8 · ${price}` },
   { who: 'Alex Kim', sub: 'Account Executive at Northwind', initials: 'AK', channel: 'linkedin', chip: 'Premium', status: 'active', meters: [['Invites', 9, 20], ['Messages', 22, 60]], billing: `Paid through Jan 8 · ${price}` },
   { who: 'northwind.hq', sub: '@northwind.hq', initials: 'N', channel: 'instagram', status: 'active', meters: [['Messages', 9, 40], ['Follows', 14, 50]], billing: `Paid through Jan 8 · ${price}` },
@@ -29,7 +29,7 @@ const filters: { label: string; n: number; channel?: SocialChannelId }[] = [
     <div class="px-6 pt-5 pb-4 flex items-start gap-4 border-b border-slate-200/70">
       <div>
         <div class="text-[16px] font-semibold text-slate-900 tracking-tight">Social accounts</div>
-        <div class="text-[12.5px] text-slate-500 mt-0.5">{price} per account on any channel · Standard pricing</div>
+        <div class="text-[12.5px] text-slate-500 mt-0.5">Business includes one social account. Each additional account costs {price}.</div>
       </div>
     </div>
     <div class="px-6 pt-4">
@@ -97,7 +97,7 @@ const filters: { label: string; n: number; channel?: SocialChannelId }[] = [
     <div class="m-3 overflow-hidden rounded-lg border border-slate-200">
       <div class="px-3.5 py-2.5 flex items-center gap-3">
         <div class="min-w-0 flex-1">
-          <div class="text-[12.5px] font-medium text-slate-900">One LinkedIn account</div>
+          <div class="text-[12.5px] font-medium text-slate-900">Additional LinkedIn account</div>
           <div class="text-[11.5px] text-slate-500">Then {price}, from your balance first</div>
         </div>
         <span class="text-[12.5px] font-medium tabular-nums text-slate-900">${socialPrice.standard}.00</span>
