@@ -325,7 +325,8 @@ func (s *Service) DiscardFailed(ctx context.Context, orgID uuid.UUID, ids []uuid
 }
 
 func (s *Service) SyncNow(ctx context.Context, orgID uuid.UUID) *errx.Error {
-	if _, _, xerr := s.selectedClient(ctx, orgID); xerr != nil {
+	_, target, xerr := s.selectedClient(ctx, orgID)
+	if xerr != nil {
 		return xerr
 	}
 	if s.puller == nil {
@@ -335,10 +336,15 @@ func (s *Service) SyncNow(ctx context.Context, orgID uuid.UUID) *errx.Error {
 	if !s.claim(ctx, key, 4*time.Minute) {
 		return errx.NewWithIdentifier(errx.TooManyRequests, "crm_sync_running", "A sync just started. It finishes in a minute or two.")
 	}
-	defer s.release(context.Background(), key)
-	if err := s.puller.PullOrganization(ctx, orgID); err != nil {
-		return userError(err)
-	}
+	go func() {
+		defer s.release(context.Background(), key)
+		pctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		if err := s.puller.PullOrganization(pctx, orgID); err != nil {
+			markAuthError(pctx, s.d.Connections, *target.ConnectionID, err)
+			log.Warn().Err(err).Str("org_id", orgID.String()).Msg("twenty: manual sync failed")
+		}
+	}()
 	return nil
 }
 

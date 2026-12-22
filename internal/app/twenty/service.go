@@ -165,6 +165,13 @@ func New(d Deps) *Service {
 		Realtime:    d.Realtime,
 		Checkpoints: d.Repo,
 		Cache:       d.Cache,
+		OrgClient: func(ctx context.Context, orgID, connectionID uuid.UUID, target *models.TwentyTargetBinding) (*Client, error) {
+			c, xerr := s.clientWithTarget(ctx, orgID, connectionID, target)
+			if xerr != nil {
+				return nil, xerr
+			}
+			return c, nil
+		},
 	}}
 	return s
 }

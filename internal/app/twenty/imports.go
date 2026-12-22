@@ -36,7 +36,7 @@ func (s *Service) Lists(ctx context.Context, orgID uuid.UUID, query, _ string, _
 	var personMetaID uuid.UUID
 	if meta, err := client.ListMetadata(ctx, 200, ""); err == nil {
 		for _, obj := range meta.Data {
-			if strings.EqualFold(obj.NameSingular, "person") {
+			if strings.EqualFold(obj.NameSingular, kindPerson) {
 				personMetaID = obj.ID
 				break
 			}
@@ -127,7 +127,7 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 		var personMetaID uuid.UUID
 		if meta, merr := client.ListMetadata(ctx, 200, ""); merr == nil {
 			for _, obj := range meta.Data {
-				if strings.EqualFold(obj.NameSingular, "person") {
+				if strings.EqualFold(obj.NameSingular, kindPerson) {
 					personMetaID = obj.ID
 					break
 				}

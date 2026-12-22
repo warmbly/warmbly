@@ -15,7 +15,8 @@ import (
 )
 
 func (s *Service) ContactView(ctx context.Context, orgID, contactID uuid.UUID) (*models.CRMContactView, *errx.Error) {
-	if _, xerr := s.mustResolve(ctx, orgID); xerr != nil {
+	o, xerr := s.mustResolve(ctx, orgID)
+	if xerr != nil {
 		return nil, xerr
 	}
 	rec, err := s.d.Repo.GetContactRecord(ctx, orgID, contactID, provider)
@@ -39,12 +40,19 @@ func (s *Service) ContactView(ctx context.Context, orgID, contactID uuid.UUID) (
 		Properties: props,
 		SyncedAt:   &rec.SyncedAt,
 	}
+	if o.Origin != "" && rec.ExternalID != "" {
+		view.URL = o.Origin + "/object/person/" + rec.ExternalID
+	}
 	if rec.CompanyExternalID != "" || rec.CompanyName != "" || rec.CompanyDomain != "" {
-		view.Company = &models.CRMCompanyRef{
+		companyRef := &models.CRMCompanyRef{
 			ExternalID: rec.CompanyExternalID,
 			Name:       rec.CompanyName,
 			Domain:     rec.CompanyDomain,
 		}
+		if o.Origin != "" && rec.CompanyExternalID != "" {
+			companyRef.URL = o.Origin + "/object/company/" + rec.CompanyExternalID
+		}
+		view.Company = companyRef
 	}
 	if rec.OwnerExternalID != "" {
 		view.Owner = &models.CRMOwner{ExternalID: rec.OwnerExternalID}

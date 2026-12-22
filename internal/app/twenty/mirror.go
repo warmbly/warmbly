@@ -156,7 +156,7 @@ func BuildCompanyMirrorSet(orgID uuid.UUID, companies []Company) (*MirrorWriteSe
 		set.CompanyLinks = append(set.CompanyLinks, &models.CRMExternalLink{
 			OrganizationID: orgID,
 			Provider:       provider,
-			ObjectType:     "company",
+			ObjectType:     kindCompany,
 			LocalID:        co.ID,
 			ExternalID:     co.ID.String(),
 			Meta: map[string]any{

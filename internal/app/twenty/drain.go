@@ -269,7 +269,7 @@ func (s *Service) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 	objType := str(p, "object_type")
 	evName := str(p, "event")
 	switch objType {
-	case "person":
+	case kindPerson:
 		if evName == "person.deleted" {
 			if err := s.d.Repo.DeleteContactRecord(ctx, orgID, provider, extID.String()); err != nil {
 				return err

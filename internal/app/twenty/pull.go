@@ -37,6 +37,7 @@ type PullDeps struct {
 	// ClientFactory is injectable for offline contract tests. Production uses
 	// the origin-pinned REST client below.
 	ClientFactory func(origin, token string) (PeopleLister, error)
+	OrgClient     func(ctx context.Context, orgID, connectionID uuid.UUID, target *models.TwentyTargetBinding) (*Client, error)
 }
 
 // PeopleLister is the read-only page surface used by the puller.
@@ -141,24 +142,25 @@ func (p *Puller) PullOrganization(ctx context.Context, orgID uuid.UUID) error {
 	if target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != *settings.ConnectionID {
 		return errors.New("Twenty target is not active for sync")
 	}
-	config, conn, err := p.Deps.Connections.ConnectionConfig(ctx, orgID, *settings.ConnectionID)
-	if err != nil {
-		return err
-	}
-	if conn == nil || conn.Provider != models.IntegrationTwenty {
-		return errors.New("Twenty connection is unavailable")
-	}
-	origin, _ := config["origin"].(string)
-	apiKey, _ := config["api_key"].(string)
-	factory := p.Deps.ClientFactory
-	if factory == nil {
-		wsKey := workspaceBudgetKey(target, *settings.ConnectionID)
-		rc := p.Deps.Cache
-		factory = func(origin, token string) (PeopleLister, error) {
-			return NewClientForWorkspace(origin, token, wsKey, rc)
+	var client PeopleLister
+	if p.Deps.OrgClient != nil {
+		client, err = p.Deps.OrgClient(ctx, orgID, *settings.ConnectionID, target)
+	} else {
+		config, conn, cerr := p.Deps.Connections.ConnectionConfig(ctx, orgID, *settings.ConnectionID)
+		if cerr != nil {
+			return cerr
+		}
+		if conn == nil || conn.Provider != models.IntegrationTwenty {
+			return errors.New("Twenty connection is unavailable")
+		}
+		origin, _ := config["origin"].(string)
+		apiKey, _ := config["api_key"].(string)
+		if p.Deps.ClientFactory != nil {
+			client, err = p.Deps.ClientFactory(origin, apiKey)
+		} else {
+			client, err = NewClientForWorkspace(origin, apiKey, workspaceBudgetKey(target, *settings.ConnectionID), p.Deps.Cache)
 		}
 	}
-	client, err := factory(origin, apiKey)
 	if err != nil {
 		return err
 	}
@@ -775,13 +777,13 @@ func advanceCheckpointWindow(cp *models.TwentyPullCheckpoint, pi PageInfo) {
 
 func targetKindAndID(person, company, opp *uuid.UUID) (string, uuid.UUID) {
 	if person != nil && *person != uuid.Nil {
-		return "person", *person
+		return kindPerson, *person
 	}
 	if company != nil && *company != uuid.Nil {
-		return "company", *company
+		return kindCompany, *company
 	}
 	if opp != nil && *opp != uuid.Nil {
-		return "opportunity", *opp
+		return kindOpportunity, *opp
 	}
 	return "", uuid.Nil
 }
@@ -790,12 +792,12 @@ func (p *Puller) beginCheckpoint(ctx context.Context, orgID uuid.UUID, target *m
 	if p.Deps.Checkpoints == nil {
 		return nil, uuid.Nil, false, nil
 	}
-	checkpoint, err := p.Deps.Checkpoints.GetTwentyCheckpoint(ctx, orgID, target.Generation, "person")
+	checkpoint, err := p.Deps.Checkpoints.GetTwentyCheckpoint(ctx, orgID, target.Generation, kindPerson)
 	if err != nil {
 		return nil, uuid.Nil, true, err
 	}
 	if checkpoint == nil {
-		checkpoint = &models.TwentyPullCheckpoint{OrganizationID: orgID, Generation: target.Generation, ObjectKind: "person"}
+		checkpoint = &models.TwentyPullCheckpoint{OrganizationID: orgID, Generation: target.Generation, ObjectKind: kindPerson}
 	}
 	leaseToken, claimed, err := p.Deps.Checkpoints.ClaimTwentyCheckpoint(ctx, checkpoint, 5*time.Minute)
 	if err != nil {
