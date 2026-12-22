@@ -78,7 +78,7 @@ On a phone, choose **Copy URL** under **Settings → Security → Authorized app
 - An expired or revoked token moves the connection to "reconnect required", and one click fixes it.
 - A workspace uses one verification service at a time.
 - Outbound events are HMAC-SHA256 signed so receivers can verify them.
-- HubSpot or Pipedrive can become the workspace's whole CRM, one at a time.
+- HubSpot, Pipedrive or Twenty can become the workspace's whole CRM, one at a time.
 
 <Fold>
 
@@ -215,23 +215,9 @@ A listing's link must be 3 to 48 lowercase letters, numbers or single dashes, an
 
 <Fold>
 
-## Integrations in the iOS app
+## HubSpot, Pipedrive or Twenty as your CRM
 
-In the [iOS app](./mobile.mdx#connect-a-service), open **Workspace tools > Integrations**. Search covers built-in and listed community apps together. Filter by category, set up or connected, official or community, featured or coming soon, and change the sort. Search covers the listings loaded so far.
-
-To reach an unlisted app, choose **Open an app link** and paste the link from this server's dashboard or type its link name. On Warmbly Cloud, the app link can also open the app directly. A community app's page separates the workspace's installs from your own approval. Installing opens the developer's `https` install page after you confirm the host, and the page refreshes when you return. Approval still happens on Warmbly's consent screen. From your approval you can choose **Stop launching campaigns** or **Remove access**.
-
-**Your Slack account** is also here for members with full access, even without integration permissions. See [Slack in the iOS app](./slack.mdx#slack-in-the-ios-app).
-
-Provider sign-ins use the system sign-in sheet. On a self-hosted server, returning to the app after a provider or app approval needs a server that knows its dashboard address. If the app says the server can't do this yet, ask the operator to set `APP_URL`, then open the screen again.
-
-</Fold>
-
-<Fold>
-
-## HubSpot or Pipedrive as your CRM
-
-HubSpot and Pipedrive can do more than receive contacts: in [HubSpot mode](./hubspot.mdx) or [Pipedrive mode](./pipedrive.mdx) one of them becomes the workspace's CRM. Deals, pipelines, tasks and notes are the CRM's records written through from Warmbly, sends, replies, bounces, unsubscribes and meetings are logged on the contact, and a deal opened or a lifecycle stage (in Pipedrive, a label) reached there stops the contact's campaigns. Set it up from **Integrations > HubSpot** or **Integrations > Pipedrive**. A workspace runs on one CRM at a time.
+HubSpot, Pipedrive and Twenty can do more than receive contacts: in [HubSpot mode](./hubspot.mdx), [Pipedrive mode](./pipedrive.mdx) or [Twenty mode](./twenty.mdx) one of them becomes the workspace's CRM. Deals, pipelines, tasks and notes are the CRM's records written through from Warmbly, sends, replies, bounces, unsubscribes and meetings are logged on the contact, and a deal opened or a lifecycle stage (in Pipedrive, a label) reached there stops the contact's campaigns. Set it up from **Integrations > HubSpot**, **Integrations > Pipedrive** or **Integrations > Twenty**. A workspace runs on one CRM at a time.
 
 </Fold>
 
@@ -245,6 +231,7 @@ A mapping decides how a Warmbly contact projects onto provider fields. Every con
 |----------|-----------------|
 | HubSpot | `email`, `firstname`, `lastname`, `company`, `phone` |
 | Pipedrive | `name`, `email`, `phone` (a person) |
+| Twenty | `firstName`, `lastName`, `email`, `primaryPhoneNumber` (a person) |
 | Close | `name`, `email`, `phone`, `company` (a lead) |
 
 Salesforce has its own field rules, per object and with a direction and a conflict policy; see [Salesforce field mapping](./salesforce.mdx#field-mapping).
@@ -253,7 +240,7 @@ Override per connection: each row pairs a Warmbly source field with a destinatio
 
 Mappings resolve by specificity: provider defaults, then your connection map, then per-automation overrides, with the most specific winning.
 
-In HubSpot or Pipedrive mode, contacts sync on their own with a field map of their own that also sets a direction per field. See [HubSpot contacts and field mapping](./hubspot.mdx#contacts-and-field-mapping) and [Pipedrive people and field mapping](./pipedrive.mdx#people-and-field-mapping).
+In HubSpot, Pipedrive or Twenty mode, contacts sync on their own with a field map of their own that also sets a direction per field. See [HubSpot contacts and field mapping](./hubspot.mdx#contacts-and-field-mapping), [Pipedrive people and field mapping](./pipedrive.mdx#people-and-field-mapping) and [Twenty](./twenty.mdx).
 
 <Callout type="info" title="Blank values are not written">
 Empty values are dropped before the upsert, so a missing first name never blanks an existing one in your CRM.
