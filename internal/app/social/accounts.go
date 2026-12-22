@@ -138,8 +138,23 @@ func (s *Service) record(ctx context.Context, orgID uuid.UUID, source repository
 	if err != nil || len(got) == 0 {
 		return nil, err
 	}
-	s.publishAccount(ctx, got[0])
-	return got[0], nil
+	s.publishAccountChanges(ctx, orgID, got)
+	return got[0].Account, nil
+}
+
+func (s *Service) publishAccountChanges(ctx context.Context, orgID uuid.UUID, writes []repository.SocialAccountWrite) {
+	// Refresh the shared pool once before dashboards fetch the new split.
+	for _, w := range writes {
+		if w.EligibilityChanged {
+			s.RefreshDemand(ctx, orgID)
+			break
+		}
+	}
+	for _, w := range writes {
+		if w.Changed {
+			s.publishAccount(ctx, w.Account)
+		}
+	}
 }
 
 // owned is the workspace's account by Warmbly id; nil with errNotFound otherwise.
@@ -178,9 +193,7 @@ func (s *Service) RecordLinkedAccounts(ctx context.Context, orgID uuid.UUID, sou
 	if err != nil {
 		return err
 	}
-	for _, a := range got {
-		s.publishAccount(ctx, a)
-	}
+	s.publishAccountChanges(ctx, orgID, got)
 	return nil
 }
 
