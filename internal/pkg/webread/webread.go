@@ -1,6 +1,6 @@
 // Package webread fetches a public page through a reader service (Crawl4AI,
-// Jina Reader, a DDGS server, or any endpoint that answers with the page's
-// HTML) for the times a site refuses a direct visit. Readers are operator or
+// Jina Reader, a DDGS server, Firecrawl, or any endpoint that answers with the
+// page's HTML) for the times a site refuses a direct visit. Readers are operator or
 // workspace configuration, tried in order, and every one returns raw HTML so
 // callers parse it exactly as they parse a page they fetched themselves.
 package webread
@@ -22,14 +22,16 @@ import (
 )
 
 const (
-	readTimeout  = 40 * time.Second
-	maxResponse  = 6 << 20
-	defaultJina  = "https://r.jina.ai"
-	providerJina = "jina"
+	readTimeout       = 40 * time.Second
+	maxResponse       = 6 << 20
+	defaultJina       = "https://r.jina.ai"
+	providerJina      = "jina"
+	defaultFirecrawl  = "https://api.firecrawl.dev"
+	providerFirecrawl = "firecrawl"
 )
 
 // Providers are the reader backends this package speaks, in documentation order.
-var Providers = []string{"crawl4ai", "jina", "ddgs", "custom"}
+var Providers = []string{"crawl4ai", "jina", "ddgs", "firecrawl", "custom"}
 
 // Page is one page a reader returned.
 type Page struct {
@@ -185,6 +187,14 @@ func build(b Backend) Reader {
 			return nil
 		}
 		return &ddgs{base: base, http: readerClient(base)}
+	case providerFirecrawl:
+		if base == "" {
+			base = defaultFirecrawl
+			if key == "" {
+				return nil
+			}
+		}
+		return &firecrawl{base: base, key: key, http: readerClient(base)}
 	case "custom":
 		if !strings.Contains(base, "{url}") && !strings.Contains(base, "{url_encoded}") {
 			return nil
@@ -406,6 +416,66 @@ func (d *ddgs) Read(ctx context.Context, target string) (*Page, error) {
 		return nil, errors.New("ddgs: the reader's answer could not be read")
 	}
 	return landed(ctx, d.Name(), out.Content, out.URL, target)
+}
+
+// firecrawl reads through Firecrawl's v2 /scrape endpoint (api.firecrawl.dev or self-hosted).
+type firecrawl struct {
+	base string
+	key  string
+	http *http.Client
+}
+
+func (f *firecrawl) Name() string { return providerFirecrawl }
+
+func (f *firecrawl) Read(ctx context.Context, target string) (*Page, error) {
+	endpoint := f.base
+	if !strings.HasSuffix(endpoint, "/v2/scrape") && !strings.HasSuffix(endpoint, "/v1/scrape") {
+		endpoint += "/v2/scrape"
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"url":     target,
+		"formats": []string{"rawHtml"},
+		"origin":  "warmbly",
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(payload)))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	bearer(req, f.key)
+	body, err := do(f.http, req, f.Name())
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+		Data    struct {
+			RawHTML  string `json:"rawHtml"`
+			HTML     string `json:"html"`
+			Metadata struct {
+				URL        string `json:"url"`
+				SourceURL  string `json:"sourceURL"`
+				StatusCode int    `json:"statusCode"`
+			} `json:"metadata"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, errors.New("firecrawl: the reader's answer could not be read")
+	}
+	if !out.Success {
+		if out.Error != "" {
+			return nil, fmt.Errorf("firecrawl: %s", out.Error)
+		}
+		return nil, errors.New("firecrawl: the reader reported failure")
+	}
+	if out.Data.Metadata.StatusCode >= 400 {
+		return nil, fmt.Errorf("firecrawl: the site answered the reader %d", out.Data.Metadata.StatusCode)
+	}
+	html := firstNonEmpty(out.Data.RawHTML, out.Data.HTML)
+	finalURL := firstNonEmpty(out.Data.Metadata.URL, out.Data.Metadata.SourceURL)
+	return landed(ctx, f.Name(), html, finalURL, target)
 }
 
 // custom reads through any endpoint built from a template holding {url} (the

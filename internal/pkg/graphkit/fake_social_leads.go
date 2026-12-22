@@ -890,7 +890,7 @@ func (f *Fake) advanceActionLocked(a *fakeAction, now time.Time) []Event {
 		a.a.Status, a.a.UpdatedAt = ActionExpired, now
 		return append(out, f.emitLocked(EventSocialActionUpdated, a.external, a.a))
 	}
-	if now.Before(a.runAt) || acct.a.Status != SocialActive {
+	if now.Before(a.runAt) || acct.a.Status != SocialActive || (a.a.Type == ActionInvite && acct.a.InvitePause != nil) {
 		return out
 	}
 	a.a.AttemptedAt, a.a.CompletedAt, a.a.UpdatedAt, a.a.Status = &now, &now, now, ActionSucceeded

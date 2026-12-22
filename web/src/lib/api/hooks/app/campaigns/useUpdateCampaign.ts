@@ -58,6 +58,7 @@ export default function useUpdateCampaign(id: string) {
                 data
             );
             void queryClient.invalidateQueries({ queryKey: ["campaigns", "sender-capacity"] });
+            void queryClient.invalidateQueries({ queryKey: ["social", "capacity"] });
             void queryClient.invalidateQueries({ queryKey: ["campaigns"], predicate: (q) => q.queryKey[2] === "send-plan" });
         },
         // Folder membership decides which lists hold the campaign at all, so only a refetch can add it.

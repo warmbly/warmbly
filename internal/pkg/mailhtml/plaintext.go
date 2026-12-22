@@ -44,24 +44,71 @@ var textBreak = map[atom.Atom]int{
 // so the text part is still usable. Hidden elements are dropped, because a
 // preheader is written to be read once.
 func ToPlainText(body string) string {
+	text, _ := renderPlainText(body, false)
+	return text
+}
+
+// PlainTextWithQuote keeps separate quote blocks apart when a reply answers inline.
+func PlainTextWithQuote(body string) (text string, quotes []string) {
+	return renderPlainText(body, true)
+}
+
+func renderPlainText(body string, trackQuote bool) (text string, quotes []string) {
 	if strings.TrimSpace(body) == "" {
-		return ""
+		return "", nil
 	}
 	doc, err := html.Parse(strings.NewReader(body))
 	if err != nil {
-		return collapseText(body)
+		return collapseText(body), nil
 	}
 	w := &textWriter{}
+	var history quotedText
+	if trackQuote {
+		w.history = &history
+	}
 	root := findElement(doc, atom.Body)
 	if root == nil {
 		root = doc
 	}
 	w.walk(root, false)
-	return strings.TrimSpace(w.b.String())
+	text = w.b.String()
+	if history.tail {
+		history.append(text[history.start:])
+	}
+	return strings.TrimSpace(text), history.blocks
+}
+
+type quotedText struct {
+	blocks    []string
+	start     int
+	tail      bool
+	prefixEnd int
+}
+
+func (q *quotedText) append(body string) {
+	if body = strings.TrimSpace(body); body != "" {
+		q.blocks = append(q.blocks, body)
+	}
+}
+
+func quoteBlock(n *html.Node) (quoted, prefix bool) {
+	if n.DataAtom == atom.Blockquote && strings.EqualFold(attrOf(n, "type"), "cite") {
+		return true, false
+	}
+	for class := range strings.FieldsSeq(strings.ToLower(attrOf(n, "class"))) {
+		switch class {
+		case "gmail_quote", "gmail_quote_container", "yahoo_quoted":
+			return true, false
+		case "moz-cite-prefix":
+			return true, true
+		}
+	}
+	return false, false
 }
 
 type textWriter struct {
-	b strings.Builder
+	b       strings.Builder
+	history *quotedText
 	// pending newlines owed before the next word, so trailing breaks never
 	// reach the output and two blocks never stack four blank lines.
 	pending int
@@ -122,6 +169,32 @@ func (w *textWriter) walk(n *html.Node, pre bool) {
 
 	if textSkip[n.DataAtom] || isHidden(n) {
 		return
+	}
+	if history := w.history; history != nil {
+		// Outlook places the original in siblings after the divider.
+		id := attrOf(n, "id")
+		if strings.EqualFold(id, "divRplyFwdMsg") || strings.EqualFold(id, "appendonsend") {
+			history.tail, history.start = true, w.b.Len()
+			w.history = nil
+		} else if quoted, prefix := quoteBlock(n); quoted {
+			// Capture each outer block once, leaving inline replies and signatures outside it.
+			start := w.b.Len()
+			w.history = nil
+			w.walk(n, pre)
+			w.history = history
+			text := w.b.String()
+			// Thunderbird puts the sender in a separate element immediately before the quote.
+			if !prefix && history.prefixEnd > 0 && strings.TrimSpace(text[history.prefixEnd:start]) == "" {
+				start = history.start
+				history.blocks = history.blocks[:len(history.blocks)-1]
+			}
+			history.prefixEnd = 0
+			history.append(text[start:])
+			if prefix && strings.TrimSpace(text[start:]) != "" {
+				history.start, history.prefixEnd = start, len(text)
+			}
+			return
+		}
 	}
 
 	switch n.DataAtom {

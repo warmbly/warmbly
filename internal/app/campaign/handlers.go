@@ -149,12 +149,13 @@ func (s *campaignService) Update(ctx context.Context, orgID, query string, data 
 	// A schedule edit on a running campaign must move its parked wakeup task:
 	// otherwise a cleared or earlier start date only takes effect when the old
 	// slot fires, and the campaign looks stuck until then (issue #171).
-	if (data.TouchesSchedule() || data.TouchesPacing()) && resp != nil && resp.Status == "active" {
-		if s.refreshSocialDemand != nil {
-			if org, e := uuid.Parse(orgID); e == nil {
-				s.refreshSocialDemand(ctx, org)
-			}
+	reschedule := (data.TouchesSchedule() || data.TouchesPacing()) && resp != nil && resp.Status == "active"
+	if (data.Status != nil || reschedule) && s.refreshSocialDemand != nil {
+		if org, e := uuid.Parse(orgID); e == nil {
+			s.refreshSocialDemand(ctx, org)
 		}
+	}
+	if reschedule {
 		s.rescheduleCampaignWakeup(ctx, resp.ID)
 	}
 	return resp, nil

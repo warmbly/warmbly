@@ -61,8 +61,59 @@ func Plain(attribution, body string) string {
 	return strings.TrimRight(p.String(), "\n")
 }
 
-// Reply renders a quoted message as both parts: sanitized HTML in Gmail's blockquote, and "> " text.
-func Reply(attribution, bodyHTML, bodyPlain string) (htmlBody, plain string) {
+var plainQuoteMarker = regexp.MustCompile(`(?im)^[ \t]*(?:>|On .{1,500} wrote:|[-_]{2,}\s*(?:Original Message|Forwarded message)\s*[-_]{2,}|From: .+\r?\nSent: )`)
+
+// HistoryText preserves the supplied text and recovers only history carried by the HTML alternative.
+func HistoryText(plain, bodyHTML string) (string, bool) {
+	plain = strings.TrimSpace(plain)
+	if plainQuoteMarker.MatchString(plain) {
+		return plain, true
+	}
+	rendered, quotes := mailhtml.PlainTextWithQuote(bodyHTML)
+	if plain == "" {
+		return rendered, len(quotes) > 0 || plainQuoteMarker.MatchString(rendered)
+	}
+	if len(quotes) == 0 {
+		return plain, false
+	}
+	return appendMissingHistory(plain, quotes), true
+}
+
+func appendMissingHistory(plain string, quotes []string) string {
+	// Some providers flatten quoted text without a prefix in the plain alternative.
+	flat := func(s string) string { return " " + strings.Join(strings.Fields(s), " ") + " " }
+	remaining := flat(plain)
+	lines := "\n" + strings.ReplaceAll(plain, "\r\n", "\n")
+	var missing strings.Builder
+	for _, block := range quotes {
+		key := flat(block)
+		// Match each occurrence once, in order, even when two people wrote the same thing.
+		if at := strings.Index(remaining, key); at >= 0 {
+			remaining = remaining[at+len(key)-1:]
+			continue
+		}
+		first, _, _ := strings.Cut(block, "\n")
+		if at := strings.LastIndex(lines, "\n"+first); at >= 0 {
+			suffix := lines[at+1:]
+			if rest, ok := strings.CutPrefix(block, suffix+"\n"); ok && strings.HasSuffix(remaining, flat(suffix)) {
+				block = strings.TrimSpace(rest)
+				remaining = ""
+			}
+		}
+		missing.WriteString("\n\n")
+		missing.WriteString(block)
+	}
+	return plain + missing.String()
+}
+
+// Parent is the text of an earlier message missing from the quoted body.
+type Parent struct {
+	Attribution string
+	BodyPlain   string
+}
+
+// Reply nests any missing parents under the selected message, nearest parent first.
+func Reply(attribution, bodyHTML, bodyPlain string, parents ...Parent) (htmlBody, plain string) {
 	bodyPlain = strings.TrimSpace(bodyPlain)
 	if bodyPlain == "" {
 		bodyPlain = mailhtml.ToPlainText(bodyHTML)
@@ -72,11 +123,25 @@ func Reply(attribution, bodyHTML, bodyPlain string) (htmlBody, plain string) {
 	if strings.TrimSpace(quotedHTML) == "" {
 		quotedHTML = mailhtml.FromText(bodyPlain)
 	}
+	if len(parents) > 0 {
+		var nestedHTML, nestedPlain string
+		for i := len(parents) - 1; i >= 0; i-- {
+			parent := parents[i]
+			nestedHTML = block(parent.Attribution, mailhtml.FromText(parent.BodyPlain)+nestedHTML)
+			nestedPlain = Plain(parent.Attribution, parent.BodyPlain+"\n\n"+nestedPlain)
+		}
+		quotedHTML += nestedHTML
+		bodyPlain += "\n\n" + nestedPlain
+	}
+	return block(attribution, quotedHTML), Plain(attribution, bodyPlain)
+}
+
+func block(attribution, quotedHTML string) string {
 	var h strings.Builder
 	h.WriteString(`<div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">`)
 	h.WriteString(html.EscapeString(attribution) + "<br></div>")
 	h.WriteString(`<blockquote class="gmail_quote" style="` + blockStyle + `">` + quotedHTML + "</blockquote></div>")
-	return h.String(), Plain(attribution, bodyPlain)
+	return h.String()
 }
 
 // clickTicket matches a click ticket on any host; the destination callback decides whether the host is Warmbly's.

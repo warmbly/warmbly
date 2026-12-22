@@ -1472,7 +1472,7 @@ function StorePricingGroup({
             <NumberRow
                 id="store-social-seat"
                 label="Social account price ($ per month)"
-                help="What one connected social account costs each month, on any channel and every plan except the agency plans. A workspace that links its own GraphKit workspace pays GraphKit instead and nothing here."
+                help="Monthly rate per paid account on any channel outside the agency plans. Business includes one account per workspace and pays this rate for each extra account. Linked workspaces pay GraphKit directly."
                 range={`Between $0 and $${SOCIAL_USD_MAX}.`}
                 value={store.socialSeat}
                 onChange={(v) => onChange({ ...store, socialSeat: v })}

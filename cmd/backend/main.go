@@ -2288,7 +2288,7 @@ func main() {
 		socialServiceForHandler = social.New(social.Deps{
 			Workspace: graphKitWorkspaceService,
 			Store:     storeService, Repo: repository.NewSocialRepository(primaryDB), Credits: creditService,
-			Subscriptions: subscriptionRepository, Publisher: streamingPublisher, Contacts: contactService, Cipher: cipherService,
+			Publisher: streamingPublisher, Contacts: contactService, Cipher: cipherService,
 			Replies: advancedService, Campaigns: campaignService, CampaignLogs: campaignLogRepository,
 		})
 		storeService.WireSocial(socialServiceForHandler)

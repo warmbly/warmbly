@@ -104,7 +104,7 @@ func (h *harness) reserveRun(t *testing.T, key string, rows ...*models.StoreMail
 		list = append(list, *m)
 	}
 	run := repository.StoreBillingRun{Anchor: *acct.NextBillAnchor, Next: anchorAfter(acct.BillDay, *acct.NextBillAnchor)}
-	if ran, err := h.repo.ReserveRun(context.Background(), h.org, list, key, run); err != nil || !ran {
+	if ran, err := h.repo.ReserveRun(context.Background(), h.org, list, key, run); err != nil || ran.Pending == 0 {
 		t.Fatalf("reserve the run: %v, %v", ran, err)
 	}
 }

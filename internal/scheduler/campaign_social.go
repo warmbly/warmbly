@@ -179,6 +179,17 @@ func SocialDemandWindow(c *models.Campaign, zone string, from, until time.Time) 
 		if slot.End != 1440 {
 			if resolved, ok := wallClockAt(y, m, d, slot.End, loc); ok {
 				end = resolved
+				// During a repeated hour, time.Date can choose the other occurrence.
+				// Prefer the start's offset only if it still gives the requested wall time.
+				_, startOffset := local.Zone()
+				_, endOffset := end.Zone()
+				if startOffset != endOffset {
+					samePass := end.Add(time.Duration(endOffset-startOffset) * time.Second)
+					ey, em, ed := samePass.Date()
+					if ey == y && em == m && ed == d && samePass.Hour()*60+samePass.Minute() == slot.End {
+						end = samePass
+					}
+				}
 			}
 		}
 		if end.Before(until) {
