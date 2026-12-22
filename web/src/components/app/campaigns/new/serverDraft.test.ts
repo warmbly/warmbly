@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SenderAllocation } from "@/lib/api/models/app/campaigns/SenderCapacity";
 import type Sequence from "@/lib/api/models/app/campaigns/sequences/Sequence";
 
 const calls: string[] = [];
@@ -10,11 +11,11 @@ const api = {
         calls.push(`segments ${id} ${ids.join(",")}`);
         return { data: [], added: 0, withdrawn: 0, contacted: 0 };
     }),
-    updateCampaign: vi.fn(async (id: string) => {
+    updateCampaign: vi.fn(async (id: string, data: Partial<SenderAllocation>) => {
         calls.push(`campaign ${id}`);
-        return {};
+        return { id, ...data };
     }),
-    createCampaign: vi.fn(async () => ({ id: "new-campaign" })),
+    createCampaign: vi.fn(async (data: Partial<SenderAllocation>) => ({ id: "new-campaign", ...data })),
     createSequence: vi.fn(async () => {
         calls.push("create step");
         return { id: "s-new" };
@@ -29,8 +30,8 @@ const api = {
 };
 
 vi.mock("@/lib/api/client/app/campaigns/getCampaign", () => ({ default: (id: string) => api.getCampaign(id) }));
-vi.mock("@/lib/api/client/app/campaigns/createCampaign", () => ({ default: () => api.createCampaign() }));
-vi.mock("@/lib/api/client/app/campaigns/updateCampaign", () => ({ default: (id: string) => api.updateCampaign(id) }));
+vi.mock("@/lib/api/client/app/campaigns/createCampaign", () => ({ default: (data: Partial<SenderAllocation>) => api.createCampaign(data) }));
+vi.mock("@/lib/api/client/app/campaigns/updateCampaign", () => ({ default: (id: string, data: Partial<SenderAllocation>) => api.updateCampaign(id, data) }));
 vi.mock("@/lib/api/client/app/campaigns/sequences/getSequences", () => ({ default: (id: string) => api.getSequences(id) }));
 vi.mock("@/lib/api/client/app/campaigns/sequences/createSequence", () => ({ default: () => api.createSequence() }));
 vi.mock("@/lib/api/client/app/campaigns/sequences/updateSequence", () => ({

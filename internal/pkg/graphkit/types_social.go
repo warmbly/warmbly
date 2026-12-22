@@ -315,6 +315,7 @@ type SocialAccount struct {
 	Channel                  string                      `json:"channel"`
 	Status                   string                      `json:"status"`
 	StatusReason             *string                     `json:"status_reason"`
+	InvitePause              *string                     `json:"invite_pause"` // Snapshots use null to clear a hold. Older writers omit the key.
 	DisplayName              string                      `json:"display_name"`
 	Headline                 string                      `json:"headline"`
 	AvatarURL                string                      `json:"avatar_url"`
@@ -571,8 +572,8 @@ type ConsentInput struct {
 
 // ActionInput queues one outreach action; only the fields its type takes are sent.
 type ActionInput struct {
-	SourceCampaignID string        `json:"source_campaign_id,omitempty"`
-	FollowUp         bool          `json:"follow_up,omitempty"`
+	SourceCampaignID string        `json:"-"`
+	FollowUp         bool          `json:"-"`
 	AccountID        string        `json:"account_id"`
 	Type             string        `json:"type"`
 	Recipient        string        `json:"recipient"`

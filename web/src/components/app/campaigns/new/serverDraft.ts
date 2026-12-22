@@ -4,7 +4,7 @@
 // campaign's own tabs is left exactly as it is.
 
 import type Campaign from "@/lib/api/models/app/campaigns/Campaign";
-import { sameAllocation, senderAllocation } from "@/lib/api/models/app/campaigns/SenderCapacity";
+import { allocationSaved, senderAllocation } from "@/lib/api/models/app/campaigns/SenderCapacity";
 import type Sequence from "@/lib/api/models/app/campaigns/sequences/Sequence";
 import getCampaign from "@/lib/api/client/app/campaigns/getCampaign";
 import createCampaign from "@/lib/api/client/app/campaigns/createCampaign";
@@ -149,7 +149,7 @@ const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((
 
 // A previous backend can ignore new fields. Never launch when requested limits went missing.
 function confirmLimits(draft: Draft, saved: Campaign) {
-    if (!sameAllocation(draft.allocation, saved)) {
+    if (!allocationSaved(draft.allocation, saved)) {
         throw new Error("The server did not save this campaign’s priority or sender allocation. Try saving again before launching.");
     }
     if ((saved.max_per_company ?? 0) !== draft.maxPerCompany || (saved.exclude_contacted ?? false) !== draft.excludeContacted) {

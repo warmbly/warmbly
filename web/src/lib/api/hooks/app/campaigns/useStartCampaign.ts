@@ -12,6 +12,7 @@ export default function useStartCampaign() {
             queryClient.invalidateQueries({
                 queryKey: ["campaigns"],
             })
+            void queryClient.invalidateQueries({ queryKey: ["social", "capacity"] });
             // Every page that starts a campaign goes through this hook, so the
             // event is counted once here rather than at each button.
             capture("campaign_launched");

@@ -221,7 +221,8 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 			Anchor: *acct.NextBillAnchor, Next: next, Early: remaining > lead,
 			SeatsDueBefore: seatsDue, RetryBefore: retryBefore,
 		}
-		if sc := s.socialAddon(); sc != nil {
+		sc := s.socialAddon()
+		if sc != nil {
 			bill.SeatPrice, bill.SeatPriceErr = sc.SeatPriceForRun(ctx, orgID)
 		}
 		prefix := models.MailboxRenewalKeyPrefix
@@ -230,9 +231,12 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 			prefix = earlyBundlePrefix + strconv.FormatInt(mailboxRenewalTerms(s.retail(ctx)).MinCardChargeMicros, 10) + ":"
 		}
 		key = prefix + orgID.String() + ":" + now.Format("20060102") + ":" + uuid.NewString()[:8]
-		var reserved bool
+		var reserved repository.BillingReservation
 		reserved, err = s.Repo.ReserveRun(ctx, orgID, rows, key, bill)
-		if err != nil || !reserved {
+		if err == nil && sc != nil {
+			sc.PublishCoveredSeats(ctx, reserved.Covered)
+		}
+		if err != nil || reserved.Pending == 0 {
 			key = ""
 		}
 	default:

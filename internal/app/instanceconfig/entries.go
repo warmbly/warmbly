@@ -175,7 +175,7 @@ var table = []Entry{
 	},
 	{
 		Key: "SEARCH_PROVIDER", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
-		Effect:     "Web search for the assistant, research and the lead finder: serper, searxng, ddgs, jina, brave, tavily or keenable, comma-separated to fall back in order. Empty runs without it.",
+		Effect:     "Web search for the assistant, research and the lead finder: serper, searxng, ddgs, jina, brave, tavily, keenable or firecrawl, comma-separated to fall back in order. Empty runs without it.",
 		DocsAnchor: docsAI,
 		Resolve:    envValue("SEARCH_PROVIDER"),
 	},
@@ -193,7 +193,7 @@ var table = []Entry{
 	},
 	{
 		Key: "WEB_READER", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
-		Effect:     "Reader services (crawl4ai, jina, ddgs, custom), tried in order, that fetch a page a site answered 401, 403, 406, 429 or 503 to. Used by the lead finder and fetch_url.",
+		Effect:     "Reader services (crawl4ai, jina, ddgs, firecrawl, custom), tried in order, that fetch a page a site answered 401, 403, 406, 429 or 503 to. Used by the lead finder and fetch_url.",
 		DocsAnchor: docsAI,
 		Resolve:    envValue("WEB_READER"),
 	},
@@ -202,6 +202,12 @@ var table = []Entry{
 		Effect:     "The Crawl4AI server the crawl4ai reader posts to.",
 		DocsAnchor: docsAI,
 		Resolve:    envValue("WEB_READER_CRAWL4AI_URL"),
+	},
+	{
+		Key: "WEB_READER_FIRECRAWL_URL", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "The Firecrawl endpoint the firecrawl reader posts to (defaults to https://api.firecrawl.dev).",
+		DocsAnchor: docsAI,
+		Resolve:    envValue("WEB_READER_FIRECRAWL_URL"),
 	},
 	{
 		Key: "WEB_READER_DDGS_URL", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -263,7 +262,7 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 	// Nothing stale goes out: GraphKit drops the action if it has not run in actionTTL.
 	expires := s.now().Add(actionTTL)
 	in.ExpiresAt = &expires
-	s.attributeStep(ctx, api, req, acct, &in)
+	s.attributeStep(ctx, req, acct, &in)
 	if err := s.Repo.BeginActionDispatch(ctx, api.source, held, acct); err != nil {
 		return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "the social step or sender could not be confirmed", RetryAfter: socialBackoff(held.Attempts)}
 	}
@@ -271,6 +270,8 @@ func (s *Service) RunCampaignStep(ctx context.Context, req models.SocialStepRequ
 	act, err := api.CreateAction(ctx, ext(req.OrganizationID), in, key)
 	if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeIdempotencyConflict {
 		if act, err = graphkit.ActionByReference(ctx, api, ext(req.OrganizationID), ref); err == nil && act == nil {
+			// An unresolved key may still produce a receipt. Keep the reservation
+			// pending and reconcile by reference before retrying the same key.
 			return models.SocialStepOutcome{State: models.SocialStepRetry, Reason: "GraphKit is still taking the step", RetryAfter: socialBackoff(held.Attempts)}
 		}
 		if err != nil {
@@ -483,38 +484,55 @@ func (s *Service) pickAccount(ctx context.Context, req models.SocialStepRequest,
 	}
 	if sticky != nil {
 		a := byID[*sticky]
+		if a == nil {
+			return nil, "waiting for this contact's " + label + " account to be available again", nil
+		}
 		if !sendable(a) {
 			return nil, "waiting for " + a.DisplayName + ", the " + label + " account this contact is with, to be connected again", nil
 		}
+		if req.Step.Action == graphkit.ActionInvite && a.Channel == models.SocialLinkedIn && accountSnapshot(a).InvitePause != nil {
+			return nil, "waiting for LinkedIn invites to resume on " + a.DisplayName, nil
+		}
 		return a, "", nil
 	}
-	var live []*models.SocialAccount
+	live := make([]*models.SocialAccount, 0, len(accounts))
+	remaining := make(map[uuid.UUID]int, len(accounts))
+	invitesPaused := false
 	for i := range accounts {
-		if sendable(&accounts[i]) {
-			live = append(live, &accounts[i])
+		a := &accounts[i]
+		if !sendable(a) {
+			continue
+		}
+		snap := accountSnapshot(a)
+		if req.Step.Action == graphkit.ActionInvite && a.Channel == models.SocialLinkedIn && snap.InvitePause != nil {
+			invitesPaused = true
+			continue
+		}
+		live = append(live, a)
+		for _, u := range snap.Usage {
+			if u.Action == req.Step.Action {
+				remaining[a.ID] = u.DailyLimit - u.Today
+			}
 		}
 	}
 	if len(live) == 0 {
+		if invitesPaused {
+			return nil, "waiting for LinkedIn invites to resume on a campaign account", nil
+		}
 		return nil, "waiting for one of the campaign's " + label + " accounts to be connected again", nil
 	}
 	open, err := s.Repo.OpenActionsToday(ctx, req.OrganizationID, ids, s.now().Truncate(24*time.Hour))
 	if err != nil {
 		return nil, "", err
 	}
-	left := func(a *models.SocialAccount) int {
-		limit, used := 0, 0
-		var snap graphkit.SocialAccount
-		if json.Unmarshal(a.Snapshot, &snap) == nil {
-			for _, u := range snap.Usage {
-				if u.Action == req.Step.Action {
-					limit, used = u.DailyLimit, u.Today
-				}
-			}
+	best := live[0]
+	for _, a := range live {
+		remaining[a.ID] -= open[a.ID][req.Step.Action]
+		if remaining[a.ID] > remaining[best.ID] {
+			best = a
 		}
-		return limit - used - open[a.ID][req.Step.Action]
 	}
-	sort.SliceStable(live, func(i, j int) bool { return left(live[i]) > left(live[j]) })
-	return live[0], "", nil
+	return best, "", nil
 }
 
 func sendable(a *models.SocialAccount) bool {

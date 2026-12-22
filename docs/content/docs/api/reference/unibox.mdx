@@ -24,7 +24,7 @@ Returns the inbox list, collapsed to one row per thread (the newest message), wi
 | `from` | query | string | Filter by sender address (substring). |
 | `address` | query | string | Conversations with this address in either direction: messages from it or sent to it (substring of the `From` or `To` entries). |
 | `direction` | query | string | `sent` returns only messages from one of your mailboxes, `received` only the rest. Omit for both. |
-| `campaign_id` | query | string | Campaign UUID. Returns only conversations tied to one of the campaign's sends: the sent copy, a reply naming it in `In-Reply-To`, and anything threaded with either. A malformed id returns `400`; a campaign outside your workspace returns `404`. |
+| `campaign_id` | query | string | Campaign UUID. Matches the campaign's sent copies, replies naming them in `In-Reply-To` and messages threaded with either. A malformed id returns `400`. A campaign outside your workspace or campaign grants returns `404`. |
 | `contact_id` | query | string | Contact UUID. Returns the conversations tied to a campaign send to this contact, plus any mail from or to the contact's email address. Combined with `campaign_id`, only that campaign's conversations with the contact are returned, without the address match. A malformed id returns `400`; a contact outside your workspace returns `404`. |
 | `folder` | query | string | One of `inbox`, `sent`, `drafts`, `archive`, `spam`, `trash`. Omit for every folder except `spam` and `trash` (junk never bleeds into the combined view). An unknown value returns `400`. |
 | `subject` | query | string | Filter by subject (substring). |
@@ -43,7 +43,7 @@ Returns the inbox list, collapsed to one row per thread (the newest message), wi
 | `uncategorized` | query | boolean | `true` returns only threads carrying no conversation labels. |
 | `automated` | query | boolean | `true` returns only conversations no person wrote in: security alerts, notifications, bounces and auto-replies, as judged by [automatic inbox tagging](../../guides/inbox-tagging.mdx). `false` leaves them out, which is how the dashboard's Inbox reads. Omit for both. A conversation counts as automated only while every message in it that is not yours was judged automated, so a reply brings it back. |
 
-The response is a `data` plus `pagination` envelope. Each row summarises the whole thread behind it (`message_count`, `has_unread`) plus the conversation's labels. When one of the thread's messages is a campaign send or names one, the row carries that campaign's `campaign_id` (the latest such message wins; with a `campaign_id` filter, that campaign). Rows with no campaign send omit the field.
+The response is a `data` plus `pagination` envelope. Each row summarises the whole thread behind it (`message_count`, `has_unread`) plus the conversation's labels. When one of the thread's messages is a campaign send or names one, the row carries that campaign's `campaign_id` (the latest such message wins; with a `campaign_id` filter, that campaign). Rows with no campaign send or a campaign outside the caller’s grants omit the field.
 
 `since` and `until` take a `YYYY-MM-DD` date or an RFC 3339 timestamp, and dates are read in UTC. A window that ends before it starts matches nothing. Invalid dates, unsupported `sort` or `read_state` values and malformed `campaign_id` or `contact_id` UUIDs return `400` with code `invalid_filter`.
 
@@ -163,16 +163,18 @@ Rolls up the scope rail and top metric strip in one call: unread, today, week, s
 
 `GET /unibox/thread`
 
-Returns every message in a single conversation, oldest-first style message rows, with cursor pagination. The mailbox filter is optional: with no `email_id` the thread is read across every mailbox in the organization (the natural unified view). Auth: **Scope** `READ_UNIBOX` · **Org permission** `access_unibox`.
+Returns message previews for a single conversation, oldest first, with cursor pagination. Without `email_id`, the result covers all mailboxes you can access in the workspace. Requires **scope** `READ_UNIBOX` and **org permission** `access_unibox`.
 
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |
 | `thread_id` | query | string | Required. The thread to read. Also accepted as `id`. |
 | `email_id` | query | string | Optional mailbox UUID to scope the thread to one mailbox. Also accepted as `email`. |
 | `cursor` | query | string | Opaque pagination cursor. |
-| `limit` | query | integer | Page size. Out-of-range values return `400`. |
+| `limit` | query | integer | Page size from 1 to 500. Defaults to 500. Out-of-range values return `400`. |
 
-The response is a `data` plus `pagination` envelope. Each item is a full message (envelope plus body). A message that answers an email sent from another workspace mailbox, as a reply in a [shared reply inbox](../../guides/mailboxes.mdx#a-shared-reply-inbox) does, carries that mailbox's id in `answers_mailbox_id`; the field is absent otherwise.
+Fetch the full body of a message in `data` with `GET /unibox/:id`. The optional `answers_mailbox_id` identifies the sending mailbox when the reply reached a different [shared reply inbox](../../guides/mailboxes.mdx#a-shared-reply-inbox).
+
+For a reply, pass the selected row's RFC `message_id` in `in_reply_to` when available. The optional `cc` and `reply_to` arrays let you prepare Reply all without opening the message. The optional `reply_parent_id` is the stored UUID of the direct parent on this page, in the same mailbox and thread. A draft or a forward filed into the thread has `exclude_from_reply: true`. Leave these messages out of quoted history.
 
 ### Response
 
@@ -182,31 +184,18 @@ The response is a `data` plus `pagination` envelope. Each item is a full message
     {
       "id": "9b6f0e2a-3c4d-4f1a-8b2e-1a2b3c4d5e6f",
       "email_id": "2a1b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
-      "mailbox": 1,
       "thread_id": "thread-af83b21",
       "message_id": "<CA+abc123@mail.acme.com>",
-      "gmail_id": "18f0c2a9b7d4e5f6",
-      "parent_id": "<CA+prev@mail.acme.com>",
-      "uid": 4821,
-      "mod_seq": 90210,
-      "flags": ["\\Seen"],
-      "bcc": [],
-      "cc": [],
       "from_addr": ["Jane Doe <jane@acme.com>"],
-      "in_reply_to": ["<CA+prev@mail.acme.com>"],
-      "reply_to": [],
       "to_addr": ["sales@yourco.com"],
       "answers_mailbox_id": "5e11d0c4-0000-0000-0000-000000000003",
       "subject": "Re: Following up on pricing",
-      "size": 18422,
       "internal_date": "2026-06-11T14:22:09Z",
-      "sent_date": "2026-06-11T14:22:00Z",
       "snippet": "Thanks for the details, this looks great...",
       "seen": true,
-      "body_plain": "Thanks for the details...",
-      "body_html": "<p>Thanks for the details...</p>",
-      "updated_at": "2026-06-11T14:22:10Z",
-      "created_at": "2026-06-11T14:22:10Z"
+      "message_count": 0,
+      "has_unread": false,
+      "labels": []
     }
   ],
   "pagination": {
@@ -302,7 +291,7 @@ Marks messages as read or unread, org-wide: an explicit batch of up to 500 messa
 
 Marking a conversation read reads every message in it. Marking one unread marks only its newest received message unread (one outside spam and trash when there is one). If it has no received message, its newest sent copy turns unread instead; otherwise sent copies stay read. Drafts are never marked unread. Explicit `email_ids` and `folder` sweeps never mark sent or draft copies unread.
 
-The change is also carried out to the mailbox itself, so a message marked read here stops showing as unread in Gmail, Outlook or an IMAP mailbox. Opening a message with `GET /unibox/:id` marks it read the same way, relay included. Only messages whose state actually changed are relayed, and the relay is best-effort: it happens after the response, on the worker holding the mailbox, and a mailbox that is unplaced at that moment keeps its own read state until something changes it again. [Filing a conversation](../../guides/unibox.mdx#filing-in-the-mailbox-too) is relayed the same way.
+The change is also carried out to the mailbox itself, so a message marked read here stops showing as unread in Gmail, Outlook or an IMAP mailbox. By default, opening a message with `GET /unibox/:id` marks it read the same way, relay included. Use `mark_seen=false` to fetch the body without changing the read state. Only messages whose state actually changed are relayed, and the relay is best-effort: it happens after the response, on the worker holding the mailbox, and a mailbox that is unplaced at that moment keeps its own read state until something changes it again. [Filing a conversation](../../guides/unibox.mdx#filing-in-the-mailbox-too) is relayed the same way.
 
 ### Request body
 
@@ -360,6 +349,7 @@ Sends or schedules a reply or a forward from any mailbox in the organization. Th
 | `scheduled_at` | string | No | RFC 3339 timestamp. Required when `send_mode` is `scheduled`; must be in the future. |
 | `forward_message_id` | string | No | UUID of a stored message (the `id` from `GET /unibox/:id`) to forward. See [Forwarding a message](#forwarding-a-message). |
 | `quote_message_id` | string | No | UUID of a stored message to quote under the reply, usually the one being answered. Ignored with `forward_message_id`. See [Quoting the message you answer](#quoting-the-message-you-answer). |
+| `quote_history_ids` | string[] | No | The ordered message IDs from [the reply history preview](#preview-reply-history), nearest parent first. Supply `quote_message_id` and its matching `thread_id`. Ignored on a forward. |
 
 ```json
 {
@@ -399,6 +389,10 @@ Set `quote_message_id` to quote a stored message under the reply, the way mail c
 3. an `On <date> <sender> wrote:` line, then the original body: in a blockquote in the HTML part, and as `> ` lines in the plain-text part
 
 The date is written in the sending mailbox's time zone (its own, else the workspace's, else UTC). The original HTML is sanitized and loses Warmbly's open-tracking pixels exactly as a forwarded message does, its links are never rewritten for click tracking, and quoting one of your own tracked sends puts its tracked links back to their real destinations. A message whose full body is not stored is not quoted, and the reply goes out on its own. A plain-text reply that quotes a message is sent with an HTML part as well, so the quote renders as a blockquote.
+
+To add earlier mail missing from the selected message, first [preview its reply history](#preview-reply-history). Review the text and pass the returned message IDs in order as `quote_history_ids`. Warmbly checks the chain again before queuing the send. If the IDs differ, the request returns `400`. Refresh the preview and review it again. Omit the list to quote only the selected message.
+
+The plain-text quote keeps the original text. Warmbly adds recognizable history from the HTML version when it is missing from the plain text. Separate quoted replies keep their attributions even when two people wrote the same words.
 
 Quoting discloses the message, so it is checked like a forward: it takes `READ_UNIBOX` as well as `WRITE_UNIBOX`, an API key restricted to certain mailboxes must be allowed the mailbox the message belongs to, and a `quote_message_id` that names no message in the organization answers `404`. Unlike a forward, a quoted reply is still checked against the [suppression list](../../guides/unsubscribe.mdx#the-suppression-list).
 
@@ -557,6 +551,18 @@ Cancels a pending scheduled send from any of the organization's mailboxes (for a
 | `404` | `not_found` | No scheduled send with that id is reachable from the workspace (or from the API key's mailboxes). |
 | `409` | `scheduled_send_not_pending` | The send is no longer pending: it has started sending, was sent, failed, or was already cancelled. |
 
+## Preview reply history
+
+`GET /unibox/:id/reply-history`
+
+Use the stored message UUID as `id`. This read requires `READ_UNIBOX`, the `access_unibox` organization permission and access to the source mailbox. It leaves the read state of every message unchanged.
+
+The response contains a `messages` array of earlier messages in the same mailbox and thread, nearest parent first. Warmbly follows direct reply links from the selected message across thread pages, even when its preview has no `reply_parent_id`. Each entry has `id`, `from`, `date` and `body_plain`. The selected message is separate. A message that already quotes the exchange needs no extra parents, so the array is empty.
+
+The optional `notice` is `limited` at 11 additional messages or 48,000 bytes of added text, `unlinked` when the parent cannot be matched or `unavailable` when a stored body cannot be read. An unavailable selected body returns an empty array with `unavailable`.
+
+During a rolling upgrade, a server that predates this route cannot return the preview. Older servers accept a reply with the selected quote alone. If the additional history is required, wait until all API servers have upgraded before sending.
+
 ## Get a message by id
 
 `GET /unibox/:id`
@@ -566,6 +572,9 @@ Returns a single message by its UUID, including the full envelope and body. Auth
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |
 | `id` | path | string | UUID of the message. |
+| `mark_seen` | query | boolean | Defaults to `true`. Set to `false` to leave the read state unchanged. Members restricted to selected resources always read without changing it. |
+
+During a rolling upgrade, older servers ignore `mark_seen`. Wait for all API servers to upgrade before relying on read-only body requests.
 
 ### Response
 

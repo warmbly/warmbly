@@ -142,7 +142,7 @@ struct CampaignLaunchReviewed: Equatable, Sendable {
             a.entryDelayMinutes != b.entryDelayMinutes, a.continuous != b.continuous, a.reviewLeads != b.reviewLeads,
             a.openTracking != b.openTracking, a.linkTracking != b.linkTracking, a.stopOnReply != b.stopOnReply,
             a.textOnly != b.textOnly, a.riskyEmails != b.riskyEmails, a.unsubscribeHeader != b.unsubscribeHeader,
-            a.prioritizeNewLeads != b.prioritizeNewLeads, a.guardrailEnabled != b.guardrailEnabled,
+            a.guardrailEnabled != b.guardrailEnabled,
             a.contactOrderBy != b.contactOrderBy, a.contactOrderDir != b.contactOrderDir, a.cc != b.cc, a.bcc != b.bcc,
             a.trackingDomain != b.trackingDomain,
         ]
