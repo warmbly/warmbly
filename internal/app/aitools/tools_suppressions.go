@@ -95,6 +95,7 @@ func (d Deps) addSuppressions(ctx context.Context, inv Invocation, args json.Raw
 	}
 	d.logAudit(ctx, inv, models.AuditActionCreate, models.AuditEntitySuppression, nil, map[string]string{
 		"added": strconv.Itoa(res.Added), "skipped": strconv.Itoa(len(res.Skipped)),
+		"unchanged": strconv.Itoa(res.Unchanged),
 	})
 	return jsonResult(res)
 }

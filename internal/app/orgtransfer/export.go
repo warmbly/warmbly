@@ -198,15 +198,19 @@ func (s *service) ExportTo(
 			return nil, fmt.Errorf("inspect campaign_external_replies: %w", err)
 		}
 	}
-	var liftCols []repository.ColumnInfo
+	var suppressionCols, liftCols []repository.ColumnInfo
 	if slices.Contains(groups, models.OrgDataGroupContacts) {
+		suppressionCols, err = s.repo.TableColumns(ctx, "suppressed_recipients")
+		if err != nil {
+			return nil, fmt.Errorf("inspect suppressed_recipients: %w", err)
+		}
 		liftCols, err = s.repo.TableColumns(ctx, suppressionLiftsTable)
 		if err != nil {
 			return nil, fmt.Errorf("inspect %s: %w", suppressionLiftsTable, err)
 		}
 	}
 	for i, t := range tables {
-		if t.Name == mailboxBodiesTable || t.Name == "campaign_external_replies" || t.Name == suppressionLiftsTable {
+		if t.Name == mailboxBodiesTable || t.Name == "campaign_external_replies" || t.Name == "suppressed_recipients" || t.Name == suppressionLiftsTable {
 			continue
 		}
 		cols, err := s.repo.TableColumns(ctx, t.Name)
@@ -229,9 +233,16 @@ func (s *service) ExportTo(
 			if t.Name == "campaign_leads" && len(replyCols) > 0 {
 				return writeTable(stream, TableByName["campaign_external_replies"], replyCols)
 			}
-			// Capture the list and its removals at the same instant.
-			if t.Name == "suppressed_recipients" && len(liftCols) > 0 {
-				return writeTable(stream, TableByName[suppressionLiftsTable], liftCols)
+			// A contact's subscription flag, its block and its removal history must agree.
+			if t.Name == "contacts" {
+				if len(suppressionCols) > 0 {
+					if err := writeTable(stream, TableByName["suppressed_recipients"], suppressionCols); err != nil {
+						return err
+					}
+				}
+				if len(liftCols) > 0 {
+					return writeTable(stream, TableByName[suppressionLiftsTable], liftCols)
+				}
 			}
 			return nil
 		})

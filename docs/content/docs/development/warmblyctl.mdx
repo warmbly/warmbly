@@ -655,6 +655,8 @@ docker compose -p warmbly exec backend warmblyctl org repair-suppressions --org 
 
 Checks active [suppression entries](../guides/unsubscribe.mdx#the-suppression-list) against the plain address format used for sending. It reports totals per workspace without printing addresses. It runs only when invoked and defaults to a dry run.
 
+If you interrupt a scan or an entry fails, the report is partial and the JSON field `complete` is false. A commit already in progress can finish before the command exits. Run a fresh dry run to see what remains.
+
 | Flag | Does |
 |---|---|
 | `--org` | The workspace: id, slug, or owner email |

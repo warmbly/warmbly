@@ -342,7 +342,13 @@ func (r *suppressionRepairRepository) repairOnce(ctx context.Context, run *Suppr
 		})); err != nil {
 		return none, err
 	}
-	return res, tx.Commit(ctx)
+	if err := ctx.Err(); err != nil {
+		return none, err
+	}
+	// Once COMMIT starts, let the CLI count its result even if the operator interrupts the run.
+	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return res, tx.Commit(commitCtx)
 }
 
 // repairSourceRank orders who asked for a block: the recipient, the mail system, then the team.

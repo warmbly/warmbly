@@ -74,11 +74,11 @@ export default function AddSuppressionsDialog({ open, onClose }: { open: boolean
                 reason: reason.trim() || undefined,
             });
             const skipped = res.skipped?.length ?? 0;
-            toast.success(
-                skipped
-                    ? `Added ${res.added}, skipped ${skipped} that did not look like an address or domain`
-                    : `Added ${res.added} to the suppression list`,
-            );
+            const summary = [];
+            if (res.added) summary.push(`Added ${res.added} to the suppression list`);
+            if (res.unchanged) summary.push(`Kept ${res.unchanged} existing ${res.unchanged === 1 ? "block" : "blocks"} unchanged`);
+            if (skipped) summary.push(`Skipped ${skipped} that did not look like an address or domain`);
+            toast.success(summary.join(". "));
             onClose();
         } catch (err) {
             toast.error(buildError(err as AppError));

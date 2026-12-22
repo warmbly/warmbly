@@ -24698,7 +24698,7 @@
         ],
         "operationId": "deliverability-ops_add_suppressions",
         "summary": "Add to the suppression list",
-        "description": "Adds addresses and domains. Unparseable values are reported in `skipped`; existing entries are updated in place, so the call is safe to repeat. Scope `WRITE_CONTACTS`, org permission `manage_contacts`.",
+        "description": "Adds addresses and domains and updates team entries in place. Active recipient or provider blocks count as `unchanged`. Unrecognized values appear in `skipped`. Scope `WRITE_CONTACTS`, org permission `manage_contacts`.",
         "security": [
           {
             "bearerAuth": []
@@ -79511,6 +79511,10 @@
         "properties": {
           "added": {
             "type": "integer"
+          },
+          "unchanged": {
+            "type": "integer",
+            "description": "Active recipient or provider blocks left in place. Omitted when zero."
           },
           "skipped": {
             "type": "array",

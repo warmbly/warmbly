@@ -268,7 +268,7 @@ Auth: **Scope** `READ_CONTACTS` · **Org permission** `view_contacts`
 
 `POST /suppressions`
 
-Adds addresses and domains. A value containing `@` is an address; a bare host, with or without a leading `@`, is a domain. A display name is reduced to the address inside it, so `Jane Doe <jane@acme.com>` is stored and matched as `jane@acme.com`. Each value holds one address: a list, an address group, or a value that names two different addresses is ambiguous. Values that are not one address or domain are reported in `skipped`, as sent, rather than failing the request. A value already on the list is updated in place, so the call is safe to repeat. At most 5000 entries per request.
+Adds up to 5000 entries per request. Use a single mailbox such as `jane@intranet` or `Jane Doe <jane@acme.com>`, or a domain such as `acme.com` or `@acme.com`. The service drops display names and matches the plain address. Lists, groups and ambiguous entries appear in `skipped` as submitted. Existing team entries update in place. Active unsubscribes, complaints and bounces keep their original source, reason and expiry.
 
 Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 
@@ -293,7 +293,7 @@ Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 { "added": 3, "skipped": [] }
 ```
 
-`added` counts distinct addresses and domains, so two spellings of one address count once.
+`added` counts distinct addresses and domains written, so two spellings of one address count once. When present, `unchanged` counts active recipient or provider blocks that were kept. The request creates no additional team block for those addresses.
 
 ## Remove from the suppression list
 

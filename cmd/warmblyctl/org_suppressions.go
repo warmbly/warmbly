@@ -89,14 +89,14 @@ func runOrgRepairSuppressions(ctx context.Context, args []string) error {
 		}
 	}
 
-	// What finished is committed, so an interrupted run still reports it.
+	complete := runErr == nil && failed == 0
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(map[string]any{"applied": *apply, "complete": runErr == nil, "workspaces": report}); err != nil {
+		if err := enc.Encode(map[string]any{"applied": *apply, "complete": complete, "workspaces": report}); err != nil {
 			return err
 		}
-	} else if err := printSuppressionRepair(report, *apply); err != nil {
+	} else if err := printSuppressionRepair(report, *apply, complete); err != nil {
 		return err
 	}
 	if runErr != nil {
@@ -166,12 +166,17 @@ func repairSuppressions(ctx context.Context, repo repository.SuppressionRepairRe
 	}
 }
 
-func printSuppressionRepair(report []suppressionRepairTotals, apply bool) error {
+func printSuppressionRepair(report []suppressionRepairTotals, apply, complete bool) error {
 	if !apply {
 		fmt.Print("Dry run: nothing was written. Pass --org and --apply to correct one workspace.\n\n")
 	}
-	if len(report) == 0 {
+	if !complete {
+		fmt.Println("Partial report. Run the command again to finish checking the list.")
+	}
+	if len(report) == 0 && complete {
 		fmt.Println("Every active suppression entry is stored as a plain address or domain.")
+	}
+	if len(report) == 0 {
 		return nil
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)

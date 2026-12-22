@@ -103,6 +103,9 @@ func (r *run) suppress(values []string, reason string) (int, error) {
 			return added, fail("Blocked addresses could not be added: %s", xerr.Message)
 		}
 		added += res.Added
+		if res.Unchanged > 0 {
+			r.note("Some addresses from %s already had a recipient or provider block. Those entries were kept and no team block was added for them.", r.label)
+		}
 		if len(res.Skipped) > 0 {
 			r.note("Some blocked entries from %s were not a single address or domain, so they were not added. Check its blocklist and add them under Contacts > Suppression list.", r.label)
 		}

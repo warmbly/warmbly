@@ -5,8 +5,9 @@ export type ParsedSuppression = { raw: string; value: string; kind: "email" | "d
 
 const DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const HOST = String.raw`(?:[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+|\[[0-9A-Za-z.:]+\])`;
+const MAIL_HOST = String.raw`(?:[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)*|\[[0-9A-Za-z.:]+\])`;
 const ATOM = String.raw`[^\s\p{Cc}\p{Cf}<>()\[\]",;:\\@.]+`;
-const EMAIL = new RegExp(`^${ATOM}(?:\\.${ATOM})*@${HOST}$`, "u");
+const EMAIL = new RegExp(`^${ATOM}(?:\\.${ATOM})*@${MAIL_HOST}$`, "u");
 // Finds addresses written inside a display name or a comment.
 const ADDRESS_LIKE = new RegExp(String.raw`(?<![^\s<>()\[\]",;:\\@])[^\s<>()\[\]",;:\\@]+@${HOST}`, "gu");
 const NAMED = /^([^<>]*)<\s*([^\s<>]+)\s*>/;

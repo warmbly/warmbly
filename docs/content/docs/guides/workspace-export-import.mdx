@@ -128,7 +128,7 @@ Move recovery history only to a destination with compatible recovery code and sc
 A restricted member stays restricted on the destination, and each role keeps whether it [lets clients act](./team-roles.mdx#client-roles). Their campaign and folder grants travel with **Campaigns**, so an import without that group brings them in with no campaign access rather than more.
 
 <Callout type="info" title="Suppression always travels with contacts">
-The suppression list is part of the Contacts group and is never optional within it. Contacts also includes the most recent removal time for each removed email value, which [address repair](../development/warmblyctl.mdx#org-repair-suppressions) uses to flag entries for review. Both import modes keep the later removal time, even when you choose to keep existing records.
+The suppression list is part of the Contacts group and is never optional within it. The exporter reads contacts, suppressions and their removal history from one database snapshot. Changes after that point require a fresh export. [Address repair](../development/warmblyctl.mdx#org-repair-suppressions) uses the latest removal time for each stored email value to flag entries for review. Both import modes keep the later removal time, even when you choose to keep existing records.
 </Callout>
 
 </Fold>

@@ -888,18 +888,12 @@ func (s *service) AddSuppressions(ctx context.Context, organizationID, actorID u
 	}
 	// One transaction: a pasted list lands whole or not at all, so a failure
 	// part-way never leaves the caller guessing which half got in.
-	if err := s.repo.UpsertSuppressedRecipients(ctx, entries); err != nil {
+	added, err := s.repo.AddTeamSuppressions(ctx, entries)
+	if err != nil {
 		return nil, toErrx(err)
 	}
-	for _, e := range entries {
-		if e.Kind != models.SuppressionKindEmail {
-			continue
-		}
-		if err := s.contactRepo.SetSubscribedByEmail(ctx, organizationID, e.Email, false); err != nil {
-			log.Warn().Err(err).Msg("suppression: could not clear the contact's subscription flag")
-		}
-	}
-	res.Added = len(entries)
+	res.Added = added
+	res.Unchanged = len(entries) - added
 	return res, nil
 }
 

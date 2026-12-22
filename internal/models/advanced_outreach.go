@@ -687,8 +687,9 @@ type SuppressionEntry struct {
 // AddSuppressionsResult reports what the request did. Skipped lists the
 // values that were neither one valid address nor a valid domain.
 type AddSuppressionsResult struct {
-	Added   int      `json:"added"`
-	Skipped []string `json:"skipped"`
+	Added     int      `json:"added"`
+	Skipped   []string `json:"skipped"`
+	Unchanged int      `json:"unchanged,omitempty"`
 }
 
 type DeliverabilityEvent struct {
