@@ -497,11 +497,8 @@ func checkProviderErrors(raw []byte) error {
 	var env struct {
 		Errors json.RawMessage `json:"errors"`
 	}
-	if json.Unmarshal(raw, &env) == nil {
-		trimmed := bytes.TrimSpace(env.Errors)
-		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) && !bytes.Equal(trimmed, []byte("[]")) {
-			return errors.New("Twenty response contained provider errors")
-		}
+	if json.Unmarshal(raw, &env) == nil && hasProviderErrors(env.Errors) {
+		return errors.New("Twenty response contained provider errors")
 	}
 	return nil
 }

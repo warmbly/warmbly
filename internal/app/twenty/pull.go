@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	pullPageSize  = 100
-	pullPageLimit = 5
-	pullInterval  = 5 * time.Minute
+	pullPageSize      = 100
+	pullPageLimit     = 5
+	edgePullPageLimit = 50
+	pullInterval      = 5 * time.Minute
 )
 
 // PullDeps contains only the control-plane ports needed by the Twenty mirror.
@@ -330,8 +331,12 @@ func (p *Puller) pullCompanies(ctx context.Context, orgID uuid.UUID, target *mod
 			return err
 		}
 		activeCompanies := make([]Company, 0, len(page.Data))
+		var deletedCompanies []string
 		for _, co := range page.Data {
 			if co.DeletedAt != nil {
+				if co.ID != uuid.Nil {
+					deletedCompanies = append(deletedCompanies, co.ID.String())
+				}
 				continue
 			}
 			activeCompanies = append(activeCompanies, co)
@@ -340,6 +345,7 @@ func (p *Puller) pullCompanies(ctx context.Context, orgID uuid.UUID, target *mod
 		if err != nil {
 			return err
 		}
+		set.DeletedCompanies = deletedCompanies
 		advanceCheckpointWindow(cp, page.PageInfo)
 		committed, saveErr := p.Deps.Checkpoints.WithTwentyCheckpoint(ctx, cp, lease, func(mctx context.Context, tx pgx.Tx) error {
 			return ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set)
@@ -433,7 +439,7 @@ func (p *Puller) pullOpportunities(ctx context.Context, orgID uuid.UUID, target 
 				}
 			}
 			for _, extID := range set.DeletedDeals {
-				if derr := p.Deps.CRM.DeleteMirrored(mctx, orgID, provider, models.CRMObjectDeal, extID); derr != nil {
+				if derr := p.Deps.CRM.DeleteMirroredTx(mctx, tx, orgID, provider, models.CRMObjectDeal, extID); derr != nil {
 					return derr
 				}
 			}
@@ -584,7 +590,7 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 	after := cp.NextCursor
 	fullScan := after == ""
 	var seenEdges []uuid.UUID
-	for pageNo := 0; pageNo < pullPageLimit; pageNo++ {
+	for pageNo := 0; pageNo < edgePullPageLimit; pageNo++ {
 		page, err := c.QueryTaskTargets(ctx, QueryOptions{Limit: pullPageSize, After: after, OrderBy: "id[AscNullsFirst]"})
 		if err != nil {
 			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindTaskTarget, nil, "Twenty task_target read failed")
@@ -654,7 +660,7 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 	after := cp.NextCursor
 	fullScan := after == ""
 	var seenEdges []uuid.UUID
-	for pageNo := 0; pageNo < pullPageLimit; pageNo++ {
+	for pageNo := 0; pageNo < edgePullPageLimit; pageNo++ {
 		page, err := c.QueryNoteTargets(ctx, QueryOptions{Limit: pullPageSize, After: after, OrderBy: "id[AscNullsFirst]"})
 		if err != nil {
 			_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindNoteTarget, nil, "Twenty note_target read failed")
@@ -849,7 +855,7 @@ func (p *Puller) applyPeoplePageTx(ctx context.Context, tx pgx.Tx, orgID uuid.UU
 	matchedIDs := make([]uuid.UUID, 0, len(people))
 	for _, person := range people {
 		if person.DeletedAt != nil {
-			if derr := p.Deps.CRM.DeleteContactRecord(ctx, orgID, provider, person.ID.String()); derr != nil {
+			if derr := p.Deps.CRM.DeleteContactRecordTx(ctx, tx, orgID, provider, person.ID.String()); derr != nil {
 				return derr
 			}
 			continue

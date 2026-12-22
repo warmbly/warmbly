@@ -36,12 +36,12 @@ func (c *CutoverService) Start(ctx context.Context, scope models.TwentySyncScope
 		currentUpdated = &u
 	}
 	if active, err := c.Repo.GetActiveTwentyCutoverRun(ctx, scope.OrganizationID); err == nil && active != nil {
-		if active.State == models.TwentyCutoverStaging &&
+		if (active.State == models.TwentyCutoverStaging || active.State == models.TwentyCutoverReadyForReview) &&
 			(active.ConnectionID != scope.ConnectionID ||
 				active.Generation != scope.Generation ||
 				!sameSettingsTimestamp(currentUpdated, active.StartingSettingsUpdated)) {
 			_, _ = c.Repo.UpdateTwentyCutoverRunState(ctx, scope.OrganizationID, active.ID,
-				models.TwentyCutoverStaging, models.TwentyCutoverCancelled, active.Counts, "superseded by newer cutover start")
+				active.State, models.TwentyCutoverCancelled, active.Counts, "superseded by newer cutover start")
 		} else {
 			return active, nil
 		}

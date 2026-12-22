@@ -23,7 +23,7 @@ const WebhookPath = "/api/v1/integrations/twenty/webhooks/"
 
 var webhookOperations = []string{
 	"person.created", "person.updated", "person.deleted",
-	"company.created", "company.updated",
+	"company.created", "company.updated", "company.deleted",
 	"opportunity.created", "opportunity.updated", "opportunity.deleted",
 	"task.created", "task.updated", "task.deleted",
 	"note.created", "note.updated", "note.deleted",
@@ -107,6 +107,7 @@ func (s *Service) EnsureWebhooks(ctx context.Context, orgID, connID uuid.UUID, c
 	wantSecret := s.hookSecret(connID)
 	for _, w := range existing {
 		if w.TargetURL == targetURL {
+			// Twenty's GET /metadata/webhooks may omit secret; accept empty so existing hooks are preserved.
 			if w.Secret == "" || w.Secret == wantSecret {
 				now := time.Now().UTC()
 				_ = s.d.Repo.SetCursor(ctx, orgID, provider, "webhooks", &now, "")

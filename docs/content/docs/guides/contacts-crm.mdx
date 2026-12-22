@@ -234,7 +234,7 @@ When more contacts match than are loaded, a bar appears under the header: **Sele
 
 The set is the one the list is showing: search, filters, the subscription facet, and the campaign or segment the list is scoped to all narrow it. Changing any of them clears the selection, because it would no longer mean what it did when you made it. A selection past `250,000` contacts is refused rather than half-applied; add a filter and work through it in parts.
 
-Every bulk action reads the selection: **Edit**, **Segment**, **Remove from segment**, **Remove from campaign**, **Research**, **Verify**, **Mark deliverable** and **Delete**. **Push to CRM** and **Research** are the exceptions: a push calls the CRM once per contact while you wait, and each research run is charged to the workspace balance, so both stay capped at `500` at a time. A workspace in [HubSpot mode](./hubspot.mdx) or [Pipedrive mode](./pipedrive.mdx) does not need **Push to CRM** for that CRM: a contact is created there the first time Warmbly emails it.
+Every bulk action reads the selection: **Edit**, **Segment**, **Remove from segment**, **Remove from campaign**, **Research**, **Verify**, **Mark deliverable** and **Delete**. **Push to CRM** and **Research** are the exceptions: a push calls the CRM once per contact while you wait, and each research run is charged to the workspace balance, so both stay capped at `500` at a time. A workspace in [HubSpot mode](./hubspot.mdx), [Pipedrive mode](./pipedrive.mdx) or [Twenty mode](./twenty.mdx) does not need **Push to CRM** for that CRM: a contact is created there the first time Warmbly emails it.
 
 **Select all matching** is in the **From contacts** picker too, on a campaign's Leads tab and a segment page, so a whole search can be added as leads or members in one step.
 
@@ -358,6 +358,13 @@ Each mirrored record links to its HubSpot page.
 - tasks are Pipedrive activities, and task types are your company's activity types
 - won and lost are the deal's status, so marking a deal won keeps its stage
 - the contact panel shows the person's owner, label and organization, and a label you choose can stop a campaign
+
+### When Twenty is your CRM
+
+[Twenty mode](./twenty.mdx) mirrors Twenty's People, Companies, Opportunities, Tasks and Notes over a verified, origin-pinned connection:
+
+- opportunities live in a single mirrored pipeline (`Twenty Pipeline`), and tasks/notes sync with their target links
+- changes made in Twenty arrive via webhooks or the background puller
 
 Each mirrored record links to its Pipedrive page.
 

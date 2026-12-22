@@ -41,6 +41,7 @@ type CRMProviderRepository interface {
 	UpsertContactRecord(ctx context.Context, rec *models.CRMContactRecord) error
 	UpsertContactRecordTx(ctx context.Context, tx pgx.Tx, rec *models.CRMContactRecord) error
 	DeleteContactRecord(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, externalID string) error
+	DeleteContactRecordTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, provider models.CRMProvider, externalID string) error
 	ContactIDsByEmail(ctx context.Context, orgID uuid.UUID, emails []string) (map[string]uuid.UUID, error)
 	UpdateContactFields(ctx context.Context, orgID, contactID uuid.UUID, fields map[string]string, custom map[string]string) error
 	UpdateContactFieldsTx(ctx context.Context, tx pgx.Tx, orgID, contactID uuid.UUID, fields map[string]string, custom map[string]string) error
@@ -111,6 +112,7 @@ type CRMProviderRepository interface {
 	MirrorNote(ctx context.Context, in *MirrorNote) (uuid.UUID, bool, error)
 	MirrorNoteTx(ctx context.Context, tx pgx.Tx, in *MirrorNote) (uuid.UUID, bool, error)
 	DeleteMirrored(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType, externalID string) error
+	DeleteMirroredTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, provider models.CRMProvider, objectType, externalID string) error
 	OpenDealContactIDs(ctx context.Context, orgID uuid.UUID, contactIDs []uuid.UUID) (map[uuid.UUID]bool, error)
 	MoveDeal(ctx context.Context, orgID, dealID, pipelineID, stageID uuid.UUID) error
 
@@ -592,8 +594,17 @@ func (r *crmProviderRepository) UpsertContactRecordTx(ctx context.Context, tx pg
 }
 
 func (r *crmProviderRepository) DeleteContactRecord(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, externalID string) error {
-	_, err := r.db.Exec(ctx, `DELETE FROM crm_contact_records WHERE organization_id = $1 AND provider = $2 AND external_id = $3`,
-		orgID, provider, externalID)
+	return r.DeleteContactRecordTx(ctx, nil, orgID, provider, externalID)
+}
+
+func (r *crmProviderRepository) DeleteContactRecordTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, provider models.CRMProvider, externalID string) error {
+	const q = `DELETE FROM crm_contact_records WHERE organization_id = $1 AND provider = $2 AND external_id = $3`
+	var err error
+	if tx != nil {
+		_, err = tx.Exec(ctx, q, orgID, provider, externalID)
+	} else {
+		_, err = r.db.Exec(ctx, q, orgID, provider, externalID)
+	}
 	return err
 }
 
@@ -1501,18 +1512,28 @@ var mirrorTables = map[string]string{
 
 // DeleteMirrored removes a local row whose provider record was deleted.
 func (r *crmProviderRepository) DeleteMirrored(ctx context.Context, orgID uuid.UUID, provider models.CRMProvider, objectType, externalID string) error {
+	return r.DeleteMirroredTx(ctx, nil, orgID, provider, objectType, externalID)
+}
+
+// DeleteMirroredTx removes a local row whose provider record was deleted within a transaction.
+func (r *crmProviderRepository) DeleteMirroredTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, provider models.CRMProvider, objectType, externalID string) error {
 	table, ok := mirrorTables[objectType]
 	if !ok {
 		return nil
 	}
-	_, err := r.db.Exec(ctx, `
+	q := `
 		WITH l AS (
 			DELETE FROM crm_external_links
 			WHERE organization_id = $1 AND provider = $2 AND object_type = $3 AND external_id = $4
 			RETURNING local_id
 		)
-		DELETE FROM `+table+` WHERE organization_id = $1 AND id IN (SELECT local_id FROM l)`,
-		orgID, provider, objectType, externalID)
+		DELETE FROM ` + table + ` WHERE organization_id = $1 AND id IN (SELECT local_id FROM l)`
+	var err error
+	if tx != nil {
+		_, err = tx.Exec(ctx, q, orgID, provider, objectType, externalID)
+	} else {
+		_, err = r.db.Exec(ctx, q, orgID, provider, objectType, externalID)
+	}
 	return err
 }
 

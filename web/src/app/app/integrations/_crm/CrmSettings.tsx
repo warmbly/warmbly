@@ -196,7 +196,7 @@ export default function CrmSettings({
                                 {account?.external_id && (
                                     <span className="text-slate-400">
                                         {" "}
-                                        · {pd ? "Company" : "Portal"} {account.external_id}
+                                        · {pd ? "Company" : tw ? "Workspace" : "Portal"} {account.external_id}
                                     </span>
                                 )}
                             </p>
@@ -354,13 +354,15 @@ export default function CrmSettings({
                             </div>
                         </Card>
 
-                        <div className="grid md:grid-cols-2 gap-4">
-                            <Card
-                                title="Pipelines to mirror"
-                                description={`The ${crm.name} deal pipelines that show up in Warmbly. Leave it on all pipelines unless some belong to another team.`}
-                            >
-                                <PipelinesEditor config={draft} patch={patch} metadata={metadata.data} disabled={disabled} />
-                            </Card>
+                        <div className={cn("grid gap-4", !tw && "md:grid-cols-2")}>
+                            {!tw && (
+                                <Card
+                                    title="Pipelines to mirror"
+                                    description={`The ${crm.name} deal pipelines that show up in Warmbly. Leave it on all pipelines unless some belong to another team.`}
+                                >
+                                    <PipelinesEditor config={draft} patch={patch} metadata={metadata.data} disabled={disabled} />
+                                </Card>
+                            )}
                             <Card
                                 title="Contact properties shown in Warmbly"
                                 description={

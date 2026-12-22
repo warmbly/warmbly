@@ -141,30 +141,51 @@ const (
 // Pipedrive has no lifecycle stages: its person labels stand in for them, and
 // their ids are only known once connected, so they are seeded at the switch.
 func DefaultCRMProviderConfigFor(p CRMProvider) CRMProviderConfig {
-	if p != CRMProviderPipedrive {
+	switch p {
+	case CRMProviderPipedrive:
+		return CRMProviderConfig{
+			Activity: CRMActivityLog{
+				Sent: true, Replies: true, Bounces: true, Unsubscribes: true, Meetings: true,
+			},
+			CreateContacts:  true,
+			CreateCompanies: true,
+			WriteProperties: true,
+			ExitRules:       CRMExitRules{DealCreated: true, LifecycleStages: []string{}, OptedOut: true},
+			Guards:          CRMEnrollmentGuards{SkipLifecycleStages: []string{}, SkipOpenDeals: true, SkipOptedOut: true},
+			FieldMap: map[string]string{
+				"first_name": "first_name",
+				"last_name":  "last_name",
+				"company":    "org_name",
+				"phone":      "phone",
+			},
+			FieldDirection: map[string]string{
+				"first_name": CRMFieldBoth,
+				"last_name":  CRMFieldBoth,
+				"company":    CRMFieldBoth,
+				"phone":      CRMFieldBoth,
+			},
+		}
+	case CRMProviderTwenty:
+		return CRMProviderConfig{
+			For:             CRMProviderTwenty,
+			CreateContacts:  true,
+			CreateCompanies: false,
+			WriteProperties: true,
+			ExitRules:       CRMExitRules{DealCreated: false, LifecycleStages: []string{}, OptedOut: false},
+			Guards:          CRMEnrollmentGuards{SkipLifecycleStages: []string{}, SkipOpenDeals: false, SkipOtherOwners: false, SkipOptedOut: true},
+			FieldMap: map[string]string{
+				"first_name": "firstName",
+				"last_name":  "lastName",
+				"phone":      "primaryPhoneNumber",
+			},
+			FieldDirection: map[string]string{
+				"first_name": CRMFieldBoth,
+				"last_name":  CRMFieldBoth,
+				"phone":      CRMFieldBoth,
+			},
+		}
+	default:
 		return DefaultCRMProviderConfig()
-	}
-	return CRMProviderConfig{
-		Activity: CRMActivityLog{
-			Sent: true, Replies: true, Bounces: true, Unsubscribes: true, Meetings: true,
-		},
-		CreateContacts:  true,
-		CreateCompanies: true,
-		WriteProperties: true,
-		ExitRules:       CRMExitRules{DealCreated: true, LifecycleStages: []string{}, OptedOut: true},
-		Guards:          CRMEnrollmentGuards{SkipLifecycleStages: []string{}, SkipOpenDeals: true, SkipOptedOut: true},
-		FieldMap: map[string]string{
-			"first_name": "first_name",
-			"last_name":  "last_name",
-			"company":    "org_name",
-			"phone":      "phone",
-		},
-		FieldDirection: map[string]string{
-			"first_name": CRMFieldBoth,
-			"last_name":  CRMFieldBoth,
-			"company":    CRMFieldBoth,
-			"phone":      CRMFieldBoth,
-		},
 	}
 }
 

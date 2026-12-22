@@ -32,6 +32,11 @@ const CURSOR_LABELS: Record<string, string> = {
     webhooks: "Instant updates",
     fields: "Warmbly fields",
     persons: "People",
+    people: "People",
+    company: "Companies",
+    opportunity: "Opportunities",
+    task_target: "Task links",
+    note_target: "Note links",
 };
 
 export default function SyncHealthCard({ canManage }: { canManage: boolean }) {

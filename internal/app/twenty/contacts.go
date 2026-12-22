@@ -160,14 +160,17 @@ func (s *Service) UpdateContactRecord(ctx context.Context, orgID, contactID uuid
 	patch := PersonUpdate{CustomFields: map[string]any{}}
 	hasPatch := false
 	if upd.OwnerExternalID != nil {
+		var prop string
+		if settings != nil {
+			prop = firstNonEmpty(strings.TrimSpace(settings.Config.FieldMap["owner_id"]), strings.TrimSpace(settings.Config.FieldMap["owner"]))
+		}
+		if prop == "" {
+			return nil, errx.New(errx.BadRequest, "owner field is not mapped for Twenty")
+		}
 		owner := strings.TrimSpace(*upd.OwnerExternalID)
 		rec.OwnerExternalID = owner
-		if settings != nil {
-			if prop := strings.TrimSpace(settings.Config.FieldMap["owner"]); prop != "" {
-				patch.CustomFields[prop] = owner
-				hasPatch = true
-			}
-		}
+		patch.CustomFields[prop] = owner
+		hasPatch = true
 	}
 	if upd.LifecycleStage != nil {
 		if settings == nil || strings.TrimSpace(settings.Config.FieldMap["lifecycle_stage"]) == "" {

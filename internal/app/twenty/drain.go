@@ -353,6 +353,44 @@ func (d *Drainer) refreshFromWebhook(ctx context.Context, orgID uuid.UUID, targe
 		if d.Realtime != nil {
 			d.Realtime.PublishCRMSynced(ctx, orgID, []string{"contact"}, "")
 		}
+	case kindCompany:
+		if evName == "company.deleted" {
+			if err := d.Repo.DeleteMirrored(ctx, orgID, provider, kindCompany, extID.String()); err != nil {
+				return err
+			}
+			if d.Realtime != nil {
+				d.Realtime.PublishCRMSynced(ctx, orgID, []string{kindCompany}, "")
+			}
+			return nil
+		}
+		co, err := client.GetCompany(ctx, extID)
+		if err != nil {
+			if isNotFound(err) {
+				if derr := d.Repo.DeleteMirrored(ctx, orgID, provider, kindCompany, extID.String()); derr != nil {
+					return derr
+				}
+				if d.Realtime != nil {
+					d.Realtime.PublishCRMSynced(ctx, orgID, []string{kindCompany}, "")
+				}
+				return nil
+			}
+			return err
+		}
+		var set *MirrorWriteSet
+		if co.DeletedAt != nil {
+			set = &MirrorWriteSet{DeletedCompanies: []string{co.ID.String()}}
+		} else {
+			set, err = BuildCompanyMirrorSet(orgID, []Company{co})
+			if err != nil {
+				return err
+			}
+		}
+		if err := ApplyMirrorSet(ctx, nil, d.Repo, orgID, set); err != nil {
+			return err
+		}
+		if d.Realtime != nil {
+			d.Realtime.PublishCRMSynced(ctx, orgID, []string{kindCompany}, "")
+		}
 	case "opportunity":
 		if evName == "opportunity.deleted" {
 			if err := d.Repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectDeal, extID.String()); err != nil {

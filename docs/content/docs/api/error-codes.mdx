@@ -618,15 +618,15 @@ The OAuth consent and token endpoints answer in the [RFC 6749](https://www.rfc-e
 
 #### CRM provider refusals
 
-Returned by the CRM endpoints while a workspace runs its CRM on [HubSpot](../guides/hubspot.mdx) or [Pipedrive](../guides/pipedrive.mdx). A change is written to the provider before it is saved in Warmbly, so each of these means nothing was changed on either side.
+Returned by the CRM endpoints while a workspace runs its CRM on [HubSpot](../guides/hubspot.mdx), [Pipedrive](../guides/pipedrive.mdx) or [Twenty](../guides/twenty.mdx). A change is written to the provider before it is saved in Warmbly, so each of these means nothing was changed on either side.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
-| `crm_not_connected` | 409 | `GET /crm/metadata`, `POST /crm/sync`, `POST /crm/backfill`, a `/crm/contacts/:id` or a `/crm/lists` call on a workspace that is not in HubSpot or Pipedrive mode. Connect the provider and choose it as the CRM with `PUT /crm/settings` first |
-| `crm_reauth_required` | 409 | The provider revoked Warmbly's access, the connection was removed, or the connection lacks a permission provider mode needs (in HubSpot deals, companies, owners, the contact schema, or the optional list permission for a list import; in Pipedrive deals, people, activities and users, or the connected user may not make the change). Reconnect and approve every permission |
-| `crm_managed_externally` | 409 | A create, update or delete of a pipeline, stage or task type. They are managed in HubSpot or Pipedrive while it is the CRM; change them there and they update in Warmbly within minutes |
+| `crm_not_connected` | 409 | `GET /crm/metadata`, `POST /crm/sync`, `POST /crm/backfill`, a `/crm/contacts/:id` or a `/crm/lists` call on a workspace that is not in HubSpot, Pipedrive or Twenty mode. Connect the provider and choose it as the CRM with `PUT /crm/settings` first |
+| `crm_reauth_required` | 409 | The provider revoked Warmbly's access, the connection was removed, or the connection lacks a permission provider mode needs (in HubSpot deals, companies, owners, the contact schema, or the optional list permission for a list import; in Pipedrive deals, people, activities and users, or the connected user may not make the change; in Twenty an invalid or expired API key). Reconnect and approve every permission |
+| `crm_managed_externally` | 409 | A create, update or delete of a pipeline, stage or task type. They are managed in HubSpot, Pipedrive or Twenty while it is the CRM; change them there and they update in Warmbly within minutes |
 | `crm_stage_unknown` | 400 | The `pipeline_id` or `stage_id` given is not a mirrored pipeline or stage of the provider, or (in HubSpot) a deal was marked `won` or `lost` in a pipeline with no closed stage of that kind. Also `409` from a copy into the provider when it has no deal pipeline to copy deals into |
-| `crm_owner_unmapped` | 400 | A deal or task was assigned to a member who is not matched to a HubSpot owner or Pipedrive user. Match them with `PUT /crm/owners/:externalId` |
+| `crm_owner_unmapped` | 400 | A deal or task was assigned to a member who is not matched to a HubSpot owner, Pipedrive user or Twenty workspace member. Match them with `PUT /crm/owners/:externalId` |
 | `crm_contact_missing` | 404 | The contact is not in the provider, and creating contacts there is turned off in the workspace's CRM settings |
 | `crm_record_missing` | 404 | The record no longer exists in the provider; it was deleted there |
 | `crm_provider_rejected` | 422 | The provider refused the change. The `message` carries its reason, such as a required property HubSpot enforces or a Pipedrive plan without the feature |

@@ -96,10 +96,6 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 			(conn.Status != models.IntegrationStatusConnected && conn.Status != models.IntegrationStatusDegraded) {
 			return nil, errx.New(errx.BadRequest, "connection_id must name a usable Twenty connection")
 		}
-		client, xerr := s.client(ctx, orgID, *row.ConnectionID)
-		if xerr != nil {
-			return nil, xerr
-		}
 		target, terr := s.d.Repo.GetTwentyTarget(ctx, orgID)
 		if terr != nil {
 			return nil, errx.InternalError()
@@ -109,6 +105,10 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 		}
 		if target.State == models.TwentyTargetBlocked {
 			return nil, errTargetUnavailable
+		}
+		client, xerr := s.clientWithTarget(ctx, orgID, *row.ConnectionID, target)
+		if xerr != nil {
+			return nil, xerr
 		}
 		if !wasTwenty || target.State == models.TwentyTargetPending {
 			// Route initial activation through CutoverService.Activate so authority

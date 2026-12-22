@@ -88,7 +88,7 @@ func DecodeMetadataPage(raw []byte, previousEnd string) (MetadataPage, error) {
 	if err := json.Unmarshal(raw, &probe); err != nil || len(probe.Data) == 0 {
 		return MetadataPage{}, errors.New("metadata response did not contain a data envelope")
 	}
-	if len(probe.Errors) > 0 && string(probe.Errors) != "null" {
+	if hasProviderErrors(probe.Errors) {
 		return MetadataPage{}, errors.New("metadata response contained provider errors")
 	}
 	var objects []MetadataObject

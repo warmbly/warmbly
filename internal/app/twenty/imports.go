@@ -110,16 +110,39 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 		return nil, nil, errx.New(errx.BadRequest, "import request is required")
 	}
 	viewID := ""
+	listName := allPeopleListName
 	if req.ListID != "" && req.ListID != allPeopleListID {
 		parsed, err := uuid.Parse(req.ListID)
 		if err != nil || parsed == uuid.Nil {
 			return nil, nil, errx.New(errx.BadRequest, "invalid Twenty list or view id")
 		}
 		viewID = parsed.String()
+		listName = "Saved Twenty view"
 	}
 	client, _, xerr := s.selectedClient(ctx, orgID)
 	if xerr != nil {
 		return nil, nil, xerr
+	}
+	if viewID != "" {
+		var personMetaID uuid.UUID
+		if meta, merr := client.ListMetadata(ctx, 200, ""); merr == nil {
+			for _, obj := range meta.Data {
+				if strings.EqualFold(obj.NameSingular, "person") {
+					personMetaID = obj.ID
+					break
+				}
+			}
+		}
+		if personMetaID != uuid.Nil {
+			if views, verr := client.ListViews(ctx, personMetaID); verr == nil {
+				for _, v := range views {
+					if v.ID.String() == viewID && strings.TrimSpace(v.Name) != "" {
+						listName = strings.TrimSpace(v.Name)
+						break
+					}
+				}
+			}
+		}
 	}
 	settings, _ := s.settingsRow(ctx, orgID)
 	var collected []importRow
@@ -188,7 +211,7 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 			}
 			var ownerID string
 			if settings != nil && person.RawFields != nil {
-				if ownerField := settings.Config.FieldMap["owner_id"]; ownerField != "" {
+				if ownerField := firstNonEmpty(strings.TrimSpace(settings.Config.FieldMap["owner_id"]), strings.TrimSpace(settings.Config.FieldMap["owner"])); ownerField != "" {
 					if rawOwner, ok := person.RawFields[ownerField].(string); ok {
 						ownerID = strings.TrimSpace(rawOwner)
 					}
@@ -217,7 +240,7 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 	}
 
 	if req.ApplyGuards && settings != nil && settings.Config.Guards.SkipOtherOwners && len(collected) > 0 {
-		if settings.Config.FieldMap["owner_id"] == "" {
+		if firstNonEmpty(strings.TrimSpace(settings.Config.FieldMap["owner_id"]), strings.TrimSpace(settings.Config.FieldMap["owner"])) == "" {
 			return nil, nil, errx.New(errx.BadRequest, "owner_id field mapping is required when SkipOtherOwners is enabled for Twenty")
 		}
 		owners, _ := s.d.Repo.ListOwners(ctx, orgID, provider)
@@ -276,7 +299,7 @@ func (s *Service) collectPeopleImport(ctx context.Context, orgID uuid.UUID, req 
 		})
 	}
 	return collected, &models.CRMImportPreview{
-		ListName:  allPeopleListName,
+		ListName:  listName,
 		Total:     total,
 		Included:  len(collected),
 		Truncated: truncated,

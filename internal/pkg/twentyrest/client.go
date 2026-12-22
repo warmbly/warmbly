@@ -210,12 +210,16 @@ func (c *Client) Do(ctx context.Context, method, route string, query url.Values,
 	if c == nil || c.http == nil || c.origin.value == "" {
 		return &Error{Category: CategoryInvalid}
 	}
+	callerCtx := ctx
 	if c.http.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.http.Timeout)
 		defer cancel()
 	}
 	if err := c.limiter.wait(ctx, c.origin.value, c.workspaceKey); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && callerCtx.Err() == nil {
+			return &Error{Category: CategoryRateLimited}
+		}
 		return &Error{Category: CategoryUnavailable}
 	}
 	path, err := routeURL(c.origin, route, query)

@@ -1094,7 +1094,15 @@ func (r *auditBatchRepo) DeleteContactRecord(_ context.Context, _ uuid.UUID, _ m
 	r.deletedRecords = append(r.deletedRecords, extID)
 	return nil
 }
+func (r *auditBatchRepo) DeleteContactRecordTx(_ context.Context, _ pgx.Tx, _ uuid.UUID, _ models.CRMProvider, extID string) error {
+	r.deletedRecords = append(r.deletedRecords, extID)
+	return nil
+}
 func (r *auditBatchRepo) DeleteMirrored(_ context.Context, _ uuid.UUID, _ models.CRMProvider, objType, extID string) error {
+	r.deletedMirrored = append(r.deletedMirrored, objType+":"+extID)
+	return nil
+}
+func (r *auditBatchRepo) DeleteMirroredTx(_ context.Context, _ pgx.Tx, _ uuid.UUID, _ models.CRMProvider, objType, extID string) error {
 	r.deletedMirrored = append(r.deletedMirrored, objType+":"+extID)
 	return nil
 }
@@ -1517,4 +1525,147 @@ func TestPushDealUpdateAndDecorateParity(t *testing.T) {
 		_, _ = io.WriteString(w, `{"data":{"deleteOpportunity":{"id":"`+extDealID.String()+`"}},"errors":[]}`)
 	})
 	_ = client
+}
+
+func TestDecodeMetadataPageAcceptsEmptyErrorsArray(t *testing.T) {
+	id := uuid.New()
+	wsID := uuid.New()
+	raw := []byte(`{"data":[{"id":"` + id.String() + `","workspaceId":"` + wsID.String() + `","nameSingular":"person","namePlural":"people","labelSingular":"Person","labelPlural":"People","isActive":true}],"errors":[]}`)
+	page, err := DecodeMetadataPage(raw, "")
+	if err != nil {
+		t.Fatalf("expected empty errors array to succeed, got %v", err)
+	}
+	if len(page.Data) != 1 || page.Data[0].ID != id {
+		t.Fatalf("unexpected decoded metadata page: %+v", page)
+	}
+
+	bad := []byte(`{"data":[],"errors":[{"message":"boom"}]}`)
+	if _, err := DecodeMetadataPage(bad, ""); err == nil {
+		t.Fatal("expected non-empty errors array to fail")
+	}
+}
+
+func TestDefaultCRMProviderConfigForTwenty(t *testing.T) {
+	cfg := models.DefaultCRMProviderConfigFor(models.CRMProviderTwenty)
+	if cfg.For != models.CRMProviderTwenty {
+		t.Fatalf("expected For=twenty, got %q", cfg.For)
+	}
+	if cfg.Activity.Sent || cfg.Activity.Replies || cfg.Activity.Bounces || cfg.Activity.Unsubscribes || cfg.Activity.Meetings {
+		t.Fatalf("expected Twenty default activity toggles all false, got %+v", cfg.Activity)
+	}
+	if cfg.CreateCompanies {
+		t.Fatal("expected CreateCompanies=false for Twenty")
+	}
+	if cfg.FieldMap["first_name"] != "firstName" || cfg.FieldMap["last_name"] != "lastName" || cfg.FieldMap["phone"] != "primaryPhoneNumber" {
+		t.Fatalf("unexpected Twenty FieldMap: %+v", cfg.FieldMap)
+	}
+}
+
+func TestApplyMirrorSetUsesTxForDeletes(t *testing.T) {
+	orgID := uuid.New()
+	repo := &auditBatchRepo{}
+	set := &MirrorWriteSet{
+		DeletedContacts:  []string{"p-1"},
+		DeletedCompanies: []string{"co-1"},
+		DeletedDeals:     []string{"d-1"},
+		DeletedTasks:     []string{"t-1"},
+		DeletedNotes:     []string{"n-1"},
+	}
+	if err := ApplyMirrorSet(context.Background(), nil, repo, orgID, set); err != nil {
+		t.Fatalf("ApplyMirrorSet failed: %v", err)
+	}
+	if len(repo.deletedRecords) != 1 || repo.deletedRecords[0] != "p-1" {
+		t.Fatalf("expected DeleteContactRecordTx for p-1, got %+v", repo.deletedRecords)
+	}
+	if len(repo.deletedMirrored) != 4 {
+		t.Fatalf("expected 4 DeleteMirroredTx calls, got %+v", repo.deletedMirrored)
+	}
+}
+
+func TestUpdateContactRecordRejectsUnmappedOwner(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	contactID := uuid.New()
+	extID := uuid.New()
+	repo := &updateContactRepo{
+		settings: &repository.CRMSettingsRow{
+			OrganizationID: orgID,
+			Provider:       provider,
+			ConnectionID:   &connID,
+			Config:         models.DefaultCRMProviderConfigFor(models.CRMProviderTwenty),
+		},
+		target: &models.TwentyTargetBinding{
+			OrganizationID: orgID,
+			ConnectionID:   &connID,
+			Origin:         "https://twenty.example.test",
+			State:          models.TwentyTargetActive,
+			Generation:     1,
+		},
+		rec: &models.CRMContactRecord{
+			OrganizationID:  orgID,
+			ContactID:       contactID,
+			Provider:        provider,
+			ExternalID:      extID.String(),
+			OwnerExternalID: "existing-owner",
+		},
+	}
+	svc := New(Deps{
+		Repo: repo,
+		Connections: &auditHealthConn{
+			config: map[string]any{"origin": "https://twenty.example.test", "api_key": "secret"},
+			conn:   &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty, Status: models.IntegrationStatusConnected},
+		},
+	})
+	owner := "new-owner"
+	_, xerr := svc.UpdateContactRecord(context.Background(), orgID, contactID, &models.UpdateCRMContact{OwnerExternalID: &owner})
+	if xerr == nil || xerr.Code != 400 {
+		t.Fatalf("expected 400 BadRequest for unmapped owner, got %v", xerr)
+	}
+}
+
+func TestDrainerRefreshCompanyAndDelete(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	coID := uuid.New()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{
+			OrganizationID: orgID,
+			Provider:       provider,
+			ConnectionID:   &connID,
+		},
+		target: &models.TwentyTargetBinding{
+			OrganizationID: orgID,
+			ConnectionID:   &connID,
+			Origin:         "https://twenty.example.test",
+			State:          models.TwentyTargetActive,
+			Generation:     1,
+		},
+	}
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"errors":[{"message":"not found"}]}`)
+	})
+	d := &Drainer{
+		Repo:          repo,
+		Realtime:      &auditRealtime{},
+		ClientFactory: func(context.Context, uuid.UUID, uuid.UUID) (*Client, error) { return client, nil },
+	}
+	if err := d.refreshFromWebhook(context.Background(), orgID, repo.target, map[string]any{
+		"object_type": kindCompany,
+		"external_id": coID.String(),
+		"event":       "company.deleted",
+	}); err != nil {
+		t.Fatalf("company.deleted failed: %v", err)
+	}
+	if err := d.refreshFromWebhook(context.Background(), orgID, repo.target, map[string]any{
+		"object_type": kindCompany,
+		"external_id": coID.String(),
+		"event":       "company.updated",
+	}); err != nil {
+		t.Fatalf("company.updated 404 failed: %v", err)
+	}
+	if len(repo.deletedMirrored) != 2 || repo.deletedMirrored[0] != "company:"+coID.String() {
+		t.Fatalf("expected 2 company DeleteMirrored calls, got %+v", repo.deletedMirrored)
+	}
 }

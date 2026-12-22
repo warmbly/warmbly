@@ -195,7 +195,7 @@ func (s *Service) Integration() models.IntegrationProvider { return models.Integ
 
 // Active reports whether the workspace runs its CRM on Twenty using an
 // authoritative settings read so cross-process switches take effect
-// immediately without falling back to Warmbly's native CRM.
+// immediately without falling back to Warmbly's native CRM (even if ConnectionID is nil).
 func (s *Service) Active(ctx context.Context, orgID uuid.UUID) bool {
 	if s == nil || s.d.Repo == nil || orgID == uuid.Nil {
 		return false

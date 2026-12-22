@@ -27,20 +27,21 @@ type ArchivedRelationEdge struct {
 }
 
 type MirrorWriteSet struct {
-	Contacts        []*models.CRMContactRecord
-	DeletedContacts []string
-	CompanyLinks    []*models.CRMExternalLink
-	Deals           []*repository.MirrorDeal
-	DeletedDeals    []string
-	Tasks           []*repository.MirrorTask
-	DeletedTasks    []string
-	Notes           []*repository.MirrorNote
-	DeletedNotes    []string
-	RelationLinks   []*models.TwentyRelationLink
-	ArchivedEdges   []ArchivedRelationEdge
-	Skipped         int64
-	Conflicts       int64
-	Deferred        int64
+	Contacts         []*models.CRMContactRecord
+	DeletedContacts  []string
+	CompanyLinks     []*models.CRMExternalLink
+	DeletedCompanies []string
+	Deals            []*repository.MirrorDeal
+	DeletedDeals     []string
+	Tasks            []*repository.MirrorTask
+	DeletedTasks     []string
+	Notes            []*repository.MirrorNote
+	DeletedNotes     []string
+	RelationLinks    []*models.TwentyRelationLink
+	ArchivedEdges    []ArchivedRelationEdge
+	Skipped          int64
+	Conflicts        int64
+	Deferred         int64
 }
 
 // VersionDigest produces a deterministic SHA-256 digest of a normalized record
@@ -434,22 +435,27 @@ func ApplyMirrorSet(ctx context.Context, tx pgx.Tx, repo repository.CRMProviderR
 		}
 	}
 	for _, extID := range set.DeletedContacts {
-		if err := repo.DeleteContactRecord(ctx, orgID, provider, extID); err != nil {
+		if err := repo.DeleteContactRecordTx(ctx, tx, orgID, provider, extID); err != nil {
+			return err
+		}
+	}
+	for _, extID := range set.DeletedCompanies {
+		if err := repo.DeleteMirroredTx(ctx, tx, orgID, provider, kindCompany, extID); err != nil {
 			return err
 		}
 	}
 	for _, extID := range set.DeletedDeals {
-		if err := repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectDeal, extID); err != nil {
+		if err := repo.DeleteMirroredTx(ctx, tx, orgID, provider, models.CRMObjectDeal, extID); err != nil {
 			return err
 		}
 	}
 	for _, extID := range set.DeletedTasks {
-		if err := repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectTask, extID); err != nil {
+		if err := repo.DeleteMirroredTx(ctx, tx, orgID, provider, models.CRMObjectTask, extID); err != nil {
 			return err
 		}
 	}
 	for _, extID := range set.DeletedNotes {
-		if err := repo.DeleteMirrored(ctx, orgID, provider, models.CRMObjectNote, extID); err != nil {
+		if err := repo.DeleteMirroredTx(ctx, tx, orgID, provider, models.CRMObjectNote, extID); err != nil {
 			return err
 		}
 	}
