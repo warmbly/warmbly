@@ -238,6 +238,8 @@ func Run(
 		node.POST("/worker/warmup-actions", h.InternalWarmupActions)
 		node.POST("/worker/warmup-actions/defer", h.InternalWarmupFilingDeferral)
 		node.POST("/worker/diagnostic-auth", h.InternalDiagnosticAuth)
+		// Keeps a refreshed token, sealed by the worker, while the event bus cannot take it.
+		node.POST("/worker/grant-recovery", h.InternalParkGrant)
 	}
 
 	// The role-agnostic node heartbeat. A node still sending INTERNAL_API_TOKEN

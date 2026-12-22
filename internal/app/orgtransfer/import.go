@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -149,6 +150,16 @@ func (s *service) ImportFrom(
 		return nil, err
 	}
 
+	roles := &roleMatch{ids: map[uuid.UUID]uuid.UUID{}}
+	if roles.byName, err = s.repo.OrganizationRoleIDs(ctx, tx, orgID); err != nil {
+		return nil, err
+	}
+	if opts.Conflict != models.OrgImportConflictOverwrite {
+		if roles.keepMembers, err = s.repo.OrganizationMemberIDs(ctx, tx, orgID, false); err != nil {
+			return nil, err
+		}
+	}
+
 	byName := manifestTables(manifest)
 	applied := 0
 	for i := range Tables {
@@ -166,7 +177,7 @@ func (s *service) ImportFrom(
 		}
 		entry, ok := entries[dataPath(t.Name)]
 		if !ok {
-			if t.Name == "campaign_external_replies" || t.Name == "campaign_leads" {
+			if t.Name == "campaign_external_replies" || t.Name == "campaign_leads" || t.Name == suppressionLiftsTable {
 				return nil, fmt.Errorf("the archive is missing %s", t.Name)
 			}
 			if t.Name == mailboxBodiesTable {
@@ -186,9 +197,18 @@ func (s *service) ImportFrom(
 			conflict:   opts.Conflict,
 			selected:   selected,
 			rules:      rules,
+			roles:      roles,
 		})
 		if err != nil {
 			return nil, err
+		}
+		if t.Name == "organization_members" && roles.keepMembers != nil {
+			// Someone who joined while the import ran holds a membership this import did not write.
+			joined, err := s.repo.OrganizationMemberIDs(ctx, tx, orgID, true)
+			if err != nil {
+				return nil, err
+			}
+			maps.Copy(roles.keepMembers, joined)
 		}
 		if t.Name == "oauth_applications" {
 			if err := holdImportedApps(ctx, tx, orgID, rules.heldApps); err != nil {
@@ -199,6 +219,10 @@ func (s *service) ImportFrom(
 			result.RowCounts[t.Name] = n
 		}
 		result.Warnings = append(result.Warnings, warn...)
+	}
+
+	if err := s.repo.RecomputeRoleHolders(ctx, tx, orgID, roles.matched(), roles.keepMembers); err != nil {
+		return nil, err
 	}
 
 	report(93, "restoring attachments")
@@ -246,8 +270,51 @@ type importContext struct {
 	selected map[models.OrgDataGroup]bool
 	// rules re-apply write rules to the tables in importRules.
 	rules *ruleEnv
+	// roles matches the archive's roles to the ones the destination already has.
+	roles *roleMatch
 	// bytea names the current table's bytea columns on this instance.
 	bytea map[string]bool
+}
+
+// roleMatch points an archive's roles at the destination's own roles of the same name.
+type roleMatch struct {
+	byName map[string]uuid.UUID
+	// ids maps an archive role id to the destination role standing in for it.
+	ids map[uuid.UUID]uuid.UUID
+	// keepMembers are people already in the workspace, whose roles stay as they are.
+	keepMembers map[uuid.UUID]bool
+}
+
+func (m *roleMatch) matched() []uuid.UUID {
+	out := make([]uuid.UUID, 0, len(m.ids))
+	for _, id := range m.ids {
+		out = append(out, id)
+	}
+	return out
+}
+
+// apply rewrites a row's role references to the destination's; false drops the row, as for a role the destination already has.
+func (m *roleMatch) apply(table string, columns []string, obj map[string]json.RawMessage) bool {
+	if table == "organization_roles" {
+		id, err := uuid.Parse(jsonString(obj["id"]))
+		if own, ok := m.byName[jsonString(obj["name"])]; ok && err == nil && own != id {
+			m.ids[id] = own
+			return false
+		}
+		return true
+	}
+	for _, c := range columns {
+		if id, err := uuid.Parse(jsonString(obj[c])); err == nil {
+			if own, ok := m.ids[id]; ok {
+				setJSON(obj, c, own)
+			}
+		}
+	}
+	if table == "organization_member_roles" {
+		id, err := uuid.Parse(jsonString(obj["user_id"]))
+		return err != nil || !m.keepMembers[id]
+	}
+	return true
 }
 
 // importTable streams one table's rows out of the archive and into the
@@ -266,6 +333,9 @@ func (s *service) importTable(
 		return 0, nil, fmt.Errorf("inspect %s: %w", t.Name, err)
 	}
 	if len(destCols) == 0 {
+		if t.Name == suppressionLiftsTable {
+			return 0, nil, errors.New("upgrade the destination database before importing suppression removals")
+		}
 		if t.Name == mailboxBodiesTable {
 			return 0, nil, errors.New("upgrade the destination database before importing original inbox messages")
 		}
@@ -379,6 +449,13 @@ func (s *service) importTable(
 			}
 		}
 	}
+	if t.Name == suppressionLiftsTable {
+		for _, required := range []string{"organization_id", "email", "lifted_at"} {
+			if !slices.Contains(insertCols, required) {
+				return 0, nil, fmt.Errorf("suppression removals require column %s", required)
+			}
+		}
+	}
 	if len(insertCols) == 0 {
 		return 0, []string{fmt.Sprintf("No column of %s matched this instance, so it was skipped.", t.Name)}, nil
 	}
@@ -408,6 +485,10 @@ func (s *service) importTable(
 	if err != nil {
 		return 0, nil, err
 	}
+	partnerRefs, err := s.partnerReferences(ctx, t, insertCols)
+	if err != nil {
+		return 0, nil, err
+	}
 	if len(refs.nullify) > 0 {
 		warnings = append(warnings, fmt.Sprintf(
 			"%s: %d reference(s) point at data this import does not include and were cleared.",
@@ -423,10 +504,17 @@ func (s *service) importTable(
 	reader := bufio.NewReaderSize(rc, 256*1024)
 	batch := make([]json.RawMessage, 0, importBatchRows)
 	batchBytes := 0
-	var total, rowsRead int64
+	var total, rowsRead, partnerless int64
 
 	flush := func() error {
+		kept, err := s.dropMissingPartners(ctx, tx, t.Name, partnerRefs, batch)
+		if err != nil {
+			return err
+		}
+		partnerless += int64(len(batch) - len(kept))
+		batch = kept
 		if len(batch) == 0 {
+			batchBytes = 0
 			return nil
 		}
 		foreign, err := s.repo.CountForeignRows(ctx, tx, t.Name, t.OwnerScope(), pk, tenantRefs, orgID, batch)
@@ -477,8 +565,10 @@ func (s *service) importTable(
 			if terr != nil {
 				return 0, nil, terr
 			}
-			batch = append(batch, row)
-			batchBytes += len(row)
+			if row != nil {
+				batch = append(batch, row)
+				batchBytes += len(row)
+			}
 			if len(batch) >= importBatchRows || batchBytes >= importBatchBytes {
 				if ferr := flush(); ferr != nil {
 					return 0, nil, ferr
@@ -495,11 +585,18 @@ func (s *service) importTable(
 	if t.Name == mailboxBodiesTable && rowsRead != mt.Rows {
 		return 0, nil, errors.New("original inbox message count does not match the archive manifest")
 	}
+	if t.Name == suppressionLiftsTable && rowsRead != mt.Rows {
+		return 0, nil, errors.New("suppression removal count does not match the archive manifest")
+	}
 	if err := flush(); err != nil {
 		return 0, nil, err
 	}
 
-	if skipped := mt.Rows - total; skipped > 0 && t.Name == mailboxBodiesTable {
+	if partnerless > 0 {
+		warnings = append(warnings, fmt.Sprintf(
+			"%s: %d row(s) belong to an app or a partner mailbox that does not exist on this instance and were skipped.", t.Name, partnerless))
+	}
+	if skipped := mt.Rows - total - partnerless; skipped > 0 && t.Name == mailboxBodiesTable {
 		warnings = append(warnings, fmt.Sprintf(
 			"Skipped %d original message bodies that already existed or had no matching inbox message.", skipped))
 	} else if skipped > 0 && ic.conflict == models.OrgImportConflictSkip {
@@ -509,7 +606,54 @@ func (s *service) importTable(
 	return total, warnings, nil
 }
 
-// importRow rewrites one archive row for this instance.
+// partnerReferences are the written foreign keys whose target may be absent here: a partner's row, or one skipped for lacking its own.
+func (s *service) partnerReferences(ctx context.Context, t *Table, insertCols []string) ([]repository.ForeignKey, error) {
+	columns := slices.Concat(t.PartnerRefs, t.SkipWithout)
+	if len(columns) == 0 {
+		return nil, nil
+	}
+	fks, err := s.repo.ForeignKeys(ctx, t.Name)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(fks, func(fk repository.ForeignKey) bool {
+		return len(fk.Columns) != 1 || !slices.Contains(columns, fk.Columns[0]) || !slices.Contains(insertCols, fk.Columns[0])
+	}), nil
+}
+
+// dropMissingPartners clears a partner reference this instance has no row for, or drops its row, as the key would on delete.
+func (s *service) dropMissingPartners(ctx context.Context, tx pgx.Tx, table string, refs []repository.ForeignKey, batch []json.RawMessage) ([]json.RawMessage, error) {
+	for _, fk := range refs {
+		missing, err := s.repo.MissingTargets(ctx, tx, table, fk, batch)
+		if err != nil {
+			return nil, err
+		}
+		if len(missing) == 0 {
+			continue
+		}
+		kept := make([]json.RawMessage, 0, len(batch))
+		for _, raw := range batch {
+			var obj map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &obj); err != nil {
+				return nil, err
+			}
+			if missing[strings.ToLower(jsonString(obj[fk.Columns[0]]))] {
+				if !fk.SetNullOnDelete {
+					continue
+				}
+				obj[fk.Columns[0]] = json.RawMessage(`null`)
+				if raw, err = json.Marshal(obj); err != nil {
+					return nil, err
+				}
+			}
+			kept = append(kept, raw)
+		}
+		batch = kept
+	}
+	return batch, nil
+}
+
+// importRow rewrites one archive row for this instance; a nil row is left out of the import.
 func (s *service) importRow(
 	ctx context.Context,
 	orgID uuid.UUID,
@@ -576,6 +720,10 @@ func (s *service) importRow(
 		}
 	}
 
+	if ic.roles != nil && !ic.roles.apply(t.Name, refs.roles, obj) {
+		return nil, nil
+	}
+
 	if rule := importRules[t.Name]; rule != nil && ic.rules != nil {
 		rule(ic.rules, obj)
 	}
@@ -612,7 +760,7 @@ func (s *service) importRow(
 		if oerr != nil {
 			return nil, fmt.Errorf("%s.%s: %w", t.Name, sc.Column, oerr)
 		}
-		resealed, rerr := s.sealSecret(ctx, sc, plain, ic.orgCipher)
+		resealed, rerr := s.sealSecret(ctx, sc, mailboxSlot(obj, sc), plain, ic.orgCipher)
 		if rerr != nil {
 			return nil, fmt.Errorf("%s.%s: %w", t.Name, sc.Column, rerr)
 		}
@@ -690,7 +838,7 @@ func setDerived(obj map[string]json.RawMessage, sc SecretColumn, plain string) {
 }
 
 // sealSecret re-encrypts a plaintext under this instance's key for that domain.
-func (s *service) sealSecret(ctx context.Context, sc SecretColumn, plain string, orgCipher *cipher.Cipher) (string, error) {
+func (s *service) sealSecret(ctx context.Context, sc SecretColumn, slot mailcred.Slot, plain string, orgCipher *cipher.Cipher) (string, error) {
 	switch sc.Domain {
 	case KeyDomainInstance:
 		if s.creds == nil {
@@ -703,13 +851,10 @@ func (s *service) sealSecret(ctx context.Context, sc SecretColumn, plain string,
 		}
 		return orgCipher.Encrypt(ctx, plain)
 	case KeyDomainMailbox:
-		if s.mailSealing == mailcred.ModeOrganization {
-			return mailcred.SealOrg(ctx, orgCipher, plain)
-		}
-		if s.creds == nil {
+		if s.creds == nil && !s.mail.SealsForOrganizations() {
 			return "", errors.New("this instance has no CREDENTIALS_ENCRYPTION_KEY, so mailbox credentials cannot be stored")
 		}
-		return s.creds.Encrypt(plain)
+		return s.mail.SealWith(ctx, orgCipher, slot, plain)
 	}
 	return "", fmt.Errorf("column %s has no key domain", sc.Column)
 }
@@ -720,6 +865,8 @@ type referencePlan struct {
 	users map[string]bool
 	// nullify are columns pointing at data this import does not carry.
 	nullify []string
+	// roles are columns naming one of the workspace's roles.
+	roles []string
 }
 
 // referencePlan works out, for one table, which columns name a person and which
@@ -755,6 +902,9 @@ func (s *service) referencePlan(
 		}
 		if target == "organizations" || target == t.Name {
 			continue
+		}
+		if target == "organization_roles" {
+			plan.roles = append(plan.roles, column)
 		}
 		// A target this run writes is satisfiable; anything else is not.
 		if dep, known := TableByName[target]; known && !dep.ImportSkip && selected[dep.Group] {

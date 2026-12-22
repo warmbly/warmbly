@@ -10,10 +10,9 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, Copy, KeyRound, Server, TriangleAlert, Wrench, type LucideIcon } from "lucide-react";
+import { Check, Copy, KeyRound, Server, Wrench, type LucideIcon } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
-import { Callout } from "@/components/ui/kit";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { API_URL } from "@/lib/env";
@@ -36,9 +35,15 @@ function CopyButton({ value, label }: { value: string; label: string }) {
         <Button
             size="xs"
             variant="outline"
+            aria-label={`Copy ${label.toLowerCase()}`}
             className="bg-card"
             onClick={async () => {
-                await navigator.clipboard.writeText(value);
+                try {
+                    await navigator.clipboard.writeText(value);
+                } catch {
+                    toast.error("Clipboard unavailable. Select the text and copy it manually.");
+                    return;
+                }
                 setCopied(true);
                 toast.success(`${label} copied`);
                 window.setTimeout(() => setCopied(false), 1500);
@@ -141,6 +146,7 @@ export default function WorkerNewPage() {
     const [role, setRole] = useState<NodeRole>("worker");
     const [region, setRegion] = useState("");
     const [token, setToken] = useState<string | null>(null);
+    const [showToken, setShowToken] = useState(false);
     const [expiresAt, setExpiresAt] = useState<string | null>(null);
 
     const origin = instanceOrigin();
@@ -156,17 +162,24 @@ export default function WorkerNewPage() {
     });
 
     const command = useMemo(() => {
-        const t = token ?? "<join-token>";
         const parts = [
-            `curl -fsSL ${origin}/join.sh | sh -s -- \\`,
-            `  --url ${origin} \\`,
-            `  --token ${t} \\`,
+            "bash -ec '",
+            '  script=$(curl -fsSL "$2/join.sh")',
+            '  if [[ $script != *"--token-file)"* ]]; then',
+            '    IFS= read -rs -p "Fleet join token: " token </dev/tty',
+            '    echo >/dev/tty',
+            '    set -- "$@" --token "$token"',
+            "  fi",
+            '  source /dev/stdin <<< "$script"',
+            `' join --url ${origin} \\`,
             `  --role ${role}`,
         ];
-        if (region.trim()) parts[parts.length - 1] += ` \\`;
-        if (region.trim()) parts.push(`  --region ${region.trim()}`);
+        if (role === "worker" && region.trim()) {
+            parts[parts.length - 1] += ` \\`;
+            parts.push(`  --region '${region.trim().replaceAll("'", "'\\''")}'`);
+        }
         return parts.join("\n");
-    }, [origin, token, role, region]);
+    }, [origin, role, region]);
 
     return (
         <div>
@@ -223,7 +236,7 @@ export default function WorkerNewPage() {
                     n={2}
                     state={token ? "done" : "current"}
                     title="Run this on the machine"
-                    description="Needs Docker, systemd and root. The machine must be able to reach this instance; nothing needs to reach it."
+                    description="Run as root with Bash, Docker and systemd. The machine must be able to reach this instance. Paste the join token at the hidden prompt."
                 >
                     <div className="space-y-3">
                         {!token && (
@@ -243,24 +256,44 @@ export default function WorkerNewPage() {
                                     "overflow-x-auto p-3 font-mono text-[12px] leading-relaxed text-foreground",
                                     !token && "text-muted-foreground",
                                 )}
-                                data-ph-mask=""
                             >
                                 {command}
                             </pre>
                         </div>
 
                         {token ? (
-                            <Callout tone="warning" icon={TriangleAlert}>
-                                This token is shown once and is not recoverable. It joins any number of
-                                machines until {expiresAt ? new Date(expiresAt).toLocaleString() : "it expires"}.
-                                Issuing another one revokes it; machines that already joined are unaffected.
-                            </Callout>
+                            <div className="space-y-2">
+                                <div className="overflow-hidden rounded-lg border border-border bg-muted/40">
+                                    <div className="flex min-h-9 flex-wrap items-center gap-2 pr-1.5 pl-3 text-xs text-muted-foreground">
+                                        <span className="mr-auto">Join token</span>
+                                        <Button size="xs" variant="ghost" aria-expanded={showToken} onClick={() => setShowToken(!showToken)}>
+                                            {showToken ? "Hide" : "Show"}
+                                        </Button>
+                                        <CopyButton value={token} label="Token" />
+                                    </div>
+                                    {showToken && (
+                                        <pre className="overflow-x-auto border-t border-border p-3 font-mono text-[12px]" data-ph-mask="">
+                                            {token}
+                                        </pre>
+                                    )}
+                                </div>
+                                <p className="text-xs leading-relaxed text-muted-foreground">
+                                    Copy the token before leaving this page. You can reuse it until{" "}
+                                    {expiresAt ? new Date(expiresAt).toLocaleString() : "it expires"}.
+                                    Issuing a new token replaces this one and keeps existing machines connected.
+                                </p>
+                            </div>
                         ) : (
                             <p className="text-xs leading-relaxed text-muted-foreground">
-                                Issue a token to fill in the command. One token can add as many
-                                machines as you like for seven days, or until you replace it.
+                                Issue a token to paste when the command asks for it. One token can
+                                add as many machines as you like for seven days, or until you replace it.
                             </p>
                         )}
+
+                        <p className="text-xs leading-relaxed text-muted-foreground">
+                            For unattended setup on an updated backend, save the token to a file only root can
+                            read and add <code className="font-mono">--token-file &lt;path&gt;</code>.
+                        </p>
                     </div>
                 </Step>
 

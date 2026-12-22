@@ -202,6 +202,8 @@ const (
 	MailServerPacedMessage = "Not sent yet: this mailbox's mail server is limiting connections from Warmbly's sending address, so Warmbly is holding the send briefly instead of adding to them. It is retried automatically."
 	// MailWrongServerHint opens the message for a provider saying the account lives on another of its servers.
 	MailWrongServerHint = "The mail server refused the sign-in because this mailbox's account is hosted on a different server of the same provider."
+	// MailAdminApprovalMessage is what a mailbox owner reads while their Google Workspace does not allow the app.
+	MailAdminApprovalMessage = "Google refused Warmbly access to this mailbox because the Google Workspace administrator has not allowed the app, or has blocked it. Mail cannot sync or send until they mark it as trusted. Warmbly keeps trying."
 	// MailNoSTARTTLSHint is what a mailbox owner reads when the port offers no encryption.
 	MailNoSTARTTLSHint = "The server offers no STARTTLS on this port, and Warmbly only signs in over an encrypted connection. Use the server's SSL/TLS port (usually 465) or a port that offers STARTTLS (usually 587)."
 )
@@ -228,6 +230,11 @@ func IsKnownIMAPConnectionMessage(message string) bool {
 	return slices.Contains(IMAPConnectionMessages(MailConnectionReasonDNSFailure, MailConnectionReasonDNSTimeout, MailConnectionReasonCertificate,
 		MailConnectionReasonWorkerAddress, MailConnectionReasonRefused, MailConnectionReasonRoute, MailConnectionReasonClosed,
 		MailConnectionReasonTimeout, MailConnectionReasonFailed, MailConnectionReasonPrivateHost), message)
+}
+
+// IsKnownConnectionMessage accepts each fixed message that says why a mail server could not be used.
+func IsKnownConnectionMessage(message string) bool {
+	return message == MailAdminApprovalMessage || IsKnownIMAPConnectionMessage(message)
 }
 
 // IMAPConnectionMessages is every stored wording of an IMAP connection failure for reasons, at each stage.
@@ -259,6 +266,8 @@ var (
 		return MError(MailErrorWarning, MailErrorCodeGoogleUnknown(code), message, MailErrorResolveMethodRetry)
 	}
 	ErrMailServerUnreachable = MError(MailErrorWarning, MailErrorCodeServerUnreachable, "The connection to the mail server could not be established. The server may be offline or blocking the connection.", MailErrorResolveMethodRetry)
+	// ErrMailAdminApproval keeps the retryable code: the sign-in is intact and works again once an administrator allows the app.
+	ErrMailAdminApproval = MError(MailErrorWarning, MailErrorCodeServerUnreachable, MailAdminApprovalMessage, MailErrorResolveMethodRetry)
 	// ErrMailServerUnreachableAt preserves the stable code while exposing the failed stage.
 	ErrMailServerUnreachableAt = func(stage string, cause error) *MailError {
 		if stage == "" || cause == nil {
@@ -459,6 +468,9 @@ func (e *MailError) GetUserErrorInfo() UserErrorInfo {
 		info.Title = "Connection Error"
 		info.ActionRequired = "The email server is temporarily unavailable. We'll retry automatically."
 		switch {
+		case e.Message == MailAdminApprovalMessage:
+			info.Title = "Workspace admin approval needed"
+			info.ActionRequired = "Ask your Google Workspace administrator to mark Warmbly as Trusted in the Admin console, under Security > API Controls > App Access Control"
 		case strings.Contains(e.Message, MailPrivateHostHint):
 			info.Title = "Server address is not public"
 			info.ActionRequired = "Choose Update credentials on the mailbox and enter the server's public host name"

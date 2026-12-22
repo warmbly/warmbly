@@ -22,6 +22,7 @@ export default interface UniboxEmail {
   labels?: { id: string; title: string; color: string }[];
   /** Thread reads: the workspace mailbox that sent the email this one replies to, when another mailbox holds it. */
   answers_mailbox_id?: string;
+  sent_copy?: boolean;
   /** Thread reads only. The wire ID is distinct from the stored message UUID. */
   message_id?: string;
   reply_parent_id?: string;

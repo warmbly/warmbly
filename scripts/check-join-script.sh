@@ -61,7 +61,7 @@ else
 fi
 
 out=$(sh "$SCRIPT" --help) || fail "--help exited non-zero"
-printf '%s' "$out" | grep -q -- "--token" || fail "--help does not document --token"
+printf '%s' "$out" | grep -q -- "--token-file" || fail "--help does not document --token-file"
 ok "--help"
 
 # Everything below asserts on what the script RENDERS, never on its source
@@ -257,7 +257,7 @@ curl() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       -o) response="$2"; shift 2 ;;
-      -d) payload="$2"; shift 2 ;;
+      --data-binary) [ "$2" = "@-" ] || exit 9; payload=$(cat); shift 2 ;;
       *) shift ;;
     esac
   done

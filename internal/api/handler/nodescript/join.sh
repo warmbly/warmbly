@@ -2,7 +2,10 @@
 # Join this machine to a Warmbly fleet.
 #
 #   curl -fsSL https://<your-instance>/join.sh | sh -s -- \
-#     --url https://<your-instance> --token <join-token> --role worker
+#     --url https://<your-instance> --role worker
+#
+# It asks for the join token on the terminal, with the input hidden. Automation
+# passes --token-file instead.
 #
 # It asks the control plane to enrol the machine, writes the config the control
 # plane hands back, installs a systemd service for the role and a timer that
@@ -18,6 +21,9 @@ set -eu
 
 WARMBLY_URL=""
 WARMBLY_TOKEN=""
+TOKEN_FLAG="false"
+TOKEN_FILE=""
+TTY_STATE=""
 WARMBLY_ROLE=""
 WARMBLY_REGION=""
 WARMBLY_NAME=""
@@ -45,9 +51,16 @@ usage() {
 Join a machine to a Warmbly fleet.
 
   --url <url>        Your Warmbly instance, e.g. https://app.example.com  (required)
-  --token <token>    Fleet join token. Issue one in Fleet settings, or with
-                     `warmblyctl fleet join-token`.                        (required)
   --role <role>      worker | consumer                                     (required)
+  --token-file <f>   Read the fleet join token from this file, which only its
+                     owner may access (chmod 600). `-` reads it from stdin,
+                     for a script run from disk rather than piped into sh.
+                     Without it you are asked for the token on the terminal,
+                     and what you type is not shown. Issue a token in Fleet
+                     settings, or with `warmblyctl fleet join-token`.
+  --token <token>    The token itself. Still accepted, but the command line is
+                     visible to other users of this machine and is kept in
+                     shell history, so prefer the prompt or --token-file.
   --region <label>   Where this machine egresses from, e.g. eu-central.
                      Placement prefers a worker near where a mailbox's
                      provider expects sign-ins. Optional.
@@ -86,7 +99,8 @@ parse_args() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --url)         WARMBLY_URL="${2:-}"; shift 2 ;;
-      --token)       WARMBLY_TOKEN="${2:-}"; shift 2 ;;
+      --token)       WARMBLY_TOKEN="${2:-}"; TOKEN_FLAG="true"; shift 2 ;;
+      --token-file)  TOKEN_FILE="${2:-}"; [ -n "$TOKEN_FILE" ] || die "--token-file needs a path, or - for stdin"; shift 2 ;;
       --role)        WARMBLY_ROLE="${2:-}"; shift 2 ;;
       --region)      WARMBLY_REGION="${2:-}"; shift 2 ;;
       --name)        WARMBLY_NAME="${2:-}"; shift 2 ;;
@@ -107,7 +121,11 @@ parse_args() {
 
 require_args() {
   [ -n "$WARMBLY_URL" ]   || die "--url is required"
-  [ -n "$WARMBLY_TOKEN" ] || die "--token is required"
+  if [ "$TOKEN_FLAG" = "true" ]; then
+    [ -z "$TOKEN_FILE" ] || die "pass --token or --token-file, not both"
+    # An empty value is a caller's unset variable, so it never falls back to a prompt.
+    [ -n "$WARMBLY_TOKEN" ] || die "--token is empty"
+  fi
   [ -n "$WARMBLY_ROLE" ]  || die "--role is required (worker or consumer)"
   case "$WARMBLY_ROLE" in
     worker|consumer) ;;
@@ -130,6 +148,66 @@ check_deps() {
     command -v systemctl >/dev/null 2>&1 || die "systemd is required (this script installs a service and a timer)"
     [ "$(id -u)" = "0" ] || die "run as root: this writes to $CONFIG_DIR and installs a systemd unit"
   fi
+}
+
+restore_tty() {
+  [ -n "$TTY_STATE" ] || return 0
+  stty "$TTY_STATE" </dev/tty 2>/dev/null || true
+  TTY_STATE=""
+}
+
+# prompt_token reads from /dev/tty, because stdin is the script itself under
+# `curl | sh`. It refuses rather than hang unattended or show what is typed.
+prompt_token() {
+  ( exec 3<>/dev/tty ) 2>/dev/null \
+    || die "no join token and no terminal to ask on; pass --token-file <path>"
+  TTY_STATE=$(stty -g </dev/tty 2>/dev/null) || TTY_STATE=""
+  [ -n "$TTY_STATE" ] || die "cannot hide input on this terminal; pass --token-file <path>"
+  trap restore_tty EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  stty -echo </dev/tty 2>/dev/null || die "cannot hide input on this terminal; pass --token-file <path>"
+  printf 'Fleet join token (input is hidden): ' >/dev/tty
+  IFS= read -r WARMBLY_TOKEN </dev/tty || true
+  restore_tty
+  trap - EXIT HUP INT TERM
+  printf '\n' >/dev/tty
+}
+
+read_token_file() {
+  if [ "$TOKEN_FILE" = "-" ]; then
+    [ ! -t 0 ] || die "--token-file - reads a pipe; leave it out to be asked for the token"
+    IFS= read -r WARMBLY_TOKEN || true
+    [ -n "$WARMBLY_TOKEN" ] || die "no join token on stdin. When this script is itself piped into sh, use --token-file <path>"
+    return 0
+  fi
+  [ -e "$TOKEN_FILE" ] || die "token file '$TOKEN_FILE' does not exist"
+  [ ! -d "$TOKEN_FILE" ] || die "token file '$TOKEN_FILE' is a directory"
+  [ -r "$TOKEN_FILE" ] || die "token file '$TOKEN_FILE' is not readable"
+  mode=$(stat -L -c '%a' "$TOKEN_FILE" 2>/dev/null) || die "cannot check the permissions of '$TOKEN_FILE'"
+  case "$mode" in
+    0|*00) ;;
+    *) die "token file '$TOKEN_FILE' is open to other users (mode $mode); run: chmod 600 '$TOKEN_FILE'" ;;
+  esac
+  IFS= read -r WARMBLY_TOKEN < "$TOKEN_FILE" || true
+  [ -n "$WARMBLY_TOKEN" ] || die "token file '$TOKEN_FILE' has no token on its first line"
+}
+
+read_token() {
+  if [ "$TOKEN_FLAG" = "true" ]; then
+    warn "note: --token is visible in the process list and shell history; prefer the prompt or --token-file"
+  elif [ -n "$TOKEN_FILE" ]; then
+    read_token_file
+  else
+    prompt_token
+  fi
+  WARMBLY_TOKEN=$(printf '%s' "$WARMBLY_TOKEN" | tr -d ' \t\r\n')
+  case "$WARMBLY_TOKEN" in
+    "") die "no join token given" ;;
+    *[!A-Za-z0-9_-]*) die "that is not a join token: it holds characters a token never has" ;;
+  esac
+  return 0
 }
 
 # json_field extracts a top-level string field. The join response is generated
@@ -198,10 +276,11 @@ enrol() {
     "$WARMBLY_TOKEN" "$WARMBLY_ROLE" "$WARMBLY_REGION" "$WARMBLY_NAME" "$prior")
 
   tmp="$(mktemp)"
-  code=$(curl -sS -o "$tmp" -w '%{http_code}' \
+  # The body goes through stdin, never argv, so ps never shows the token.
+  code=$(printf '%s' "$body" | curl -sS -o "$tmp" -w '%{http_code}' \
     -X POST "$WARMBLY_URL/api/v1/fleet/join" \
     -H 'Content-Type: application/json' \
-    -d "$body" || echo 000)
+    --data-binary @- || echo 000)
 
   if [ "$code" = "000" ]; then
     rm -f "$tmp"
@@ -970,6 +1049,7 @@ main() {
   fi
   require_args
   check_deps
+  read_token
   enrol
   # Validate the config we were handed before writing any of it: failing later
   # leaves an enrolled node with files on disk and no service.
