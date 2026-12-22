@@ -747,7 +747,7 @@ func (s *service) importRow(
 		if oerr != nil {
 			return nil, fmt.Errorf("%s.%s: %w", t.Name, sc.Column, oerr)
 		}
-		resealed, rerr := s.sealSecret(ctx, sc, plain, ic.orgCipher)
+		resealed, rerr := s.sealSecret(ctx, sc, mailboxSlot(obj, sc), plain, ic.orgCipher)
 		if rerr != nil {
 			return nil, fmt.Errorf("%s.%s: %w", t.Name, sc.Column, rerr)
 		}
@@ -825,7 +825,7 @@ func setDerived(obj map[string]json.RawMessage, sc SecretColumn, plain string) {
 }
 
 // sealSecret re-encrypts a plaintext under this instance's key for that domain.
-func (s *service) sealSecret(ctx context.Context, sc SecretColumn, plain string, orgCipher *cipher.Cipher) (string, error) {
+func (s *service) sealSecret(ctx context.Context, sc SecretColumn, slot mailcred.Slot, plain string, orgCipher *cipher.Cipher) (string, error) {
 	switch sc.Domain {
 	case KeyDomainInstance:
 		if s.creds == nil {
@@ -838,13 +838,10 @@ func (s *service) sealSecret(ctx context.Context, sc SecretColumn, plain string,
 		}
 		return orgCipher.Encrypt(ctx, plain)
 	case KeyDomainMailbox:
-		if s.mailSealing == mailcred.ModeOrganization {
-			return mailcred.SealOrg(ctx, orgCipher, plain)
-		}
-		if s.creds == nil {
+		if s.creds == nil && !s.mail.SealsForOrganizations() {
 			return "", errors.New("this instance has no CREDENTIALS_ENCRYPTION_KEY, so mailbox credentials cannot be stored")
 		}
-		return s.creds.Encrypt(plain)
+		return s.mail.SealWith(ctx, orgCipher, slot, plain)
 	}
 	return "", fmt.Errorf("column %s has no key domain", sc.Column)
 }

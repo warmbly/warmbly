@@ -181,7 +181,7 @@ type EmailRepository interface {
 	RefreshBoxToken(ctx context.Context, id uuid.UUID, accessToken, refreshToken string, expiresAt time.Time) error
 	// ReplaceBoxToken stores a new consent's tokens with the scopes it granted; nil scopes records them as unknown.
 	ReplaceBoxToken(ctx context.Context, id uuid.UUID, accessToken, refreshToken string, expiresAt time.Time, scopes []string, appID *uuid.UUID) error
-	// RefreshBoxTokenSealed stores a refreshed token a worker sealed under the mailbox's organization key.
+	// RefreshBoxTokenSealed stores a refreshed token a worker sealed under the mailbox's delivery key.
 	RefreshBoxTokenSealed(ctx context.Context, id uuid.UUID, sealed string, expiresAt time.Time) error
 	// RefreshWorkerBoxToken is RefreshBoxToken for a worker's refresh, dropped for a mailbox a workspace app signed in.
 	RefreshWorkerBoxToken(ctx context.Context, id uuid.UUID, accessToken, refreshToken string, expiresAt time.Time) error
@@ -306,12 +306,14 @@ func NewEmailRepositoryWithSealer(db *db.DB, creds *mailcred.Sealer) EmailReposi
 	}
 }
 
-// sealCredentials seals mailbox credentials for storage. It fails closed: without a key the caller aborts rather than writing plaintext.
-func (r *emailRepository) sealCredentials(ctx context.Context, orgID *uuid.UUID, plains ...string) ([]string, error) {
-	if r.Creds == nil {
-		return nil, mailcred.ErrNoKey
-	}
-	return r.Creds.SealAll(ctx, orgID, plains...)
+// sealTokens seals a mailbox's OAuth tokens for storage. It fails closed: without a key the caller aborts rather than writing plaintext.
+func (r *emailRepository) sealTokens(ctx context.Context, orgID *uuid.UUID, mailbox uuid.UUID, accessToken, refreshToken string) ([]string, error) {
+	return r.Creds.SealAll(ctx, orgID, mailbox, mailcred.OAuthFields, accessToken, refreshToken)
+}
+
+// sealServers seals a mailbox's SMTP and IMAP sign-in in mailcred.SMTPIMAPFields order, failing closed like sealTokens.
+func (r *emailRepository) sealServers(ctx context.Context, orgID *uuid.UUID, mailbox uuid.UUID, smtp, imap *models.Service) ([]string, error) {
+	return r.Creds.SealAll(ctx, orgID, mailbox, mailcred.SMTPIMAPFields, smtp.Host, smtp.Username, smtp.Password, imap.Host, imap.Username, imap.Password)
 }
 
 // openCredential returns the plaintext behind a stored credential, reporting
@@ -321,33 +323,40 @@ func (r *emailRepository) sealCredentials(ctx context.Context, orgID *uuid.UUID,
 // ("ya29...", "1//0g...", a Graph JWT), none of which is valid hex, so only a
 // value outside the sealed format is legacy. Callers re-seal on the spot so the
 // plaintext window closes on first read.
-func (r *emailRepository) openCredential(ctx context.Context, orgID *uuid.UUID, stored string) (string, bool, error) {
-	if r.Creds == nil {
-		return "", false, mailcred.ErrNoKey
-	}
-	return r.Creds.OpenOrLegacy(ctx, orgID, stored)
+func (r *emailRepository) openCredential(ctx context.Context, orgID *uuid.UUID, mailbox uuid.UUID, field mailcred.Field, stored string) (string, bool, error) {
+	return r.Creds.OpenOrLegacy(ctx, orgID, mailcred.Slot{Mailbox: mailbox, Field: field}, stored)
 }
 
-// credentialsMissing reports the blanks an import without credentials leaves, also once resealed under the organization key.
-// A single organization-sealed blank is a field its owner left empty.
-func credentialsMissing(sealed []*string) bool {
-	return slices.ContainsFunc(sealed, func(v *string) bool { return *v == "" }) ||
-		!slices.ContainsFunc(sealed, func(v *string) bool { return *v != mailcred.OrgPrefix })
-}
-
-// openCredentials opens sealed credentials that have no legacy plaintext form.
-func (r *emailRepository) openCredentials(ctx context.Context, orgID *uuid.UUID, stored ...*string) error {
-	if r.Creds == nil {
-		return mailcred.ErrNoKey
+// openServers opens a mailbox's SMTP and IMAP sign-in in place, in mailcred.SMTPIMAPFields order; it has no legacy plaintext form.
+// An import without credentials leaves every field blank, stored as "" until a reseal gives the blanks the sealed format.
+func (r *emailRepository) openServers(ctx context.Context, orgID *uuid.UUID, mailbox uuid.UUID, stored ...*string) error {
+	if len(stored) != len(mailcred.SMTPIMAPFields) {
+		return errors.New("mailbox credentials do not match their fields")
 	}
-	for _, v := range stored {
-		plain, err := r.Creds.Open(ctx, orgID, *v)
+	blank := func(v *string) bool { return *v == "" }
+	if slices.ContainsFunc(stored, blank) {
+		return errx.ErrEmailCredentialsMissing
+	}
+	for i, v := range stored {
+		plain, err := r.Creds.Open(ctx, orgID, mailcred.Slot{Mailbox: mailbox, Field: mailcred.SMTPIMAPFields[i]}, *v)
 		if err != nil {
 			return err
 		}
 		*v = plain
 	}
+	if !slices.ContainsFunc(stored, func(v *string) bool { return !blank(v) }) {
+		return errx.ErrEmailCredentialsMissing
+	}
 	return nil
+}
+
+// serversError answers a failed openServers, reporting anything but missing credentials.
+func serversError(err error) *errx.Error {
+	if errors.Is(err, errx.ErrEmailCredentialsMissing) {
+		return errx.ErrEmailCredentialsMissing
+	}
+	errs.CaptureException(err)
+	return errx.InternalError()
 }
 
 func (r *emailRepository) FindInOrganization(ctx context.Context, orgID uuid.UUID, email string) (*models.EmailRef, *errx.Error) {
@@ -517,7 +526,7 @@ func (r *emailRepository) ConvertGoogleToAppPassword(ctx context.Context, orgID,
 	if creds == nil || creds.SMTP == nil || creds.IMAP == nil {
 		return false, errx.ErrInvalid
 	}
-	sealed, err := r.sealCredentials(ctx, &orgID, creds.SMTP.Host, creds.SMTP.Username, creds.SMTP.Password, creds.IMAP.Host, creds.IMAP.Username, creds.IMAP.Password)
+	sealed, err := r.sealServers(ctx, &orgID, accountID, creds.SMTP, creds.IMAP)
 	if err != nil {
 		db.CaptureError(err, "", nil, "encrypt-smtp-imap")
 		return false, errx.InternalError()
@@ -560,7 +569,7 @@ func (r *emailRepository) ConvertToGoogleOAuth(ctx context.Context, orgID, accou
 	if strings.TrimSpace(accessToken) == "" || strings.TrimSpace(refreshToken) == "" {
 		return false, errx.ErrInvalid
 	}
-	sealed, err := r.sealCredentials(ctx, &orgID, accessToken, refreshToken)
+	sealed, err := r.sealTokens(ctx, &orgID, accountID, accessToken, refreshToken)
 	if err != nil {
 		db.CaptureError(err, "", nil, "encrypt-oauth-tokens")
 		return false, errx.InternalError()
@@ -1050,9 +1059,14 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 		return nil, errx.InternalError()
 	}
 
+	id := uuid.New()
+	if data.ID != uuid.Nil {
+		id = data.ID
+	}
+
 	// Seal before opening the transaction so a misconfigured encrypter aborts
 	// the connect instead of writing provider tokens in the clear.
-	sealedTokens, encErr := r.sealCredentials(ctx, data.OrganizationID, data.AccessToken, data.RefreshToken)
+	sealedTokens, encErr := r.sealTokens(ctx, data.OrganizationID, id, data.AccessToken, data.RefreshToken)
 	if encErr != nil {
 		db.CaptureError(encErr, "", nil, "encrypt-oauth-tokens")
 		return nil, errx.InternalError()
@@ -1077,11 +1091,6 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 	sightml := utils.GetSignatureHTML(data.Name)
 
 	t := time.Now()
-	id := uuid.New()
-
-	if data.ID != uuid.Nil {
-		id = data.ID
-	}
 
 	// warmup_tag is the content segment (defaults to '' = generic). It used to
 	// be seeded with a random RID, which silently broke segment-aware content
@@ -1226,7 +1235,8 @@ func (r *emailRepository) NewManagedAccount(ctx context.Context, userID string, 
 
 func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string, data models.NewSMTPIMAPAccount) (*models.Email, *errx.Error) {
 	// Seal before the transaction so a key lookup never holds the organization's mailbox lock.
-	sealed, sealErr := r.sealCredentials(ctx, data.OrganizationID, data.SMTP.Host, data.SMTP.Username, data.SMTP.Password, data.IMAP.Host, data.IMAP.Username, data.IMAP.Password)
+	id := uuid.New()
+	sealed, sealErr := r.sealServers(ctx, data.OrganizationID, id, data.SMTP, data.IMAP)
 	if sealErr != nil {
 		errs.CaptureException(sealErr)
 		return nil, errx.InternalError()
@@ -1249,7 +1259,6 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 	sigplain := utils.GetSignaturePlain(data.Name)
 	sightml := utils.GetSignatureHTML(data.Name)
 
-	id := uuid.New()
 	t := time.Now()
 
 	query := withNewMailboxBehavior(`
@@ -2895,13 +2904,9 @@ func (r *emailRepository) GetSMTPCredentials(ctx context.Context, emailAccountID
 		return nil, errx.InternalError()
 	}
 
-	sealed := []*string{&creds.SMTPHost, &creds.SMTPUser, &creds.SMTPPassword, &creds.IMAPHost, &creds.IMAPUser, &creds.IMAPPassword}
-	if credentialsMissing(sealed) {
-		return nil, errx.ErrEmailCredentialsMissing
-	}
-	if err := r.openCredentials(ctx, orgID, sealed...); err != nil {
-		errs.CaptureException(err)
-		return nil, errx.InternalError()
+	if err := r.openServers(ctx, orgID, emailAccountID, &creds.SMTPHost, &creds.SMTPUser, &creds.SMTPPassword,
+		&creds.IMAPHost, &creds.IMAPUser, &creds.IMAPPassword); err != nil {
+		return nil, serversError(err)
 	}
 	return &creds, nil
 }
@@ -2937,12 +2942,12 @@ func (r *emailRepository) GetOAuthCredentials(ctx context.Context, emailAccountI
 	}
 
 	// Decrypt tokens, tolerating rows written before OAuth tokens were sealed.
-	decryptedAccessToken, accessLegacy, xerr := r.openCredential(ctx, orgID, accessToken)
+	decryptedAccessToken, accessLegacy, xerr := r.openCredential(ctx, orgID, emailAccountID, mailcred.FieldAccessToken, accessToken)
 	if xerr != nil {
 		errs.CaptureException(xerr)
 		return nil, errx.InternalError()
 	}
-	decryptedRefreshToken, refreshLegacy, xerr := r.openCredential(ctx, orgID, refreshToken)
+	decryptedRefreshToken, refreshLegacy, xerr := r.openCredential(ctx, orgID, emailAccountID, mailcred.FieldRefreshToken, refreshToken)
 	if xerr != nil {
 		errs.CaptureException(xerr)
 		return nil, errx.InternalError()
@@ -2967,7 +2972,7 @@ func (r *emailRepository) GetOAuthCredentials(ctx context.Context, emailAccountI
 // must not break the read that triggered it; the next read retries. The write
 // only lands while the row still holds what was read, so a concurrent refresh wins.
 func (r *emailRepository) resealOAuthCredentials(ctx context.Context, orgID *uuid.UUID, emailAccountID uuid.UUID, storedAccess, storedRefresh, accessToken, refreshToken string) {
-	sealed, err := r.sealCredentials(ctx, orgID, accessToken, refreshToken)
+	sealed, err := r.sealTokens(ctx, orgID, emailAccountID, accessToken, refreshToken)
 	if err != nil {
 		errs.CaptureException(err)
 		return

@@ -117,16 +117,16 @@ func (r *emailRepository) RestoreMailboxCredential(ctx context.Context, id uuid.
 	}
 	switch {
 	case oauth != nil && oauth.RefreshToken != "":
-		sealed, err := r.sealCredentials(ctx, orgID, oauth.AccessToken, oauth.RefreshToken)
+		sealed, err := r.sealTokens(ctx, orgID, id, oauth.AccessToken, oauth.RefreshToken)
 		if err != nil {
 			return err
 		}
 		_, err = r.DB.Exec(ctx, `INSERT INTO email_accounts_oauth (email_account_id, access_token, refresh_token, expires_at) VALUES ($1, $2, $3, $4)
-			ON CONFLICT (email_account_id) DO UPDATE SET access_token = EXCLUDED.access_token, refresh_token = EXCLUDED.refresh_token, expires_at = EXCLUDED.expires_at, granted_scopes = NULL`,
+			ON CONFLICT (email_account_id) DO UPDATE SET access_token = EXCLUDED.access_token, refresh_token = EXCLUDED.refresh_token, expires_at = EXCLUDED.expires_at, granted_scopes = NULL, updated_at = now()`,
 			id, sealed[0], sealed[1], oauth.ExpiresAt)
 		return err
 	case creds != nil && creds.SMTP != nil && creds.IMAP != nil:
-		sealed, err := r.sealCredentials(ctx, orgID, creds.SMTP.Host, creds.SMTP.Username, creds.SMTP.Password, creds.IMAP.Host, creds.IMAP.Username, creds.IMAP.Password)
+		sealed, err := r.sealServers(ctx, orgID, id, creds.SMTP, creds.IMAP)
 		if err != nil {
 			return err
 		}
