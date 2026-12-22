@@ -328,9 +328,11 @@ func (r *emailRepository) openCredential(ctx context.Context, orgID *uuid.UUID, 
 	return r.Creds.OpenOrLegacy(ctx, orgID, stored)
 }
 
-// credentialsMissing reports a blank sealed value, which an import without credentials leaves until the mailbox is reconnected.
+// credentialsMissing reports the blanks an import without credentials leaves, also once resealed under the organization key.
+// A single organization-sealed blank is a field its owner left empty.
 func credentialsMissing(sealed []*string) bool {
-	return slices.ContainsFunc(sealed, func(v *string) bool { return *v == "" })
+	return slices.ContainsFunc(sealed, func(v *string) bool { return *v == "" }) ||
+		!slices.ContainsFunc(sealed, func(v *string) bool { return *v != mailcred.OrgPrefix })
 }
 
 // openCredentials opens sealed credentials that have no legacy plaintext form.

@@ -75,8 +75,8 @@ type OrgTransferRepository interface {
 	MissingTargets(ctx context.Context, tx pgx.Tx, table string, fk ForeignKey, rows []json.RawMessage) (map[string]bool, error)
 	// OrganizationRoleIDs maps the workspace's role names to their ids.
 	OrganizationRoleIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (map[string]uuid.UUID, error)
-	// OrganizationMemberIDs is the set of people already in the workspace.
-	OrganizationMemberIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (map[uuid.UUID]bool, error)
+	// OrganizationMemberIDs maps the people in the workspace to their membership ids.
+	OrganizationMemberIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
 	// RecomputeRoleHolders rebuilds the stored permissions of everyone holding one of roleIDs, except the people in keep.
 	RecomputeRoleHolders(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, roleIDs []uuid.UUID, keep map[uuid.UUID]bool) error
 	// InsertBatch writes rows into table, honouring the conflict strategy. An
@@ -594,19 +594,19 @@ func (r *orgTransferRepository) OrganizationRoleIDs(ctx context.Context, tx pgx.
 	return out, rows.Err()
 }
 
-func (r *orgTransferRepository) OrganizationMemberIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (map[uuid.UUID]bool, error) {
-	rows, err := tx.Query(ctx, `SELECT user_id FROM organization_members WHERE organization_id = $1`, orgID)
+func (r *orgTransferRepository) OrganizationMemberIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `SELECT user_id, id FROM organization_members WHERE organization_id = $1`, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("read destination members: %w", err)
 	}
 	defer rows.Close()
-	out := map[uuid.UUID]bool{}
+	out := map[uuid.UUID]uuid.UUID{}
 	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
+		var userID, id uuid.UUID
+		if err := rows.Scan(&userID, &id); err != nil {
 			return nil, err
 		}
-		out[id] = true
+		out[userID] = id
 	}
 	return out, rows.Err()
 }

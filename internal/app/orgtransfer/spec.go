@@ -91,6 +91,11 @@ type Table struct {
 	// reference is cleared or its row skipped, as the foreign key would on delete.
 	PartnerRefs []string
 
+	// SkipWithout are columns naming a row the import may have skipped over a
+	// partner reference; a row without its target is skipped too. Unlike
+	// PartnerRefs, a target that exists must belong to this workspace.
+	SkipWithout []string
+
 	// Secrets are columns holding ciphertext that must be re-keyed.
 	Secrets []SecretColumn
 
@@ -1102,9 +1107,10 @@ var Tables = []Table{
 	},
 	{
 		Name: "webhook_deliveries", Group: models.OrgDataGroupEvents,
-		Scope: scopeOrg + " AND endpoint_id IN (SELECT id FROM webhook_endpoints WHERE organization_id = $1 AND oauth_grant_id IS NULL)",
-		Owner: scopeOrg,
-		Note:  "Delivery history travels only with its endpoint.",
+		Scope:       scopeOrg + " AND endpoint_id IN (SELECT id FROM webhook_endpoints WHERE organization_id = $1 AND oauth_grant_id IS NULL)",
+		Owner:       scopeOrg,
+		SkipWithout: []string{"endpoint_id"},
+		Note:        "Delivery history travels only with its endpoint.",
 	},
 	{
 		Name: "webhook_event_drops", Group: models.OrgDataGroupEvents,

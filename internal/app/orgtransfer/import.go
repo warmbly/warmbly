@@ -149,14 +149,17 @@ func (s *service) ImportFrom(
 		return nil, err
 	}
 
-	roles := &roleMatch{ids: map[uuid.UUID]uuid.UUID{}}
+	roles := &roleMatch{ids: map[uuid.UUID]uuid.UUID{}, archiveMembers: map[uuid.UUID]bool{}}
 	if roles.byName, err = s.repo.OrganizationRoleIDs(ctx, tx, orgID); err != nil {
 		return nil, err
 	}
 	if opts.Conflict != models.OrgImportConflictOverwrite {
-		if roles.keepMembers, err = s.repo.OrganizationMemberIDs(ctx, tx, orgID); err != nil {
+		members, err := s.repo.OrganizationMemberIDs(ctx, tx, orgID)
+		if err != nil {
 			return nil, err
 		}
+		roles.keepMembers = make(map[uuid.UUID]bool, len(members))
+		roles.keep(members)
 	}
 
 	byName := manifestTables(manifest)
@@ -200,6 +203,14 @@ func (s *service) ImportFrom(
 		})
 		if err != nil {
 			return nil, err
+		}
+		if t.Name == "organization_members" && roles.keepMembers != nil {
+			// Someone who joined while the import ran holds a membership the archive did not write.
+			members, err := s.repo.OrganizationMemberIDs(ctx, tx, orgID)
+			if err != nil {
+				return nil, err
+			}
+			roles.keep(members)
 		}
 		if t.Name == "oauth_applications" {
 			if err := holdImportedApps(ctx, tx, orgID, rules.heldApps); err != nil {
@@ -274,6 +285,17 @@ type roleMatch struct {
 	ids map[uuid.UUID]uuid.UUID
 	// keepMembers are people already in the workspace, whose roles stay as they are.
 	keepMembers map[uuid.UUID]bool
+	// archiveMembers are the membership ids the archive carries.
+	archiveMembers map[uuid.UUID]bool
+}
+
+// keep protects everyone whose membership, given by person, did not come from this import.
+func (m *roleMatch) keep(members map[uuid.UUID]uuid.UUID) {
+	for userID, membership := range members {
+		if !m.archiveMembers[membership] {
+			m.keepMembers[userID] = true
+		}
+	}
 }
 
 func (m *roleMatch) matched() []uuid.UUID {
@@ -284,15 +306,20 @@ func (m *roleMatch) matched() []uuid.UUID {
 	return out
 }
 
-// apply rewrites a row's role references, and a role's own id, to the destination's; false drops the row.
+// apply rewrites a row's role references to the destination's; false drops the row, as for a role the destination already has.
 func (m *roleMatch) apply(table string, columns []string, obj map[string]json.RawMessage) bool {
 	if table == "organization_roles" {
 		id, err := uuid.Parse(jsonString(obj["id"]))
 		if own, ok := m.byName[jsonString(obj["name"])]; ok && err == nil && own != id {
 			m.ids[id] = own
-			setJSON(obj, "id", own)
+			return false
 		}
 		return true
+	}
+	if table == "organization_members" {
+		if id, err := uuid.Parse(jsonString(obj["id"])); err == nil {
+			m.archiveMembers[id] = true
+		}
 	}
 	for _, c := range columns {
 		if id, err := uuid.Parse(jsonString(obj[c])); err == nil {
@@ -584,9 +611,10 @@ func (s *service) importTable(
 	return total, warnings, nil
 }
 
-// partnerReferences are the written foreign keys that may name another workspace's row.
+// partnerReferences are the written foreign keys whose target may be absent here: a partner's row, or one skipped for lacking its own.
 func (s *service) partnerReferences(ctx context.Context, t *Table, insertCols []string) ([]repository.ForeignKey, error) {
-	if len(t.PartnerRefs) == 0 {
+	columns := slices.Concat(t.PartnerRefs, t.SkipWithout)
+	if len(columns) == 0 {
 		return nil, nil
 	}
 	fks, err := s.repo.ForeignKeys(ctx, t.Name)
@@ -594,7 +622,7 @@ func (s *service) partnerReferences(ctx context.Context, t *Table, insertCols []
 		return nil, err
 	}
 	return slices.DeleteFunc(fks, func(fk repository.ForeignKey) bool {
-		return len(fk.Columns) != 1 || !slices.Contains(t.PartnerRefs, fk.Columns[0]) || !slices.Contains(insertCols, fk.Columns[0])
+		return len(fk.Columns) != 1 || !slices.Contains(columns, fk.Columns[0]) || !slices.Contains(insertCols, fk.Columns[0])
 	}), nil
 }
 

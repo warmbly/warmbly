@@ -299,8 +299,8 @@ func (s *JobsService) HandleEmailServerError(ctx context.Context, event models.E
 			return xerr
 		}
 		notify = xerr == nil && row != nil && !s.transientBlip(ctx, emailAccountID, row)
-		// CreateOnce returns a row only when it opened one, so this fires once per unresolved error.
-		if notify {
+		// The webhook fires once per unresolved error; a changed cause only tells the owner.
+		if notify && !row.CauseChanged {
 			s.emitMailboxEvent(ctx, emailAccountID, models.WebhookEventEmailAccountError, map[string]any{
 				"error_code": row.ErrorCode,
 				"operation":  string(row.Operation),
