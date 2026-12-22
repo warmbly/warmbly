@@ -35,7 +35,7 @@ type SocialRepository interface {
 	SetLinkSession(ctx context.Context, orgID uuid.UUID, sessionID *string) error
 
 	// Only a successful connect revives a removed store seat.
-	UpsertSocialAccounts(ctx context.Context, orgID uuid.UUID, source SocialSource, snapshots []SocialSnapshot, revive bool) ([]*models.SocialAccount, error)
+	UpsertSocialAccounts(ctx context.Context, orgID uuid.UUID, source SocialSource, snapshots []SocialSnapshot, revive bool) ([]SocialAccountWrite, error)
 	GetAccount(ctx context.Context, orgID, id uuid.UUID) (*models.SocialAccount, error)
 	GetAccountByGraphKitID(ctx context.Context, orgID uuid.UUID, graphkitID string) (*models.SocialAccount, error)
 	// ListAccounts is the workspace's accounts newest first; removed ones only when withRemoved.
@@ -267,12 +267,13 @@ const socialAccountColumns = `id, organization_id, user_id, channel, graphkit_id
 // socialSeat is a seat the workspace pays for here.
 const socialSeat = `billing_mode = 'store' AND removed_at IS NULL AND paid_through IS NOT NULL`
 
-func scanSocialAccount(row pgx.Row) (*models.SocialAccount, error) {
+func scanSocialAccount(row pgx.Row, extra ...any) (*models.SocialAccount, error) {
 	var a models.SocialAccount
-	err := row.Scan(&a.ID, &a.OrganizationID, &a.UserID, &a.Channel, &a.GraphKitID, &a.Status, &a.StatusReason, &a.DisplayName, &a.Headline,
+	dest := append([]any{&a.ID, &a.OrganizationID, &a.UserID, &a.Channel, &a.GraphKitID, &a.Status, &a.StatusReason, &a.DisplayName, &a.Headline,
 		&a.AvatarURL, &a.ProfileURL, &a.PublicID, &a.Licences, &a.Snapshot, &a.BillingMode, &a.MonthlyRetailMicros, &a.PaidThrough,
 		&a.BillingFailures, &a.BillingAttemptedAt, &a.PendingChargeKey, &a.PendingChargeMicros, &a.PaidKey, &a.PaidMicros,
-		&a.UnpaidSince, &a.UnpaidPaused, &a.LastNotice, &a.ConnectedAt, &a.RemovedAt, &a.CreatedAt, &a.UpdatedAt)
+		&a.UnpaidSince, &a.UnpaidPaused, &a.LastNotice, &a.ConnectedAt, &a.RemovedAt, &a.CreatedAt, &a.UpdatedAt}, extra...)
+	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -305,8 +306,15 @@ type SocialSnapshot struct {
 	At      *time.Time
 }
 
+// A stale or identical snapshot still returns the stored account to the caller.
+type SocialAccountWrite struct {
+	Account            *models.SocialAccount
+	Changed            bool
+	EligibilityChanged bool
+}
+
 // A page and its source check commit under the same lock as link and unlink.
-func (r *socialRepository) UpsertSocialAccounts(ctx context.Context, orgID uuid.UUID, source SocialSource, snapshots []SocialSnapshot, revive bool) ([]*models.SocialAccount, error) {
+func (r *socialRepository) UpsertSocialAccounts(ctx context.Context, orgID uuid.UUID, source SocialSource, snapshots []SocialSnapshot, revive bool) ([]SocialAccountWrite, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -315,7 +323,7 @@ func (r *socialRepository) UpsertSocialAccounts(ctx context.Context, orgID uuid.
 	if err := lockSocialSource(ctx, tx, orgID, source); err != nil {
 		return nil, err
 	}
-	out := make([]*models.SocialAccount, 0, len(snapshots))
+	out := make([]SocialAccountWrite, 0, len(snapshots))
 	for _, snap := range snapshots {
 		if snap.Account.OrganizationID != orgID || source.ConnectionID != uuid.Nil && snap.Account.BillingMode != models.SocialBillingLinked {
 			return nil, ErrGraphKitWorkspaceConflict
@@ -324,14 +332,14 @@ func (r *socialRepository) UpsertSocialAccounts(ctx context.Context, orgID uuid.
 		if err != nil {
 			return nil, err
 		}
-		if got != nil {
+		if got.Account != nil {
 			out = append(out, got)
 		}
 	}
 	return out, tx.Commit(ctx)
 }
 
-func upsertSocialAccount(ctx context.Context, tx pgx.Tx, a *models.SocialAccount, revive bool, snapshotAt *time.Time) (*models.SocialAccount, error) {
+func upsertSocialAccount(ctx context.Context, tx pgx.Tx, a *models.SocialAccount, revive bool, snapshotAt *time.Time) (SocialAccountWrite, error) {
 	if a.ID == uuid.Nil {
 		a.ID = uuid.New()
 	}
@@ -341,10 +349,10 @@ func upsertSocialAccount(ctx context.Context, tx pgx.Tx, a *models.SocialAccount
 	if len(a.Snapshot) == 0 {
 		a.Snapshot = json.RawMessage(`{}`)
 	}
-	// Billing columns are the add-on's own and only set on insert or revive; the conflict target never crosses
-	// workspaces. A removed account comes back only through a connect (revive), or a linked one through its link,
-	// and a snapshot older than the one stored changes nothing.
-	got, err := scanSocialAccount(tx.QueryRow(ctx, `INSERT INTO social_accounts (id, organization_id, user_id, graphkit_id, status,
+	// The outer SELECT sees the previous account and the CTE returns only actual writes.
+	var result SocialAccountWrite
+	got, err := scanSocialAccount(tx.QueryRow(ctx, `WITH saved AS (
+		INSERT INTO social_accounts (id, organization_id, user_id, graphkit_id, status,
 			status_reason, display_name, headline, avatar_url, profile_url, public_id, licences, snapshot, billing_mode,
 			monthly_retail_micros, connected_at, removed_at, channel)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $20)
@@ -367,15 +375,25 @@ func upsertSocialAccount(ctx context.Context, tx pgx.Tx, a *models.SocialAccount
 		WHERE social_accounts.organization_id = EXCLUDED.organization_id
 		  AND ($19::timestamptz IS NULL
 		    OR COALESCE(NULLIF(social_accounts.snapshot->>'updated_at', '')::timestamptz, '-infinity') <= $19)
-		RETURNING `+socialAccountColumns,
+		  AND (social_accounts.snapshot IS DISTINCT FROM EXCLUDED.snapshot
+		    OR (social_accounts.user_id IS NULL AND EXCLUDED.user_id IS NOT NULL)
+		    OR (social_accounts.connected_at IS NULL AND EXCLUDED.connected_at IS NOT NULL)
+		    OR (social_accounts.removed_at IS NOT NULL AND EXCLUDED.status <> 'removed' AND `+revived+`))
+		RETURNING *
+	)
+	SELECT `+socialAccountColumns+`, true, EXISTS (
+		SELECT 1 FROM social_accounts prior WHERE prior.organization_id=$2 AND prior.graphkit_id=$4
+		  AND ((prior.status='active') <> (saved.status='active')
+		    OR (saved.channel='linkedin' AND (prior.snapshot->>'invite_pause' IS NULL) <> (saved.snapshot->>'invite_pause' IS NULL)))
+	) FROM saved
+	UNION ALL
+	SELECT `+socialAccountColumns+`, false, false FROM social_accounts
+	WHERE organization_id=$2 AND graphkit_id=$4 AND NOT EXISTS (SELECT 1 FROM saved)`,
 		a.ID, a.OrganizationID, a.UserID, a.GraphKitID, a.Status, a.StatusReason, a.DisplayName, a.Headline, a.AvatarURL,
 		a.ProfileURL, a.PublicID, a.Licences, a.Snapshot, a.BillingMode, a.MonthlyRetailMicros, a.ConnectedAt, a.RemovedAt,
-		revive, snapshotAt, a.Channel))
-	if err != nil || got != nil {
-		return got, err
-	}
-	// A stale snapshot or another workspace's id wrote nothing; the stored row, if it is this workspace's, stands.
-	return scanSocialAccount(tx.QueryRow(ctx, `SELECT `+socialAccountColumns+` FROM social_accounts WHERE organization_id=$1 AND graphkit_id=$2`, a.OrganizationID, a.GraphKitID))
+		revive, snapshotAt, a.Channel), &result.Changed, &result.EligibilityChanged)
+	result.Account = got
+	return result, err
 }
 
 // revived is true for the connect that brings an account back, or for a linked account whose link reports it again.

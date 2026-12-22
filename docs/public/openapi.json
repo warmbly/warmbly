@@ -62849,6 +62849,127 @@
         }
       }
     },
+    "/social/accounts/{id}/resume-invites": {
+      "post": {
+        "operationId": "social_resume_invites",
+        "summary": "Resume LinkedIn invitations",
+        "description": "Resumes new invitations on an active LinkedIn account with an invite pause. Only invitations sent after this action count toward the next acceptance check. Scope MANAGE_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAccount"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "social_unpaid. Pay the outstanding month before resuming invitations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "social_state_conflict or account_unavailable. The account must be active with invitations paused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/social/accounts/{id}/resync": {
       "post": {
         "operationId": "social_resync_account",
@@ -91482,6 +91603,10 @@
               "string",
               "null"
             ]
+          },
+          "invite_pause": {
+            "type": "string",
+            "description": "Present while LinkedIn invitations are paused. Includes the accepted count, total, rate and threshold at the time of the pause. Other actions continue on active accounts."
           },
           "display_name": {
             "type": "string"

@@ -894,6 +894,7 @@ func Run(
 				socialRoutes.PATCH("/accounts/:id", manage, h.PatchSocialAccount)
 				socialRoutes.POST("/accounts/:id/pause", manage, h.SocialAccountAction("pause"))
 				socialRoutes.POST("/accounts/:id/resume", manage, h.SocialAccountAction("resume"))
+				socialRoutes.POST("/accounts/:id/resume-invites", manage, h.SocialAccountAction("resume-invites"))
 				socialRoutes.POST("/accounts/:id/resync", manage, h.SocialAccountAction("resync"))
 				socialRoutes.DELETE("/accounts/:id", manage, billing, middleware.RequireFreshAuth(), h.RemoveSocialAccount)
 				socialRoutes.GET("/search/catalog", search, h.SocialSearchCatalog)
