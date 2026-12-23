@@ -79,7 +79,7 @@ claude mcp add --transport http warmbly https://api.warmbly.com/v1/mcp \
 
 ### Codex
 
-Add to `~/.codex/config.toml`, then restart Codex. If the file already has a `[mcp_servers.warmbly]` section, edit that one, because a second copy makes the file invalid:
+Add to `~/.codex/config.toml`, then restart Codex. If the file already has a `[mcp_servers.warmbly]` section, edit that one, because a second copy makes the file invalid. Use either `http_headers` or `bearer_token_env_var`, never both:
 
 ```toml
 [mcp_servers.warmbly]
