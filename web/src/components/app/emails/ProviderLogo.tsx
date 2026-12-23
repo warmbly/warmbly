@@ -72,7 +72,7 @@ export default function ProviderLogo({
                 draggable={false}
                 loading="lazy"
                 onError={() => setFailed(true)}
-                className={cn("object-contain", IMG[size])}
+                className={cn("object-contain", IMG[size], k === "graphkit" && "dark:invert")}
             />
         );
     else if (GENERIC_BRAND_IDS.has(k)) mark = <ServerIcon className={cn(MARK[size], "text-slate-400")} />;

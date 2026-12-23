@@ -15,19 +15,19 @@ interface IdentityProps {
 }
 
 export default function AppIdentity({ info, graphKit, picker }: IdentityProps) {
-    const fallback = graphKit ? brandImage("graphkit") : null;
+    const mark = graphKit ? brandImage("graphkit") : null;
     return (
         <header className="oauth-identity min-w-0 px-5 pt-5 pb-6 sm:px-6 min-[42rem]:pt-7 min-[42rem]:pb-40 md:px-[30px] md:pt-8">
             <BrandMark tone="inherit" className="-ml-1.5 flex w-fit max-w-full items-center gap-1.5 rounded leading-tight focus-visible:outline-2 focus-visible:outline-offset-2 max-sm:[&_span]:text-base" />
             <div className="mt-5 grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5 min-[42rem]:mt-[52px] min-[42rem]:block">
                 <Avatar aria-hidden className={cn("mt-0.5 size-11 min-[42rem]:mt-0 min-[42rem]:size-[50px]", graphKit ? "rounded-none" : "rounded-xl")}>
                     <AvatarImage
-                        src={graphKit ? "https://graphkit.com/favicon.svg" : info.logo_url || undefined}
+                        src={graphKit ? undefined : info.logo_url || undefined}
                         alt=""
                         className="object-contain"
                     />
-                    <AvatarFallback className={cn("rounded-xl text-lg font-semibold uppercase", fallback ? "bg-transparent" : "bg-white text-slate-700")}>
-                        {fallback ? <DashboardImage src={fallback} alt="" className="size-full" /> : info.name.charAt(0)}
+                    <AvatarFallback className={cn("rounded-xl text-lg font-semibold uppercase", mark ? "bg-transparent" : "bg-white text-slate-700")}>
+                        {mark ? <DashboardImage src={mark} alt="" className="size-full dark:invert" /> : info.name.charAt(0)}
                     </AvatarFallback>
                 </Avatar>
                 <div className="min-w-0 min-[42rem]:mt-[18px]">
