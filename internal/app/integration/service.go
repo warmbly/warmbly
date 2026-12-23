@@ -245,6 +245,9 @@ type Service interface {
 	// SetTwentyRotateHook is called when a Twenty webhook secret changes so
 	// remote webhook registration is forced and errors roll back the local secret.
 	SetTwentyRotateHook(fn func(ctx context.Context, orgID, connID uuid.UUID) error)
+	// ConnectionOrgByID resolves the owning organization of a live connection
+	// for one provider, independent of crm_settings selection.
+	ConnectionOrgByID(ctx context.Context, provider models.IntegrationProvider, id uuid.UUID) (uuid.UUID, error)
 	// SetSlackInstallHook is told who approved a Slack install, so the member
 	// who connected Slack is linked without a separate step.
 	SetSlackInstallHook(h SlackInstallHook)

@@ -787,7 +787,7 @@ var Tables = []Table{
 	{
 		Name: "twenty_relation_links", Group: models.OrgDataGroupAutomations,
 		Scope: scopeOrg,
-		Note:  "Durable Twenty task/note relation edge identities travel with their generation so relinks and archives stay accurate after transfer.",
+		Note:  "Durable Twenty task/note relation edges travel with the source generation. After transfer cutover bumps the target generation, the destination rebuilds its active edges on its first full pull.",
 	},
 	{
 		Name: "crm_owners", Group: models.OrgDataGroupAutomations,

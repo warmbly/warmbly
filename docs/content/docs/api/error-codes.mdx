@@ -618,11 +618,15 @@ The OAuth consent and token endpoints answer in the [RFC 6749](https://www.rfc-e
 
 #### CRM provider refusals
 
-Returned by the CRM endpoints while a workspace runs its CRM on [HubSpot](../guides/hubspot.mdx), [Pipedrive](../guides/pipedrive.mdx) or [Twenty](../guides/twenty.mdx). A change is written to the provider before it is saved in Warmbly, so each of these means nothing was changed on either side.
+Returned by the CRM endpoints while a workspace runs its CRM on [HubSpot](../guides/hubspot.mdx), [Pipedrive](../guides/pipedrive.mdx) or [Twenty](../guides/twenty.mdx). For HubSpot and Pipedrive, a change is written to the provider before it is saved in Warmbly, so each refusal means nothing was changed on either side. For Twenty, bulk task updates apply per task (earlier tasks may already be updated if a later task fails), and uncertain creates or updates retain the local record and return `202` with `sync_pending: true` while reconciliation runs in the background.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
 | `crm_not_connected` | 409 | `GET /crm/metadata`, `POST /crm/sync`, `POST /crm/backfill`, a `/crm/contacts/:id` or a `/crm/lists` call on a workspace that is not in HubSpot, Pipedrive or Twenty mode. Connect the provider and choose it as the CRM with `PUT /crm/settings` first |
+| `twenty_target_unavailable` | 409 | The pinned Twenty workspace target is missing, blocked, or awaiting verification. Verify or reconnect the Twenty integration before retrying |
+| `crm_provider_unavailable` | 409 | Twenty could not complete the request because the connection is unusable or rejected the operation. Check the connection and try again |
+| `crm_sync_pending` | 409 | Twenty could not confirm whether a create or update succeeded remotely (or `202` on CRM create/update endpoints where the local record was retained and queued for background reconciliation) |
+| `crm_sync_retry_unavailable` | 503 | Twenty write outcome is pending verification, and the background reconciliation job could not be queued. Retry the request shortly |
 | `crm_reauth_required` | 409 | The provider revoked Warmbly's access, the connection was removed, or the connection lacks a permission provider mode needs (in HubSpot deals, companies, owners, the contact schema, or the optional list permission for a list import; in Pipedrive deals, people, activities and users, or the connected user may not make the change; in Twenty an invalid or expired API key). Reconnect and approve every permission |
 | `crm_managed_externally` | 409 | A create, update or delete of a pipeline, stage or task type. They are managed in HubSpot, Pipedrive or Twenty while it is the CRM; change them there and they update in Warmbly within minutes |
 | `crm_stage_unknown` | 400 | The `pipeline_id` or `stage_id` given is not a mirrored pipeline or stage of the provider, or (in HubSpot) a deal was marked `won` or `lost` in a pipeline with no closed stage of that kind. Also `409` from a copy into the provider when it has no deal pipeline to copy deals into |

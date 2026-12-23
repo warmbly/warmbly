@@ -112,11 +112,15 @@ func (s *crmService) AddExternal(e External) {
 // externalChecked returns the connected CRM when one runs this workspace's CRM,
 // or an error when provider selection cannot be determined reliably.
 func (s *crmService) externalChecked(ctx context.Context, orgID uuid.UUID) (External, *errx.Error) {
+	var firstErr error
 	for _, e := range s.exts {
 		if chk, ok := e.(externalStatus); ok {
 			active, err := chk.ActiveChecked(ctx, orgID)
 			if err != nil {
-				return nil, errx.InternalError()
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
 			}
 			if active {
 				return e, nil
@@ -126,6 +130,9 @@ func (s *crmService) externalChecked(ctx context.Context, orgID uuid.UUID) (Exte
 		if e.Active(ctx, orgID) {
 			return e, nil
 		}
+	}
+	if firstErr != nil {
+		return nil, errx.InternalError()
 	}
 	return nil, nil
 }
