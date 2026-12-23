@@ -169,12 +169,11 @@ const (
 	positiveReplyCount = `COUNT(CASE WHEN ` + positiveReply + ` THEN 1 END) as positive_replies`
 )
 
-// A send bounced on any bounce reported for it; bounced_at marks only the address bounces that stop the lead.
-const progressBounced = `(ccp.bounced_at IS NOT NULL OR EXISTS (
+// A recorded send bounced on any bounce reported for the task that made it; bounced_at marks only the bounces that stop the lead.
+const progressBounced = `(ccp.bounced_at IS NOT NULL OR (ccp.sent_at IS NOT NULL AND EXISTS (
 	SELECT 1 FROM deliverability_events de
-	JOIN campaign_tasks bt ON bt.task_id = de.task_id
-	WHERE de.campaign_id = ccp.campaign_id AND de.event_type = 'bounce' AND de.task_id IS NOT NULL
-	  AND de.contact_id = ccp.contact_id AND bt.sequence_id = ccp.sequence_id))`
+	WHERE de.task_id = ccp.dispatch_task_id AND de.event_type = 'bounce'
+	  AND de.campaign_id = ccp.campaign_id AND de.contact_id = ccp.contact_id)))`
 
 // A rate of opens or clicks is of the sends that could register one, so a
 // send made while tracking was off is in neither half. A send recorded before
