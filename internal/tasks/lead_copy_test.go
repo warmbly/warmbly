@@ -54,12 +54,12 @@ func TestMissingForListsOnlyUnguardedEmptyFields(t *testing.T) {
 // A preview marks written AI copy and leaves a marker where copy is still to come.
 func TestPreviewAIVariablesMarksWrittenAndPending(t *testing.T) {
 	body := `<p><span data-ai-var="a" data-ai-config="e30=">[[ai:a]]</span> <span data-ai-var="b" data-ai-config="e30=">[[ai:b]]</span></p>`
-	_, html, plain := previewAIVariables("", body, "[[ai:a]] [[ai:b]]", map[string]string{"a": "Loved the <launch>"},
+	_, html, plain := previewAIVariables("", body, "[[ai:a]] [[ai:b]]", map[string]string{"a": "Loved the <launch>\n\nNext line"},
 		[]AIBlockRef{{ID: "a", Name: "Opener"}, {ID: "b", Name: "Hook"}})
-	if want := `<p><span data-ai-block="a">Loved the &lt;launch&gt;</span> <span data-ai-pending="b" data-ai-name="Hook"></span></p>`; html != want {
+	if want := `<p><span data-ai-block="a">Loved the &lt;launch&gt;<br><br>Next line</span> <span data-ai-pending="b" data-ai-name="Hook"></span></p>`; html != want {
 		t.Fatalf("html = %q, want %q", html, want)
 	}
-	if plain != "Loved the <launch> [AI: Hook]" {
+	if plain != "Loved the <launch>\n\nNext line [AI: Hook]" {
 		t.Fatalf("plain = %q", plain)
 	}
 }
