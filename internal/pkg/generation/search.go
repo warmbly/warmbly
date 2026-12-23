@@ -604,11 +604,15 @@ func (c *searchapiClient) Search(ctx context.Context, query string, limit int) (
 	if strings.ContainsFunc(c.apiKey, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return nil, errors.New("search: the searchapi API key contains a space, a control character or a non-ASCII character")
 	}
-	q := url.Values{"engine": {"google"}, "q": {query}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+"?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
+	// The configured endpoint may already carry a query string.
+	q := req.URL.Query()
+	q.Set("engine", "google")
+	q.Set("q", query)
+	req.URL.RawQuery = q.Encode()
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	var parsed struct {

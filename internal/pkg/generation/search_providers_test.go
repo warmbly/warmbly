@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -201,6 +203,28 @@ func TestSearchApiNamesTheSiteBehindARedirect(t *testing.T) {
 	}
 	if !slices.Equal(res, want) {
 		t.Fatalf("got %+v, want %+v", res, want)
+	}
+}
+
+func TestSearchApiKeepsTheQueryOfAConfiguredEndpoint(t *testing.T) {
+	var got url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query()
+		_, _ = w.Write([]byte(`{"search_metadata":{}}`))
+	}))
+	defer srv.Close()
+	for suffix, want := range map[string]url.Values{
+		"":                           {"engine": {"google"}, "q": {"acme & co"}},
+		"/search?engine=google":      {"engine": {"google"}, "q": {"acme & co"}},
+		"/search?gl=de&engine=other": {"gl": {"de"}, "engine": {"google"}, "q": {"acme & co"}},
+	} {
+		got = nil
+		if _, err := NewSearchClient("searchapi", srv.URL+suffix, "k").Search(context.Background(), "acme & co", 3); err != nil {
+			t.Fatal(err)
+		}
+		if !maps.EqualFunc(got, want, slices.Equal) {
+			t.Fatalf("endpoint %q sent %v, want %v", suffix, got, want)
+		}
 	}
 }
 
