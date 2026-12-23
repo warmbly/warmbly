@@ -295,7 +295,7 @@ func previewAIVariables(subject, bodyHTML, bodyPlain string, resolved map[string
 		}
 		id := html.EscapeString(m[1])
 		if text, ok := resolved[m[1]]; ok {
-			return `<span data-ai-block="` + id + `">` + html.EscapeString(text) + `</span>`
+			return `<span data-ai-block="` + id + `">` + lineBreaks.Replace(html.EscapeString(text)) + `</span>`
 		}
 		return `<span data-ai-pending="` + id + `" data-ai-name="` + html.EscapeString(names[m[1]]) + `"></span>`
 	})

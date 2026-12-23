@@ -130,11 +130,11 @@ func TestRenderTemplateOutputCapHoldsOnFallback(t *testing.T) {
 
 func TestSubstituteAIVariablesEscapesHTMLOnly(t *testing.T) {
 	span := `<span data-ai-var="a1" data-ai-config="e30=">[[ai:a1]]</span>`
-	subject, bodyHTML, bodyPlain := substituteAIVariables("Re [[ai:a1]]", "<p>"+span+"</p>", "Hi [[ai:a1]]", map[string]string{"a1": `<img src=x onerror=alert(1)> & co`})
-	if bodyHTML != `<p>&lt;img src=x onerror=alert(1)&gt; &amp; co</p>` {
+	subject, bodyHTML, bodyPlain := substituteAIVariables("Re [[ai:a1]]", "<p>"+span+"</p>", "Hi [[ai:a1]]", map[string]string{"a1": "<img src=x onerror=alert(1)> & co\r\n\nSecond paragraph"})
+	if bodyHTML != `<p>&lt;img src=x onerror=alert(1)&gt; &amp; co<br><br>Second paragraph</p>` {
 		t.Fatalf("html: %q", bodyHTML)
 	}
-	if bodyPlain != `Hi <img src=x onerror=alert(1)> & co` || subject != `Re <img src=x onerror=alert(1)> & co` {
+	if bodyPlain != "Hi <img src=x onerror=alert(1)> & co\r\n\nSecond paragraph" || subject != "Re <img src=x onerror=alert(1)> & co\r\n\nSecond paragraph" {
 		t.Fatalf("plain %q subject %q", bodyPlain, subject)
 	}
 }
