@@ -498,7 +498,7 @@ func substituteAIVariables(subject, bodyHTML, bodyPlain string, resolved map[str
 		if len(m) < 2 {
 			return ""
 		}
-		return html.EscapeString(resolved[m[1]]) // "" when unresolved
+		return lineBreaks.Replace(html.EscapeString(resolved[m[1]])) // "" when unresolved
 	})
 	bodyPlain = replaceAIVarTokens(bodyPlain, resolved)
 	subject = replaceAIVarTokens(subject, resolved)
