@@ -160,6 +160,9 @@ func scopedCampaignLog(entry models.CampaignLog, allowed []uuid.UUID, addresses 
 			"AUTHORIZATION_FAILED", "RATE_LIMIT_EXCEEDED", "SERVER_UNREACHABLE", "CONNECTION_LOST", "QUOTA_EXCEEDED", "ACCOUNT_SUSPENDED",
 			"scheduler_error", "sender_attribution_failed", "reply_to_record_failed", "send_reservation_failed", "no_accounts", "no_organization")
 	}
+	if meta["code"] == "PROVIDER_SKIPPED" {
+		entry.Message = "A recipient was skipped by the campaign's provider rules"
+	}
 	entry.Metadata = meta
 	return entry
 }

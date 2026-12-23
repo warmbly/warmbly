@@ -60,9 +60,13 @@ export default function useUpdateCampaign(id: string) {
             void queryClient.invalidateQueries({ queryKey: ["campaigns", "sender-capacity"] });
             void queryClient.invalidateQueries({ queryKey: ["social", "capacity"] });
             void queryClient.invalidateQueries({ queryKey: ["campaigns"], predicate: (q) => q.queryKey[2] === "send-plan" });
-            // Provider rules decide a lead's status, which an open contact drawer shows.
+            // Provider rules decide a lead's status, which the campaign's leads list and an open contact drawer show.
             if (campaign.esp_rules !== undefined) {
-                void queryClient.invalidateQueries({ queryKey: ["contacts"], predicate: (q) => q.queryKey[2] === "campaign-state" });
+                void queryClient.invalidateQueries({
+                    queryKey: ["contacts"],
+                    predicate: ({ queryKey: [, kind, options] }) => options === "campaign-state"
+                        || (kind === "list" && !!(options as { campaign_ids?: string[] } | undefined)?.campaign_ids?.includes(id)),
+                });
             }
         },
         // Folder membership decides which lists hold the campaign at all, so only a refetch can add it.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -394,6 +395,8 @@ type CampaignProgressRepository interface {
 	// including a dated hold that has since expired). Returns
 	// ErrLeadNotInCampaign when the contact is not a lead of the campaign.
 	GetLeadHold(ctx context.Context, campaignID, contactID uuid.UUID) (*models.LeadHold, error)
+	// ProviderSkipped reports whether the campaign's provider rules skip this contact right now.
+	ProviderSkipped(ctx context.Context, campaignID, contactID uuid.UUID) (bool, error)
 	// GetEffectiveLeadHold reads the hold routing enforces: pending send outcome, then review, then the live hold slot.
 	GetEffectiveLeadHold(ctx context.Context, campaignID, contactID uuid.UUID) (*models.LeadHold, error)
 	// GetEffectiveLeadHolds is the batch GetEffectiveLeadHold: leads map to a hold or nil, non-leads have no key.
@@ -522,15 +525,12 @@ func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID
 
 	// Refuse a campaign that stopped running, or whose provider rules now skip this lead, after the task read it;
 	// Reorder locks this row and needs it stopped.
-	var active bool
-	var ruleKey string
-	var ruleLimit int
+	var active, limited bool
 	err = tx.QueryRow(ctx, `
 		SELECT outreach.status = 'active' AND NOT `+recipientSkipped("outreach")+`,
-			(`+recipientRuleKey("outreach")+`),
-			COALESCE((outreach.esp_rules -> (`+recipientRuleKey("outreach")+`) ->> 'daily_limit')::int, 0)
+			jsonb_path_exists(outreach.esp_rules, '$.*.daily_limit ? (@ > 0)')
 		FROM campaigns outreach JOIN contacts c ON c.id = $2
-		WHERE outreach.id = $1 FOR KEY SHARE OF outreach`, campaignID, contactID).Scan(&active, &ruleKey, &ruleLimit)
+		WHERE outreach.id = $1 FOR KEY SHARE OF outreach`, campaignID, contactID).Scan(&active, &limited)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return false, nil
@@ -539,16 +539,26 @@ func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID
 	case !active:
 		return false, nil
 	}
-	if ruleLimit > 0 {
-		// One reservation at a time, so two passes cannot both take the day's last place. The count includes this claim.
+	if limited {
+		// One reservation at a time, so two passes cannot both take the day's last place.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('provider-limit:' || $1::text, 0))`, campaignID.String()); err != nil {
 			return false, err
 		}
-		sent, err := providerSendsSince(ctx, tx, campaignID, time.Now().UTC().Truncate(24*time.Hour))
-		if err != nil {
+		// Rule, limit and count come from one snapshot, so a rule edit cannot land between them. The count includes this claim.
+		var over bool
+		if err := tx.QueryRow(ctx, `
+			SELECT lead.daily_limit > 0 AND COALESCE(day.sends, 0) > lead.daily_limit
+			FROM (
+				SELECT `+recipientRuleKey("outreach")+` AS rule_key,
+					COALESCE((outreach.esp_rules -> (`+recipientRuleKey("outreach")+`) ->> 'daily_limit')::int, 0) AS daily_limit
+				FROM campaigns outreach JOIN contacts c ON c.id = $3
+				WHERE outreach.id = $1
+			) lead
+			LEFT JOIN (`+providerSendsSQL+`) day ON day.rule_key = lead.rule_key`,
+			campaignID, time.Now().UTC().Truncate(24*time.Hour), contactID).Scan(&over); err != nil {
 			return false, err
 		}
-		if sent[ruleKey] > ruleLimit {
+		if over {
 			return false, nil
 		}
 	}
@@ -1783,6 +1793,7 @@ func (r *campaignProgressRepository) FindRoutedPairs(ctx context.Context, campai
 
 	hydrateQuery := routedLeadsQuery("", " AND cl.contact_id = ANY($3)")
 	chunkSize := config.CampaignRoutedCandidateChunk
+	share := &ruleShare{limit: limit, taken: make(map[string]int)}
 	floors := router.dueFloors()
 	// inputs keeps every hydrated lead, so the next-due walk below reuses them.
 	inputs := make(map[uuid.UUID]routeInput)
@@ -1802,7 +1813,7 @@ func (r *campaignProgressRepository) FindRoutedPairs(ctx context.Context, campai
 			end = len(ordered)
 		}
 		window := ordered[start:end]
-		facts, ferr := r.leadRouteFacts(ctx, campaignID, window)
+		facts, ferr := r.leadRouteFacts(ctx, campaignID, window, router.hasWaitingRules())
 		if ferr != nil {
 			return nil, nil, false, ferr
 		}
@@ -1814,6 +1825,8 @@ func (r *campaignProgressRepository) FindRoutedPairs(ctx context.Context, campai
 			case !ok || router.inert(f, excludeNewLeads):
 			case !router.mayBeDue(f, floors):
 				notYetDue = append(notYetDue, contactID)
+			case router.ruleHolds(f.rule, f.sender) && share.full(f.rule):
+				// Neither the batch nor its overflow has a place for it.
 			default:
 				want = append(want, contactID)
 			}
@@ -1824,10 +1837,11 @@ func (r *campaignProgressRepository) FindRoutedPairs(ctx context.Context, campai
 		if herr := hydrate(want); herr != nil {
 			return nil, nil, false, herr
 		}
-		if routeWindow(campaignID, router, want, inputs, excludeNewLeads, paced, limit, &pairs, noteDue) {
+		if routeWindow(campaignID, router, want, inputs, excludeNewLeads, paced, share, &pairs, noteDue) {
 			return pairs, nil, false, nil
 		}
 	}
+	pairs = share.refill(pairs)
 	// A due pair makes the deferral times irrelevant: the caller is sending.
 	if len(pairs) > 0 {
 		return pairs, nil, false, nil
@@ -1844,8 +1858,8 @@ func (r *campaignProgressRepository) FindRoutedPairs(ctx context.Context, campai
 				return nil, nil, false, herr
 			}
 		}
-		if routeWindow(campaignID, router, ordered, inputs, excludeNewLeads, paced, limit, &pairs, noteDue) || len(pairs) > 0 {
-			return pairs, nil, false, nil
+		if routeWindow(campaignID, router, ordered, inputs, excludeNewLeads, paced, share, &pairs, noteDue) || len(pairs) > 0 {
+			return share.refill(pairs), nil, false, nil
 		}
 	}
 	// Nobody sendable now. Hand back the soonest moment somebody will be so the
@@ -1853,9 +1867,28 @@ func (r *campaignProgressRepository) FindRoutedPairs(ctx context.Context, campai
 	return nil, nextDue, waitingOnSender, nil
 }
 
+// ruleShare keeps the leads one provider rule may hold from filling a batch and
+// hiding the sendable leads behind them. Those past the share wait in overflow
+// for the places nobody else took.
+type ruleShare struct {
+	limit    int
+	taken    map[string]int
+	overflow []ContactSequencePair
+}
+
+func (s *ruleShare) spent(rule string) bool {
+	return s.taken[rule] >= max(1, s.limit/config.CampaignPlacementRuleShare)
+}
+
+func (s *ruleShare) full(rule string) bool { return s.spent(rule) && len(s.overflow) >= s.limit }
+
+func (s *ruleShare) refill(pairs []ContactSequencePair) []ContactSequencePair {
+	return append(pairs, s.overflow[:max(0, min(len(s.overflow), s.limit-len(pairs)))]...)
+}
+
 // routeWindow routes one hydrated window in order, appending due pairs and
-// noting next-due times. It reports true once the batch holds limit pairs.
-func routeWindow(campaignID uuid.UUID, router *campaignRouter, window []uuid.UUID, hydrated map[uuid.UUID]routeInput, excludeNewLeads bool, paced PacedSenders, limit int, pairs *[]ContactSequencePair, noteDue func(time.Time, bool)) bool {
+// noting next-due times. It reports true once the batch holds share.limit pairs.
+func routeWindow(campaignID uuid.UUID, router *campaignRouter, window []uuid.UUID, hydrated map[uuid.UUID]routeInput, excludeNewLeads bool, paced PacedSenders, share *ruleShare, pairs *[]ContactSequencePair, noteDue func(time.Time, bool)) bool {
 	// Route the window in its phase-one order so the batch keeps routing
 	// order across chunk boundaries.
 	for _, contactID := range window {
@@ -1902,20 +1935,18 @@ func routeWindow(campaignID uuid.UUID, router *campaignRouter, window []uuid.UUI
 			noteDue(back, true)
 			continue
 		}
-		// Leads one rule may hold cannot fill the batch and hide the sendable leads behind them.
-		if router.waitingRules[res.ESPRule] && (in.sender == nil || router.rotates) {
-			held := 0
-			for _, p := range *pairs {
-				if p.ESPRule == res.ESPRule && (p.AssignedSender == nil || router.rotates) {
-					held++
+		pair := ContactSequencePair{ContactID: contactID, SequenceID: *res.Target, IsNewLead: res.IsNewLead, Instant: res.Instant, NotBefore: res.DueAt, AssignedSender: in.sender, ESPRule: res.ESPRule}
+		if router.ruleHolds(res.ESPRule, in.sender) && router.isEmailStep(*res.Target) {
+			if share.spent(res.ESPRule) {
+				if len(share.overflow) < share.limit {
+					share.overflow = append(share.overflow, pair)
 				}
-			}
-			if held >= max(1, limit/config.CampaignPlacementRuleShare) {
 				continue
 			}
+			share.taken[res.ESPRule]++
 		}
-		*pairs = append(*pairs, ContactSequencePair{ContactID: contactID, SequenceID: *res.Target, IsNewLead: res.IsNewLead, Instant: res.Instant, NotBefore: res.DueAt, AssignedSender: in.sender, ESPRule: res.ESPRule})
-		if len(*pairs) >= limit {
+		*pairs = append(*pairs, pair)
+		if len(*pairs) >= share.limit {
 			// A full batch makes the deferral times collected so far
 			// irrelevant: the caller is sending, not waiting. Stop before
 			// hydrating any further chunk.
@@ -1962,14 +1993,22 @@ type leadFacts struct {
 	lastAt *time.Time
 	// lastSeqs are every step sent at lastAt, since routing may read any of them.
 	lastSeqs []uuid.UUID
+	// sender is the mailbox the lead is bound to, and rule its provider rule when asked for.
+	sender *uuid.UUID
+	rule   string
 }
 
 // leadRouteFacts reads leadFacts for a chunk of leads; one absent from the
 // result is no longer a lead of the campaign.
-func (r *campaignProgressRepository) leadRouteFacts(ctx context.Context, campaignID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]leadFacts, error) {
+func (r *campaignProgressRepository) leadRouteFacts(ctx context.Context, campaignID uuid.UUID, ids []uuid.UUID, withRule bool) (map[uuid.UUID]leadFacts, error) {
+	rule, ruleJoin := `''`, ``
+	if withRule {
+		rule, ruleJoin = recipientRuleKey("outreach"), `JOIN contacts c ON c.id = cl.contact_id JOIN campaigns outreach ON outreach.id = cl.campaign_id`
+	}
 	rows, err := resultDB(ctx, r.db).Query(ctx, `
-		SELECT cl.contact_id, cl.added_at, p.sequence_id, p.sent_at
+		SELECT cl.contact_id, cl.added_at, cl.email_account_id, `+rule+`, p.sequence_id, p.sent_at
 		FROM campaign_leads cl
+		`+ruleJoin+`
 		LEFT JOIN campaign_contact_progress p
 		  ON p.campaign_id = cl.campaign_id AND p.contact_id = cl.contact_id AND p.sent_at IS NOT NULL
 		WHERE cl.campaign_id = $1 AND cl.contact_id = ANY($2)`, campaignID, ids)
@@ -1981,12 +2020,13 @@ func (r *campaignProgressRepository) leadRouteFacts(ctx context.Context, campaig
 	for rows.Next() {
 		var contactID uuid.UUID
 		var addedAt, sentAt *time.Time
-		var seq *uuid.UUID
-		if serr := rows.Scan(&contactID, &addedAt, &seq, &sentAt); serr != nil {
+		var seq, sender *uuid.UUID
+		var ruleKey string
+		if serr := rows.Scan(&contactID, &addedAt, &sender, &ruleKey, &seq, &sentAt); serr != nil {
 			return nil, serr
 		}
 		f := out[contactID]
-		f.addedAt = addedAt
+		f.addedAt, f.sender, f.rule = addedAt, sender, ruleKey
 		if seq != nil && sentAt != nil {
 			switch {
 			case f.lastAt == nil || sentAt.After(*f.lastAt):
@@ -2356,6 +2396,13 @@ type campaignRouter struct {
 	rotates bool
 }
 
+// ruleHolds reports whether a rule can keep a lead bound to sender (nil for none) waiting for an allowed mailbox.
+func (cr *campaignRouter) ruleHolds(rule string, sender *uuid.UUID) bool {
+	return cr.waitingRules[rule] && (sender == nil || cr.rotates)
+}
+
+func (cr *campaignRouter) hasWaitingRules() bool { return len(cr.waitingRules) > 0 }
+
 // nextBudgetDay is when every daily counter resets: midnight UTC.
 func (cr *campaignRouter) nextBudgetDay() time.Time {
 	return cr.now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
@@ -2405,16 +2452,20 @@ func loadProviderRoom(ctx context.Context, q sendResultDB, campaignID uuid.UUID,
 	return room, nil
 }
 
-// providerSendsSince counts the emails reserved or sent since a moment, by the provider rule governing their recipient.
-func providerSendsSince(ctx context.Context, q sendResultDB, campaignID uuid.UUID, since time.Time) (map[string]int, error) {
-	rows, err := q.Query(ctx, `
-		SELECT `+recipientRuleKey("outreach")+` AS rule_key, COUNT(*)
-		FROM campaign_contact_progress p
-		JOIN campaigns outreach ON outreach.id = p.campaign_id
-		JOIN contacts c ON c.id = p.contact_id
-		JOIN sequences s ON s.id = p.sequence_id AND s.kind = 'email'
-		WHERE p.campaign_id = $1 AND (p.sent_at >= $2 OR (p.sent_at IS NULL AND p.dispatched_at >= $2))
-		GROUP BY 1`, campaignID, since)
+// providerSendsSQL counts campaign $1's emails for the day starting at $2, by the provider rule governing their recipient.
+// A reservation still unresolved from just before the day may yet send in it, so it counts for as long as the reclaimer leaves it.
+var providerSendsSQL = `
+	SELECT ` + recipientRuleKey("outreach") + ` AS rule_key, COUNT(*) AS sends
+	FROM campaign_contact_progress p
+	JOIN campaigns outreach ON outreach.id = p.campaign_id
+	JOIN contacts c ON c.id = p.contact_id
+	JOIN sequences s ON s.id = p.sequence_id AND s.kind = 'email'
+	WHERE p.campaign_id = $1 AND (p.sent_at >= $2::timestamptz OR (p.sent_at IS NULL
+	  AND p.dispatched_at >= $2::timestamptz - make_interval(mins => ` + strconv.Itoa(config.CampaignSendReclaimAfterMinutes) + `)))
+	GROUP BY 1`
+
+func providerSendsSince(ctx context.Context, q sendResultDB, campaignID uuid.UUID, dayStart time.Time) (map[string]int, error) {
+	rows, err := q.Query(ctx, providerSendsSQL, campaignID, dayStart)
 	if err != nil {
 		return nil, err
 	}
@@ -2485,7 +2536,9 @@ func loadCampaignRouter(ctx context.Context, q sendResultDB, campaignID uuid.UUI
 	cr.rotates = followUpSender.Rotates()
 	cr.waitingRules = make(map[string]bool)
 	for key, rule := range espRules {
-		cr.waitingRules[key] = rule.Action == models.ESPRuleOnly || rule.Action == models.ESPRuleNever
+		if rule.Action == models.ESPRuleOnly || rule.Action == models.ESPRuleNever {
+			cr.waitingRules[key] = true
+		}
 	}
 	if espRules.HasDailyLimit() {
 		if cr.providerRoom, err = loadProviderRoom(ctx, q, campaignID, espRules, cr.nextBudgetDay().Add(-24*time.Hour)); err != nil {
@@ -3211,6 +3264,13 @@ func (r *campaignProgressRepository) GetLeadHold(ctx context.Context, campaignID
 		return nil, ErrLeadNotInCampaign
 	}
 	return hold, err
+}
+
+func (r *campaignProgressRepository) ProviderSkipped(ctx context.Context, campaignID, contactID uuid.UUID) (bool, error) {
+	var skipped bool
+	err := resultDB(ctx, r.db).QueryRow(ctx, `SELECT `+recipientSkipped("cp")+` FROM campaigns cp JOIN contacts c ON c.id = $2 WHERE cp.id = $1`,
+		campaignID, contactID).Scan(&skipped)
+	return skipped, err
 }
 
 // GetEffectiveLeadHold reads the hold in the same precedence as the contact and lead lookups.

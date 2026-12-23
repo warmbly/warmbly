@@ -317,6 +317,11 @@ export default function ContactsTable({
         [searchProps],
     );
     const contactsData = useSearchContacts({ options: searchOptions });
+    // A remembered Skipped filter is dropped when the backend is a release that does not know it.
+    const statusRefused = searchProps.lead_status === "skipped" && (contactsData.error as AppError | null)?.code === "invalid_lead_status";
+    React.useEffect(() => {
+        if (statusRefused) setSearchProps((s) => ({ ...s, lead_status: undefined }));
+    }, [statusRefused, setSearchProps]);
 
     function saveAsSegment() {
         const { conditions, dropped } = filtersToSegment(searchOptions, current_campaign?.id);
