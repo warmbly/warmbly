@@ -12,11 +12,11 @@
   },
   "dependencies": {
     "@astrojs/mdx": "^7.0.8",
-    "@astrojs/rss": "^4.0.19",
+    "@astrojs/rss": "^4.0.20",
     "@astrojs/sitemap": "^3.7.4",
     "@fontsource/inter": "^5.2.6",
     "@tailwindcss/vite": "^4.1.10",
-    "astro": "^7.4.4",
+    "astro": "^7.4.8",
     "motion": "^12.34.0",
     "reading-time": "^1.5.0",
     "sharp": "0.35.5",
@@ -24,7 +24,7 @@
     "tldts-icann": "7.6.9"
   },
   "devDependencies": {
-    "parse5": "^8.0.1",
-    "vite": "^8.3.5"
+    "parse5": "^8.1.1",
+    "vite": "^8.3.8"
   }
 }
