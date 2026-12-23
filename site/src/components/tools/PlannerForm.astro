@@ -25,8 +25,8 @@ const keys = ['monthly', 'daily', 'active', 'spare', 'atRisk'];
             <label for={s.name} class="text-[14px] font-medium text-slate-900">{s.label}</label>
             <output for={s.name} class="text-[16px] font-medium tabular-nums text-slate-900">{s.value.toLocaleString('en-US')}</output>
           </div>
-          <input id={s.name} name={s.name} type="range" min={s.min} max={s.max} step={s.step} value={s.value} class="mt-1 h-8 w-full cursor-pointer accent-sky-600" />
-          {s.hint && <p class="text-[13px] text-slate-500">{s.hint}</p>}
+          <input id={s.name} name={s.name} type="range" min={s.min} max={s.max} step={s.step} value={s.value} aria-describedby={s.hint && `h-${s.name}`} class="mt-1 h-8 w-full cursor-pointer accent-sky-600" />
+          {s.hint && <p id={`h-${s.name}`} class="text-[13px] text-slate-500">{s.hint}</p>}
         </div>
       ))}
     </fieldset>

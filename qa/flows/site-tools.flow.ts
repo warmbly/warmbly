@@ -48,9 +48,11 @@ test.describe("marketing site free tools", () => {
   test("Check a domain, a draft and a message", async ({ page, proof }) => {
     await fakeDns(page);
     await page.goto("/deliverability/");
-    await page.getByRole("contentinfo").scrollIntoViewIfNeeded();
+    const footer = page.getByRole("contentinfo");
+    await footer.scrollIntoViewIfNeeded();
+    for (const name of ["SPF checker", "Email spam checker", "Terms", "Privacy"]) await expect(footer.getByRole("link", { name })).toBeVisible();
     await proof.dwell();
-    await proof.shot("site-tools-footer", { caption: "Every tool in the footer, with Terms and Privacy now under Company", target: page.getByRole("contentinfo") });
+    await proof.shot("site-tools-footer", { caption: "Every tool in the footer, with Terms and Privacy now under Company", target: footer });
     await page.evaluate(() => scrollTo(0, 0));
     await page.getByRole("banner").getByRole("link", { name: "Product" }).first().hover();
     const entry = page.getByRole("banner").getByRole("link", { name: /^Free tools/ }).first();
@@ -94,6 +96,7 @@ test.describe("marketing site free tools", () => {
     await tool.getByLabel("Email", { exact: true }).fill("Hi Sam,\n\nSaw you are hiring two SDRs. Who looks after their mailboxes today?\n\nJo");
     await expect(tool.getByRole("status")).toContainText("100");
     await page.getByRole("heading", { name: "Spam trigger words we look for" }).scrollIntoViewIfNeeded();
+    await expect(page.getByText("act now").first()).toBeVisible();
     await proof.dwell();
     await proof.shot("site-tools-spam-words", { caption: "Every tool page explains itself; this one lists the words it looks for" });
 

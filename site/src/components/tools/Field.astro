@@ -14,7 +14,7 @@ interface Props {
 }
 const { name, label, placeholder, hint, rows, inputmode = 'text', checked = false, mono = false, class: className = '' } = Astro.props;
 const box = `mt-2 w-full rounded-[10px] border border-slate-200 bg-white px-3.5 text-[16px] text-slate-900 placeholder:text-slate-400 transition-colors hover:border-slate-300 focus:border-sky-400 focus:outline-none focus:ring-4 focus:ring-sky-100 aria-invalid:border-rose-400 ${mono ? 'font-mono sm:text-[13px]' : 'sm:text-[15px]'}`;
-const shared = { id: `f-${name}`, name, placeholder, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' as const, 'aria-describedby': checked ? `e-${name}` : undefined };
+const shared = { id: `f-${name}`, name, placeholder, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' as const, 'aria-describedby': [checked && `e-${name}`, hint && `h-${name}`].filter(Boolean).join(' ') || undefined };
 ---
 <div class={className}>
   <label for={shared.id} class="text-[14px] font-medium text-slate-900">{label}</label>
@@ -22,5 +22,5 @@ const shared = { id: `f-${name}`, name, placeholder, autocomplete: 'off', autoca
     ? <textarea {...shared} rows={rows} class={`${box} block resize-y py-3 leading-[1.6]`}></textarea>
     : <input {...shared} type="text" inputmode={inputmode} class={`${box} h-12`} />}
   {checked && <p id={`e-${name}`} role="alert" hidden class="mt-2 text-[13.5px] text-rose-700"></p>}
-  {hint && <p class="mt-2 text-[13px] leading-[1.5] text-slate-500">{hint}</p>}
+  {hint && <p id={`h-${name}`} class="mt-2 text-[13px] leading-[1.5] text-slate-500">{hint}</p>}
 </div>

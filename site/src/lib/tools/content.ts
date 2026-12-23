@@ -38,7 +38,9 @@ export interface Body {
   images: number;
 }
 
-const linksIn = (text: string) => [...text.matchAll(url)].map((m) => m[0]);
+/** Drops the punctuation that ends a sentence, not an address. */
+const trimUrl = (link: string) => link.replace(/[.,;:!?)\]}"']+$/, '');
+const linksIn = (text: string) => [...text.matchAll(url)].map((m) => trimUrl(m[0]));
 
 /** Plain text as typed, or the words a reader sees when HTML was pasted. */
 export function readBody(raw: string): Body {
@@ -51,7 +53,9 @@ export function readBody(raw: string): Body {
   doc.querySelectorAll('br, p, div, tr, li, h1, h2, h3').forEach((el) => el.append('\n'));
   const text = (doc.body.textContent ?? '').trim();
   const anchors = [...doc.querySelectorAll('a[href]')].map((a) => a.getAttribute('href')!).filter((h) => /^https?:/i.test(h));
-  return { text, links: [...new Set([...anchors, ...linksIn(text)])], images: doc.images.length };
+  // Every anchor counts; an address shown as text does not count again next to its own anchor.
+  const targets = new Set(anchors.map(trimUrl));
+  return { text, links: [...anchors, ...linksIn(text).filter((l) => !targets.has(l))], images: doc.images.length };
 }
 
 /** The lines a pattern sits on, so the writer can find it. */
@@ -70,7 +74,9 @@ function linesWith(subject: string, body: string, terms: string[]): string[] {
 
 export function scoreEmail(subject: string, raw: string): Report {
   const subj = subject.trim();
-  const { text, links, images } = readBody(raw);
+  const { text, links: inBody, images } = readBody(raw);
+  const targets = new Set(inBody.map(trimUrl));
+  const links = [...linksIn(subj).filter((l) => !targets.has(l)), ...inBody];
   const body = text.trim();
   const rows: Row[] = [];
   let score = 100;

@@ -1,4 +1,4 @@
-import { parseDomain, registeredDomain, sameOrganization } from './dns';
+import { isIp4, isIp6, parseDomain, registeredDomain, sameOrganization } from './dns';
 
 export interface Built {
   host: string;
@@ -6,18 +6,6 @@ export interface Built {
   notes: string[];
   /** Entries that were left out because they are not valid. */
   errors: string[];
-}
-
-const ip4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\/(?:3[0-2]|[12]?\d))?$/;
-
-function isIp6(value: string): boolean {
-  const [address, prefix] = value.split('/');
-  if (!address.includes(':') || (prefix !== undefined && !(/^\d{1,3}$/.test(prefix) && Number(prefix) <= 128))) return false;
-  try {
-    return !!new URL(`http://[${address}]`).hostname;
-  } catch {
-    return false;
-  }
 }
 
 const list = (text: string) => text.split(/[\s,;]+/).filter(Boolean);
@@ -39,7 +27,7 @@ export function buildSpf(options: { includes: string[]; extra: string; ips: stri
   const ips = new Set<string>();
   for (const raw of list(options.ips)) {
     const value = raw.replace(/^ip[46]:/i, '');
-    if (ip4.test(value)) ips.add(`ip4:${value}`);
+    if (isIp4(value)) ips.add(`ip4:${value}`);
     else if (isIp6(value)) ips.add(`ip6:${value}`);
     else errors.push(`"${raw}" is not an IP address or range`);
   }

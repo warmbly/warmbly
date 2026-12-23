@@ -1,10 +1,11 @@
 // The record rules follow internal/pkg/dnsauth, which the product uses for the same checks.
-import { LookupError, sameOrganization, type Lookup } from './dns';
+import { LookupError, isIp4, isIp6, sameOrganization, type Lookup } from './dns';
 import { mxProvider, selectorsFor } from './providers';
 import { plural, worst, type Report, type Row } from './report';
 
 const unavailable = (what: string): Row => ({
   status: 'info',
+  unchecked: true,
   title: `${what} could not be checked`,
   detail: 'The DNS lookup did not complete. That says nothing about your record.',
   fix: 'Run the check again in a moment. If it keeps failing, your network may block cloudflare-dns.com.',
@@ -37,6 +38,15 @@ export interface SpfTerm {
   costs: boolean;
 }
 
+/** Whether a mechanism's value and prefix lengths are ones SPF allows. */
+function validTerm(kind: string, value: string, prefix = '', prefix6 = ''): boolean {
+  if (kind === 'ip4') return !prefix6 && isIp4(value + prefix);
+  if (kind === 'ip6') return !prefix6 && isIp6(value + prefix);
+  if (kind === 'a' || kind === 'mx') return Number(prefix.slice(1)) <= 32 && Number(prefix6.slice(2)) <= 128;
+  if (prefix || prefix6) return false;
+  return kind === 'all' ? !value : kind === 'ptr' || !!value;
+}
+
 export function parseSpf(record: string): { terms: SpfTerm[]; invalid: string[] } {
   const terms: SpfTerm[] = [];
   const invalid: string[] = [];
@@ -50,7 +60,7 @@ export function parseSpf(record: string): { terms: SpfTerm[]; invalid: string[] 
     const m = raw.match(mechanism);
     const kind = m?.[2].toLowerCase() ?? '';
     const value = m?.[3] ?? '';
-    if (!m || (['include', 'exists', 'ip4', 'ip6'].includes(kind) && !value) || (kind === 'all' && value)) {
+    if (!m || !validTerm(kind, value, m[4], m[5])) {
       invalid.push(raw);
       continue;
     }
@@ -69,19 +79,27 @@ interface SpfWalk {
   lookups: number;
   tree: string[];
   broken: string[];
+  /** Terms no receiver can read, in this record or an included one. */
+  invalid: string[];
   unknown: string[];
+  /** Targets that depend on the message being checked. */
+  macros: string[];
   queries: number;
 }
 
 async function walkSpf(record: string, lookup: Lookup, walk: SpfWalk, path: string[]) {
-  for (const term of reachable(parseSpf(record).terms)) {
+  const { terms, invalid } = parseSpf(record);
+  walk.invalid.push(...invalid.map((raw) => (path.length > 1 ? `${raw}  (in ${path[path.length - 1]})` : raw)));
+  for (const term of reachable(terms)) {
     if (!term.costs) continue;
     walk.lookups += 1;
     walk.tree.push(`${'  '.repeat(path.length - 1)}${term.raw}`);
     if (term.kind !== 'include' && term.kind !== 'redirect') continue;
     const target = term.value.toLowerCase().replace(/\.$/, '');
-    // A macro depends on the message being checked, so it cannot be followed here.
-    if (target.includes('%{')) continue;
+    if (target.includes('%{')) {
+      walk.macros.push(term.raw);
+      continue;
+    }
     if (path.includes(target)) {
       walk.broken.push(`${term.raw} loops back on itself`);
       continue;
@@ -124,23 +142,28 @@ async function spfRows(domain: string, lookup: Lookup): Promise<Row[]> {
   }
 
   const [record] = records;
-  const { terms, invalid } = parseSpf(record);
-  const walk: SpfWalk = { lookups: 0, tree: [], broken: [], unknown: [], queries: 0 };
+  const { terms } = parseSpf(record);
+  const walk: SpfWalk = { lookups: 0, tree: [], broken: [], invalid: [], unknown: [], macros: [], queries: 0 };
   await walkSpf(record, lookup, walk, [domain]);
   const rows: Row[] = [{ status: 'ok', title: 'One SPF record found', code: [record] }];
 
-  if (invalid.length) {
+  if (walk.invalid.length) {
     rows.push({
       status: 'fail',
       title: 'The record has a syntax error',
       detail: 'Receivers stop at a term they cannot read and return a permanent error.',
-      code: invalid,
-      fix: 'Correct or remove these terms. A frequent cause is a missing colon or a space inside a term.',
+      code: walk.invalid,
+      fix: 'Correct or remove these terms. A frequent cause is a missing colon, a space inside a term or an impossible IP range. An error in an included record is for that service to fix.',
     });
   }
 
   const tree = walk.tree.length ? walk.tree : undefined;
-  const partial = walk.unknown.length > 0;
+  const partial = walk.unknown.length + walk.macros.length > 0;
+  const gaps = [
+    walk.unknown.length && `${walk.unknown.join(', ')} could not be followed. Run the check again.`,
+    walk.macros.length && `${walk.macros.join(', ')} changes with each message, so it cannot be followed here.`,
+    'The real count may be higher.',
+  ].filter(Boolean).join(' ');
   if (walk.lookups > SPF_LIMIT) {
     rows.push({
       status: 'fail',
@@ -151,10 +174,11 @@ async function spfRows(domain: string, lookup: Lookup): Promise<Row[]> {
     });
   } else {
     rows.push({
+      unchecked: partial,
       status: partial ? 'info' : walk.lookups >= SPF_LIMIT - 1 ? 'warn' : 'ok',
       title: `${partial ? 'At least ' : ''}${walk.lookups} of ${SPF_LIMIT} DNS lookups used`,
       detail: partial
-        ? `${walk.unknown.join(', ')} could not be followed, so the real count may be higher. Run the check again.`
+        ? gaps
         : walk.lookups >= SPF_LIMIT - 1
           ? 'It works today, but one more service could push it over the limit.'
           : 'Includes, a, mx, ptr, exists and redirect each cost a lookup, counted through every nested include.',
@@ -332,8 +356,9 @@ async function dmarcRows(domain: string, lookup: Lookup): Promise<Row[]> {
     code: [record],
   }];
 
-  if (!policy || !policies.includes(policy)) {
-    rows.push({ status: 'fail', title: 'The policy is missing or invalid', detail: 'p= has to be none, quarantine or reject.', fix: 'Set p=none to start.' });
+  // p= is required even where sp= is the policy that applies.
+  if (!own || !policy || !policies.includes(own) || !policies.includes(policy)) {
+    rows.push({ status: 'fail', title: 'The policy is missing or invalid', detail: 'p= is required, and p= and sp= have to be none, quarantine or reject.', fix: 'Set p=none to start.' });
   } else if (policy === 'none') {
     rows.push({
       status: 'info',
@@ -360,14 +385,18 @@ async function dmarcRows(domain: string, lookup: Lookup): Promise<Row[]> {
     rows.push({ status: 'warn', title: 'A report address is not usable', detail: 'Each rua address has to start with mailto:.', code: rua, fix: 'Write it as rua=mailto:dmarc@yourdomain.com.' });
   } else {
     const refused: string[] = [];
+    const unknown: string[] = [];
     for (const [, host] of mailboxes.map((m) => m.split(' '))) {
       if (sameOrganization(host, found.at)) continue;
       const consent = await lookup(`${found.at}._report._dmarc.${host}`, 'TXT').catch(() => null);
-      if (consent && !consent.records.some((r) => /^v=DMARC1/i.test(r.trim()))) refused.push(host);
+      if (!consent) unknown.push(host);
+      else if (!consent.records.some((r) => /^v=DMARC1/i.test(r.trim()))) refused.push(host);
     }
     rows.push(refused.length
       ? { status: 'warn', title: 'Reports to another domain are not authorized', detail: `${refused.join(', ')} has not published the record that lets it receive reports for ${found.at}, so most receivers will not send them.`, fix: `Ask that domain to add a TXT record at ${found.at}._report._dmarc.${refused[0]} with the value v=DMARC1` }
-      : { status: 'ok', title: 'Aggregate reports are on', code: rua });
+      : unknown.length
+        ? { status: 'info', unchecked: true, title: 'Report permission could not be checked', detail: `The lookup that shows whether ${unknown.join(', ')} accepts reports for ${found.at} did not complete.`, code: rua, fix: 'Run the check again in a moment.' }
+        : { status: 'ok', title: 'Aggregate reports are on', code: rua });
   }
 
   const strict = [['adkim', 'DKIM'], ['aspf', 'SPF']].filter(([tag]) => tags.get(tag)?.toLowerCase() === 's').map(([, name]) => name);
@@ -429,14 +458,15 @@ function single(kind: keyof typeof labels, domain: string, rows: Row[]): Report 
   const status = worst(rows);
   const name = labels[kind];
   const problems = rows.filter((r) => r.status === 'fail').length;
-  const unfinished = rows.length === 1 && rows[0].title.endsWith('could not be checked');
+  const gap = rows.some((r) => r.unchecked);
+  const unfinished = rows.length === 1 && gap;
   const headline = unfinished
     ? `${name} could not be checked`
-    : status === 'fail' ? `${name} needs fixing` : status === 'warn' ? `${name} could be better` : `${name} looks right`;
+    : status === 'fail' ? `${name} needs fixing` : gap ? `${name} is only partly checked` : status === 'warn' ? `${name} could be better` : `${name} looks right`;
   return {
     status,
     headline,
-    summary: unfinished ? domain : `${domain} · ${problems ? plural(problems, 'problem') : status === 'warn' ? 'nothing broken, something to improve' : 'no problems found'}`,
+    summary: unfinished ? domain : `${domain} · ${problems ? plural(problems, 'problem') : gap ? 'part of it could not be checked' : status === 'warn' ? 'nothing broken, something to improve' : 'no problems found'}`,
     rows,
   };
 }
@@ -450,6 +480,7 @@ function overview(kind: keyof typeof labels, rows: Row[]): Row {
   return {
     ...lead,
     status,
+    unchecked: rows.some((r) => r.unchecked),
     title: lead.title.startsWith(labels[kind]) ? lead.title : `${labels[kind]}: ${lead.title}`,
     code: kind === 'dkim' ? lead.code : rows[0].code,
     link: status === 'fail' || kind === 'dkim' ? lead.link : undefined,
@@ -480,7 +511,7 @@ export async function checkDomain(kind: DomainCheck, domain: string, lookup: Loo
   const soft = rows.filter((r) => r.status === 'warn').length;
   return {
     status,
-    headline: bad ? `${plural(bad, 'record')} to fix before you send` : soft ? 'Set up, with something to look at' : status === 'info' ? 'Nothing broken' : 'The records look right',
+    headline: bad ? `${plural(bad, 'record')} to fix before you send` : rows.some((r) => r.unchecked) ? 'Some of this could not be checked' : soft ? 'Set up, with something to look at' : status === 'info' ? 'Nothing broken' : 'The records look right',
     summary: `${domain} · SPF, DKIM, DMARC and MX`,
     rows,
   };

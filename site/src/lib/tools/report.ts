@@ -3,6 +3,8 @@ export type Status = 'ok' | 'warn' | 'fail' | 'info';
 
 export interface Row {
   status: Status;
+  /** Part of this check could not be completed, so it cannot count as a clean result. */
+  unchecked?: boolean;
   title: string;
   detail?: string;
   /** Raw values, one per line in a monospace block. */

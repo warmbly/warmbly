@@ -1,3 +1,5 @@
+import { getDomain } from 'tldts-icann';
+
 // DNS lookups made by the visitor's own browser over HTTPS. No Warmbly server is involved.
 export const RESOLVER = 'https://cloudflare-dns.com/dns-query';
 
@@ -61,7 +63,9 @@ export function parseDomain(input: string): string | null {
   if (!host || /\s/.test(host)) return null;
   let ascii: string;
   try {
-    ascii = new URL(`http://${host}`).hostname.replace(/^www\.(?=.+\.)/, '');
+    ascii = new URL(`http://${host}`).hostname;
+    // A website's www is not part of its mail domain; in an address it was put there on purpose.
+    if (!text.includes('@')) ascii = ascii.replace(/^www\.(?=.+\.)/, '');
   } catch {
     return null;
   }
@@ -71,13 +75,23 @@ export function parseDomain(input: string): string | null {
   return reserved.test(ascii) ? null : ascii;
 }
 
-const secondLevel = new Set(['ac', 'co', 'com', 'edu', 'gov', 'net', 'or', 'org']);
-
-/** The registered domain, close enough to compare two hosts without the public suffix list. */
-export function registeredDomain(host: string): string {
-  const labels = host.toLowerCase().split('.');
-  const suffix = labels[labels.length - 1]?.length === 2 && secondLevel.has(labels[labels.length - 2]) ? 3 : 2;
-  return labels.slice(-suffix).join('.');
-}
+/** The registered domain by the public suffix list. A public suffix itself stands alone. */
+export const registeredDomain = (host: string): string => getDomain(host) ?? host.toLowerCase();
 
 export const sameOrganization = (a: string, b: string) => registeredDomain(a) === registeredDomain(b);
+
+const ip4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\/(?:3[0-2]|[12]?\d))?$/;
+
+/** An IPv4 address, or a range written with a prefix length. */
+export const isIp4 = (value: string) => ip4.test(value);
+
+/** An IPv6 address, or a range written with a prefix length. */
+export function isIp6(value: string): boolean {
+  const [address, prefix, ...rest] = value.split('/');
+  if (rest.length || !address.includes(':') || (prefix !== undefined && !(/^\d{1,3}$/.test(prefix) && Number(prefix) <= 128))) return false;
+  try {
+    return !!new URL(`http://[${address}]`).hostname;
+  } catch {
+    return false;
+  }
+}

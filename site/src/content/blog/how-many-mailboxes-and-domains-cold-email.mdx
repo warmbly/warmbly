@@ -87,7 +87,7 @@ So the order of operations:
 - Under target and mailboxes are healthy? Add mailboxes first, on new or existing stable domains.
 - Adding mailboxes to a domain that already carries 3? Add a domain instead.
 - Every mailbox pristine for weeks and still short? Then nudge a few caps from 50 toward 60 or 70, one step at a time, watching complaints and bounces.
-- A mailbox landing in spam at Google, Microsoft or Yahoo 20% of the time or more, over 20+ warmup deliveries in 7 days? Warmbly halves its volume until placement recovers, so count it as half a mailbox. Bounces of 5% or complaints of 0.10% take it out of the pool completely. Don't backfill by overloading its neighbors. See [quarantine early](/blog/quarantine-early/).
+- A mailbox landing in spam at Google, Microsoft or Yahoo 20% of the time or more, over 20+ warmup deliveries in 7 days? Warmbly halves its volume until placement recovers, so count it as half a mailbox. Bounces of 5% or complaints of 0.10% take it out of the pool completely, once it has at least 100 delivered emails in the last 30 days to judge by. Don't backfill by overloading its neighbors. See [quarantine early](/blog/quarantine-early/).
 
 Stretching existing mailboxes trades a little setup work for concentrated risk. Adding mailboxes and domains trades more setup work for spread-out risk. For cold email, spread wins almost every time.
 

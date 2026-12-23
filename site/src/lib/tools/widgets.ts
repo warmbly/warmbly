@@ -18,7 +18,7 @@ function used(card: HTMLElement) {
 }
 
 function fieldError(input: HTMLElement, message: string) {
-  const note = find(input.closest('form')!, `#${input.getAttribute('aria-describedby')}`);
+  const note = find(input.closest('form')!, `#e-${input.getAttribute('name')}`);
   input.setAttribute('aria-invalid', String(!!message));
   note.textContent = message;
   note.hidden = !message;

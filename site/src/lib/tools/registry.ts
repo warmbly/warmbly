@@ -253,13 +253,13 @@ export const tools: Tool[] = [
       {
         title: 'Useful before a campaign',
         text: [
-          'Look up a few of the companies on your list. A domain with no MX record cannot take your email, so every address on it will bounce. A security gateway filters more strictly than plain Gmail or Outlook, and it opens links to scan them, which inflates your click numbers.',
+          'Look up a few of the companies on your list. A domain with no MX record usually cannot take your email: senders fall back to its website’s server, which rarely accepts mail. One with a null MX record accepts none at all. A security gateway filters more strictly than plain Gmail or Outlook, and it opens links to scan them, which inflates your click numbers.',
           'Check your own sending domains as well. They need MX records so that replies can reach you.',
         ],
       },
     ],
     faq: [
-      ['What happens when a domain has no MX records?', 'Senders fall back to the server at the domain’s own address, which is normally a website. In practice the message bounces.'],
+      ['What happens when a domain has no MX records?', 'Senders fall back to the server at the domain’s own address, which is normally a website. Mail gets through only if that server also runs a mail service, so in practice it usually bounces.'],
       ['What is a null MX record?', 'A single record that says “0 .”. The owner is stating that the domain accepts no email at all.'],
       ['Does an MX record prove that an address exists?', 'No. It shows that the domain can receive mail. Whether a particular person has a mailbox there is a separate question.'],
       ['How long does an MX change take?', 'As long as the old record may be cached, often up to an hour and sometimes a day. Keep the old mailboxes open until it has passed.'],

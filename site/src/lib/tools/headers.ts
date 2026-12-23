@@ -19,7 +19,12 @@ export function parseHeaders(raw: string): Header[] {
   return headers;
 }
 
-const domainOf = (value = '') => value.match(/@([a-z0-9.-]+\.[a-z0-9-]+)/i)?.[1].toLowerCase().replace(/\.$/, '');
+/** The address in a header value, without the display name, which can hold an address of its own. */
+function mailbox(value: string): string {
+  const bare = value.replace(/"(?:[^"\\]|\\.)*"/g, ' ').replace(/\([^()]*\)/g, ' ');
+  return bare.match(/<([^<>]*@[^<>]*)>/)?.[1] ?? bare;
+}
+const domainOf = (value = '') => mailbox(value).match(/@([a-z0-9.-]+\.[a-z0-9-]+)/i)?.[1].toLowerCase().replace(/\.$/, '');
 const domainTag = (value = '') => (value.includes('@') ? domainOf(value) : value.trim().toLowerCase().replace(/\.$/, '')) || undefined;
 
 interface AuthResult {
@@ -55,7 +60,8 @@ export function analyzeHeaders(raw: string): Report | null {
   const rows: Row[] = [];
 
   // The receiving server adds its results on top, so the first header is the one to trust.
-  const stamped = first('authentication-results') ?? first('arc-authentication-results');
+  const own = first('authentication-results');
+  const stamped = own ?? first('arc-authentication-results');
   const results = stamped ? authResults(stamped) : [];
   const spf = results.find((r) => r.method === 'spf');
   const dkims = results.filter((r) => r.method === 'dkim');
@@ -63,6 +69,10 @@ export function analyzeHeaders(raw: string): Report | null {
 
   if (!results.length) {
     rows.push({ status: 'info', title: 'No authentication results', detail: 'The receiving server adds these. Copy the headers from the recipient’s inbox, not from your Sent folder.' });
+  }
+
+  if (results.length && !own) {
+    rows.push({ status: 'info', title: 'Results come from a forwarding server', detail: 'The final receiving server left none, so these are what an earlier server reported.' });
   }
 
   const match = (domain?: string) => (!domain || !from ? undefined : sameOrganization(domain, from));
