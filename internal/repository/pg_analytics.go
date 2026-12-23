@@ -169,6 +169,13 @@ const (
 	positiveReplyCount = `COUNT(CASE WHEN ` + positiveReply + ` THEN 1 END) as positive_replies`
 )
 
+// A send bounced on any bounce reported for it; bounced_at marks only the address bounces that stop the lead.
+const progressBounced = `(ccp.bounced_at IS NOT NULL OR EXISTS (
+	SELECT 1 FROM deliverability_events de
+	JOIN campaign_tasks bt ON bt.task_id = de.task_id
+	WHERE de.campaign_id = ccp.campaign_id AND de.event_type = 'bounce' AND de.task_id IS NOT NULL
+	  AND de.contact_id = ccp.contact_id AND bt.sequence_id = ccp.sequence_id))`
+
 // A rate of opens or clicks is of the sends that could register one, so a
 // send made while tracking was off is in neither half. A send recorded before
 // the flag existed follows its campaign's setting now. All need ccp
@@ -281,7 +288,7 @@ func (r *analyticsRepository) GetCampaignSummary(ctx context.Context, orgID, cam
 			COUNT(CASE WHEN ccp.replied_at IS NOT NULL AND ccp.reply_class NOT IN ('positive', 'neutral', 'negative', 'unsubscribe') THEN 1 END) as unclassified_replies,
 			COUNT(CASE WHEN ccp.replied_at IS NULL AND ccp.reply_class = 'out_of_office' THEN 1 END) as out_of_office_replies,
 			COUNT(CASE WHEN ccp.replied_at IS NULL AND ccp.reply_class = 'auto_reply' THEN 1 END) as auto_replies,
-			COUNT(CASE WHEN ccp.bounced_at IS NOT NULL THEN 1 END) as bounces,
+			COUNT(CASE WHEN ` + progressBounced + ` THEN 1 END) as bounces,
 			` + openTrackedCount + ` as open_tracked_sent,
 			` + clickTrackedCount + ` as click_tracked_sent,
 			` + trackedOpensCount + ` as tracked_opens,
@@ -495,7 +502,7 @@ func (r *analyticsRepository) GetSequenceStats(ctx context.Context, campaignID u
 			` + machineClicksCount + `,
 			COUNT(CASE WHEN ccp.replied_at IS NOT NULL THEN 1 END) as replies,
 			` + positiveReplyCount + `,
-			COUNT(CASE WHEN ccp.bounced_at IS NOT NULL THEN 1 END) as bounces,
+			COUNT(CASE WHEN ` + progressBounced + ` THEN 1 END) as bounces,
 			` + openTrackedCount + ` as open_tracked_sent,
 			` + clickTrackedCount + ` as click_tracked_sent,
 			` + trackedOpensCount + ` as tracked_opens,
@@ -829,7 +836,7 @@ func (r *analyticsRepository) GetDashboardOverallStats(ctx context.Context, orgI
 			COUNT(CASE WHEN ccp.clicked_at IS NOT NULL AND ccp.sent_at >= $2 AND ccp.sent_at <= $3 THEN 1 END) as total_clicks,
 			COUNT(CASE WHEN ccp.clicked_at IS NULL AND ccp.sent_at >= $2 AND ccp.sent_at <= $3 AND mo.campaign_id IS NOT NULL THEN 1 END) as machine_clicks,
 			COUNT(CASE WHEN ccp.replied_at IS NOT NULL AND ccp.sent_at >= $2 AND ccp.sent_at <= $3 THEN 1 END) as total_replies,
-			COUNT(CASE WHEN ccp.bounced_at IS NOT NULL AND ccp.sent_at >= $2 AND ccp.sent_at <= $3 THEN 1 END) as total_bounces,
+			COUNT(CASE WHEN ` + progressBounced + ` AND ccp.sent_at >= $2 AND ccp.sent_at <= $3 THEN 1 END) as total_bounces,
 			` + openTrackedCount + ` as open_tracked_sent,
 			` + clickTrackedCount + ` as click_tracked_sent,
 			` + trackedOpensCount + ` as tracked_opens,
@@ -1211,7 +1218,7 @@ func (r *analyticsRepository) CompareCampaigns(ctx context.Context, orgID uuid.U
 				THEN COUNT(CASE WHEN ccp.replied_at IS NOT NULL THEN 1 END)::float / COUNT(CASE WHEN ccp.sent_at IS NOT NULL THEN 1 END) * 100
 				ELSE 0 END as reply_rate,
 			CASE WHEN COUNT(CASE WHEN ccp.sent_at IS NOT NULL THEN 1 END) > 0
-				THEN COUNT(CASE WHEN ccp.bounced_at IS NOT NULL THEN 1 END)::float / COUNT(CASE WHEN ccp.sent_at IS NOT NULL THEN 1 END) * 100
+				THEN COUNT(CASE WHEN ` + progressBounced + ` THEN 1 END)::float / COUNT(CASE WHEN ccp.sent_at IS NOT NULL THEN 1 END) * 100
 				ELSE 0 END as bounce_rate
 		FROM campaigns c
 		LEFT JOIN campaign_contact_progress ccp ON ccp.campaign_id = c.id

@@ -20,7 +20,7 @@ func (r *analyticsRepository) GetReportCampaignTable(ctx context.Context, orgID 
 			COUNT(CASE WHEN ccp.clicked_at IS NOT NULL THEN 1 END) AS clicks,
 			COUNT(CASE WHEN ccp.replied_at IS NOT NULL THEN 1 END) AS replies,
 			` + positiveReplyCount + `,
-			COUNT(CASE WHEN ccp.bounced_at IS NOT NULL THEN 1 END) AS bounces,
+			COUNT(CASE WHEN ` + progressBounced + ` THEN 1 END) AS bounces,
 			` + openTrackedCount + ` AS open_tracked_sent,
 			` + trackedOpensCount + ` AS tracked_opens
 		FROM campaign_contact_progress ccp
