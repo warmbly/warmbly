@@ -1867,6 +1867,7 @@ func (r *contactRepository) Search(
 				-- verification. Surfaced so it reads "undeliverable" instead of
 				-- sitting at "pending" forever with no explanation.
 				'undeliverable', %[3]s,
+				'skipped', %[7]s,
 				-- Total email steps in the sequence, to tell "still sending" (active)
 				-- apart from "every step sent" (completed/done).
 				'total_steps', (SELECT COUNT(*) FROM sequences st WHERE st.campaign_id = %[1]s AND st.kind = 'email'),
@@ -1920,7 +1921,7 @@ func (r *contactRepository) Search(
 			)
 			FROM campaign_contact_progress p
 			WHERE p.campaign_id = %[1]s AND p.contact_id = c.id
-		)`, singleCampaignPlaceholder, config.CampaignSendMaxAttempts, undeliverableClause(singleCampaignPlaceholder), effectiveLeadHoldJSON("hl"), leadCCJSONSQL(singleCampaignPlaceholder), externalReplyJSON("hl"))
+		)`, singleCampaignPlaceholder, config.CampaignSendMaxAttempts, undeliverableClause(singleCampaignPlaceholder), effectiveLeadHoldJSON("hl"), leadCCJSONSQL(singleCampaignPlaceholder), externalReplyJSON("hl"), providerSkippedClause(singleCampaignPlaceholder))
 	}
 
 	// campaign_count is only ever read by the min/max filters and the
@@ -2063,6 +2064,7 @@ func (r *contactRepository) Search(
 				Lead *leadRowJSON `json:"lead"`
 
 				Undeliverable bool `json:"undeliverable"`
+				Skipped       bool `json:"skipped"`
 			}
 			if err := json.Unmarshal(leadProgressJSON, &lp); err != nil {
 				errs.CaptureException(err)
@@ -2094,6 +2096,8 @@ func (r *contactRepository) Search(
 				// Parked mid-sequence: an out-of-office auto-reply or a
 				// member's own pause. The lead keeps its place and resumes.
 				status = models.LeadStatusPaused
+			case lp.Skipped:
+				status = models.LeadStatusSkipped
 			case lp.Sent > 0:
 				status = models.LeadStatusActive
 			case lp.Undeliverable:
@@ -2394,6 +2398,7 @@ func leadStatusClause(status, cp string) string {
 		cp,
 	)
 	undeliverable := undeliverableClause(cp)
+	skipped := providerSkippedClause(cp)
 	held := leadHeldClause(cp)
 	allSent = "(" + allSent + " AND NOT EXISTS (SELECT 1 FROM campaign_leads recovery WHERE recovery.campaign_id=" + cp + " AND recovery.contact_id=c.id AND recovery.send_outcome_pending_at IS NOT NULL))"
 	switch status {
@@ -2413,11 +2418,13 @@ func leadStatusClause(status, cp string) string {
 		// mid-sequence reads as held rather than as processing or queued.
 		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND NOT (%s AND %s) AND %s)", bounced, replied, failed, sent, allSent, held)
 	case models.LeadStatusActive:
-		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND %s AND NOT %s AND NOT %s)", bounced, replied, failed, sent, allSent, held)
+		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND %s AND NOT %s AND NOT %s AND NOT %s)", bounced, replied, failed, sent, allSent, held, skipped)
+	case models.LeadStatusSkipped:
+		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND NOT (%s AND %s) AND NOT %s AND %s)", bounced, replied, failed, sent, allSent, held, skipped)
 	case models.LeadStatusUndeliverable:
-		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND %s)", bounced, replied, failed, sent, held, undeliverable)
+		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND %s)", bounced, replied, failed, sent, held, skipped, undeliverable)
 	case models.LeadStatusPending:
-		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s)", bounced, replied, failed, sent, held, undeliverable)
+		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s)", bounced, replied, failed, sent, held, skipped, undeliverable)
 	default:
 		return ""
 	}
@@ -2452,7 +2459,7 @@ func leadHeldClause(cp string) string {
 // campaign Leads view scope chips). A single aggregate over the campaign's
 // leads joined to their contact and a rolled-up view of their progress, so the
 // buckets follow the same unsubscribed > bounced > replied > failed >
-// completed > paused > processing > undeliverable > queued priority as the
+// completed > paused > skipped > processing > undeliverable > queued priority as the
 // row-level derived status.
 // Scoped to the org through the contacts join.
 // leadEngagementClause builds the WHERE predicate for one engagement filter
@@ -2509,9 +2516,10 @@ func (r *contactRepository) CampaignLeadCounts(ctx context.Context, orgID, campa
 			COUNT(*) FILTER (WHERE c.subscribed AND NOT COALESCE(pr.has_bounced, false) AND NOT COALESCE(pr.has_replied, false) AND COALESCE(pr.has_failed, false)) AS failed,
 			COUNT(*) FILTER (WHERE %[2]s AND COALESCE(pr.has_sent, false) AND (%[1]s)) AS completed,
 			COUNT(*) FILTER (WHERE %[2]s AND NOT (COALESCE(pr.has_sent, false) AND (%[1]s)) AND %[4]s) AS paused,
-			COUNT(*) FILTER (WHERE %[2]s AND COALESCE(pr.has_sent, false) AND NOT (%[1]s) AND NOT %[4]s) AS processing,
-			COUNT(*) FILTER (WHERE %[2]s AND NOT COALESCE(pr.has_sent, false) AND NOT %[4]s AND %[3]s) AS undeliverable,
-			COUNT(*) FILTER (WHERE %[2]s AND NOT COALESCE(pr.has_sent, false) AND NOT %[4]s AND NOT %[3]s) AS queued,
+			COUNT(*) FILTER (WHERE %[2]s AND COALESCE(pr.has_sent, false) AND NOT (%[1]s) AND NOT %[4]s AND NOT %[6]s) AS processing,
+			COUNT(*) FILTER (WHERE %[2]s AND NOT (COALESCE(pr.has_sent, false) AND (%[1]s)) AND NOT %[4]s AND %[6]s) AS skipped,
+			COUNT(*) FILTER (WHERE %[2]s AND NOT COALESCE(pr.has_sent, false) AND NOT %[4]s AND NOT %[6]s AND %[3]s) AS undeliverable,
+			COUNT(*) FILTER (WHERE %[2]s AND NOT COALESCE(pr.has_sent, false) AND NOT %[4]s AND NOT %[6]s AND NOT %[3]s) AS queued,
 			COUNT(*) FILTER (WHERE COALESCE(pr.has_sent, false)) AS contacted,
 			COUNT(*) FILTER (WHERE COALESCE(pr.has_opened, false)) AS opened,
 			COUNT(*) FILTER (WHERE COALESCE(pr.has_clicked, false)) AS clicked,
@@ -2536,10 +2544,10 @@ func (r *contactRepository) CampaignLeadCounts(ctx context.Context, orgID, campa
 			WHERE p.campaign_id = cl.campaign_id AND p.contact_id = cl.contact_id
 		) pr ON true
 		WHERE cl.campaign_id = $1
-	`, done, live, undeliverableClause("$1"), held, progressIsEmailStep("p"))
+	`, done, live, undeliverableClause("$1"), held, progressIsEmailStep("p"), providerSkippedClause("$1"))
 	out := &models.CampaignLeadCounts{}
 	if err := resultDB(ctx, r.DB).QueryRow(ctx, query, campaignID, orgID, config.CampaignSendMaxAttempts).Scan(
-		&out.Total, &out.Unsubscribed, &out.Bounced, &out.Replied, &out.Failed, &out.Completed, &out.Paused, &out.Processing, &out.Undeliverable, &out.Queued,
+		&out.Total, &out.Unsubscribed, &out.Bounced, &out.Replied, &out.Failed, &out.Completed, &out.Paused, &out.Processing, &out.Skipped, &out.Undeliverable, &out.Queued,
 		&out.Contacted, &out.Opened, &out.Clicked, &out.RepliedAny,
 		&out.Providers.Google, &out.Providers.Microsoft, &out.Providers.Other, &out.Providers.Undetected,
 	); err != nil {

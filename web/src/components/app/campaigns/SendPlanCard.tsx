@@ -243,6 +243,7 @@ function LeadsLine({ plan }: { plan: SendPlan }) {
     if (l.waiting_on_step) parts.push(`${l.waiting_on_step.toLocaleString()} waiting on a step`);
     if (l.waiting_on_condition) parts.push(`${l.waiting_on_condition.toLocaleString()} in a branch window`);
     if (l.waiting_on_sender) parts.push(`${l.waiting_on_sender.toLocaleString()} waiting for their own mailbox`);
+    if (l.waiting_on_provider_limit) parts.push(`${l.waiting_on_provider_limit.toLocaleString()} past their provider's daily limit`);
     if (l.held) parts.push(`${l.held.toLocaleString()} held`);
     if (l.max_new_leads_per_day > 0) parts.push(`${l.new_leads_started_today}/${l.max_new_leads_per_day} new leads today`);
     return (

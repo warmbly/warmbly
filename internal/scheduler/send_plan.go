@@ -651,7 +651,7 @@ func (s *schedulerService) rawPlanDay(ctx context.Context, campaign *models.Camp
 		DueNow: supply.DueNow, DueLaterToday: supply.DueLaterToday,
 		NewLeadsDueToday: supply.DueNowNewLeads + supply.DueLaterTodayNewLeads,
 		WaitingOnStep:    supply.WaitingOnStep, WaitingOnCondition: supply.WaitingOnCondition, Held: supply.Held,
-		WaitingOnSender:      supply.WaitingOnSender,
+		WaitingOnSender: supply.WaitingOnSender, WaitingOnProviderLimit: supply.WaitingOnProviderLimit,
 		NewLeadsStartedToday: newLeadsToday, MaxNewLeadsPerDay: campaign.MaxNewLeadsPerDay, NextDueAt: supply.NextDueAt,
 	}
 	followUps := supply.DueNow + supply.DueLaterToday - plan.Leads.NewLeadsDueToday

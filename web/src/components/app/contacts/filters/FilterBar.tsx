@@ -57,6 +57,7 @@ const LEAD_STATUS: { id: LeadStatus; label: string }[] = [
     { id: "failed", label: "Failed" },
     { id: "paused", label: "Paused" },
     { id: "undeliverable", label: "Undeliverable" },
+    { id: "skipped", label: "Skipped" },
 ];
 
 const ENGAGEMENT: { id: LeadEngagement; label: string }[] = [

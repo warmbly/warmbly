@@ -190,7 +190,7 @@ const CAMPAIGN_SELECT = `id, name, description, status,
 		  utm_tracking, utm_source, utm_medium, utm_campaign,
 		  unsubscribe_mode,
 		  continuous, idle_since, stop_on_meeting,
-		  follow_up_sender, timezone_mode, warmup_graduation, review_leads, stop_on_company_reply, exclude_contacted, max_per_company, priority, allocation_mode, allocation_weight, reserved_slots`
+		  follow_up_sender, timezone_mode, warmup_graduation, review_leads, stop_on_company_reply, exclude_contacted, max_per_company, priority, allocation_mode, allocation_weight, reserved_slots, esp_rules`
 
 func getCampaign(rows db.Scannable, campaign *models.Campaign, extra ...any) error {
 	var dest []any = []any{
@@ -213,7 +213,7 @@ func getCampaign(rows db.Scannable, campaign *models.Campaign, extra ...any) err
 		&campaign.UnsubscribeMode,
 		&campaign.Continuous, &campaign.IdleSince, &campaign.StopOnMeeting,
 		&campaign.FollowUpSender, &campaign.TimezoneMode, &campaign.WarmupGraduation, &campaign.ReviewLeads, &campaign.StopOnCompanyReply,
-		&campaign.ExcludeContacted, &campaign.MaxPerCompany, &campaign.Priority, &campaign.AllocationMode, &campaign.AllocationWeight, &campaign.ReservedSlots,
+		&campaign.ExcludeContacted, &campaign.MaxPerCompany, &campaign.Priority, &campaign.AllocationMode, &campaign.AllocationWeight, &campaign.ReservedSlots, &campaign.ESPRules,
 	}
 	dest = append(dest, extra...)
 	return rows.Scan(
@@ -240,7 +240,7 @@ const CAMPAIGN_SELECT_FULL = `
 	c.utm_tracking, c.utm_source, c.utm_medium, c.utm_campaign,
 	c.unsubscribe_mode,
 	c.continuous, c.idle_since, c.stop_on_meeting,
-	c.follow_up_sender, c.timezone_mode, c.warmup_graduation, c.review_leads, c.stop_on_company_reply, c.exclude_contacted, c.max_per_company, c.priority, c.allocation_mode, c.allocation_weight, c.reserved_slots,
+	c.follow_up_sender, c.timezone_mode, c.warmup_graduation, c.review_leads, c.stop_on_company_reply, c.exclude_contacted, c.max_per_company, c.priority, c.allocation_mode, c.allocation_weight, c.reserved_slots, c.esp_rules,
 	COALESCE(array_agg(cet.tag_id) FILTER (WHERE cet.tag_id IS NOT NULL), '{}') AS email_tag_ids,
 	COALESCE(array_agg(cec.folder_id) FILTER (WHERE cec.folder_id IS NOT NULL), '{}') AS email_folder_ids
 `
@@ -503,6 +503,14 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 		}
 		espMatchMode = *data.ESPMatchMode
 	}
+	espRules := models.ESPRules{}
+	if data.ESPRules != nil {
+		rules, err := r.checkESPRules(ctx, *data.ESPRules, orgID, nil)
+		if err != nil {
+			return nil, err
+		}
+		espRules = rules
+	}
 	maxNewLeads := 0
 	if data.MaxNewLeadsPerDay != nil {
 		if err := validate.CampaignMaxNewLeads(*data.MaxNewLeadsPerDay); err != nil {
@@ -578,7 +586,7 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 			utm_tracking, utm_source, utm_medium, utm_campaign,
 			unsubscribe_mode, continuous, entry_delay_minutes,
 			stop_on_meeting, follow_up_sender, timezone_mode, warmup_graduation,
-			stop_on_company_reply, exclude_contacted, max_per_company, priority, allocation_mode, allocation_weight, reserved_slots,
+			stop_on_company_reply, exclude_contacted, max_per_company, priority, allocation_mode, allocation_weight, reserved_slots, esp_rules,
 			created_at, updated_at
 		) VALUES (
 			gen_random_uuid(), $1, $2, $3, $4,
@@ -593,7 +601,7 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 			$31, $32, $33, $34,
 			$35, $36, $37,
 			$38, $39, $40, $41,
-			$42, $43, $44, $45, $46, $47, $48,
+			$42, $43, $44, $45, $46, $47, $48, $49,
 			NOW(), NOW()
 		)
 		RETURNING %s
@@ -645,6 +653,7 @@ func (r *campaignRepository) Create(ctx context.Context, userID string, orgID *u
 		data.ExcludeContacted != nil && *data.ExcludeContacted,     // $43
 		maxPerCompany, // $44
 		campaign.Priority, campaign.AllocationMode, campaign.AllocationWeight, campaign.ReservedSlots,
+		espRules, // $49
 	}
 
 	row := tx.QueryRow(ctx, insertSQL, params...)
@@ -1397,6 +1406,19 @@ func (r *campaignRepository) Update(ctx context.Context, orgID, campaignID strin
 		args = append(args, *data.ESPMatchMode)
 		argPos++
 	}
+	if data.ESPRules != nil {
+		org, cid, perr := parseCampaignRef(orgID, campaignID)
+		if perr != nil {
+			return nil, errx.ErrInvalid
+		}
+		rules, err := r.checkESPRules(ctx, *data.ESPRules, &org, &cid)
+		if err != nil {
+			return nil, err
+		}
+		setClauses = append(setClauses, fmt.Sprintf("esp_rules = $%d", argPos))
+		args = append(args, rules)
+		argPos++
+	}
 	if data.MaxNewLeadsPerDay != nil {
 		if err := validate.CampaignMaxNewLeads(*data.MaxNewLeadsPerDay); err != nil {
 			return nil, err
@@ -1638,7 +1660,7 @@ func (r *campaignRepository) GetByID(ctx context.Context, campaignID uuid.UUID) 
 		&campaign.UnsubscribeMode,
 		&campaign.Continuous, &campaign.IdleSince, &campaign.StopOnMeeting,
 		&campaign.FollowUpSender, &campaign.TimezoneMode, &campaign.WarmupGraduation, &campaign.ReviewLeads, &campaign.StopOnCompanyReply,
-		&campaign.ExcludeContacted, &campaign.MaxPerCompany, &campaign.Priority, &campaign.AllocationMode, &campaign.AllocationWeight, &campaign.ReservedSlots,
+		&campaign.ExcludeContacted, &campaign.MaxPerCompany, &campaign.Priority, &campaign.AllocationMode, &campaign.AllocationWeight, &campaign.ReservedSlots, &campaign.ESPRules,
 		&campaign.EmailTags, &campaign.Folders,
 	)
 	if err != nil {
@@ -2873,4 +2895,44 @@ func (r *campaignRepository) LeadTimezones(ctx context.Context, orgID, campaignI
 		out.Zones = append(out.Zones, models.CampaignLeadZone{Timezone: zone, Country: geo.ZoneCountry(zone), Leads: leads})
 	}
 	return out, rows.Err()
+}
+
+// checkESPRules validates a campaign's provider rules and that every mailbox
+// they name belongs to the workspace. One the campaign's rules already hold is
+// let through, so a deleted mailbox never blocks an unrelated edit.
+func (r *campaignRepository) checkESPRules(ctx context.Context, in models.ESPRules, orgID, campaignID *uuid.UUID) (models.ESPRules, *errx.Error) {
+	rules, xerr := validate.CampaignESPRules(in)
+	if xerr != nil {
+		return nil, xerr
+	}
+	ids := rules.MailboxIDs()
+	if len(ids) == 0 {
+		return rules, nil
+	}
+	const q = `
+		SELECT EXISTS (
+			SELECT 1 FROM unnest($1::uuid[]) AS picked(id)
+			WHERE NOT EXISTS (SELECT 1 FROM email_accounts ea WHERE ea.id = picked.id AND ea.organization_id = $2)
+			  AND NOT EXISTS (
+				SELECT 1 FROM campaigns c, jsonb_each(c.esp_rules) rule
+				WHERE c.id = $3 AND c.organization_id = $2 AND rule.value -> 'mailboxes' ? picked.id::text
+			  )
+		)`
+	var unknown bool
+	if err := resultDB(ctx, r.DB).QueryRow(ctx, q, ids, orgID, campaignID).Scan(&unknown); err != nil {
+		db.CaptureError(err, q, []any{ids, orgID, campaignID}, "queryrow")
+		return nil, errx.InternalError()
+	}
+	if unknown {
+		return nil, errx.New(errx.BadRequest, "esp_rules name a mailbox that does not belong to this workspace")
+	}
+	return rules, nil
+}
+
+func parseCampaignRef(orgID, campaignID string) (org, campaign uuid.UUID, err error) {
+	if org, err = uuid.Parse(orgID); err != nil {
+		return
+	}
+	campaign, err = uuid.Parse(campaignID)
+	return
 }

@@ -89,6 +89,10 @@ var (
 	// moves on to the next lead and every other caller reschedules exactly as
 	// before; only the contact drawer, which words the reason, tests for it.
 	ErrSenderBusy = fmt.Errorf("%w: the mailbox this lead's sequence belongs to has no capacity left today", ErrLeadDeferred)
+
+	// ErrProviderUnmatched is the lead deferral ESP matching or a provider rule
+	// makes: no mailbox it allows can take this lead today.
+	ErrProviderUnmatched = fmt.Errorf("%w: no mailbox allowed for this recipient's provider", ErrLeadDeferred)
 )
 
 // DeferSlot is the wakeup time a caller must use after CalculateNextCampaignTime

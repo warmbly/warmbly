@@ -62,10 +62,10 @@ func (d Deps) registerCampaignTools(r *Registry) {
 
 	r.Register(Tool{
 		Name:        "list_campaign_leads",
-		Description: "List one campaign's leads with their derived status and per-status totals. Statuses: pending (queued, nothing sent), active (mid-sequence), completed (every step sent, no reply — these are the leads that went cold and need a follow-up), replied, bounced, paused (flow held, by an out-of-office auto-reply or by hand), undeliverable (address verification refused it, so the campaign never sends to it), unsubscribed. Use THIS to find cold leads or follow-up candidates; the inbox only shows received mail.",
+		Description: "List one campaign's leads with their derived status and per-status totals. Statuses: pending (queued, nothing sent), active (mid-sequence), completed (every step sent, no reply — these are the leads that went cold and need a follow-up), replied, bounced, paused (flow held, by an out-of-office auto-reply or by hand), undeliverable (address verification refused it, so the campaign never sends to it), skipped (the campaign skips the lead's email provider), unsubscribed. Use THIS to find cold leads or follow-up candidates; the inbox only shows received mail.",
 		InputSchema: objectSchema(map[string]any{
 			"campaign_id": strProp("The campaign's UUID (from list_campaigns)."),
-			"status":      enumProp("Optional lead-status filter.", "pending", "active", "completed", "replied", "bounced", "paused", "undeliverable", "unsubscribed"),
+			"status":      enumProp("Optional lead-status filter.", "pending", "active", "completed", "replied", "bounced", "paused", "undeliverable", "skipped", "unsubscribed"),
 			"limit":       intProp("Max leads (1-50, default 20)."),
 		}, "campaign_id"),
 		Risk:            generation.RiskRead,
@@ -129,6 +129,8 @@ func (d Deps) registerCampaignTools(r *Registry) {
 			"allocation_weight": weightProp(),
 			"reserved_slots":    reserveProp(),
 			"exclude_contacted": excludeContactedProp(),
+			"esp_match_mode":    espMatchModeProp(),
+			"esp_rules":         espRulesProp(),
 			"timezone_mode":     recipientClockProp(),
 			"timezone":          strProp("Campaign IANA timezone, also the fallback when the lead's timezone is unknown."),
 			"description":       campaignDescriptionProp("Optional description."),
@@ -200,6 +202,8 @@ func (d Deps) registerCampaignTools(r *Registry) {
 			"allocation_weight": weightProp(),
 			"reserved_slots":    reserveProp(),
 			"exclude_contacted": excludeContactedProp(),
+			"esp_match_mode":    espMatchModeProp(),
+			"esp_rules":         espRulesProp(),
 			"stop_on_company_reply": boolProp(
 				"Also stop a lead when someone else at its company (same email domain, never a free mail provider like gmail.com) writes a new email to the mailbox that emailed it. Off by default."),
 		}, scheduleProps()), "campaign_id"),
@@ -335,23 +339,25 @@ func (d Deps) updateCampaign(ctx context.Context, inv Invocation, args json.RawM
 		StopOnMeeting      *bool   `json:"stop_on_meeting"`
 		StopOnCompanyReply *bool   `json:"stop_on_company_reply"`
 		models.AllocationPatch
-		MaxPerCompany     *int    `json:"max_per_company"`
-		ExcludeContacted  *bool   `json:"exclude_contacted"`
-		OpenTracking      *bool   `json:"open_tracking"`
-		LinkTracking      *bool   `json:"link_tracking"`
-		UTMTracking       *bool   `json:"utm_tracking"`
-		UTMSource         *string `json:"utm_source"`
-		UTMMedium         *string `json:"utm_medium"`
-		UTMCampaign       *string `json:"utm_campaign"`
-		TextOnly          *bool   `json:"text_only"`
-		UnsubscribeHeader *bool   `json:"unsubscribe_header"`
-		UnsubscribeMode   *string `json:"unsubscribe_mode"`
-		RampEnabled       *bool   `json:"ramp_enabled"`
-		RampStart         *int    `json:"ramp_start"`
-		RampIncrement     *int    `json:"ramp_increment"`
-		RampCeiling       *int    `json:"ramp_ceiling"`
-		WarmupGraduation  *bool   `json:"warmup_graduation"`
-		EntryDelayMinutes *int    `json:"entry_delay_minutes"`
+		MaxPerCompany     *int             `json:"max_per_company"`
+		ExcludeContacted  *bool            `json:"exclude_contacted"`
+		ESPMatchMode      *string          `json:"esp_match_mode"`
+		ESPRules          *models.ESPRules `json:"esp_rules"`
+		OpenTracking      *bool            `json:"open_tracking"`
+		LinkTracking      *bool            `json:"link_tracking"`
+		UTMTracking       *bool            `json:"utm_tracking"`
+		UTMSource         *string          `json:"utm_source"`
+		UTMMedium         *string          `json:"utm_medium"`
+		UTMCampaign       *string          `json:"utm_campaign"`
+		TextOnly          *bool            `json:"text_only"`
+		UnsubscribeHeader *bool            `json:"unsubscribe_header"`
+		UnsubscribeMode   *string          `json:"unsubscribe_mode"`
+		RampEnabled       *bool            `json:"ramp_enabled"`
+		RampStart         *int             `json:"ramp_start"`
+		RampIncrement     *int             `json:"ramp_increment"`
+		RampCeiling       *int             `json:"ramp_ceiling"`
+		WarmupGraduation  *bool            `json:"warmup_graduation"`
+		EntryDelayMinutes *int             `json:"entry_delay_minutes"`
 		scheduleArgs
 	}](args)
 	if err != nil {
@@ -371,6 +377,8 @@ func (d Deps) updateCampaign(ctx context.Context, inv Invocation, args json.RawM
 		AllocationPatch:    in.AllocationPatch,
 		MaxPerCompany:      in.MaxPerCompany,
 		ExcludeContacted:   in.ExcludeContacted,
+		ESPMatchMode:       in.ESPMatchMode,
+		ESPRules:           in.ESPRules,
 		OpenTracking:       in.OpenTracking,
 		LinkTracking:       in.LinkTracking,
 		UTMTracking:        in.UTMTracking,
@@ -619,10 +627,12 @@ func (d Deps) createCampaignDraft(ctx context.Context, inv Invocation, args json
 		Name        string `json:"name"`
 		Description string `json:"description"`
 		models.AllocationPatch
-		MaxPerCompany    *int    `json:"max_per_company"`
-		ExcludeContacted *bool   `json:"exclude_contacted"`
-		TimezoneMode     *string `json:"timezone_mode"`
-		Timezone         *string `json:"timezone"`
+		MaxPerCompany    *int             `json:"max_per_company"`
+		ExcludeContacted *bool            `json:"exclude_contacted"`
+		ESPMatchMode     *string          `json:"esp_match_mode"`
+		ESPRules         *models.ESPRules `json:"esp_rules"`
+		TimezoneMode     *string          `json:"timezone_mode"`
+		Timezone         *string          `json:"timezone"`
 		Steps            []struct {
 			Subject     string                                  `json:"subject"`
 			Body        string                                  `json:"body"`
@@ -658,6 +668,8 @@ func (d Deps) createCampaignDraft(ctx context.Context, inv Invocation, args json
 		AllocationPatch:  in.AllocationPatch,
 		MaxPerCompany:    in.MaxPerCompany,
 		ExcludeContacted: in.ExcludeContacted,
+		ESPMatchMode:     in.ESPMatchMode,
+		ESPRules:         in.ESPRules,
 		TimezoneMode:     in.TimezoneMode,
 		Timezone:         in.Timezone,
 	})

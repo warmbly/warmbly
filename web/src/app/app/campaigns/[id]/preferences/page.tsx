@@ -24,6 +24,7 @@ import { FirstEmailSection } from "@/components/app/campaigns/preferences/Campai
 import { GuardrailsSection } from "@/components/app/campaigns/preferences/CampaignGuardrails";
 import { PlacementMonitorSection } from "@/components/app/campaigns/preferences/CampaignPlacementMonitor";
 import { guardrailValidationError } from "@/lib/helper/guardrail";
+import { espRulesError, sameEspRules } from "@/lib/espRules";
 import CampaignFolderField from "@/components/app/campaigns/CampaignFolderField";
 import CampaignDangerZone from "@/components/app/campaigns/preferences/CampaignDangerZone";
 import useUpdateCampaign from "@/lib/api/hooks/app/campaigns/useUpdateCampaign";
@@ -291,6 +292,7 @@ export default function CampaignPreferences() {
 
             // ESP matching + new-lead throttle
             ...(newData.esp_match_mode !== campaign.esp_match_mode && { esp_match_mode: newData.esp_match_mode }),
+            ...(!sameEspRules(newData.esp_rules, campaign.esp_rules) && { esp_rules: newData.esp_rules ?? {} }),
             ...(newData.max_new_leads_per_day !== campaign.max_new_leads_per_day && {
                 max_new_leads_per_day: newData.max_new_leads_per_day,
             }),
@@ -352,6 +354,8 @@ export default function CampaignPreferences() {
         }
         const guardrail = guardrailValidationError(newData);
         if (guardrail) return guardrail;
+        const rules = espRulesError(newData.esp_rules);
+        if (rules) return rules;
         // Sending accounts: nothing selected is valid — it means "all active
         // mailboxes", so there is no minimum-selection requirement anymore.
         return null;
@@ -383,6 +387,9 @@ export default function CampaignPreferences() {
                         if ((data.max_per_company !== undefined && saved?.max_per_company !== data.max_per_company)
                             || (data.exclude_contacted !== undefined && saved?.exclude_contacted !== data.exclude_contacted)) {
                             throw new Error("The server did not store the outreach limits. Try again in a few minutes.");
+                        }
+                        if (data.esp_rules !== undefined && !sameEspRules(saved?.esp_rules, data.esp_rules)) {
+                            throw new Error("The server did not store the provider rules. Try again in a few minutes.");
                         }
                         // A backend from before this setting ignores it and omits it, so only a matching answer proves either value was stored.
                         if (data.stop_on_company_reply !== undefined && saved?.stop_on_company_reply !== data.stop_on_company_reply) {
@@ -444,7 +451,7 @@ export default function CampaignPreferences() {
                         <div className="space-y-2 rounded-md border border-slate-200 p-3">
                             <h4 className="text-[12.5px] font-medium text-slate-900">If this campaign runs today</h4>
                             {(accountsDirty || !sameIdSet(newData.email_tags ?? [], campaign.email_tags ?? []) || newData.daily_limit !== campaign.daily_limit
-                                || newData.esp_match_mode !== campaign.esp_match_mode || newData.max_new_leads_per_day !== campaign.max_new_leads_per_day
+                                || newData.esp_match_mode !== campaign.esp_match_mode || !sameEspRules(newData.esp_rules, campaign.esp_rules) || newData.max_new_leads_per_day !== campaign.max_new_leads_per_day
                                 || newData.ramp_enabled !== campaign.ramp_enabled || newData.ramp_start !== campaign.ramp_start
                                 || newData.ramp_increment !== campaign.ramp_increment || newData.ramp_ceiling !== campaign.ramp_ceiling) && (
                                 <p className="text-[11.5px] text-amber-700">Previewing priority and allocation with your saved mailboxes and limits. Save other edits to include them.</p>

@@ -52,7 +52,7 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 			contact_order_by, contact_order_dir, contact_order_field,
 			sender_strategy, rotation_mode, follow_up_sender,
 			ramp_enabled, ramp_start, ramp_increment, ramp_ceiling, ramp_level, ramp_level_date,
-			esp_match_mode, max_new_leads_per_day, prioritize_new_leads, continuous, entry_delay_minutes,
+			esp_match_mode, esp_rules, max_new_leads_per_day, prioritize_new_leads, continuous, entry_delay_minutes,
 			tracking_domain, tracking_domain_verified, tracking_domain_verified_at,
 			guardrail_enabled, guardrail_bounce_rate_max, guardrail_complaint_rate_max,
 			guardrail_reply_rate_min, guardrail_min_sample, guardrail_window_days,
@@ -71,7 +71,7 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 			contact_order_by, contact_order_dir, contact_order_field,
 			sender_strategy, rotation_mode, follow_up_sender,
 			ramp_enabled, ramp_start, ramp_increment, ramp_ceiling, 0, NULL,
-			esp_match_mode, max_new_leads_per_day, prioritize_new_leads, continuous, entry_delay_minutes,
+			esp_match_mode, esp_rules, max_new_leads_per_day, prioritize_new_leads, continuous, entry_delay_minutes,
 			'', false, NULL,
 			guardrail_enabled, guardrail_bounce_rate_max, guardrail_complaint_rate_max,
 			guardrail_reply_rate_min, guardrail_min_sample, guardrail_window_days,
@@ -111,6 +111,11 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 		db.CaptureError(err, copySettings, []any{in.SourceID, in.NewID}, "exec")
 		return nil, nil, err
 	}
+	if scrubFor != nil {
+		if err := dropRuleMailboxesTx(ctx, tx, in.NewID); err != nil {
+			return nil, nil, err
+		}
+	}
 	if err := rewriteCopiedBodiesTx(ctx, tx, in.NewID, in.URLRewrites); err != nil {
 		return nil, nil, err
 	}
@@ -127,6 +132,24 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 		return nil, nil, err
 	}
 	return campaign, review, nil
+}
+
+// dropRuleMailboxesTx clears the source workspace's mailboxes out of a copy's provider rules.
+func dropRuleMailboxesTx(ctx context.Context, tx pgx.Tx, campaignID uuid.UUID) error {
+	const read, write = `SELECT esp_rules FROM campaigns WHERE id = $1`, `UPDATE campaigns SET esp_rules = $2 WHERE id = $1`
+	var rules models.ESPRules
+	if err := tx.QueryRow(ctx, read, campaignID).Scan(&rules); err != nil {
+		db.CaptureError(err, read, []any{campaignID}, "queryrow")
+		return err
+	}
+	if len(rules.MailboxIDs()) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, write, campaignID, rules.WithoutMailboxes()); err != nil {
+		db.CaptureError(err, write, []any{campaignID}, "exec")
+		return err
+	}
+	return nil
 }
 
 // rewriteCopiedBodiesTx points the copied steps and variants at the

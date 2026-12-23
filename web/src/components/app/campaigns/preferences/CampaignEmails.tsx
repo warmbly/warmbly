@@ -11,6 +11,8 @@ import type Campaign from "@/lib/api/models/app/campaigns/Campaign";
 import { Label, NumberInput } from "@/components/ui/field";
 import { EmailListInput, OptionSelect, SettingRow, Toggle } from "./components/CampaignPreferenceBoolBox";
 import EspCoveragePanel from "./EspCoveragePanel";
+import ProviderRules from "./ProviderRules";
+import useCampaignPool from "./useCampaignPool";
 import RampUpChoice from "@/components/app/campaigns/RampUpChoice";
 
 type SetCampaign = React.Dispatch<React.SetStateAction<Campaign>>;
@@ -153,7 +155,7 @@ export function RotationRampSection({
     );
 }
 
-/** ESP matching — the mode control + the visual coverage panel. */
+/** ESP matching — the mode control, provider rules and the visual coverage panel. */
 export function EspMatchingSection({
     newCampaign,
     setNewCampaign,
@@ -163,8 +165,10 @@ export function EspMatchingSection({
     setNewCampaign: SetCampaign;
     explicitAccounts: string[];
 }) {
+    const rules = newCampaign.esp_rules ?? {};
+    const { pool, emails, isLoading, complete } = useCampaignPool(newCampaign.email_tags, explicitAccounts);
     return (
-        <div className="space-y-4">
+        <div className="space-y-5">
             <SettingRow
                 title="Provider matching"
                 description="Match the sending mailbox provider to the recipient's provider (e.g. Google → Google)."
@@ -183,10 +187,18 @@ export function EspMatchingSection({
                     />
                 }
             />
+            <ProviderRules
+                rules={rules}
+                onChange={(v) => setNewCampaign((bef) => ({ ...bef, esp_rules: v }))}
+                pool={pool}
+                allMailboxes={emails}
+                loading={!complete}
+            />
             <EspCoveragePanel
                 mode={newCampaign.esp_match_mode}
-                emailTags={newCampaign.email_tags}
-                explicitAccounts={explicitAccounts}
+                rules={rules}
+                pool={pool}
+                loading={isLoading}
                 campaignId={newCampaign.id}
             />
         </div>

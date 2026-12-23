@@ -30,15 +30,23 @@ func planSenderDemand(c *models.Campaign, plan *models.CampaignSendPlan, supply 
 		return 0
 	}
 	slices.SortFunc(available, func(i, j int) int { return bytes.Compare(plan.Mailboxes[i].ID[:], plan.Mailboxes[j].ID[:]) })
-	// The empty family is a wildcard. Use the same host detection as dispatch,
-	// including Google and Microsoft mailboxes connected by app password.
+	// The empty key is a wildcard. A strict policy narrows the pool to the
+	// mailboxes dispatch would allow; prefer can still use everyone.
 	pools := map[string][]int{"": available}
-	if c.ESPMatchMode == "strict" {
-		for _, i := range available {
-			if family := senderESP(accounts[i]); family != "" {
-				pools[family] = append(pools[family], i)
+	poolFor := func(g repository.DemandGroup) string {
+		p := campaignProviderPolicy(c, g.ESPRule, g.Provider)
+		if !p.strict {
+			return ""
+		}
+		if _, ok := pools[p.key]; !ok {
+			pools[p.key] = nil
+			for _, i := range available {
+				if p.match(accounts[i]) {
+					pools[p.key] = append(pools[p.key], i)
+				}
 			}
 		}
+		return p.key
 	}
 	type batch struct {
 		index    int
@@ -77,8 +85,8 @@ func planSenderDemand(c *models.Campaign, plan *models.CampaignSendPlan, supply 
 		b := batch{index: -1, follow: g.FollowUp, count: count, at: at, loc: zones[zone]}
 		if j, ok := indices[g.Sender]; ok && !c.FollowUpSender.Rotates() && plan.Mailboxes[j].Demand.Room > 0 {
 			b.index = j
-		} else if c.ESPMatchMode == "strict" {
-			b.provider = g.Provider
+		} else {
+			b.provider = poolFor(g)
 			if len(pools[b.provider]) == 0 {
 				continue
 			}

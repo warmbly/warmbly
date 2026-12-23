@@ -93,6 +93,8 @@ type ContactSequencePair struct {
 	// its first email was reserved. The placer sends from it rather than
 	// rotating, so every step of one conversation comes from one address.
 	AssignedSender *uuid.UUID
+	// ESPRule keys the campaign's provider rule for this recipient, empty when none applies.
+	ESPRule string
 }
 
 type CampaignSequencePair struct {
@@ -1596,6 +1598,28 @@ func undeliverableClause(cp string) string {
 	)
 }
 
+// recipientRuleKey is the esp_rules key governing contact c in campaign cp, "" when no rule does.
+// It mirrors models.ESPRules.ForHost: a host's own rule, then its family's. A checked domain with
+// no known provider is "other"; one the provider sweep has not read has no key yet.
+func recipientRuleKey(cp string) string {
+	return `CASE WHEN c.email = '' OR ` + cp + `.esp_rules = '{}'::jsonb THEN ''
+		WHEN c.mail_host <> '' AND ` + cp + `.esp_rules ? c.mail_host THEN c.mail_host
+		WHEN ` + cp + `.esp_rules ? (` + recipientFamily + `) THEN ` + recipientFamily + `
+		ELSE '' END`
+}
+
+const recipientFamily = `CASE c.esp_provider WHEN 'gmail' THEN 'google' WHEN 'outlook' THEN 'microsoft' WHEN 'other' THEN 'other'
+		ELSE CASE WHEN c.esp_resolved_at IS NOT NULL OR c.mail_host <> '' THEN 'other' ELSE '' END END`
+
+// recipientSkipped matches a contact c whose provider campaign cp skips.
+func recipientSkipped(cp string) string {
+	return `COALESCE(` + cp + `.esp_rules -> (` + recipientRuleKey(cp) + `) ->> 'action' = 'skip', false)`
+}
+
+func providerSkippedClause(campaignID string) string {
+	return `EXISTS (SELECT 1 FROM campaigns sk WHERE sk.id = ` + campaignID + ` AND ` + recipientSkipped("sk") + `)`
+}
+
 // FindRoutedPairs selects the (contact, step) pairs to send by FOLLOWING THE
 // FLOW graph. For each contact, the next step is the route out of their
 // last-sent step:
@@ -1857,7 +1881,7 @@ func routeWindow(campaignID uuid.UUID, router *campaignRouter, window []uuid.UUI
 			noteDue(back, true)
 			continue
 		}
-		*pairs = append(*pairs, ContactSequencePair{ContactID: contactID, SequenceID: *res.Target, IsNewLead: res.IsNewLead, Instant: res.Instant, NotBefore: res.DueAt, AssignedSender: in.sender})
+		*pairs = append(*pairs, ContactSequencePair{ContactID: contactID, SequenceID: *res.Target, IsNewLead: res.IsNewLead, Instant: res.Instant, NotBefore: res.DueAt, AssignedSender: in.sender, ESPRule: res.ESPRule})
 		if len(*pairs) >= limit {
 			// A full batch makes the deferral times collected so far
 			// irrelevant: the caller is sending, not waiting. Stop before
@@ -1957,7 +1981,7 @@ func (r *campaignProgressRepository) hydrateRoutedLeads(ctx context.Context, que
 		var in routeInput
 		var contactID uuid.UUID
 		if serr := rows.Scan(&contactID, &in.addedAt, &in.sender, &in.lastSeq, &in.sentAt, &in.openedAt, &in.clickedAt, &in.repliedAt, &in.replyClass, &in.aiLabel, &in.replyIntent, &in.sentIDs, &in.hasReplied, &in.hasBooked,
-			&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource, &in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil); serr != nil {
+			&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource, &in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil, &in.espRule, &in.providerPending); serr != nil {
 			return nil, serr
 		}
 		out[contactID] = in
@@ -1982,8 +2006,8 @@ type ContactRoute struct {
 	// WaitUntil is when an undecided condition window closes.
 	WaitUntil *time.Time
 	// Excluded names the pre-send gate that keeps routing from ever offering
-	// the contact: "bounced", "failed", "suppressed", "undeliverable" or
-	// "not_a_lead". Empty when routing considers them.
+	// the contact: "bounced", "failed", "suppressed", "undeliverable",
+	// "provider_skipped", "already_contacted", "company_limit" or "not_a_lead". Empty when routing considers them.
 	Excluded string
 	// LastSentStep is the step the contact is on now (nil before any send).
 	LastSentStep *uuid.UUID
@@ -1997,7 +2021,21 @@ type ContactRoute struct {
 	Hold *models.LeadHold
 	// StoppedBy names the campaign stop rule that ended the flow, empty when none did.
 	StoppedBy string
+	// ESPRule keys the provider rule governing the contact, empty when none does.
+	ESPRule string
+	// ProviderWait is set when DueAt is the provider rules' doing.
+	ProviderWait ProviderWait
 }
+
+// ProviderWait is what a lead waits for because of the campaign's provider rules.
+type ProviderWait string
+
+const (
+	// ProviderWaitDetect: the lead's provider is not read yet, so no rule can be applied.
+	ProviderWaitDetect ProviderWait = "detect"
+	// ProviderWaitLimit: today's limit for the lead's provider is spent.
+	ProviderWaitLimit ProviderWait = "limit"
+)
 
 // The campaign stop rules a ContactRoute.StoppedBy can name.
 const (
@@ -2006,7 +2044,8 @@ const (
 )
 
 // Keep lead previews, today's supply and routing on the same exclusion rule as both reservation triggers.
-const outreachExclusion = `CASE WHEN outreach.max_per_company > 0 OR outreach.exclude_contacted
+var outreachExclusion = `CASE WHEN ` + recipientSkipped("outreach") + ` THEN 'provider_skipped'
+	WHEN outreach.max_per_company > 0 OR outreach.exclude_contacted
 	THEN outreach_exclusion(outreach.organization_id, outreach.id, c.id, outreach_company_key(c.email, c.company, c.custom_fields),
 		outreach.max_per_company, outreach.exclude_contacted)
 	ELSE '' END`
@@ -2071,7 +2110,7 @@ func (r *campaignProgressRepository) RouteContact(ctx context.Context, campaignI
 		&in.addedAt, &in.sender, &in.lastSeq, &in.sentAt, &in.openedAt, &in.clickedAt, &in.repliedAt, &in.replyClass, &in.aiLabel, &in.replyIntent, &in.sentIDs,
 		&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource,
 		&in.hasReplied, &in.hasBooked, &bounced, &failed, &suppressed, &undeliverable, &outreachReason,
-		&in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil,
+		&in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil, &in.espRule, &in.providerPending,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &ContactRoute{Excluded: "not_a_lead"}, nil
@@ -2098,6 +2137,7 @@ func (r *campaignProgressRepository) RouteContact(ctx context.Context, campaignI
 	res := router.route(campaignID, contactID, in)
 	out.Target, out.IsNewLead, out.Instant, out.DueAt, out.WaitUntil = res.Target, res.IsNewLead, res.Instant, res.DueAt, res.WaitUntil
 	out.Hold, out.StoppedBy = res.Hold, res.StoppedBy
+	out.ESPRule, out.ProviderWait = res.ESPRule, res.ProviderWait
 	return out, nil
 }
 
@@ -2129,6 +2169,10 @@ type routeInput struct {
 	// deferredSteps[i] is not offered to this contact before deferredUntil[i] (DeferStep).
 	deferredSteps []uuid.UUID
 	deferredUntil []time.Time
+	// espRule keys the provider rule governing this lead, "" when none does.
+	espRule string
+	// providerPending: the campaign has provider rules and this lead's provider is not read yet, so it waits for the sweep.
+	providerPending bool
 }
 
 // stepDeferredUntil is when a step deferred for this contact is offered again, nil when it is not deferred.
@@ -2153,10 +2197,11 @@ func (in routeInput) socialReplied() map[string]time.Time {
 	return out
 }
 
-// routeSignalColumns and routeSignalJoin are the social facts and step deferrals every routing query selects, last, in this order.
+// routeSignalColumns and routeSignalJoin are the social facts, step deferrals and provider rule every routing query selects, last, in this order.
 // Connection and pending invites count the campaign's rows and any row with one of its accounts; replies and Open Profile only its own.
-const routeSignalColumns = `so.connected_at, COALESCE(so.invite_pending, false), COALESCE(so.reply_channels, '{}'), COALESCE(so.reply_ats, '{}'), so.open_profile,
-		COALESCE(dr.steps, '{}'), COALESCE(dr.retry_until, '{}')`
+var routeSignalColumns = `so.connected_at, COALESCE(so.invite_pending, false), COALESCE(so.reply_channels, '{}'), COALESCE(so.reply_ats, '{}'), so.open_profile,
+		COALESCE(dr.steps, '{}'), COALESCE(dr.retry_until, '{}'),
+		(` + recipientRuleKey("outreach") + `), (outreach.esp_rules <> '{}'::jsonb AND c.email <> '' AND ` + recipientFamily + ` = '')`
 
 const routeSignalJoin = `
 		LEFT JOIN LATERAL (
@@ -2270,6 +2315,13 @@ type campaignRouter struct {
 	// campaignCreatedAt stands in as the entry time for a lead added before
 	// campaign_leads.added_at existed (the column is nullable and unbackfilled).
 	campaignCreatedAt time.Time
+	// providerRoom is what each capped provider rule has left today, by rule key.
+	providerRoom map[string]int
+}
+
+// nextBudgetDay is when every daily counter resets: midnight UTC.
+func (cr *campaignRouter) nextBudgetDay() time.Time {
+	return cr.now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
 }
 
 type routeStep struct {
@@ -2296,6 +2348,39 @@ type routeResult struct {
 // stop_on_reply. Returns nil when the campaign has no steps.
 func (r *campaignProgressRepository) loadRouter(ctx context.Context, campaignID uuid.UUID) (*campaignRouter, error) {
 	return loadCampaignRouter(ctx, resultDB(ctx, r.db), campaignID)
+}
+
+// loadProviderRoom is each capped rule's limit less the emails reserved or sent to its provider since dayStart.
+func loadProviderRoom(ctx context.Context, q sendResultDB, campaignID uuid.UUID, rules models.ESPRules, dayStart time.Time) (map[string]int, error) {
+	room := make(map[string]int, len(rules))
+	for key, rule := range rules {
+		if rule.DailyLimit > 0 {
+			room[key] = rule.DailyLimit
+		}
+	}
+	rows, err := q.Query(ctx, `
+		SELECT `+recipientRuleKey("outreach")+` AS rule_key, COUNT(*)
+		FROM campaign_contact_progress p
+		JOIN campaigns outreach ON outreach.id = p.campaign_id
+		JOIN contacts c ON c.id = p.contact_id
+		JOIN sequences s ON s.id = p.sequence_id AND s.kind = 'email'
+		WHERE p.campaign_id = $1 AND (p.sent_at >= $2 OR (p.sent_at IS NULL AND p.dispatched_at >= $2))
+		GROUP BY 1`, campaignID, dayStart)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var sent int
+		if err := rows.Scan(&key, &sent); err != nil {
+			return nil, err
+		}
+		if left, ok := room[key]; ok {
+			room[key] = max(0, left-sent)
+		}
+	}
+	return room, rows.Err()
 }
 
 func loadCampaignRouter(ctx context.Context, q sendResultDB, campaignID uuid.UUID) (*campaignRouter, error) {
@@ -2342,10 +2427,16 @@ func loadCampaignRouter(ctx context.Context, q sendResultDB, campaignID uuid.UUI
 	// reply branch's path (its actions AND any follow-up emails) runs to
 	// completion. Compute the reply-flow step set once and load the flag.
 	var entryDelayMinutes int
+	var espRules models.ESPRules
 	if serr := q.QueryRow(ctx,
-		`SELECT stop_on_reply, stop_on_meeting, entry_delay_minutes, created_at FROM campaigns WHERE id = $1`,
-		campaignID).Scan(&cr.stopOnReply, &cr.stopOnMeeting, &entryDelayMinutes, &cr.campaignCreatedAt); serr != nil {
+		`SELECT stop_on_reply, stop_on_meeting, entry_delay_minutes, created_at, esp_rules FROM campaigns WHERE id = $1`,
+		campaignID).Scan(&cr.stopOnReply, &cr.stopOnMeeting, &entryDelayMinutes, &cr.campaignCreatedAt, &espRules); serr != nil {
 		return nil, serr
+	}
+	if espRules.HasDailyLimit() {
+		if cr.providerRoom, err = loadProviderRoom(ctx, q, campaignID, espRules, cr.nextBudgetDay().Add(-24*time.Hour)); err != nil {
+			return nil, err
+		}
 	}
 	cr.entryDelay = time.Duration(entryDelayMinutes) * time.Minute
 	if cr.stopOnReply || cr.stopOnMeeting {
@@ -2481,7 +2572,7 @@ func (cr *campaignRouter) routeReplyOnly(fromID uuid.UUID, prog *CampaignContact
 // step for a new lead, otherwise the route out of their last-sent step, with
 // the loop guard and the step's wait applied.
 func (cr *campaignRouter) route(campaignID, contactID uuid.UUID, in routeInput) ContactRoute {
-	out := ContactRoute{LastSentStep: in.lastSeq, IsNewLead: in.lastSeq == nil}
+	out := ContactRoute{LastSentStep: in.lastSeq, IsNewLead: in.lastSeq == nil, ESPRule: in.espRule}
 	if in.pauseSource == "send_recovery" {
 		out.Hold = in.liveHold(cr.now)
 		return out
@@ -2576,6 +2667,20 @@ func (cr *campaignRouter) route(campaignID, contactID uuid.UUID, in routeInput) 
 	if at := in.stepDeferredUntil(*out.Target); at != nil && (out.Hold == nil || out.Hold.Until != nil) &&
 		(out.DueAt == nil || out.DueAt.Before(*at)) {
 		out.DueAt = at
+	}
+	if out.Hold != nil && out.Hold.Until == nil {
+		return out
+	}
+	floor := func(at time.Time, why ProviderWait) {
+		if out.DueAt == nil || out.DueAt.Before(at) {
+			out.DueAt, out.ProviderWait = &at, why
+		}
+	}
+	if in.providerPending {
+		floor(cr.now.Add(2*config.ContactMailHostIntervalSeconds*time.Second), ProviderWaitDetect)
+	}
+	if room, capped := cr.providerRoom[in.espRule]; capped && room <= 0 && cr.isEmailStep(*out.Target) {
+		floor(cr.nextBudgetDay(), ProviderWaitLimit)
 	}
 	return out
 }
@@ -2808,7 +2913,7 @@ func (r *campaignProgressRepository) CountUndeliverableLeads(ctx context.Context
 		var in routeInput
 		var contactID uuid.UUID
 		if serr := rows.Scan(&contactID, &in.addedAt, &in.lastSeq, &in.sentAt, &in.openedAt, &in.clickedAt, &in.repliedAt, &in.replyClass, &in.aiLabel, &in.replyIntent, &in.sentIDs, &in.hasReplied, &in.hasBooked,
-			&in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil); serr != nil {
+			&in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil, &in.espRule, &in.providerPending); serr != nil {
 			return 0, serr
 		}
 		res := router.route(campaignID, contactID, in)
@@ -3280,6 +3385,8 @@ type LeadSupply struct {
 	// WaitingOnSender is the due email steps whose own mailbox has nothing
 	// left today; each contact keeps the address they first heard from.
 	WaitingOnSender int
+	// WaitingOnProviderLimit is the leads past today's limit for their provider.
+	WaitingOnProviderLimit int
 	// NextDueAt is the soonest moment a waiting lead becomes due.
 	NextDueAt *time.Time
 }
@@ -3289,6 +3396,8 @@ type DemandGroup struct {
 	Sender   uuid.UUID
 	Zone     string
 	Provider string
+	// ESPRule keys the provider rule governing the lead, "" when none does.
+	ESPRule  string
 	FollowUp bool
 	DueAt    time.Time
 }
@@ -3320,13 +3429,31 @@ func (r *campaignProgressRepository) LeadSupply(ctx context.Context, campaignID 
 			out.NextDueAt = &t
 		}
 	}
+	tally := func(key DemandGroup, later bool) {
+		due, newLeads := &out.DueNow, &out.DueNowNewLeads
+		if later {
+			due, newLeads = &out.DueLaterToday, &out.DueLaterTodayNewLeads
+		}
+		*due++
+		if !key.FollowUp {
+			*newLeads++
+		}
+		out.Demand[key]++
+	}
+	// A capped provider's leads are held back until all are known, then the
+	// follow-ups and the earliest due take what the limit has left.
+	type cappedLead struct {
+		key   DemandGroup
+		later bool
+	}
+	capped := make(map[string][]cappedLead)
 	var recipient models.Contact
 	for rows.Next() {
 		var in routeInput
 		var zone string
 		var contactID uuid.UUID
 		if serr := rows.Scan(&contactID, &in.addedAt, &in.sender, &in.lastSeq, &in.sentAt, &in.openedAt, &in.clickedAt, &in.repliedAt, &in.replyClass, &in.aiLabel, &in.replyIntent, &in.sentIDs, &in.hasReplied, &in.hasBooked,
-			&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource, &in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil, &zone, &recipient.Email, &recipient.ESPProvider); serr != nil {
+			&in.pausedAt, &in.pausedUntil, &in.pauseReason, &in.pauseSource, &in.socialConnectedAt, &in.socialInvitePending, &in.socialReplyChannels, &in.socialReplyAts, &in.socialOpenProfile, &in.deferredSteps, &in.deferredUntil, &in.espRule, &in.providerPending, &zone, &recipient.Email, &recipient.ESPProvider); serr != nil {
 			return nil, serr
 		}
 		res := router.route(campaignID, contactID, in)
@@ -3344,6 +3471,10 @@ func (r *campaignProgressRepository) LeadSupply(ctx context.Context, campaignID 
 		later := res.DueAt != nil && res.DueAt.After(router.dueBy)
 		if later {
 			noteDue(*res.DueAt)
+			if res.ProviderWait == ProviderWaitLimit {
+				out.WaitingOnProviderLimit++
+				continue
+			}
 			if !res.DueAt.Before(until) {
 				out.WaitingOnStep++
 				continue
@@ -3353,18 +3484,7 @@ func (r *campaignProgressRepository) LeadSupply(ctx context.Context, campaignID 
 			out.WaitingOnSender++
 			continue
 		}
-		if later {
-			out.DueLaterToday++
-			if res.IsNewLead {
-				out.DueLaterTodayNewLeads++
-			}
-		} else {
-			out.DueNow++
-			if res.IsNewLead {
-				out.DueNowNewLeads++
-			}
-		}
-		key := DemandGroup{Zone: zone, FollowUp: !res.IsNewLead, DueAt: router.now}
+		key := DemandGroup{Zone: zone, ESPRule: res.ESPRule, FollowUp: !res.IsNewLead, DueAt: router.now}
 		if recipient.Email != "" || recipient.ESPProvider != "" {
 			key.Provider = recipient.RecipientESP()
 		}
@@ -3374,7 +3494,33 @@ func (r *campaignProgressRepository) LeadSupply(ctx context.Context, campaignID 
 		if res.DueAt != nil && res.DueAt.After(router.now) {
 			key.DueAt = *res.DueAt
 		}
-		out.Demand[key]++
+		if _, ok := router.providerRoom[res.ESPRule]; ok {
+			capped[res.ESPRule] = append(capped[res.ESPRule], cappedLead{key, later})
+			continue
+		}
+		tally(key, later)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for rule, leads := range capped {
+		slices.SortStableFunc(leads, func(a, b cappedLead) int {
+			if a.key.FollowUp != b.key.FollowUp {
+				if a.key.FollowUp {
+					return -1
+				}
+				return 1
+			}
+			return a.key.DueAt.Compare(b.key.DueAt)
+		})
+		room := min(router.providerRoom[rule], len(leads))
+		for _, l := range leads[:room] {
+			tally(l.key, l.later)
+		}
+		if rest := len(leads) - room; rest > 0 {
+			out.WaitingOnProviderLimit += rest
+			noteDue(router.nextBudgetDay())
+		}
+	}
+	return out, nil
 }

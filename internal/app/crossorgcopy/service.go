@@ -186,6 +186,9 @@ func (s *Service) copyInto(ctx context.Context, caller Caller, src *source, dest
 		if skipped > 0 {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("%d attachment(s) could not be copied and were left out.", skipped))
 		}
+		if !same && len(src.campaign.ESPRules.MailboxIDs()) > 0 {
+			res.Warnings = append(res.Warnings, "Mailboxes picked in the provider rules stayed behind. Check the copy's provider rules before you start it.")
+		}
 		in := repository.CopyCampaignAcrossInput{
 			SourceOrgID:  caller.SourceOrgID,
 			DestOrgID:    dest,

@@ -262,6 +262,31 @@ A paused campaign or one with no eligible work left today releases its unused sh
 
 **ESP matching** optionally aligns sender and recipient providers (Google to Google, Microsoft to Microsoft). The recipient's provider is read from their domain's mail records, so a lead on a company domain hosted by Google Workspace or Microsoft 365 is matched too, not only `gmail.com` and `outlook.com` addresses; the contacts list shows it as a badge on each contact's avatar. A mailbox connected with an app password to Google Workspace or Microsoft 365 counts as that provider. Under **Settings** > **ESP matching**, the coverage panel shows how many of the campaign's leads are on Google, Microsoft and other providers, and which of your mailboxes serve each. **Prefer same** falls back to any mailbox when no same-provider one is free; **Strict same** makes the contact wait instead. A contact left waiting this way waits alone: the campaign moves on to the next lead in the queue rather than stopping, and comes back to them when a matching mailbox is free. An unknown recipient provider never blocks a send. Like rotation, it applies to a lead's first email: a follow-up goes out from the mailbox the contact already knows, unless the campaign [rotates follow-ups](#follow-ups-from-other-mailboxes), which matches each step.
 
+### Provider rules
+
+**Provider rules**, in the same **ESP matching** section, give leads on one email provider their own treatment. Choose **Add a provider rule**, then who it is for: everyone on **Google**, **Microsoft** or **Other providers**, or one provider such as Gmail, Google Workspace, Outlook.com, Yahoo Mail or Zoho Mail. Leads without a rule keep following provider matching.
+
+| Rule | What happens to these leads |
+| --- | --- |
+| Follow provider matching | Same as having no rule. Use it to set only a daily limit, or to leave one provider out of a wider rule |
+| Send from any mailbox | Provider matching is ignored for them |
+| Prefer these senders | The mailboxes you pick go first, and any other mailbox is used when none of them is free |
+| Only these senders | They wait until one of the mailboxes you pick is free |
+| Never these senders | Every mailbox except the ones you pick may write to them |
+| Skip these leads | This campaign does not email them |
+
+Senders can be every mailbox on a provider, single mailboxes, or both. A rule for one provider replaces the rule for its group: with Google set to skip and Gmail set to **Send from any mailbox**, the campaign emails Gmail addresses and leaves out Google Workspace ones.
+
+**Daily limit** caps how many emails this campaign sends to that provider in a day, follow-ups included. `0` is no limit. Leads past it wait for the next day, which starts at midnight UTC, while the rest of the campaign keeps sending. When a rule for one provider sits inside a group with a rule, each counts its own leads.
+
+- Like matching, a rule picks the mailbox for a lead's first email, and for each follow-up when follow-ups rotate. A lead already in the sequence keeps its mailbox. Skipping and daily limits apply to every email.
+- Skipped leads stay in the campaign as **Skipped**, even if they were already in the sequence. Social steps stop for them too. Remove the rule and they continue where they stopped. If the campaign has already finished, start it again.
+- While a campaign has rules, a lead whose provider has not been read yet waits until it is, usually within a minute. A provider that cannot be determined counts as **Other providers**.
+- The coverage panel shows which mailboxes may write to each provider. **Waiting** means no mailbox in the campaign is allowed to, so those leads are not emailed until you add one or change the rule.
+- A campaign cannot skip every provider.
+
+Rules belong to one campaign and are not the workspace suppression list: other campaigns can still email the same people. **Duplicate** keeps them. **Copy to workspace…** keeps them too, except for single mailboxes, which stay behind; a rule left without senders goes back to following provider matching.
+
 ### When a lead's mailbox is busy, or gone
 
 Two things can happen to a lead's mailbox, and Warmbly treats them differently:
@@ -379,6 +404,7 @@ A lead can also be taken out again: the remove button on a lead's row, or **Remo
 | Status | Meaning |
 |--------|---------|
 | Queued | In the campaign, not emailed yet |
+| Skipped | On an email provider this campaign [skips](#provider-rules) |
 | Processing | Some but not all steps sent, still moving |
 | Done | Every step sent, no reply or bounce |
 | Replied | Contact replied. With stop on reply on, the cold sequence stops (a reply branch still runs); with it off, the follow-ups continue |

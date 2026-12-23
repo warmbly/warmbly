@@ -19,7 +19,7 @@ import (
 // the service.
 func (r *contactRepository) ListCampaignStates(ctx context.Context, orgID, contactID uuid.UUID) ([]models.ContactCampaignState, *errx.Error) {
 	campQuery := `
-		SELECT cam.id, cam.name, cam.status, c.subscribed, ` + undeliverableClause("cam.id") + `,
+		SELECT cam.id, cam.name, cam.status, c.subscribed, ` + undeliverableClause("cam.id") + `, ` + providerSkippedClause("cam.id") + `,
 		       cl.email_account_id, COALESCE(sender.email, ''), cam.follow_up_sender,
 		       ` + leadHoldColumns + `, ` + externalReplyJSON("cl") + `
 		FROM campaign_leads cl
@@ -38,6 +38,7 @@ func (r *contactRepository) ListCampaignStates(ctx context.Context, orgID, conta
 		state         models.ContactCampaignState
 		subscribed    bool
 		undeliverable bool
+		skipped       bool
 		held          bool
 	}
 	var camps []campRow
@@ -46,7 +47,7 @@ func (r *contactRepository) ListCampaignStates(ctx context.Context, orgID, conta
 		var cr campRow
 		var pausedAt, pausedUntil *time.Time
 		var pauseReason, pauseSource string
-		if err := rows.Scan(&cr.state.CampaignID, &cr.state.CampaignName, &cr.state.CampaignStatus, &cr.subscribed, &cr.undeliverable,
+		if err := rows.Scan(&cr.state.CampaignID, &cr.state.CampaignName, &cr.state.CampaignStatus, &cr.subscribed, &cr.undeliverable, &cr.skipped,
 			&cr.state.SenderID, &cr.state.SenderEmail, &cr.state.FollowUpSender, &pausedAt, &pausedUntil, &pauseReason, &pauseSource, &cr.state.ExternalReply); err != nil {
 			rows.Close()
 			db.CaptureError(err, "", nil, "ListCampaignStates campaigns scan")
@@ -130,7 +131,7 @@ func (r *contactRepository) ListCampaignStates(ctx context.Context, orgID, conta
 			st.LastAction, st.LastActionAt = "External reply", &reply.RecordedAt
 		}
 		// Same priority as leadStatusClause: unsubscribed > bounced > replied >
-		// failed > completed > paused > active > undeliverable > pending.
+		// failed > completed > paused > skipped > active > undeliverable > pending.
 		switch {
 		case !cr.subscribed:
 			st.LeadStatus = models.LeadStatusUnsubscribed
@@ -146,6 +147,8 @@ func (r *contactRepository) ListCampaignStates(ctx context.Context, orgID, conta
 			st.LeadStatus = models.LeadStatusCompleted
 		case cr.held:
 			st.LeadStatus = models.LeadStatusPaused
+		case cr.skipped:
+			st.LeadStatus = models.LeadStatusSkipped
 		case sent:
 			st.LeadStatus = models.LeadStatusActive
 		case cr.undeliverable:

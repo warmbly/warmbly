@@ -70,6 +70,7 @@ A `data` plus `pagination` envelope. `next_cursor` is the campaign id to resume 
       "ramp_level": 0,
       "warmup_graduation": true,
       "esp_match_mode": "off",
+      "esp_rules": {},
       "max_new_leads_per_day": 0,
       "prioritize_new_leads": false,
       "entry_delay_minutes": 0,
@@ -234,6 +235,7 @@ Create a campaign. Only `name` is required, every other field is optional and ap
 | `ramp_ceiling` | integer | no | Ramp ceiling, `1` to `5000` and at least `ramp_start` (default `50`). It never raises a mailbox above its own cap. |
 | `warmup_graduation` | boolean | no | Hold mailboxes whose warmup is running or paused to the reply-earned ceiling in this campaign: `5` a day, plus one a day for each lead who replied in the last seven days. Default `true`. `false` leaves each mailbox's daily cap, `daily_limit` and the ramp. The dashboard sets `false` with `ramp_enabled: true` for **On a schedule**, and both `false` for **Full volume**. See [ramp-up](../../guides/campaigns.mdx#ramp-up). |
 | `esp_match_mode` | string | no | `off`, `prefer`, or `strict`. |
+| `esp_rules` | object | no | Rules per recipient provider, over `esp_match_mode`. Defaults to `{}`. On update the object replaces every stored rule, and `{}` removes them. See [provider rules](#provider-rules). |
 | `max_new_leads_per_day` | integer | no | New-lead throttle, `0` is unlimited, up to `10000`. |
 | `priority` | string | no | `high`, `normal` (default) or `low`. Breaks ties and sets automatic weights. |
 | `allocation_mode` | string | no | `smart` (default), `weighted` or `reserved`. Applies to each shared sender. |
@@ -247,6 +249,30 @@ Create a campaign. Only `name` is required, every other field is optional and ap
 | `variants` | object[] | no | Legacy campaign-wide variants. For a split on one email, use the nested field below. A step or variant whose copy would not render as written refuses the whole request with `invalid_template`, naming it, and creates nothing. |
 | `steps[].variants` | object[] | no | Step-level A/B variants, stored with that step. Supply a unique name per step and a relative weight from 1 to 100. Use the create A/B variant fields without `step_id`. One optional `is_control` row sets the original’s weight (default 100). A plain-text replacement without HTML gets matching HTML. |
 | `advanced_overrides` | object | no | Advanced outreach overrides, see [advanced settings](#get-advanced-settings). |
+
+#### Provider rules
+
+`esp_rules` is an object keyed by recipient provider. A key is `google`, `microsoft` or `other` (everyone else), or one [`mail_host`](./contacts.mdx) value such as `gmail`, `google_workspace`, `outlook` or `yahoo`. A `mail_host` rule replaces its group's rule for those leads, and leads with neither follow `esp_match_mode`.
+
+```json
+{
+  "esp_match_mode": "prefer",
+  "esp_rules": {
+    "microsoft": { "action": "only", "senders": ["microsoft"], "daily_limit": 50 },
+    "yahoo": { "action": "skip" },
+    "other": { "action": "never", "mailboxes": ["5a1c0d3e-7b52-4c3e-9f0e-2f6d2f1b8a44"] }
+  }
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `action` | string | `default` follows `esp_match_mode`; `any` lets every mailbox send; `prefer` uses the selected senders first; `only` waits for a selected sender; `never` keeps the selected senders away; `skip` leaves the leads out. Defaults to `default`. |
+| `senders` | string[] | Sending providers for `prefer`, `only` and `never`, using the same values as the keys. |
+| `mailboxes` | string[] | Up to 500 mailbox IDs from this workspace, added to `senders`. |
+| `daily_limit` | integer | Most emails a day this campaign sends to the provider, 0 to 5000. `0` or absent is no limit. The day starts at midnight UTC. |
+
+A bad rule is `400` with a message naming it: an unknown provider or action, `prefer`, `only` or `never` without `senders` or `mailboxes`, either list with another action, a `daily_limit` with `skip`, a mailbox outside the workspace, or rules that together skip every provider. See the [guide](../../guides/campaigns.mdx#provider-rules) for how the rules behave.
 
 `schedule_windows` may also be supplied as a 7-element array (indexed by `time.Weekday`, Sunday = 0) of `{start, end}` minute intervals. When non-empty it supersedes `days`/`start_time`/`end_time`.
 
@@ -307,7 +333,7 @@ Patch any subset of campaign fields. Omitted fields are left unchanged. The expl
 
 ### Request body
 
-Every field is optional. Scalar fields use nullable pointers, so any field you send is applied. `timezone` accepts `""` to make the campaign follow the workspace timezone. `start_date` and `end_date` additionally accept an explicit `null` to clear the stored date: a null `start_date` means "start now" and a null `end_date` means "run open-ended". Changing any schedule field (`start_date`, `end_date`, `timezone`, `timezone_mode`, `days`, `start_time`, `end_time`, `schedule_windows`, `entry_delay_minutes`) on an active campaign reschedules its next send immediately, so clearing a future start date or shortening the entry delay takes effect right away. Notable fields: `name`, `description`, `status`, `stop_on_reply`, `stop_on_meeting`, `stop_on_company_reply`, `exclude_contacted`, `max_per_company`, `open_tracking`, `link_tracking`, `text_only`, `daily_limit`, `unsubscribe_header`, `risky_emails`, `cc`, `bcc`, `start_date`, `end_date`, `timezone`, `timezone_mode`, `days`, `start_time`, `end_time`, `schedule_windows`, `email_tags`, `folders`, `contact_order_by`, `contact_order_dir`, `contact_order_field`, `sender_strategy`, `rotation_mode`, `follow_up_sender`, `ramp_enabled`, `ramp_start`, `ramp_increment`, `ramp_ceiling`, `warmup_graduation`, `esp_match_mode`, `max_new_leads_per_day`, `priority`, `allocation_mode`, `allocation_weight`, `reserved_slots`, `prioritize_new_leads`, `entry_delay_minutes`, `continuous`, `tracking_domain`, `utm_tracking`, `utm_source`, `utm_medium`, `utm_campaign`.
+Every field is optional. Scalar fields use nullable pointers, so any field you send is applied. `timezone` accepts `""` to make the campaign follow the workspace timezone. `start_date` and `end_date` additionally accept an explicit `null` to clear the stored date: a null `start_date` means "start now" and a null `end_date` means "run open-ended". Changing any schedule field (`start_date`, `end_date`, `timezone`, `timezone_mode`, `days`, `start_time`, `end_time`, `schedule_windows`, `entry_delay_minutes`), or `esp_rules`, on an active campaign reschedules its next send immediately, so clearing a future start date or shortening the entry delay takes effect right away. Notable fields: `name`, `description`, `status`, `stop_on_reply`, `stop_on_meeting`, `stop_on_company_reply`, `exclude_contacted`, `max_per_company`, `open_tracking`, `link_tracking`, `text_only`, `daily_limit`, `unsubscribe_header`, `risky_emails`, `cc`, `bcc`, `start_date`, `end_date`, `timezone`, `timezone_mode`, `days`, `start_time`, `end_time`, `schedule_windows`, `email_tags`, `folders`, `contact_order_by`, `contact_order_dir`, `contact_order_field`, `sender_strategy`, `rotation_mode`, `follow_up_sender`, `ramp_enabled`, `ramp_start`, `ramp_increment`, `ramp_ceiling`, `warmup_graduation`, `esp_match_mode`, `esp_rules`, `max_new_leads_per_day`, `priority`, `allocation_mode`, `allocation_weight`, `reserved_slots`, `prioritize_new_leads`, `entry_delay_minutes`, `continuous`, `tracking_domain`, `utm_tracking`, `utm_source`, `utm_medium`, `utm_campaign`.
 
 `entry_delay_minutes` is anchored on when each contact entered the campaign, not on when the campaign started, so a contact enrolled by a linked segment next week waits the same amount from their own arrival. Leads that were in the campaign before the field existed count from the campaign's `created_at`, so turning a delay on never re-delays leads that have been enrolled for weeks.
 
@@ -1612,7 +1638,7 @@ What the campaign expects to send today and the limits that shaped it. The sched
 
 ### Response
 
-The arithmetic adds up: `configured_ceiling` minus every `limits[].emails` minus `sent_today` is `expected_remaining`, and `projected_today` is `sent_today` plus `expected_remaining`. `limits` lists only the clamps that removed something, in the order the scheduler applies them; `bottleneck` names the one that decides the number (`""` when nothing binds, `budget_spent` when every mailbox has used its day). `day` is the budget day in UTC (every daily counter resets at midnight UTC, whatever the campaign's timezone); the window's times are in the campaign's timezone. `leads.waiting_on_sender` counts due steps whose own mailbox has nothing left today, since each contact keeps the address they first heard from. `organization` is present only when the workspace's plan has a daily allowance.
+The arithmetic adds up: `configured_ceiling` minus every `limits[].emails` minus `sent_today` is `expected_remaining`, and `projected_today` is `sent_today` plus `expected_remaining`. `limits` lists only the clamps that removed something, in the order the scheduler applies them; `bottleneck` names the one that decides the number (`""` when nothing binds, `budget_spent` when every mailbox has used its day). `day` is the budget day in UTC (every daily counter resets at midnight UTC, whatever the campaign's timezone); the window's times are in the campaign's timezone. `leads.waiting_on_sender` counts due steps whose own mailbox has nothing left today, since each contact keeps the address they first heard from. `leads.waiting_on_provider_limit` counts leads past today's `daily_limit` for their provider under [provider rules](#provider-rules). `organization` is present only when the workspace's plan has a daily allowance.
 
 ```json
 {
@@ -1643,6 +1669,7 @@ The arithmetic adds up: `configured_ceiling` minus every `limits[].emails` minus
     "waiting_on_condition": 0,
     "held": 3,
     "waiting_on_sender": 0,
+    "waiting_on_provider_limit": 0,
     "new_leads_started_today": 8,
     "max_new_leads_per_day": 0
   },
