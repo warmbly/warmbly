@@ -2126,11 +2126,6 @@ func overviewSQL(limited bool) string {
 			WHERE NOT is_snoozed AND NOT is_archived
 			ORDER BY tkey COLLATE "C", internal_date DESC
 		),
-		-- A header naming one of our addresses contains its domain, so this cheap test runs before the exact one.
-		own_domains AS (
-			SELECT DISTINCT '%@' || lower(split_part(email, '@', 2)) || '%' AS pattern
-			FROM email_accounts WHERE organization_id = $1
-		),
 		folder_threads AS (
 			SELECT folder, tkey, bool_or(NOT seen) AS unread
 			FROM m
@@ -2173,9 +2168,8 @@ func overviewSQL(limited bool) string {
 			COUNT(*) FILTER (WHERE t.is_snoozed AND t.working),
 			COUNT(*) FILTER (WHERE NOT t.is_snoozed AND t.working AND t.is_automated),
 			COUNT(*) FILTER (WHERE NOT t.is_snoozed AND t.working AND t.is_automated AND t.has_unread),
-			(SELECT COUNT(*) FROM latest_per_thread l
-				WHERE CASE WHEN lower(array_to_string(l.from_addr, ' ')) LIKE ANY (SELECT pattern FROM own_domains)
-					THEN ` + ownAddressSQL("l.from_addr", "$1") + ` ELSE false END),
+			-- The Awaiting reply list's own test; a LIKE per own domain in front of it grew with the domain count.
+			(SELECT COUNT(*) FROM latest_per_thread l WHERE ` + ownAddressSQL("l.from_addr", "$1") + `),
 			(SELECT COUNT(*) FROM ai_thread_drafts d
 				WHERE d.organization_id = $1 AND d.status = 'pending' AND d.email_account_id IN (SELECT id FROM mb)),
 			COUNT(*) FILTER (WHERE t.has_draft),
