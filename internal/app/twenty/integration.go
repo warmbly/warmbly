@@ -73,6 +73,9 @@ func (p PeoplePusher) PushContact(ctx context.Context, orgID, connectionID uuid.
 		if settings.Config.FieldDirection["phone"] == models.CRMFieldPull {
 			contact.Phone = nil
 		}
+		if settings.Config.FieldDirection["job_title"] == models.CRMFieldPull {
+			contact.JobTitle = nil
+		}
 	}
 	revision := target.ConfigurationRevision
 	if revision <= 0 {

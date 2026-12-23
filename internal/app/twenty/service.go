@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/app/crm"
 	"github.com/warmbly/warmbly/internal/app/crmmode"
@@ -214,6 +215,7 @@ func (s *Service) authoritativeProviderSelected(ctx context.Context, orgID uuid.
 	}
 	row, err := s.d.Repo.GetSettings(ctx, orgID)
 	if err != nil {
+		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("twenty: settings lookup failed in outbox routing")
 		return false
 	}
 	s.mu.Lock()

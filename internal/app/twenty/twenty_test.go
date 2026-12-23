@@ -1160,7 +1160,7 @@ func (r *auditBatchRepo) ArchiveStaleTwentyRelationLinksTx(_ context.Context, _ 
 	return nil
 }
 
-func (r *auditBatchRepo) ArchiveStaleTwentyRelationLinksBeforeTx(_ context.Context, _ uuid.UUID, _ int64, _ string, _ time.Time) error {
+func (r *auditBatchRepo) ArchiveStaleTwentyRelationLinksBeforeTx(_ context.Context, _ pgx.Tx, _ uuid.UUID, _ int64, _ string, _ time.Time) error {
 	return nil
 }
 func (r *auditBatchRepo) SetCursor(context.Context, uuid.UUID, models.CRMProvider, string, *time.Time, string) error {
@@ -2691,5 +2691,210 @@ func TestPullPrepareWindowBuffersClockSkewAndCapsCompletedThrough(t *testing.T) 
 	advanceCheckpointWindow(cp, PageInfo{HasNextPage: false})
 	if cp.CompletedThrough == nil || cp.CompletedThrough.After(time.Now().UTC().Add(time.Second)) {
 		t.Fatalf("expected CompletedThrough capped to current time, got %v", cp.CompletedThrough)
+	}
+}
+
+type recoveredOpRepo struct {
+	*taskAndDeleteRepo
+	op         *models.TwentyOperation
+	upsertLink int
+}
+
+func (r *recoveredOpRepo) PrepareTwentyOperation(context.Context, uuid.UUID, int64, int64, string, uuid.UUID) (*models.TwentyOperation, error) {
+	return r.op, nil
+}
+
+func (r *recoveredOpRepo) UpsertLink(_ context.Context, l *models.CRMExternalLink) error {
+	r.upsertLink++
+	if r.linksByLocal == nil {
+		r.linksByLocal = map[uuid.UUID]*models.CRMExternalLink{}
+	}
+	r.linksByLocal[l.LocalID] = l
+	return nil
+}
+
+func TestPushDealUpdateAppliesPatchWhenUnlinkedCreateRecoversCompletedOp(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	dealID := uuid.New()
+	stageID := uuid.New()
+	extDealID := uuid.New()
+
+	var patchBody map[string]any
+	patchCalls := 0
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/rest/opportunities/"+extDealID.String()) {
+			patchCalls++
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &patchBody)
+			_, _ = io.WriteString(w, `{"data":{"updateOpportunity":{"id":"`+extDealID.String()+`","name":"Updated Name","stage":"MEETING"}},"errors":[]}`)
+			return
+		}
+		t.Errorf("unexpected Twenty request %s %s", r.Method, r.URL.Path)
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
+	})
+	repo := &recoveredOpRepo{
+		taskAndDeleteRepo: &taskAndDeleteRepo{
+			auditBatchRepo: &auditBatchRepo{
+				settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+				target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 1},
+				linksByLocal: map[uuid.UUID]*models.CRMExternalLink{
+					stageID: {OrganizationID: orgID, Provider: provider, ObjectType: models.CRMObjectStage, LocalID: stageID, ExternalID: "MEETING"},
+				},
+			},
+		},
+		op: &models.TwentyOperation{
+			ID:               uuid.New(),
+			OrganizationID:   orgID,
+			Generation:       1,
+			ConfigurationRev: 1,
+			ObjectKind:       kindOpportunity,
+			LocalOperationID: dealID,
+			State:            models.TwentyOperationCompleted,
+			ExternalID:       &extDealID,
+		},
+	}
+	svc := New(Deps{
+		Repo:        repo,
+		Connections: &auditHealthConn{conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}},
+	})
+	svc.testClient = client
+
+	newName := "Updated Name"
+	_, xerr := svc.PushDealUpdate(context.Background(), orgID, &models.Deal{ID: dealID, StageID: stageID, Name: "Old Name"}, &models.UpdateDeal{Name: &newName})
+	if xerr != nil {
+		t.Fatalf("PushDealUpdate failed: %v", xerr)
+	}
+	if repo.upsertLink == 0 {
+		t.Fatal("expected PushDealUpdate to persist recovered link")
+	}
+	if patchCalls != 1 || patchBody["name"] != "Updated Name" {
+		t.Fatalf("expected UpdateOpportunity PATCH with updated name after recovering completed op, calls=%d body=%#v", patchCalls, patchBody)
+	}
+}
+
+func TestPushTaskUpdateAppliesPatchWhenUnlinkedCreateRecoversCompletedOp(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	taskID := uuid.New()
+	extTaskID := uuid.New()
+
+	var patchBody map[string]any
+	patchCalls := 0
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/rest/tasks/"+extTaskID.String()) {
+			patchCalls++
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &patchBody)
+			_, _ = io.WriteString(w, `{"data":{"updateTask":{"id":"`+extTaskID.String()+`","title":"Updated Task","status":"DONE"}},"errors":[]}`)
+			return
+		}
+		t.Errorf("unexpected Twenty request %s %s", r.Method, r.URL.Path)
+		http.Error(w, "unexpected request", http.StatusInternalServerError)
+	})
+	repo := &recoveredOpRepo{
+		taskAndDeleteRepo: &taskAndDeleteRepo{
+			auditBatchRepo: &auditBatchRepo{
+				settings:     &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+				target:       &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 1},
+				linksByLocal: map[uuid.UUID]*models.CRMExternalLink{},
+			},
+		},
+		op: &models.TwentyOperation{
+			ID:               uuid.New(),
+			OrganizationID:   orgID,
+			Generation:       1,
+			ConfigurationRev: 1,
+			ObjectKind:       kindTask,
+			LocalOperationID: taskID,
+			State:            models.TwentyOperationCompleted,
+			ExternalID:       &extTaskID,
+		},
+	}
+	svc := New(Deps{
+		Repo:        repo,
+		Connections: &auditHealthConn{conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}},
+	})
+	svc.testClient = client
+
+	newTitle := "Updated Task"
+	if xerr := svc.PushTaskUpdate(context.Background(), orgID, &models.CRMTask{ID: taskID, Title: "Old Task", Status: models.CRMTaskStatusPending}, &models.UpdateCRMTask{Title: &newTitle}); xerr != nil {
+		t.Fatalf("PushTaskUpdate failed: %v", xerr)
+	}
+	if repo.upsertLink == 0 {
+		t.Fatal("expected PushTaskUpdate to persist recovered link")
+	}
+	if patchCalls != 1 || patchBody["title"] != "Updated Task" {
+		t.Fatalf("expected UpdateTask PATCH with updated title after recovering completed op, calls=%d body=%#v", patchCalls, patchBody)
+	}
+}
+
+func TestPeoplePusherSkipsPullOnlyJobTitle(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	contactID := uuid.New()
+	extPersonID := uuid.New()
+
+	var patchBody map[string]any
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/rest/people/"+extPersonID.String()):
+			_, _ = io.WriteString(w, `{"data":{"person":{"id":"`+extPersonID.String()+`","name":{"firstName":"Ada","lastName":"Lovelace"},"emails":{"primaryEmail":"ada@example.test"},"jobTitle":"Remote CTO"}},"errors":[]}`)
+		case r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/rest/people/"+extPersonID.String()):
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &patchBody)
+			_, _ = io.WriteString(w, `{"data":{"updatePerson":{"id":"`+extPersonID.String()+`","name":{"firstName":"Ada","lastName":"Updated"},"emails":{"primaryEmail":"ada@example.test"},"jobTitle":"Remote CTO"}},"errors":[]}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.Error(w, "unexpected request", http.StatusInternalServerError)
+		}
+	})
+
+	repo := &recoveredOpRepo{
+		taskAndDeleteRepo: &taskAndDeleteRepo{
+			auditBatchRepo: &auditBatchRepo{
+				settings: &repository.CRMSettingsRow{
+					OrganizationID: orgID,
+					Provider:       provider,
+					ConnectionID:   &connID,
+					Config: models.CRMProviderConfig{
+						FieldDirection: map[string]string{
+							"job_title": models.CRMFieldPull,
+						},
+					},
+				},
+				target: &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 1},
+				linksByLocal: map[uuid.UUID]*models.CRMExternalLink{
+					contactID: {OrganizationID: orgID, Provider: provider, ObjectType: kindContact, LocalID: contactID, ExternalID: extPersonID.String()},
+				},
+			},
+		},
+	}
+	pusher := PeoplePusher{
+		Repo:        repo,
+		Connections: &auditHealthConn{conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}},
+		ClientFactoryTarget: func(context.Context, uuid.UUID, uuid.UUID, *models.TwentyTargetBinding) (*Client, error) {
+			return client, nil
+		},
+	}
+	lastName := "Updated"
+	jobTitle := "Local Intern"
+	res, err := pusher.PushContact(context.Background(), orgID, connID, ContactProjection{
+		LocalID:      contactID,
+		PrimaryEmail: "ada@example.test",
+		LastName:     &lastName,
+		JobTitle:     &jobTitle,
+	})
+	if err != nil {
+		t.Fatalf("PushContact failed: %v", err)
+	}
+	if !res.Changed {
+		t.Fatal("expected LastName update to run")
+	}
+	if _, hasJobTitle := patchBody["jobTitle"]; hasJobTitle {
+		t.Fatalf("expected pull-only job_title to be omitted from PATCH body, got %#v", patchBody)
 	}
 }

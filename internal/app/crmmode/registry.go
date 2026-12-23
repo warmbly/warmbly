@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
@@ -130,7 +131,12 @@ func (r *Registry) For(ctx context.Context, orgID uuid.UUID) (Provider, *errx.Er
 // EnqueuePush queues a record written outside the dashboard for whichever
 // CRM the workspace runs on.
 func (r *Registry) EnqueuePush(ctx context.Context, orgID uuid.UUID, objectType string, localID uuid.UUID) {
-	if p, err := r.activeChecked(ctx, orgID); err == nil && p != nil {
+	p, xerr := r.activeChecked(ctx, orgID)
+	if xerr != nil {
+		log.Warn().Str("org_id", orgID.String()).Str("object_type", objectType).Msg("crmmode: skipping outbox push due to provider lookup error")
+		return
+	}
+	if p != nil {
 		p.EnqueuePush(ctx, orgID, objectType, localID)
 	}
 }

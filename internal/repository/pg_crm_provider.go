@@ -98,7 +98,7 @@ type CRMProviderRepository interface {
 	ArchiveTwentyRelationLink(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
 	ArchiveTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
 	ArchiveStaleTwentyRelationLinksTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, keepEdgeIDs []uuid.UUID) error
-	ArchiveStaleTwentyRelationLinksBeforeTx(ctx context.Context, orgID uuid.UUID, generation int64, kind string, before time.Time) error
+	ArchiveStaleTwentyRelationLinksBeforeTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, before time.Time) error
 	TwentyRelationParentByEdge(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) (uuid.UUID, error)
 	ListTwentyRelationLinks(ctx context.Context, orgID uuid.UUID, generation int64, kind string, parentRemoteID uuid.UUID) ([]models.TwentyRelationLink, error)
 

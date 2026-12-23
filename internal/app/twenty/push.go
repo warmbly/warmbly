@@ -95,52 +95,54 @@ func (s *Service) resolveStageName(ctx context.Context, orgID, stageID uuid.UUID
 	return link.ExternalID, nil
 }
 
-func (s *Service) runDurableCreate(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, client *Client, kind, linkType string, localID uuid.UUID, extraMeta map[string]any, buildInput func(opID uuid.UUID) any) (uuid.UUID, *errx.Error) {
+func (s *Service) runDurableCreate(ctx context.Context, orgID uuid.UUID, target *models.TwentyTargetBinding, client *Client, kind, linkType string, localID uuid.UUID, extraMeta map[string]any, buildInput func(opID uuid.UUID) any) (uuid.UUID, bool, *errx.Error) {
 	rev := target.ConfigurationRevision
 	if rev <= 0 {
 		rev = 1
 	}
 	op, err := s.d.Repo.PrepareTwentyOperation(ctx, orgID, target.Generation, rev, kind, localID)
 	if err != nil {
-		return uuid.Nil, errSyncPending
+		return uuid.Nil, false, errSyncPending
 	}
 	engine := &OperationEngine{Store: s.d.Repo}
 	var remoteID uuid.UUID
+	created := false
 	switch op.State {
 	case models.TwentyOperationCompleted:
 		if op.ExternalID == nil || *op.ExternalID == uuid.Nil {
-			return uuid.Nil, errSyncPending
+			return uuid.Nil, false, errSyncPending
 		}
 		remoteID = *op.ExternalID
 	case models.TwentyOperationRemoteIdentified:
 		if op.ExternalID == nil || *op.ExternalID == uuid.Nil {
-			return uuid.Nil, errSyncPending
+			return uuid.Nil, false, errSyncPending
 		}
 		res, ierr := engine.Identify(ctx, op, *op.ExternalID)
 		if ierr != nil || res.RemoteID == nil || *res.RemoteID == uuid.Nil {
-			return uuid.Nil, errSyncPending
+			return uuid.Nil, false, errSyncPending
 		}
 		remoteID = *res.RemoteID
 	case models.TwentyOperationDispatchedUnknown:
 		res, rerr := engine.Reconcile(ctx, op, externalOpProvider{client: client})
 		if rerr != nil || res == nil || res.RemoteID == nil || *res.RemoteID == uuid.Nil {
-			return uuid.Nil, errSyncPending
+			return uuid.Nil, false, errSyncPending
 		}
 		remoteID = *res.RemoteID
 	case models.TwentyOperationPrepared:
 		res, derr := engine.DispatchUnknown(ctx, op, externalOpProvider{client: client}, buildInput(op.ID))
 		if derr != nil {
 			if isDefiniteNonCreate(derr) {
-				return uuid.Nil, userError(derr)
+				return uuid.Nil, false, userError(derr)
 			}
-			return uuid.Nil, errSyncPending
+			return uuid.Nil, false, errSyncPending
 		}
 		if res == nil || res.RemoteID == nil || *res.RemoteID == uuid.Nil {
-			return uuid.Nil, errSyncPending
+			return uuid.Nil, false, errSyncPending
 		}
 		remoteID = *res.RemoteID
+		created = true
 	default:
-		return uuid.Nil, errSyncPending
+		return uuid.Nil, false, errSyncPending
 	}
 	meta := map[string]any{"generation": target.Generation}
 	for k, v := range extraMeta {
@@ -154,9 +156,9 @@ func (s *Service) runDurableCreate(ctx context.Context, orgID uuid.UUID, target 
 		ExternalID:     remoteID.String(),
 		Meta:           meta,
 	}); err != nil {
-		return uuid.Nil, errSyncPending
+		return uuid.Nil, false, errSyncPending
 	}
-	return remoteID, nil
+	return remoteID, created, nil
 }
 
 var errSyncRetryUnavailable = errx.NewWithIdentifier(errx.ServiceUnavailable, "crm_sync_retry_unavailable", "Twenty sync is pending and could not be queued for retry; please retry.")
@@ -280,16 +282,21 @@ func (s *Service) ensureTaskTargetLink(ctx context.Context, orgID uuid.UUID, gen
 }
 
 func (s *Service) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal *models.Deal) *errx.Error {
+	_, xerr := s.pushDealCreate(ctx, orgID, deal)
+	return xerr
+}
+
+func (s *Service) pushDealCreate(ctx context.Context, orgID uuid.UUID, deal *models.Deal) (bool, *errx.Error) {
 	if deal == nil {
-		return errx.New(errx.BadRequest, "deal is required")
+		return false, errx.New(errx.BadRequest, "deal is required")
 	}
 	client, target, xerr := s.selectedClient(ctx, orgID)
 	if xerr != nil {
-		return xerr
+		return false, xerr
 	}
 	stageName, xerr := s.resolveStageName(ctx, orgID, deal.StageID)
 	if xerr != nil {
-		return xerr
+		return false, xerr
 	}
 	extraMeta := map[string]any{}
 	var contactPtr *uuid.UUID
@@ -297,7 +304,7 @@ func (s *Service) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal *mod
 		extraMeta["contact_id"] = deal.ContactID.String()
 		link, lerr := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, kindContact, *deal.ContactID)
 		if lerr != nil {
-			return errx.New(errx.ServiceUnavailable, "temporary error resolving Twenty contact link; please retry")
+			return false, errx.New(errx.ServiceUnavailable, "temporary error resolving Twenty contact link; please retry")
 		}
 		if link != nil {
 			if pid, perr := uuid.Parse(link.ExternalID); perr == nil && pid != uuid.Nil {
@@ -309,7 +316,7 @@ func (s *Service) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal *mod
 	if deal.AssignedTo != nil {
 		ext, oerr := s.d.Repo.OwnerForUser(ctx, orgID, provider, *deal.AssignedTo)
 		if oerr != nil {
-			return errx.New(errx.ServiceUnavailable, "temporary error resolving Twenty owner mapping; please retry")
+			return false, errx.New(errx.ServiceUnavailable, "temporary error resolving Twenty owner mapping; please retry")
 		}
 		if ext != "" {
 			extraMeta["owner"] = ext
@@ -318,7 +325,7 @@ func (s *Service) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal *mod
 			}
 		}
 	}
-	_, xerr = s.runDurableCreate(ctx, orgID, target, client, kindOpportunity, models.CRMObjectDeal, deal.ID, extraMeta, func(opID uuid.UUID) any {
+	_, created, xerr := s.runDurableCreate(ctx, orgID, target, client, kindOpportunity, models.CRMObjectDeal, deal.ID, extraMeta, func(opID uuid.UUID) any {
 		input := OpportunityCreate{
 			ID:             &opID,
 			Name:           deal.Name,
@@ -343,17 +350,17 @@ func (s *Service) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal *mod
 	if xerr != nil {
 		if xerr.Identifier == "crm_sync_pending" {
 			if err := s.enqueueReconcile(ctx, orgID, "deal", deal.ID); err != nil {
-				return errSyncRetryUnavailable
+				return false, errSyncRetryUnavailable
 			}
 		}
-		return xerr
+		return false, xerr
 	}
 	cid := ""
 	if deal.ContactID != nil {
 		cid = deal.ContactID.String()
 	}
 	s.notify(ctx, orgID, cid, models.CRMObjectDeal)
-	return nil
+	return created, nil
 }
 
 func (s *Service) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal *models.Deal, upd *models.UpdateDeal) (*models.UpdateDeal, *errx.Error) {
@@ -397,10 +404,20 @@ func (s *Service) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal *mod
 		if upd.Status != nil {
 			merged.Status = models.DealStatus(*upd.Status)
 		}
-		if xerr := s.PushDealCreate(ctx, orgID, &merged); xerr != nil {
+		created, xerr := s.pushDealCreate(ctx, orgID, &merged)
+		if xerr != nil {
 			return nil, xerr
 		}
-		return upd, nil
+		if created {
+			return upd, nil
+		}
+		link, err = s.d.Repo.GetLinkByLocal(ctx, orgID, provider, models.CRMObjectDeal, deal.ID)
+		if err != nil {
+			return nil, errx.InternalError()
+		}
+		if link == nil {
+			return upd, nil
+		}
 	}
 	extID, perr := uuid.Parse(link.ExternalID)
 	if perr != nil || extID == uuid.Nil {
@@ -541,19 +558,24 @@ func (s *Service) PushDealDelete(ctx context.Context, orgID, dealID uuid.UUID) *
 }
 
 func (s *Service) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task *models.CRMTask) *errx.Error {
+	_, xerr := s.pushTaskCreate(ctx, orgID, task)
+	return xerr
+}
+
+func (s *Service) pushTaskCreate(ctx context.Context, orgID uuid.UUID, task *models.CRMTask) (bool, *errx.Error) {
 	if task == nil {
-		return errx.New(errx.BadRequest, "task is required")
+		return false, errx.New(errx.BadRequest, "task is required")
 	}
 	client, target, xerr := s.selectedClient(ctx, orgID)
 	if xerr != nil {
-		return xerr
+		return false, xerr
 	}
 	extraMeta := map[string]any{}
 	var assigneePtr *uuid.UUID
 	if task.AssignedTo != nil {
 		ext, oerr := s.d.Repo.OwnerForUser(ctx, orgID, provider, *task.AssignedTo)
 		if oerr != nil {
-			return errx.New(errx.ServiceUnavailable, "temporary error resolving Twenty owner mapping; please retry")
+			return false, errx.New(errx.ServiceUnavailable, "temporary error resolving Twenty owner mapping; please retry")
 		}
 		if ext != "" {
 			extraMeta["owner"] = ext
@@ -572,12 +594,12 @@ func (s *Service) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task *mod
 		case models.CRMTaskStatusCompleted:
 			taskStatus = "DONE"
 		case models.CRMTaskStatusCancelled:
-			return errx.New(errx.BadRequest, "Twenty tasks do not support cancelled status")
+			return false, errx.New(errx.BadRequest, "Twenty tasks do not support cancelled status")
 		default:
-			return errx.New(errx.BadRequest, "unsupported task status for Twenty")
+			return false, errx.New(errx.BadRequest, "unsupported task status for Twenty")
 		}
 	}
-	createdID, xerr := s.runDurableCreate(ctx, orgID, target, client, kindTask, models.CRMObjectTask, task.ID, extraMeta, func(opID uuid.UUID) any {
+	createdID, created, xerr := s.runDurableCreate(ctx, orgID, target, client, kindTask, models.CRMObjectTask, task.ID, extraMeta, func(opID uuid.UUID) any {
 		input := TaskCreate{ID: &opID, Title: task.Title, Status: taskStatus, AssigneeID: assigneePtr}
 		if task.Description != nil {
 			input.Body = &RichTextV2{Markdown: *task.Description}
@@ -590,26 +612,26 @@ func (s *Service) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task *mod
 	if xerr != nil {
 		if xerr.Identifier == "crm_sync_pending" {
 			if err := s.enqueueReconcile(ctx, orgID, kindTask, task.ID); err != nil {
-				return errSyncRetryUnavailable
+				return false, errSyncRetryUnavailable
 			}
 		}
-		return xerr
+		return false, xerr
 	}
 	if task.ContactID != nil {
 		link, lerr := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, kindContact, *task.ContactID)
 		if lerr != nil {
 			if err := s.enqueueReconcile(ctx, orgID, kindTask, task.ID); err != nil {
-				return errSyncRetryUnavailable
+				return false, errSyncRetryUnavailable
 			}
-			return errSyncPending
+			return false, errSyncPending
 		}
 		if link != nil {
 			if pid, perr := uuid.Parse(link.ExternalID); perr == nil && pid != uuid.Nil {
 				if err := s.ensureTaskTargetLink(ctx, orgID, target.Generation, createdID, pid, kindPerson, client); err != nil {
 					if rerr := s.enqueueReconcile(ctx, orgID, kindTask, task.ID); rerr != nil {
-						return errSyncRetryUnavailable
+						return false, errSyncRetryUnavailable
 					}
-					return errSyncPending
+					return false, errSyncPending
 				}
 			}
 		}
@@ -618,17 +640,17 @@ func (s *Service) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task *mod
 		link, lerr := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, models.CRMObjectDeal, *task.DealID)
 		if lerr != nil {
 			if err := s.enqueueReconcile(ctx, orgID, kindTask, task.ID); err != nil {
-				return errSyncRetryUnavailable
+				return false, errSyncRetryUnavailable
 			}
-			return errSyncPending
+			return false, errSyncPending
 		}
 		if link != nil {
 			if did, perr := uuid.Parse(link.ExternalID); perr == nil && did != uuid.Nil {
 				if err := s.ensureTaskTargetLink(ctx, orgID, target.Generation, createdID, did, kindOpportunity, client); err != nil {
 					if rerr := s.enqueueReconcile(ctx, orgID, kindTask, task.ID); rerr != nil {
-						return errSyncRetryUnavailable
+						return false, errSyncRetryUnavailable
 					}
-					return errSyncPending
+					return false, errSyncPending
 				}
 			}
 		}
@@ -638,7 +660,7 @@ func (s *Service) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task *mod
 		cid = task.ContactID.String()
 	}
 	s.notify(ctx, orgID, cid, kindTask)
-	return nil
+	return created, nil
 }
 
 func (s *Service) PushTaskUpdate(ctx context.Context, orgID uuid.UUID, task *models.CRMTask, upd *models.UpdateCRMTask) *errx.Error {
@@ -673,7 +695,20 @@ func (s *Service) PushTaskUpdate(ctx context.Context, orgID uuid.UUID, task *mod
 		if upd.Priority != nil {
 			merged.Priority = models.CRMTaskPriority(*upd.Priority)
 		}
-		return s.PushTaskCreate(ctx, orgID, &merged)
+		created, xerr := s.pushTaskCreate(ctx, orgID, &merged)
+		if xerr != nil {
+			return xerr
+		}
+		if created {
+			return nil
+		}
+		link, err = s.d.Repo.GetLinkByLocal(ctx, orgID, provider, models.CRMObjectTask, task.ID)
+		if err != nil {
+			return errx.InternalError()
+		}
+		if link == nil {
+			return nil
+		}
 	}
 	extID, perr := uuid.Parse(link.ExternalID)
 	if perr != nil || extID == uuid.Nil {
@@ -820,7 +855,7 @@ func (s *Service) PushNoteCreate(ctx context.Context, orgID uuid.UUID, note *mod
 	if note.ContactID != uuid.Nil {
 		extraMeta["contact_id"] = note.ContactID.String()
 	}
-	createdID, xerr := s.runDurableCreate(ctx, orgID, target, client, kindNote, models.CRMObjectNote, note.ID, extraMeta, func(opID uuid.UUID) any {
+	createdID, _, xerr := s.runDurableCreate(ctx, orgID, target, client, kindNote, models.CRMObjectNote, note.ID, extraMeta, func(opID uuid.UUID) any {
 		return NoteCreate{ID: &opID, Title: "Note", Body: &RichTextV2{Markdown: note.Content}}
 	})
 	if xerr != nil {

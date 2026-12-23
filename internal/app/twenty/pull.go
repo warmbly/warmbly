@@ -686,8 +686,11 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 			if err := ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set); err != nil {
 				return err
 			}
-			if !page.PageInfo.HasNextPage && scanStart != nil && pageNo == 0 && after == "" {
-				return p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksTx(mctx, tx, orgID, target.Generation, kindTaskTarget, seenEdges)
+			if !page.PageInfo.HasNextPage && scanStart != nil {
+				if pageNo == 0 && after == "" {
+					return p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksTx(mctx, tx, orgID, target.Generation, kindTaskTarget, seenEdges)
+				}
+				return p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksBeforeTx(mctx, tx, orgID, target.Generation, kindTaskTarget, *scanStart)
 			}
 			return nil
 		})
@@ -699,12 +702,6 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 			return errors.New("Twenty task_target checkpoint lease was lost")
 		}
 		if !page.PageInfo.HasNextPage {
-			if scanStart != nil && (pageNo > 0 || after != "") {
-				// Multi-page or multi-pass scan finished: archive only edges not updated since scanStart.
-				if aerr := p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksBeforeTx(ctx, orgID, target.Generation, kindTaskTarget, *scanStart); aerr != nil {
-					return aerr
-				}
-			}
 			if cp.CompletedThrough != nil {
 				_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindTaskTarget, cp.CompletedThrough, "")
 			}
@@ -773,8 +770,11 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 			if err := ApplyMirrorSet(mctx, tx, p.Deps.CRM, orgID, set); err != nil {
 				return err
 			}
-			if !page.PageInfo.HasNextPage && scanStart != nil && pageNo == 0 && after == "" {
-				return p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksTx(mctx, tx, orgID, target.Generation, kindNoteTarget, seenEdges)
+			if !page.PageInfo.HasNextPage && scanStart != nil {
+				if pageNo == 0 && after == "" {
+					return p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksTx(mctx, tx, orgID, target.Generation, kindNoteTarget, seenEdges)
+				}
+				return p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksBeforeTx(mctx, tx, orgID, target.Generation, kindNoteTarget, *scanStart)
 			}
 			return nil
 		})
@@ -786,11 +786,6 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 			return errors.New("Twenty note_target checkpoint lease was lost")
 		}
 		if !page.PageInfo.HasNextPage {
-			if scanStart != nil && (pageNo > 0 || after != "") {
-				if aerr := p.Deps.Checkpoints.ArchiveStaleTwentyRelationLinksBeforeTx(ctx, orgID, target.Generation, kindNoteTarget, *scanStart); aerr != nil {
-					return aerr
-				}
-			}
 			if cp.CompletedThrough != nil {
 				_ = p.Deps.CRM.SetCursor(ctx, orgID, provider, kindNoteTarget, cp.CompletedThrough, "")
 			}

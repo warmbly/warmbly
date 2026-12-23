@@ -45,7 +45,7 @@ type TwentyRepository interface {
 	ArchiveTwentyRelationLink(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
 	ArchiveTwentyRelationLinkTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) error
 	ArchiveStaleTwentyRelationLinksTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, keepEdgeIDs []uuid.UUID) error
-	ArchiveStaleTwentyRelationLinksBeforeTx(ctx context.Context, orgID uuid.UUID, generation int64, kind string, before time.Time) error
+	ArchiveStaleTwentyRelationLinksBeforeTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, before time.Time) error
 	TwentyRelationParentByEdge(ctx context.Context, orgID uuid.UUID, generation int64, kind string, edgeRemoteID uuid.UUID) (uuid.UUID, error)
 	ListTwentyRelationLinks(ctx context.Context, orgID uuid.UUID, generation int64, kind string, parentRemoteID uuid.UUID) ([]models.TwentyRelationLink, error)
 }
@@ -556,15 +556,19 @@ func (r *crmProviderRepository) ArchiveStaleTwentyRelationLinksTx(ctx context.Co
 	return err
 }
 
-func (r *crmProviderRepository) ArchiveStaleTwentyRelationLinksBeforeTx(ctx context.Context, orgID uuid.UUID, generation int64, kind string, before time.Time) error {
+func (r *crmProviderRepository) ArchiveStaleTwentyRelationLinksBeforeTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, generation int64, kind string, before time.Time) error {
 	if orgID == uuid.Nil || generation <= 0 || kind == "" || before.IsZero() {
 		return errors.New("invalid Twenty relation archive scope")
 	}
-	_, err := r.db.Exec(ctx, `
+	q := `
 		UPDATE twenty_relation_links SET archived_at = NOW(), updated_at = NOW()
 		WHERE organization_id = $1 AND generation = $2 AND kind = $3 AND archived_at IS NULL
-		  AND updated_at < $4`,
-		orgID, generation, kind, before.UTC())
+		  AND updated_at < $4`
+	if tx != nil {
+		_, err := tx.Exec(ctx, q, orgID, generation, kind, before.UTC())
+		return err
+	}
+	_, err := r.db.Exec(ctx, q, orgID, generation, kind, before.UTC())
 	return err
 }
 
