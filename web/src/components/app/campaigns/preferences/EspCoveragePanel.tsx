@@ -53,7 +53,7 @@ export default function EspCoveragePanel({
     // The campaign whose leads are counted by provider; none on a draft.
     campaignId?: string;
 }) {
-    const { emails, isLoading } = useEmails({ query: "", tag: "" });
+    const { emails, isLoading, isLoadingRest, isIncomplete, isLoadingError, fetchNextPage, refetch } = useEmails({ query: "", tag: "" });
     const leadSearch = useSearchContacts({
         options: { query: "", custom_field_filters: [], campaign_ids: campaignId ? [campaignId] : [], sort_by: "created_at", reverse: false },
         limit: 1,
@@ -88,10 +88,24 @@ export default function EspCoveragePanel({
         return { gmail, outlook, smtp, total: pool.length };
     }, [pool]);
 
-    if (isLoading) {
+    // The counts and verdicts below are about the whole pool, so they wait for every page.
+    if (isLoading || isLoadingRest) {
         return (
             <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-4">
                 <div className="h-4 w-40 bg-slate-200/70 rounded animate-pulse" />
+            </div>
+        );
+    }
+
+    if (isIncomplete || isLoadingError) {
+        return (
+            <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-4">
+                <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                    Not every mailbox could be loaded, so provider matching is not shown.{" "}
+                    <button type="button" onClick={() => void (isLoadingError ? refetch() : fetchNextPage())} className="font-medium text-sky-700 hover:text-sky-900 underline underline-offset-2">
+                        Try again
+                    </button>
+                </p>
             </div>
         );
     }
