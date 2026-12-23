@@ -1,21 +1,21 @@
 ---
 title: 'How many cold emails can you actually send per day?'
 seoTitle: 'How Many Cold Emails Can You Send Per Day?'
-description: 'The safe number is per mailbox, not per account: 50/day default, 100 hard max, a 600s gap between sends. Here is the math to plan any daily volume.'
+description: 'The safe number is per mailbox, not per account: 30 to 50 a day once it is warmed, 10 to 20 while it is new. Here is the math to plan any daily volume.'
 pubDate: 2026-07-02
-updatedDate: 2026-11-30
+updatedDate: 2026-12-22
 cover: '/blog/how-many-cold-emails-per-day-per-mailbox.webp'
 tags: ['sending', 'deliverability']
 ---
 import Callout from '../../components/blog/Callout.astro';
 
-Fifty cold emails per mailbox per day. That's the default cap Warmbly ships, and it's a deliberately conservative number, not a technical ceiling. You can go higher (the hard max is 100 per mailbox), but 50 is the default because of what Gmail and Outlook tolerate from a sender they don't yet trust, not because of anything in the tool.
+Fifty cold emails per mailbox per day. That's the default cap Warmbly ships, and it's a deliberately conservative number, not a technical ceiling. You can set a higher number, and the dashboard warns you above 100, but 50 is the default because of what Gmail and Outlook tolerate from a sender they don't yet trust, not because of anything in the tool.
 
 This post covers why that number holds, why spacing matters as much as the daily count, and how to do the mailbox math when you need 200, 500, or 1,000 sends a day.
 
 ## The short answer: 50 per mailbox per day
 
-Warmbly caps cold campaigns at 50 emails per mailbox per day by default and enforces a hard maximum of 100. Fifty is the safe band for most cold mailboxes. One hundred is the point past which you should have positive reputation signals and a reason, not a default.
+Warmbly caps cold campaigns at 50 emails per mailbox per day by default, or 20 on a free Gmail or Outlook.com account. Thirty to fifty is the safe band for most warmed cold mailboxes. The setting accepts more, up to 5,000, because some people run mailboxes that are not used for cold email. For cold outreach, treat anything above 50 as something a mailbox has to earn, and the warning at 100 as a real one.
 
 Why 50 and not 51? The daily count is a proxy for a pattern. A mailbox sending 50 well-spaced messages to real people looks like a person working an inbox. The same mailbox sending 300 looks like software, and the receiving provider treats it that way. It's the volume at which a normal, recently connected mailbox tends to stay out of trouble while you watch complaint and bounce signals.
 
@@ -23,19 +23,19 @@ Your sending limit isn't one server setting you turn up. It's the sum of per-mai
 
 ## Why the limit is Gmail's and Outlook's, not your tool's
 
-No cold email tool can raise the number of emails a mailbox lands in the inbox. That decision belongs to the receiving provider. Warmbly can pace your sends, sign your DKIM, and pull risky mailboxes out of the warmup pool, but the inbox-or-spam call is made by Gmail, Outlook, and Apple based on how your mail behaves over time.
+No cold email tool can raise the number of emails a mailbox lands in the inbox. That decision belongs to the receiving provider. Warmbly can pace your sends, check your authentication records, and pull risky mailboxes out of the warmup pool, but the inbox-or-spam call is made by Gmail, Outlook, and Apple based on how your mail behaves over time.
 
 Google's bulk-sender guidance tells you what it watches: keep the user-reported spam rate under 0.10%, never reach 0.30%, and authenticate with SPF, DKIM, and DMARC with alignment plus one-click unsubscribe for bulk mail. Amazon SES, which many senders route through, says keep your complaint rate under 0.1% (SES starts reviewing accounts around 0.1% and may pause sending near 0.5%) and your bounce rate under 5% (review at 5%, possible pause at 10%).
 
 Those are the enforcers. The 50/day default sits well below the volume where a healthy mailbox would trip them, which is the point. You want headroom, not a number that dares the provider to notice you. More on reading those rules in [reading the bulk sender rules](/blog/reading-the-bulk-sender-rules/).
 
-## The 600-second gap: spacing matters as much as the daily cap
+## The gap between sends matters as much as the daily cap
 
-Warmbly enforces a minimum of 600 seconds (10 minutes) between sends from a single mailbox. This matters as much as the daily number, and most advice skips it.
+Warmbly never sends a mailbox's day in one go. A newly connected mailbox starts on a variable sending plan: each send waits a fresh, random 90 to 420 seconds, and the daily number moves around a target of about 30. Turn that plan off and a fixed minimum gap applies instead, 600 seconds (10 minutes) by default. Spacing matters as much as the daily number, and most advice skips it.
 
 Fifty emails a day is about one every 10 minutes across an 8-hour window. That's the shape of a person sending mail, not a script firing a batch at 9:00 a.m. Two mailboxes can both send 50 a day and look completely different to Gmail: one drips them out, the other dumps them in a burst. The burst pattern is the one that gets filtered, even at the same daily count.
 
-So when you plan volume, plan the clock too. A 600-second gap means one mailbox tops out around 144 sends in a 24-hour day at the theoretical limit (86,400 seconds divided by 600), but you're capping at 50 for reputation reasons, which leaves plenty of natural spacing. Don't collapse that spacing to hit a daily number faster. Bursty sending from one mailbox is a reputation risk on its own.
+So when you plan volume, plan the clock too. With a fixed 600-second gap, an 8-hour sending window has room for about 48 emails, so 50 a day needs a slightly longer window. The variable plan also holds each mailbox to an hourly limit, picked between 5 and 9 cold emails by default, so 30 emails take somewhere between four and six hours. Don't collapse that spacing to hit a daily number faster. Bursty sending from one mailbox is a reputation risk on its own.
 
 ## Do the math: mailboxes for 200, 500, or 1,000 sends a day
 
@@ -49,11 +49,11 @@ Total daily volume is mailbox count times per-mailbox cap. At the 50/day default
 
 A fresh mailbox shouldn't start at 50. Warmbly's operational posture is to open cold outreach around 10 to 20 a day, ramp slowly while the mailbox proves stable, then settle into the 30 to 50 band. So the right column (30/day) is closer to what a newer setup should plan for, and it means more mailboxes for the same volume.
 
-There's a matching constraint on the infrastructure side. Warmbly runs one worker per machine, each with its own IP, and a worker's planned volume equals the sum of its mailboxes' caps. No single worker or IP should carry a large share of your total traffic. Spreading 1,000 sends across 20 mailboxes on distributed IPs is safer than concentrating them, even when the per-mailbox number is identical. We go deeper on mailbox and domain planning in [how many mailboxes and domains you need](/blog/how-many-mailboxes-and-domains-cold-email/).
+Domains need the same treatment. Mailboxes on one domain share its reputation, so 20 mailboxes belong on several domains, about three to each. The [mailbox calculator](/tools/mailbox-calculator/) does this for your own numbers, and [how many mailboxes and domains you need](/blog/how-many-mailboxes-and-domains-cold-email/) explains the reasoning.
 
 ## When it's safe to push a mailbox past 50 toward 100
 
-The 100 hard max exists for mailboxes that have earned it. Moving from 50 toward 100 should follow positive signals, not a deadline.
+Going past 50 is for mailboxes that have earned it. Moving from 50 toward 100 should follow positive signals, not a deadline.
 
 Before you raise a mailbox above 50, you want:
 
@@ -63,7 +63,7 @@ Before you raise a mailbox above 50, you want:
 - Clean warmup behavior with no quarantine events.
 
 <Callout title="Raise volume by adding mailboxes first">
-The safest way to grow sending is more healthy mailboxes, not more emails per mailbox. Pushing a single inbox toward 100/day concentrates risk on one reputation surface. Adding mailboxes spreads that risk across IPs and domains, which is what the receiving providers reward. Treat 100 as a reachable ceiling for proven mailboxes, not a target for all of them.
+The safest way to grow sending is more healthy mailboxes, not more emails per mailbox. Pushing a single inbox toward 100/day concentrates risk on one reputation surface. Adding mailboxes on more domains spreads that risk, so one bad week costs you a part of your volume and not all of it. Treat 100 as the far end for proven mailboxes, not a target for all of them.
 </Callout>
 
 If you push a mailbox up and complaint or bounce signals move, back off. Warmbly's health bands trigger before providers do: a mailbox enters Watch at 10% spam-folder placement and is throttled to half volume at 20%, and at 0.10% complaints or 5% bounces it is quarantined and pulled from the shared warmup pool. Acting early is the point, not waiting for the provider's line. [Quarantine early](/blog/quarantine-early/) covers why the early action beats the late one.
@@ -82,6 +82,6 @@ Here's the split that resolves it:
 
 All three numbers are correct. They describe mailboxes at different stages, not one universal limit. "20 per day" is right for a two-week-old mailbox and wrong for one that's been sending clean mail for two months. "100 per day" is fine for the proven mailbox and reckless for the new one. The SERP rarely says which stage it means.
 
-The honest answer is a range tied to mailbox health, not a single figure. Warmbly encodes that as defaults you can see and change: 50 default, 100 max, 600-second gap, all open source under Apache 2.0 at [github.com/warmbly/warmbly](https://github.com/warmbly/warmbly). The docs at [docs.warmbly.com/learn](https://docs.warmbly.com/learn/) cover the cold-email-rules and inbox-placement detail behind each number.
+The honest answer is a range tied to mailbox health, not a single figure. Warmbly encodes that as defaults you can see and change: 50 a day, a warning above 100, and spacing between every two sends, all open source under Apache 2.0 at [github.com/warmbly/warmbly](https://github.com/warmbly/warmbly). The docs at [docs.warmbly.com/learn](https://docs.warmbly.com/learn/) cover the cold-email-rules and inbox-placement detail behind each number.
 
 Start each mailbox at 10 to 20, ramp toward 50 as it proves stable, and only reach for 100 with reputation to back it. Then scale total volume by adding mailboxes, not by leaning harder on the ones you have. If you want the pacing, warmup, and quarantine handled for you, that's what the [sending](/sending/) and [deliverability](/deliverability/) sides of Warmbly do.

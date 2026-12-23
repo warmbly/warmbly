@@ -1,0 +1,52 @@
+---
+import Icon from '../Icon.astro';
+import Photo from '../Photo.astro';
+
+/** The frame every free tool runs in. Nothing typed inside it reaches analytics (ph-no-capture). */
+interface Props {
+  tool: string;
+  widget: string;
+  title: string;
+  icon: string;
+  photo?: string;
+  /** Which records a domain tool looks up. */
+  check?: string;
+  /** Said next to the title: where the input goes. */
+  privacy: string;
+}
+const { tool, widget, title, icon, photo = 'sheer-sky', check, privacy } = Astro.props;
+const statuses = { ok: 'check', warn: 'warning', fail: 'x', info: 'search' };
+---
+<section class="container-page">
+  <div class="relative isolate overflow-hidden rounded-[6px] bg-sky-100 p-3 sm:p-8 lg:p-12 xl:p-16">
+    <Photo name={photo} priority sizes="(min-width: 1440px) 1360px, 100vw" class="pointer-events-none absolute inset-0 -z-10 size-full select-none object-cover" />
+    <div
+      id="tool" role="region" aria-labelledby="tool-title"
+      data-tool={tool} data-widget={widget} data-check={check}
+      class="ph-no-capture mx-auto max-w-[1120px] scroll-mt-24 overflow-hidden rounded-[14px] bg-white shadow-[0_35px_80px_-34px_rgba(15,23,42,0.42)] ring-1 ring-slate-900/[0.07]"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5 border-b border-slate-200/80 px-5 py-4 sm:px-8 sm:py-5">
+        <h2 id="tool-title" class="flex items-center gap-2.5 text-[17px] font-medium tracking-tight text-slate-900 sm:text-[19px]">
+          <Icon name={icon} size={19} class="shrink-0 text-sky-600" /> {title}
+        </h2>
+        <p class="inline-flex items-center gap-1.5 text-[13px] text-slate-500"><Icon name="lock" size={13} class="shrink-0" /> {privacy}</p>
+      </div>
+      <slot />
+      <noscript><p class="border-t border-slate-200 px-5 py-4 text-[14px] text-slate-700 sm:px-8">This tool runs in your browser, so it needs JavaScript.</p></noscript>
+    </div>
+  </div>
+  {Object.entries(statuses).map(([status, name]) => (
+    <template id={`status-${status}`}>
+      {status === 'fail'
+        ? <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        : status === 'info'
+          ? <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 11v7M12 6.5v.01" /></svg>
+          : <Icon name={name} size={13} strokeWidth={2.5} />}
+    </template>
+  ))}
+</section>
+
+<script>
+  import { startTool } from '../../lib/tools/widgets';
+  document.querySelectorAll<HTMLElement>('[data-widget]').forEach(startTool);
+</script>

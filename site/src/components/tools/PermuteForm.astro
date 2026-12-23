@@ -1,0 +1,24 @@
+---
+import Field from './Field.astro';
+---
+<div class="grid lg:grid-cols-2">
+  <form class="border-b border-slate-200/80 p-5 sm:p-8 lg:border-r lg:border-b-0">
+    <fieldset disabled class="min-w-0 space-y-5">
+      <div class="grid gap-5 sm:grid-cols-2">
+        <Field name="first" label="First name" placeholder="Anna" />
+        <Field name="last" label="Last name" placeholder="Kovacs" />
+      </div>
+      <Field name="domain" label="Company domain" placeholder="company.com" inputmode="url" />
+    </fieldset>
+    <p class="mt-6 rounded-[10px] bg-amber-50 px-4 py-3.5 text-[14px] leading-[1.6] text-amber-900">
+      These are guesses. Verify an address before you write to it: most of them do not exist, and every wrong one you try counts as a bounce against your own mailbox.
+    </p>
+  </form>
+  <div class="bg-slate-50/60 p-5 sm:p-8">
+    <div class="flex min-h-9 items-center justify-between gap-3">
+      <p data-count role="status" class="text-[16px] font-medium text-slate-900">Enter a first name and a domain</p>
+      <button type="button" data-copy="[data-addresses]" hidden class="shrink-0 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-[13px] font-medium text-slate-700 transition-colors hover:border-slate-300 hover:text-slate-900">Copy all</button>
+    </div>
+    <ul data-addresses hidden class="mt-4 divide-y divide-slate-200/70 rounded-[10px] bg-white px-4 font-mono text-[13px] text-slate-800 ring-1 ring-slate-200 [&>li]:py-2.5"></ul>
+  </div>
+</div>
