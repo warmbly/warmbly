@@ -67,6 +67,7 @@ type IntegrationRepository interface {
 	WorkspacesByProvider(ctx context.Context) (map[models.IntegrationProvider]int, error)
 	GetConnection(ctx context.Context, orgID uuid.UUID, provider models.IntegrationProvider, label string) (*models.IntegrationConnection, error)
 	GetConnectionByID(ctx context.Context, orgID, id uuid.UUID) (*models.IntegrationConnection, error)
+	ConnectionOrgByID(ctx context.Context, provider models.IntegrationProvider, id uuid.UUID) (uuid.UUID, error)
 	GetConnectionSecrets(ctx context.Context, id uuid.UUID) (*ConnectionSecrets, error)
 	GetConnectionByInboundSecret(ctx context.Context, provider models.IntegrationProvider, secret string) (*models.IntegrationConnection, error)
 	// ListConnectionsByExternalAccount finds a provider's connections across
@@ -440,6 +441,20 @@ func (r *integrationRepository) GetConnectionByID(ctx context.Context, orgID, id
 		return nil, err
 	}
 	return &c, nil
+}
+
+// ConnectionOrgByID resolves the owning organization of a live connection for
+// one provider, independent of crm_settings selection.
+func (r *integrationRepository) ConnectionOrgByID(ctx context.Context, provider models.IntegrationProvider, id uuid.UUID) (uuid.UUID, error) {
+	var orgID uuid.UUID
+	err := r.db.QueryRow(ctx, `
+		SELECT organization_id FROM integration_connections
+		WHERE id = $1 AND provider = $2 AND status IN ('connected', 'degraded')`,
+		id, string(provider)).Scan(&orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, nil
+	}
+	return orgID, err
 }
 
 func (r *integrationRepository) GetConnectionSecrets(ctx context.Context, id uuid.UUID) (*ConnectionSecrets, error) {

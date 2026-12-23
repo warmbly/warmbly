@@ -2281,6 +2281,7 @@ func TestLeftReChecksAuthorityBeforeDeleteWebhook(t *testing.T) {
 	orgID := uuid.New()
 	connID := uuid.New()
 	hookID := uuid.New()
+	listCalls := 0
 	deleted := false
 
 	repo := &reactivateMidListRepo{
@@ -2293,6 +2294,7 @@ func TestLeftReChecksAuthorityBeforeDeleteWebhook(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "webhooks"):
+			listCalls++
 			repo.reactivate = true
 			_, _ = io.WriteString(w, `{"data":[{"id":"`+hookID.String()+`","targetUrl":"https://app.example.test`+WebhookPath+connID.String()+`"}]}`)
 		case r.Method == http.MethodDelete:
@@ -2303,14 +2305,141 @@ func TestLeftReChecksAuthorityBeforeDeleteWebhook(t *testing.T) {
 		}
 	})
 	svc := New(Deps{
-		Repo:        repo,
-		Connections: &auditHealthConn{conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}},
-		PublicURL:   "https://app.example.test",
+		Repo: repo,
+		Connections: &auditHealthConn{
+			config: map[string]any{"origin": "https://crm.example.test", "api_key": "secret"},
+			conn:   &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty},
+		},
+		PublicURL: "https://app.example.test",
 	})
-	svc.clients[orgID] = &orgClient{Client: client, connID: connID, credDigest: credentialDigest("", ""), workspaceKey: connID.String(), lastUsed: time.Now()}
+	svc.testClient = client
 	svc.Left(context.Background(), orgID, connID)
+	if listCalls != 1 {
+		t.Fatalf("expected Left to call ListWebhooks once, got %d", listCalls)
+	}
 	if deleted {
 		t.Fatal("expected Left not to call DeleteWebhook after connection was reactivated mid-list")
+	}
+}
+
+type connOrgRepo struct {
+	*auditBatchRepo
+	connOrg uuid.UUID
+}
+
+func (r *connOrgRepo) ConnectionOrgByID(context.Context, models.IntegrationProvider, uuid.UUID) (uuid.UUID, error) {
+	return r.connOrg, nil
+}
+
+func (r *connOrgRepo) OrgForConnection(context.Context, models.CRMProvider, uuid.UUID) (uuid.UUID, error) {
+	if r.settings != nil && r.settings.Provider == provider {
+		return r.settings.OrganizationID, nil
+	}
+	return uuid.Nil, nil
+}
+
+func TestVerifyWebhookWorksAfterSwitchToNativeAndHandleReturns410(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	secret := "whsec_retired_conn_secret"
+
+	repo := &connOrgRepo{
+		auditBatchRepo: &auditBatchRepo{
+			settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: models.CRMProviderNative},
+		},
+		connOrg: orgID,
+	}
+	conns := &auditHealthConn{
+		config: map[string]any{"origin": "https://crm.example.test", "api_key": "k", "webhook_secret": secret},
+		conn:   &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty},
+	}
+	svc := New(Deps{Repo: repo, Connections: conns})
+
+	body := []byte(`{"eventName":"person.updated","objectMetadata":{"nameSingular":"person"},"record":{"id":"` + uuid.NewString() + `"}}`)
+	ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(ts + ":" + string(body)))
+	sig := hex.EncodeToString(mac.Sum(nil))
+
+	if !svc.VerifyWebhook(context.Background(), connID, ts, sig, "nonce-410", body) {
+		t.Fatal("expected VerifyWebhook to verify signature using ConnectionOrgByID even after switching to native")
+	}
+	live, err := svc.HandleWebhook(context.Background(), connID, body)
+	if err != nil || live {
+		t.Fatalf("expected HandleWebhook to return live=false (410 Gone) after switch to native, got live=%v err=%v", live, err)
+	}
+}
+
+func TestEnsureWebhooksForcedRotationReplacesHookWhenSecretOmitted(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	hookID := uuid.New()
+	newSecret := "whsec_rotated_secret_value"
+	deleted := false
+	createdSecret := ""
+
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+		target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 1},
+	}
+	conns := &auditHealthConn{
+		config: map[string]any{"origin": "https://crm.example.test", "api_key": "k", "webhook_secret": newSecret},
+		conn:   &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty},
+	}
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "webhooks"):
+			// Twenty GET /metadata/webhooks omits secret
+			_, _ = io.WriteString(w, `{"data":[{"id":"`+hookID.String()+`","targetUrl":"https://app.example.test`+WebhookPath+connID.String()+`"}]}`)
+		case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, hookID.String()):
+			deleted = true
+			_, _ = io.WriteString(w, `{"data":{"id":"`+hookID.String()+`"}}`)
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "webhooks"):
+			raw, _ := io.ReadAll(r.Body)
+			var payload WebhookCreate
+			_ = json.Unmarshal(raw, &payload)
+			createdSecret = payload.Secret
+			_, _ = io.WriteString(w, `{"data":{"id":"`+uuid.NewString()+`","targetUrl":"`+payload.TargetURL+`"}}`)
+		default:
+			_, _ = io.WriteString(w, `{"data":[]}`)
+		}
+	})
+	svc := New(Deps{Repo: repo, Connections: conns, PublicURL: "https://app.example.test"})
+	svc.testClient = client
+	if err := svc.EnsureWebhooksForOrgSync(context.Background(), orgID, connID, true); err != nil {
+		t.Fatalf("EnsureWebhooksForOrgSync failed: %v", err)
+	}
+	if !deleted || createdSecret != newSecret {
+		t.Fatalf("expected forced rotation to delete old hook (%v) and create new hook with secret %q (got %q)", deleted, newSecret, createdSecret)
+	}
+}
+
+type errEnqueueRepo struct {
+	*dealReconcileRepo
+}
+
+func (r *errEnqueueRepo) EnqueueJob(context.Context, *models.CRMSyncJob) error {
+	return errors.New("enqueue unavailable")
+}
+
+func TestPushEnqueueReconcileFailureDoesNotReturnSyncPending(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	stageID := uuid.New()
+
+	repo := &errEnqueueRepo{
+		dealReconcileRepo: &dealReconcileRepo{
+			settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+			target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 1, ConfigurationRevision: 1},
+		},
+	}
+	conns := &updateContactConns{origin: "https://crm.example.test", conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}}
+	svc := New(Deps{Repo: repo, Connections: conns})
+
+	xerr := svc.PushDealCreate(context.Background(), orgID, &models.Deal{ID: uuid.New(), Name: "Test", StageID: stageID})
+	if xerr == nil || xerr.Identifier == "crm_sync_pending" || xerr.Code != errx.ServiceUnavailable {
+		t.Fatalf("expected ServiceUnavailable (not crm_sync_pending) when EnqueueJob fails, got %+v", xerr)
 	}
 }
 
@@ -2337,8 +2466,8 @@ func TestPushDealAndTaskCreatePropagateRepoErrors(t *testing.T) {
 		Repo:        repo,
 		Connections: &updateContactConns{origin: "https://crm.example.test", conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}},
 	})
-	if xerr := svc.PushDealCreate(context.Background(), orgID, &models.Deal{ID: uuid.New(), StageID: stageID, ContactID: &contactID}); xerr == nil || xerr.Code != errx.Internal {
-		t.Fatalf("expected InternalError from PushDealCreate on GetLinkByLocal error, got %v", xerr)
+	if xerr := svc.PushDealCreate(context.Background(), orgID, &models.Deal{ID: uuid.New(), StageID: stageID, ContactID: &contactID}); xerr == nil || xerr.Code != errx.ServiceUnavailable {
+		t.Fatalf("expected ServiceUnavailable from PushDealCreate on GetLinkByLocal error, got %v", xerr)
 	}
 
 	errOwnerRepo := &errOwnerLookupRepo{auditBatchRepo: repo.auditBatchRepo}
@@ -2346,8 +2475,8 @@ func TestPushDealAndTaskCreatePropagateRepoErrors(t *testing.T) {
 		Repo:        errOwnerRepo,
 		Connections: &updateContactConns{origin: "https://crm.example.test", conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}},
 	})
-	if xerr := svcOwner.PushTaskCreate(context.Background(), orgID, &models.CRMTask{ID: uuid.New(), Title: "Call", AssignedTo: &ownerID}); xerr == nil || xerr.Code != errx.Internal {
-		t.Fatalf("expected InternalError from PushTaskCreate on OwnerForUser error, got %v", xerr)
+	if xerr := svcOwner.PushTaskCreate(context.Background(), orgID, &models.CRMTask{ID: uuid.New(), Title: "Call", AssignedTo: &ownerID}); xerr == nil || xerr.Code != errx.ServiceUnavailable {
+		t.Fatalf("expected ServiceUnavailable from PushTaskCreate on OwnerForUser error, got %v", xerr)
 	}
 }
 

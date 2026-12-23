@@ -2870,6 +2870,9 @@ func main() {
 			hubspotService, pipedriveService, twentyService)
 		integrationServiceForHandler.SetTwentyPeoplePusher(twentyService.PeoplePusher())
 		integrationServiceForHandler.SetTwentyConnectedHook(twentyService.EnsureWebhooksForOrg)
+		integrationServiceForHandler.SetTwentyRotateHook(func(ctx context.Context, orgID, connID uuid.UUID) error {
+			return twentyService.EnsureWebhooksForOrgSync(ctx, orgID, connID, true)
+		})
 		crmService.AddExternal(hubspotService)
 		crmService.AddExternal(pipedriveService)
 		crmService.AddExternal(twentyService)

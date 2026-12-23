@@ -159,9 +159,11 @@ func (s *Service) runDurableCreate(ctx context.Context, orgID uuid.UUID, target 
 	return remoteID, nil
 }
 
-func (s *Service) enqueueReconcile(ctx context.Context, orgID uuid.UUID, kind string, localID uuid.UUID) {
+var errSyncRetryUnavailable = errx.NewWithIdentifier(errx.ServiceUnavailable, "crm_sync_retry_unavailable", "Twenty sync is pending and could not be queued for retry; please retry.")
+
+func (s *Service) enqueueReconcile(ctx context.Context, orgID uuid.UUID, kind string, localID uuid.UUID) error {
 	if s == nil || s.d.Repo == nil || localID == uuid.Nil {
-		return
+		return errors.New("twenty: reconcile enqueue unavailable")
 	}
 	jobKind := models.CRMJobPushDeal
 	switch kind {
@@ -182,7 +184,9 @@ func (s *Service) enqueueReconcile(ctx context.Context, orgID uuid.UUID, kind st
 		NextAttemptAt:  time.Now().Add(15 * time.Second),
 	}); err != nil {
 		log.Warn().Err(err).Str("org_id", orgID.String()).Str("kind", kind).Str("local_id", localID.String()).Msg("twenty: could not enqueue reconcile job")
+		return err
 	}
+	return nil
 }
 
 // resolveMissingLinkBeforeDelete prevents deleting local records while a
@@ -293,7 +297,7 @@ func (s *Service) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal *mod
 		extraMeta["contact_id"] = deal.ContactID.String()
 		link, lerr := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, kindContact, *deal.ContactID)
 		if lerr != nil {
-			return errx.InternalError()
+			return errx.New(errx.ServiceUnavailable, "temporary error resolving Twenty contact link; please retry")
 		}
 		if link != nil {
 			if pid, perr := uuid.Parse(link.ExternalID); perr == nil && pid != uuid.Nil {
@@ -305,7 +309,7 @@ func (s *Service) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal *mod
 	if deal.AssignedTo != nil {
 		ext, oerr := s.d.Repo.OwnerForUser(ctx, orgID, provider, *deal.AssignedTo)
 		if oerr != nil {
-			return errx.InternalError()
+			return errx.New(errx.ServiceUnavailable, "temporary error resolving Twenty owner mapping; please retry")
 		}
 		if ext != "" {
 			extraMeta["owner"] = ext
@@ -338,7 +342,9 @@ func (s *Service) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal *mod
 	})
 	if xerr != nil {
 		if xerr.Identifier == "crm_sync_pending" {
-			s.enqueueReconcile(ctx, orgID, "deal", deal.ID)
+			if err := s.enqueueReconcile(ctx, orgID, "deal", deal.ID); err != nil {
+				return errSyncRetryUnavailable
+			}
 		}
 		return xerr
 	}
@@ -547,7 +553,7 @@ func (s *Service) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task *mod
 	if task.AssignedTo != nil {
 		ext, oerr := s.d.Repo.OwnerForUser(ctx, orgID, provider, *task.AssignedTo)
 		if oerr != nil {
-			return errx.InternalError()
+			return errx.New(errx.ServiceUnavailable, "temporary error resolving Twenty owner mapping; please retry")
 		}
 		if ext != "" {
 			extraMeta["owner"] = ext
@@ -583,20 +589,26 @@ func (s *Service) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task *mod
 	})
 	if xerr != nil {
 		if xerr.Identifier == "crm_sync_pending" {
-			s.enqueueReconcile(ctx, orgID, kindTask, task.ID)
+			if err := s.enqueueReconcile(ctx, orgID, kindTask, task.ID); err != nil {
+				return errSyncRetryUnavailable
+			}
 		}
 		return xerr
 	}
 	if task.ContactID != nil {
 		link, lerr := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, kindContact, *task.ContactID)
 		if lerr != nil {
-			s.enqueueReconcile(ctx, orgID, kindTask, task.ID)
+			if err := s.enqueueReconcile(ctx, orgID, kindTask, task.ID); err != nil {
+				return errSyncRetryUnavailable
+			}
 			return errSyncPending
 		}
 		if link != nil {
 			if pid, perr := uuid.Parse(link.ExternalID); perr == nil && pid != uuid.Nil {
 				if err := s.ensureTaskTargetLink(ctx, orgID, target.Generation, createdID, pid, kindPerson, client); err != nil {
-					s.enqueueReconcile(ctx, orgID, kindTask, task.ID)
+					if rerr := s.enqueueReconcile(ctx, orgID, kindTask, task.ID); rerr != nil {
+						return errSyncRetryUnavailable
+					}
 					return errSyncPending
 				}
 			}
@@ -605,13 +617,17 @@ func (s *Service) PushTaskCreate(ctx context.Context, orgID uuid.UUID, task *mod
 	if task.DealID != nil {
 		link, lerr := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, models.CRMObjectDeal, *task.DealID)
 		if lerr != nil {
-			s.enqueueReconcile(ctx, orgID, kindTask, task.ID)
+			if err := s.enqueueReconcile(ctx, orgID, kindTask, task.ID); err != nil {
+				return errSyncRetryUnavailable
+			}
 			return errSyncPending
 		}
 		if link != nil {
 			if did, perr := uuid.Parse(link.ExternalID); perr == nil && did != uuid.Nil {
 				if err := s.ensureTaskTargetLink(ctx, orgID, target.Generation, createdID, did, kindOpportunity, client); err != nil {
-					s.enqueueReconcile(ctx, orgID, kindTask, task.ID)
+					if rerr := s.enqueueReconcile(ctx, orgID, kindTask, task.ID); rerr != nil {
+						return errSyncRetryUnavailable
+					}
 					return errSyncPending
 				}
 			}
@@ -809,20 +825,26 @@ func (s *Service) PushNoteCreate(ctx context.Context, orgID uuid.UUID, note *mod
 	})
 	if xerr != nil {
 		if xerr.Identifier == "crm_sync_pending" {
-			s.enqueueReconcile(ctx, orgID, kindNote, note.ID)
+			if err := s.enqueueReconcile(ctx, orgID, kindNote, note.ID); err != nil {
+				return errSyncRetryUnavailable
+			}
 		}
 		return xerr
 	}
 	link, lerr := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, kindContact, note.ContactID)
 	if lerr != nil {
-		s.enqueueReconcile(ctx, orgID, kindNote, note.ID)
+		if err := s.enqueueReconcile(ctx, orgID, kindNote, note.ID); err != nil {
+			return errSyncRetryUnavailable
+		}
 		return errSyncPending
 	}
 	if link != nil {
 		if pid, perr := uuid.Parse(link.ExternalID); perr == nil && pid != uuid.Nil {
 			existing, lerr := s.d.Repo.ListTwentyRelationLinks(ctx, orgID, target.Generation, kindNoteTarget, createdID)
 			if lerr != nil {
-				s.enqueueReconcile(ctx, orgID, kindNote, note.ID)
+				if err := s.enqueueReconcile(ctx, orgID, kindNote, note.ID); err != nil {
+					return errSyncRetryUnavailable
+				}
 				return errSyncPending
 			}
 			alreadyLinked := false
@@ -835,7 +857,9 @@ func (s *Service) PushNoteCreate(ctx context.Context, orgID uuid.UUID, note *mod
 			if !alreadyLinked {
 				edge, eerr := client.CreateNoteTarget(ctx, NoteTarget{NoteID: createdID, TargetPersonID: &pid})
 				if eerr != nil {
-					s.enqueueReconcile(ctx, orgID, kindNote, note.ID)
+					if err := s.enqueueReconcile(ctx, orgID, kindNote, note.ID); err != nil {
+						return errSyncRetryUnavailable
+					}
 					return errSyncPending
 				}
 				if rerr := s.d.Repo.UpsertTwentyRelationLink(ctx, &models.TwentyRelationLink{
@@ -848,7 +872,9 @@ func (s *Service) PushNoteCreate(ctx context.Context, orgID uuid.UUID, note *mod
 					EdgeRemoteID:   edge.ID,
 					Owned:          true,
 				}); rerr != nil {
-					s.enqueueReconcile(ctx, orgID, kindNote, note.ID)
+					if err := s.enqueueReconcile(ctx, orgID, kindNote, note.ID); err != nil {
+						return errSyncRetryUnavailable
+					}
 					return errSyncPending
 				}
 			}

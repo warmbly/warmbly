@@ -242,6 +242,9 @@ type Service interface {
 	// SetTwentyConnectedHook is called after a Twenty connection is verified and
 	// activated/reconnected so webhooks can be registered immediately.
 	SetTwentyConnectedHook(fn func(ctx context.Context, orgID, connID uuid.UUID))
+	// SetTwentyRotateHook is called when a Twenty webhook secret changes so
+	// remote webhook registration is forced and errors roll back the local secret.
+	SetTwentyRotateHook(fn func(ctx context.Context, orgID, connID uuid.UUID) error)
 	// SetSlackInstallHook is told who approved a Slack install, so the member
 	// who connected Slack is linked without a separate step.
 	SetSlackInstallHook(h SlackInstallHook)
@@ -296,6 +299,7 @@ type service struct {
 	salesforce          SalesforceBridge
 	twentyPeople        TwentyPeoplePusher
 	twentyConnectedHook func(ctx context.Context, orgID, connID uuid.UUID)
+	twentyRotateHook    func(ctx context.Context, orgID, connID uuid.UUID) error
 	slackHook           SlackInstallHook
 	events              EventDispatcher
 
@@ -332,6 +336,9 @@ func (s *service) SetSalesforce(b SalesforceBridge)           { s.salesforce = b
 func (s *service) SetTwentyPeoplePusher(p TwentyPeoplePusher) { s.twentyPeople = p }
 func (s *service) SetTwentyConnectedHook(fn func(ctx context.Context, orgID, connID uuid.UUID)) {
 	s.twentyConnectedHook = fn
+}
+func (s *service) SetTwentyRotateHook(fn func(ctx context.Context, orgID, connID uuid.UUID) error) {
+	s.twentyRotateHook = fn
 }
 func (s *service) SetSlackInstallHook(h SlackInstallHook) { s.slackHook = h }
 
@@ -380,6 +387,10 @@ func (s *service) ListConnections(ctx context.Context, orgID uuid.UUID) ([]model
 
 func (s *service) GetConnection(ctx context.Context, orgID, id uuid.UUID) (*models.IntegrationConnection, error) {
 	return s.repo.GetConnectionByID(ctx, orgID, id)
+}
+
+func (s *service) ConnectionOrgByID(ctx context.Context, provider models.IntegrationProvider, id uuid.UUID) (uuid.UUID, error) {
+	return s.repo.ConnectionOrgByID(ctx, provider, id)
 }
 
 func (s *service) Connect(ctx context.Context, orgID, userID uuid.UUID, provider models.IntegrationProvider, label string, config map[string]any) (*models.IntegrationConnection, error) {
@@ -445,6 +456,15 @@ func (s *service) Connect(ctx context.Context, orgID, userID uuid.UUID, provider
 			return nil, errors.New("Twenty verification did not confirm an origin and API key")
 		}
 		whSecret := strings.TrimSpace(stringFromMap(config, "webhook_secret"))
+		if whSecret == "" {
+			if existing, err := s.repo.GetConnection(ctx, orgID, provider, label); err == nil && existing != nil {
+				if sec, serr := s.repo.GetConnectionSecrets(ctx, existing.ID); serr == nil && sec != nil {
+					if prevCfg, oerr := s.openConfig(ctx, sec); oerr == nil {
+						whSecret = strings.TrimSpace(stringFromMap(prevCfg, "webhook_secret"))
+					}
+				}
+			}
+		}
 		if whSecret == "" {
 			var gerr error
 			whSecret, gerr = generateSigningSecret()

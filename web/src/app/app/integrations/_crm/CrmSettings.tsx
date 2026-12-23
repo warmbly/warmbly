@@ -531,11 +531,17 @@ function TwentyWebhookCard({
             async () => {
                 try {
                     await setKey.mutateAsync({ connectionId: connection.id, signing_key: "" });
+                } catch (err) {
+                    toast.error(errMessage(err, "Could not rotate webhook secret"));
+                    return;
+                }
+                setSecret(null);
+                try {
                     const res = await reveal.mutateAsync(connection.id);
                     setSecret(res.signing_secret);
                     toast.success("Webhook secret rotated");
-                } catch (err) {
-                    toast.error(errMessage(err, "Could not rotate webhook secret"));
+                } catch {
+                    toast.success("Webhook secret rotated. Click Reveal secret to view it.");
                 }
             },
         );

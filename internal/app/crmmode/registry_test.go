@@ -108,3 +108,51 @@ func TestRegistryRoutesAndTidies(t *testing.T) {
 		t.Fatal("an unknown provider is refused")
 	}
 }
+
+type failingCheckedProvider struct {
+	fakeProvider
+	err error
+}
+
+func (p *failingCheckedProvider) ActiveChecked(context.Context, uuid.UUID) (bool, error) {
+	return false, p.err
+}
+
+type checkedProvider struct {
+	fakeProvider
+	active bool
+}
+
+func (p *checkedProvider) ActiveChecked(context.Context, uuid.UUID) (bool, error) {
+	return p.active, nil
+}
+
+func TestActiveCheckedSkipsFailingProviderWhenAnotherActive(t *testing.T) {
+	org := uuid.New()
+	repo := &fakeRepo{}
+	failing := &failingCheckedProvider{
+		fakeProvider: fakeProvider{name: models.CRMProviderHubSpot, repo: repo},
+		err:          errx.InternalError(),
+	}
+	active := &checkedProvider{
+		fakeProvider: fakeProvider{name: models.CRMProviderTwenty, repo: repo},
+		active:       true,
+	}
+	r := New(repo, nil, failing, active)
+	got, xerr := r.For(context.Background(), org)
+	if xerr != nil || got == nil || got.Name() != models.CRMProviderTwenty {
+		t.Fatalf("expected active Twenty provider despite earlier provider error, got %v %v", got, xerr)
+	}
+	if mode := r.Mode(context.Background(), org); mode != models.CRMProviderTwenty {
+		t.Fatalf("expected Mode() to return twenty, got %s", mode)
+	}
+
+	inactive := &checkedProvider{
+		fakeProvider: fakeProvider{name: models.CRMProviderTwenty, repo: repo},
+		active:       false,
+	}
+	rErr := New(repo, nil, failing, inactive)
+	if _, xerr := rErr.For(context.Background(), org); xerr == nil || xerr.Code != errx.Internal {
+		t.Fatalf("expected InternalError when a provider check fails and no other provider is active, got %v", xerr)
+	}
+}

@@ -122,7 +122,8 @@ type Deps struct {
 type Service struct {
 	d Deps
 
-	puller *Puller
+	puller     *Puller
+	testClient *Client
 
 	mu       sync.Mutex
 	settings map[uuid.UUID]cachedSettings
@@ -335,6 +336,9 @@ func (s *Service) client(ctx context.Context, orgID, connectionID uuid.UUID) (*C
 }
 
 func (s *Service) clientWithTarget(ctx context.Context, orgID, connectionID uuid.UUID, target *models.TwentyTargetBinding) (*Client, *errx.Error) {
+	if s != nil && s.testClient != nil {
+		return s.testClient, nil
+	}
 	if s.d.Connections == nil || connectionID == uuid.Nil {
 		return nil, errTargetUnavailable
 	}

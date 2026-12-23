@@ -69,6 +69,7 @@ func (s *service) SetInboundSigningKey(ctx context.Context, orgID, connID uuid.U
 	if err != nil {
 		return nil, err
 	}
+	prevSecret, hadPrevSecret := cfg["webhook_secret"]
 	if isTwenty {
 		if key == "" {
 			var gerr error
@@ -90,8 +91,24 @@ func (s *service) SetInboundSigningKey(ctx context.Context, orgID, connID uuid.U
 	if err := s.repo.SetInboundSigningConfig(ctx, orgID, connID, sealed, key != ""); err != nil {
 		return nil, err
 	}
-	if isTwenty && s.twentyConnectedHook != nil {
-		s.twentyConnectedHook(ctx, orgID, connID)
+	if isTwenty {
+		var rotErr error
+		if s.twentyRotateHook != nil {
+			rotErr = s.twentyRotateHook(ctx, orgID, connID)
+		} else if s.twentyConnectedHook != nil {
+			s.twentyConnectedHook(ctx, orgID, connID)
+		}
+		if rotErr != nil {
+			if hadPrevSecret {
+				cfg["webhook_secret"] = prevSecret
+			} else {
+				delete(cfg, "webhook_secret")
+			}
+			if prevSealed, serr := s.sealConfig(ctx, orgID, cfg); serr == nil {
+				_ = s.repo.SetInboundSigningConfig(ctx, orgID, connID, prevSealed, hadPrevSecret)
+			}
+			return nil, rotErr
+		}
 	}
 	return s.repo.GetConnectionByID(ctx, orgID, connID)
 }

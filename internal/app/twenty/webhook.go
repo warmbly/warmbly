@@ -77,16 +77,38 @@ func (s *Service) hookURL(connID uuid.UUID) string {
 	return base + WebhookPath + connID.String()
 }
 
+type connectionOrgLookup interface {
+	ConnectionOrgByID(ctx context.Context, provider models.IntegrationProvider, id uuid.UUID) (uuid.UUID, error)
+}
+
+func (s *Service) resolveWebhookOrg(ctx context.Context, connID uuid.UUID) uuid.UUID {
+	if s == nil || connID == uuid.Nil {
+		return uuid.Nil
+	}
+	if l, ok := s.d.Connections.(connectionOrgLookup); ok {
+		if orgID, err := l.ConnectionOrgByID(ctx, models.IntegrationTwenty, connID); err == nil && orgID != uuid.Nil {
+			return orgID
+		}
+	}
+	if l, ok := s.d.Repo.(connectionOrgLookup); ok {
+		if orgID, err := l.ConnectionOrgByID(ctx, models.IntegrationTwenty, connID); err == nil && orgID != uuid.Nil {
+			return orgID
+		}
+	}
+	if s.d.Repo != nil {
+		if orgID, err := s.d.Repo.OrgForConnection(ctx, provider, connID); err == nil && orgID != uuid.Nil {
+			return orgID
+		}
+	}
+	return uuid.Nil
+}
+
 func (s *Service) hookSecret(ctx context.Context, orgID, connID uuid.UUID) string {
 	if s == nil || s.d.Connections == nil || connID == uuid.Nil {
 		return ""
 	}
-	if orgID == uuid.Nil && s.d.Repo != nil {
-		resolved, err := s.d.Repo.OrgForConnection(ctx, provider, connID)
-		if err != nil || resolved == uuid.Nil {
-			return ""
-		}
-		orgID = resolved
+	if orgID == uuid.Nil {
+		orgID = s.resolveWebhookOrg(ctx, connID)
 	}
 	if orgID == uuid.Nil {
 		return ""
@@ -102,54 +124,68 @@ func (s *Service) hookSecret(ctx context.Context, orgID, connID uuid.UUID) strin
 // EnsureWebhooksForOrg resolves the workspace's active Twenty connection and
 // registers Warmbly's webhook when Twenty is the active CRM or the target just reconnected.
 func (s *Service) EnsureWebhooksForOrg(ctx context.Context, orgID, connID uuid.UUID) {
+	_ = s.EnsureWebhooksForOrgSync(ctx, orgID, connID, false)
+}
+
+// EnsureWebhooksForOrgSync registers or replaces Warmbly's workspace webhook on
+// the active Twenty connection and returns an error if remote registration fails.
+// When Twenty is not the active CRM or PublicURL is not HTTPS, it returns nil.
+func (s *Service) EnsureWebhooksForOrgSync(ctx context.Context, orgID, connID uuid.UUID, forceSecretUpdate bool) error {
 	if s == nil || s.d.Repo == nil || orgID == uuid.Nil || connID == uuid.Nil {
-		return
+		return nil
 	}
 	settings, err := s.d.Repo.GetSettings(ctx, orgID)
 	if err != nil || settings == nil || settings.Provider != provider || settings.ConnectionID == nil || *settings.ConnectionID != connID {
-		return
+		return nil
 	}
 	target, err := s.d.Repo.GetTwentyTarget(ctx, orgID)
 	if err != nil || target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != connID {
-		return
+		return nil
 	}
 	client, xerr := s.clientWithTarget(ctx, orgID, connID, target)
 	if xerr != nil {
-		return
+		return xerr
 	}
-	s.EnsureWebhooks(ctx, orgID, connID, client)
+	return s.ensureWebhooks(ctx, orgID, connID, client, forceSecretUpdate)
 }
 
 // EnsureWebhooks registers Warmbly's workspace webhook on the Twenty connection
 // when PublicURL is HTTPS and a webhook signing key is configured.
 func (s *Service) EnsureWebhooks(ctx context.Context, orgID, connID uuid.UUID, client *Client) {
+	_ = s.ensureWebhooks(ctx, orgID, connID, client, false)
+}
+
+func (s *Service) ensureWebhooks(ctx context.Context, orgID, connID uuid.UUID, client *Client, forceSecretUpdate bool) error {
 	if s == nil || client == nil || connID == uuid.Nil {
-		return
+		return nil
 	}
 	targetURL := s.hookURL(connID)
 	if targetURL == "" {
 		_ = s.d.Repo.SetCursor(ctx, orgID, provider, "webhooks", nil,
 			"Instant updates need this instance reachable over HTTPS. Warmbly checks Twenty every few minutes instead.")
-		return
+		return nil
 	}
 	existing, err := client.ListWebhooks(ctx)
 	if err != nil {
 		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("twenty: list webhooks failed")
-		return
+		return err
 	}
 	wantSecret := s.hookSecret(ctx, orgID, connID)
 	if wantSecret == "" {
-		return
+		return nil
 	}
 	for _, w := range existing {
 		if w.TargetURL == targetURL {
-			// Twenty's GET /metadata/webhooks may omit secret; accept empty so existing hooks are preserved.
-			if w.Secret == "" || w.Secret == wantSecret {
+			// Twenty's GET /metadata/webhooks may omit secret; accept empty only when not rotating.
+			if (!forceSecretUpdate && w.Secret == "") || w.Secret == wantSecret {
 				now := time.Now().UTC()
 				_ = s.d.Repo.SetCursor(ctx, orgID, provider, "webhooks", &now, "")
-				return
+				return nil
 			}
-			_ = client.DeleteWebhook(ctx, w.ID)
+			if derr := client.DeleteWebhook(ctx, w.ID); derr != nil {
+				log.Warn().Err(derr).Str("org_id", orgID.String()).Msg("twenty: delete webhook for rotation failed")
+				return derr
+			}
 		}
 	}
 	var roleID *uuid.UUID
@@ -171,10 +207,11 @@ func (s *Service) EnsureWebhooks(ctx context.Context, orgID, connID uuid.UUID, c
 		RoleID:      roleID,
 	}); err != nil {
 		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("twenty: create webhook failed")
-		return
+		return err
 	}
 	now := time.Now().UTC()
 	_ = s.d.Repo.SetCursor(ctx, orgID, provider, "webhooks", &now, "")
+	return nil
 }
 
 func (s *Service) connectionActive(ctx context.Context, orgID, connID uuid.UUID) bool {
