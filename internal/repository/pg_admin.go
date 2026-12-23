@@ -1598,12 +1598,18 @@ func (r *adminRepository) StopCampaign(ctx context.Context, campaignID uuid.UUID
 func (r *adminRepository) CreateAuditLog(ctx context.Context, log *models.AdminAuditLog) error {
 	detailsJSON, _ := json.Marshal(log.Details)
 
+	// A zero admin is the instance acting on its own; admin_user_id references users, so it is stored as NULL.
+	var adminID *uuid.UUID
+	if log.AdminUserID != uuid.Nil {
+		adminID = &log.AdminUserID
+	}
+
 	query := `
 		INSERT INTO admin_audit_logs (id, admin_user_id, action, target_type, target_id, details, ip_address, user_agent, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 	`
 	_, err := r.db.Exec(ctx, query,
-		log.ID, log.AdminUserID, log.Action, log.TargetType, log.TargetID,
+		log.ID, adminID, log.Action, log.TargetType, log.TargetID,
 		detailsJSON, log.IPAddress, log.UserAgent, log.CreatedAt,
 	)
 	return err

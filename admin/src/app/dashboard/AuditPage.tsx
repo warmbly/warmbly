@@ -270,8 +270,10 @@ function FilterField({ label, children }: { label: string; children: React.React
 function Row({ row }: { row: AdminAuditLog }) {
     const [open, setOpen] = useState(false);
     const hasDetails = row.details && Object.keys(row.details).length > 0;
-    // The actor's id is cleared when their account is deleted.
-    const deletedActor = row.admin_user_id === NIL_UUID;
+    // A row the instance wrote itself has no admin, no address and the user agent "system"; a deleted account's id is cleared.
+    const noActor = row.admin_user_id === NIL_UUID;
+    const systemActor = noActor && row.user_agent === "system" && !row.ip_address;
+    const deletedActor = noActor && !systemActor;
     const tone = ACTION_TONE[row.action] ?? "neutral";
     return (
         <>
@@ -291,7 +293,9 @@ function Row({ row }: { row: AdminAuditLog }) {
                     {new Date(row.created_at).toLocaleString()}
                 </td>
                 <td className="px-3 py-2">
-                    {deletedActor ? (
+                    {systemActor ? (
+                        <span className="text-subtle-foreground">System</span>
+                    ) : deletedActor ? (
                         <span className="text-subtle-foreground">Deleted account</span>
                     ) : row.admin_user ? (
                         <div className="min-w-0">
