@@ -211,6 +211,10 @@ const (
 	// rather than walk a million-row list.
 	CampaignPlacementCandidates = 200
 
+	// CampaignPlacementRuleShare bounds how much of that batch one provider
+	// rule's leads may take while they can be waiting for a mailbox: one part in this many.
+	CampaignPlacementRuleShare = 8
+
 	// CampaignRoutedCandidateChunk is how many ordered candidate leads one
 	// FindRoutedPairs pass hydrates and routes at a time. The ordered candidate
 	// ids are enumerated cheaply up front; the expensive per-lead history and

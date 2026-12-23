@@ -782,6 +782,8 @@ export function useRealtimeEvents() {
           gate.invalidate({
             predicate: (q) => {
               const [root, kind, options] = q.queryKey as [unknown, unknown, { campaign_ids?: string[] } | undefined]
+              // An open drawer's lead status follows the campaign's settings.
+              if (root === 'contacts' && (options as unknown) === 'campaign-state') return true
               return root === 'contacts' && kind === 'list' && !!options?.campaign_ids?.includes(entityId)
             },
           })

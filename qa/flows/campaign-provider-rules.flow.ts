@@ -8,8 +8,10 @@ test("give each email provider its own sending rule and see skipped leads marked
   await page.goto(`${campaign}/preferences`);
   const add = page.getByRole("button", { name: "Add a provider rule" });
   await add.scrollIntoViewIfNeeded();
+  await expect(add).toBeVisible();
   await proof.chapter("Provider rules", "Skip, route or cap leads by email provider");
   await add.click();
+  await expect(page.getByRole("menuitem", { name: "Yahoo Mail" })).toBeVisible();
   await proof.shot("rules-add", { caption: "A rule can cover a whole group or one provider" });
   await page.getByRole("menuitem", { name: "Yahoo Mail" }).click();
   const yahoo = page.getByRole("group", { name: "Rule for Yahoo Mail" });
@@ -24,14 +26,19 @@ test("give each email provider its own sending rule and see skipped leads marked
   await microsoft.getByRole("button", { name: "Senders for Microsoft" }).click();
   await microsoft.getByRole("checkbox", { name: "Google", exact: true }).click();
   await microsoft.getByRole("checkbox", { name: /@/ }).first().click();
+  await expect(microsoft.getByText("All Google mailboxes")).toBeVisible();
+  await expect(microsoft.getByRole("checkbox", { checked: true })).toHaveCount(2);
   await proof.shot("rules-senders", { caption: "Pick whole providers, single mailboxes, or both" });
   await page.keyboard.press("Escape");
   await expect(microsoft.getByRole("checkbox")).toHaveCount(0);
+  await expect(microsoft.getByRole("button", { name: "Senders for Microsoft" })).toBeFocused();
   await microsoft.getByLabel("Daily limit").fill("25");
   await expect(page.getByText("max 25 / day")).toBeVisible();
   await proof.dwell();
   await proof.shot("rules-set", { caption: "Two rules, with a daily limit" });
   await page.getByText("max 25 / day").evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await expect(page.getByText("Yahoo Mail recipients")).toBeVisible();
+  await expect(page.getByText("Not emailed by this campaign")).toBeVisible();
   await proof.shot("rules-coverage", { caption: "The coverage panel shows who may write to whom" });
 
   await page.getByRole("button", { name: "Save changes" }).click();
@@ -41,6 +48,7 @@ test("give each email provider its own sending rule and see skipped leads marked
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("group", { name: "Rule for Microsoft" }).evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await expect(page.getByRole("group", { name: "Rule for Microsoft" }).getByRole("button", { name: "What to do with Microsoft leads" })).toHaveText("Only these senders");
   await proof.shot("rules-phone", { caption: "The same rules on a phone" });
   await page.setViewportSize({ width: 1920, height: 1080 });
 

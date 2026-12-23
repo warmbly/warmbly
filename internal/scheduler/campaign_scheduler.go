@@ -745,6 +745,8 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 	// Skipped for a lead that already has its mailbox: matching picks a sender
 	// for a first email, and re-applying it to a follow-up could only refuse
 	// the one address this contact is allowed to hear from.
+	// policyWait: a strict policy ruled out mailboxes the leads behind may use, so waiting for one is this lead's own.
+	policyWait := false
 	if boundCand == nil && policy.match != nil {
 		matching := make([]AccountCandidate, 0, len(candidates))
 		for _, c := range candidates {
@@ -754,6 +756,7 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 		}
 		switch {
 		case len(matching) > 0:
+			policyWait = policy.strict && len(matching) < len(candidates)
 			candidates = matching
 		case policy.strict:
 			// No matching mailbox under budget today: leave THIS lead for later
@@ -857,7 +860,7 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 		// Waiting for a mailbox to reopen is this lead's own wait only when the
 		// lead is BOUND to it, for the reason spelled out at the min-gap below:
 		// an unbound lead is one rotation places, and rotation gets another go.
-		leadFloor = leadFloor || (bound != nil && bound.ID == account.ID)
+		leadFloor = leadFloor || policyWait || (bound != nil && bound.ID == account.ID)
 	}
 
 	// hardFloor is the earliest moment this send is ALLOWED: wait_after,
@@ -933,7 +936,7 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 			// reaching here means none has. Skipping the lead would spend the
 			// whole candidate budget re-deriving one shared gap on a
 			// single-mailbox campaign, which is most of them.
-			if bound != nil && bound.ID == account.ID {
+			if policyWait || (bound != nil && bound.ID == account.ID) {
 				leadFloor = true
 			}
 		}

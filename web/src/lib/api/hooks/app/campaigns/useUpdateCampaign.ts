@@ -36,7 +36,7 @@ export default function useUpdateCampaign(id: string) {
             });
         },
         onError: (_err, _campaign, snapshot) => restoreQueries(queryClient, snapshot),
-        onSuccess: (data) => {
+        onSuccess: (data, campaign) => {
             const allLists = queryClient.getQueriesData<InfiniteData<GetCampaigns>>({
                 queryKey: ["campaigns", "list"],
             });
@@ -60,6 +60,10 @@ export default function useUpdateCampaign(id: string) {
             void queryClient.invalidateQueries({ queryKey: ["campaigns", "sender-capacity"] });
             void queryClient.invalidateQueries({ queryKey: ["social", "capacity"] });
             void queryClient.invalidateQueries({ queryKey: ["campaigns"], predicate: (q) => q.queryKey[2] === "send-plan" });
+            // Provider rules decide a lead's status, which an open contact drawer shows.
+            if (campaign.esp_rules !== undefined) {
+                void queryClient.invalidateQueries({ queryKey: ["contacts"], predicate: (q) => q.queryKey[2] === "campaign-state" });
+            }
         },
         // Folder membership decides which lists hold the campaign at all, so only a refetch can add it.
         // Always settles, so a re-read another campaign write deferred behind this one still runs.

@@ -49,6 +49,8 @@ func AdmissionDeferredMessage(recipient, code string) (msg string, ok bool) {
 		return fmt.Sprintf("Sending to %s was postponed because its mailbox could not send just then. Nothing was sent, and Warmbly retries it automatically.", recipient), true
 	case "CAMPAIGN_DAILY_LIMIT_REACHED":
 		return fmt.Sprintf("Sending to %s was postponed because the campaign reached today's sending limit. Nothing was sent, and Warmbly sends it in a later slot.", recipient), true
+	case "PROVIDER_SKIPPED":
+		return fmt.Sprintf("%s was not emailed because this campaign now skips leads on their email provider. Nothing was sent.", recipient), true
 	case "MAILBOX_SENDING_PLAN_DENIED":
 		return fmt.Sprintf("Sending to %s was postponed because its mailbox reached its sending limit for now. Nothing was sent, and Warmbly sends it in a later slot.", recipient), true
 	case "SEND_NOT_STARTED":

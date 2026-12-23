@@ -757,6 +757,7 @@ func (d Deps) listCampaignLeads(ctx context.Context, inv Invocation, args json.R
 			"bounced":      counts.Bounced,
 			"paused":       counts.Paused,
 			"unsubscribed": counts.Unsubscribed,
+			"skipped":      counts.Skipped,
 		},
 		"leads": leads,
 		"count": len(leads),

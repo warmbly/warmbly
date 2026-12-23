@@ -60,7 +60,7 @@ type CampaignRepository interface {
 	Duplicate(ctx context.Context, in DuplicateCampaignInput) (*models.Campaign, error)
 	// CopyToOrganization copies a campaign's configuration into a draft in
 	// another workspace, without anything that only means something in the source.
-	CopyToOrganization(ctx context.Context, in CopyCampaignAcrossInput) (*models.Campaign, []models.CopyReview, error)
+	CopyToOrganization(ctx context.Context, in CopyCampaignAcrossInput) (*models.Campaign, []models.CopyReview, bool, error)
 
 	// Campaign start/stop
 	StartCampaign(ctx context.Context, campaignID uuid.UUID) error

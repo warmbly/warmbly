@@ -8,11 +8,9 @@ import { NumberInput } from "@/components/ui/field";
 import { PopoverMenu, PopoverMenuContent, PopoverMenuItem, PopoverMenuTrigger } from "@/components/ui/popover-menu";
 import SelectMenu from "@/components/ui/select-menu";
 import ProviderLogo from "@/components/app/emails/ProviderLogo";
-import { ESP_ACTIONS, ESP_FAMILIES, ESP_HOSTS, espFamily, espProviderLabel, espRuleError, espRuleKeys, isEspFamily, selectsSenders, skipsEveryone } from "@/lib/espRules";
+import { DAILY_LIMIT_MAX, ESP_ACTIONS, ESP_FAMILIES, ESP_HOSTS, espFamily, espProviderLabel, espRuleError, espRuleKeys, isEspFamily, selectsSenders, skipsEveryone } from "@/lib/espRules";
 import RuleSenderPicker from "./RuleSenderPicker";
 import { SettingRow } from "./components/CampaignPreferenceBoolBox";
-
-const DAILY_LIMIT_MAX = 5000;
 
 const FAMILY_HINT: Record<string, string> = {
     google: "Google Workspace and Gmail",
@@ -153,7 +151,7 @@ function RuleRow({
                         value={limit}
                         min={0}
                         max={DAILY_LIMIT_MAX}
-                        onChange={(v) => onPatch({ daily_limit: v })}
+                        onChange={(v) => onPatch({ daily_limit: Math.trunc(v) })}
                         suffix={limit === 0 ? "= no limit" : "emails / day"}
                         className="w-44"
                     />

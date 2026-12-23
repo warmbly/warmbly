@@ -33,12 +33,13 @@ type CopyCampaignAcrossInput struct {
 // settings and attachments. Nothing that only means something in the source
 // travels: no leads, progress, logs, counters, tasks, ramp level, guardrail
 // trip, tracking domain, sender pool, mailbox tags or folders. A step setting
-// that names a source-workspace row is cleared and reported for review.
-func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCampaignAcrossInput) (*models.Campaign, []models.CopyReview, error) {
+// that names a source-workspace row is cleared and reported for review. The bool
+// reports that single mailboxes were left out of the provider rules.
+func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCampaignAcrossInput) (*models.Campaign, []models.CopyReview, bool, error) {
 	tx, err := r.DB.Begin(ctx)
 	if err != nil {
 		db.CaptureError(err, "", nil, "begin")
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	defer tx.Rollback(ctx)
 
@@ -85,10 +86,10 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 	cmd, err := tx.Exec(ctx, copyCampaign, args...)
 	if err != nil {
 		db.CaptureError(err, copyCampaign, args, "exec")
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if cmd.RowsAffected() == 0 {
-		return nil, nil, errx.ErrResourceNotFound
+		return nil, nil, false, errx.ErrResourceNotFound
 	}
 
 	// Within one workspace every reference a step holds still resolves.
@@ -98,10 +99,10 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 	}
 	stepIDs, review, err := copyCampaignStepsTx(ctx, tx, in.SourceID, in.NewID, scrubFor)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if err := copyCampaignVariantsTx(ctx, tx, in.SourceID, in.NewID, stepIDs); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	const copySettings = `
 		INSERT INTO campaign_advanced_settings (campaign_id, settings, updated_at)
@@ -109,47 +110,48 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 	`
 	if _, err := tx.Exec(ctx, copySettings, in.SourceID, in.NewID); err != nil {
 		db.CaptureError(err, copySettings, []any{in.SourceID, in.NewID}, "exec")
-		return nil, nil, err
+		return nil, nil, false, err
 	}
+	rulesCut := false
 	if scrubFor != nil {
-		if err := dropRuleMailboxesTx(ctx, tx, in.NewID); err != nil {
-			return nil, nil, err
+		if rulesCut, err = dropRuleMailboxesTx(ctx, tx, in.NewID); err != nil {
+			return nil, nil, false, err
 		}
 	}
 	if err := rewriteCopiedBodiesTx(ctx, tx, in.NewID, in.URLRewrites); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if err := insertCopiedAttachmentsTx(ctx, tx, in.DestOrgID, in.NewID, in.UserID, in.Attachments, stepIDs, in.StorageLimit); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		db.CaptureError(err, "", nil, "commit")
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	campaign, err := r.GetByID(ctx, in.NewID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
-	return campaign, review, nil
+	return campaign, review, rulesCut, nil
 }
 
-// dropRuleMailboxesTx clears the source workspace's mailboxes out of a copy's provider rules.
-func dropRuleMailboxesTx(ctx context.Context, tx pgx.Tx, campaignID uuid.UUID) error {
+// dropRuleMailboxesTx clears the source workspace's mailboxes out of a copy's provider rules, and reports whether it had any.
+func dropRuleMailboxesTx(ctx context.Context, tx pgx.Tx, campaignID uuid.UUID) (bool, error) {
 	const read, write = `SELECT esp_rules FROM campaigns WHERE id = $1`, `UPDATE campaigns SET esp_rules = $2 WHERE id = $1`
 	var rules models.ESPRules
 	if err := tx.QueryRow(ctx, read, campaignID).Scan(&rules); err != nil {
 		db.CaptureError(err, read, []any{campaignID}, "queryrow")
-		return err
+		return false, err
 	}
 	if len(rules.MailboxIDs()) == 0 {
-		return nil
+		return false, nil
 	}
 	if _, err := tx.Exec(ctx, write, campaignID, rules.WithoutMailboxes()); err != nil {
 		db.CaptureError(err, write, []any{campaignID}, "exec")
-		return err
+		return false, err
 	}
-	return nil
+	return true, nil
 }
 
 // rewriteCopiedBodiesTx points the copied steps and variants at the

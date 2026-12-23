@@ -130,7 +130,8 @@ export default function EspCoveragePanel({
             <div className="space-y-1.5">
                 {rows.map(({ key, rule, coverage }) => {
                     const single = !isEspFamily(key);
-                    const count = single ? undefined : familyLeads[key];
+                    // A family's count includes the leads its single-provider rules take, so it would mislead beside one.
+                    const count = single || hostRules.some((h) => espFamily(h) === key) ? undefined : familyLeads[key];
                     const skipped = coverage.status === "skipped";
                     return (
                         <div

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"bytes"
 	"cmp"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -51,6 +52,7 @@ func planSenderDemand(c *models.Campaign, plan *models.CampaignSendPlan, supply 
 	type batch struct {
 		index    int
 		provider string
+		rule     string
 		follow   bool
 		count    int
 		at       time.Time
@@ -82,7 +84,7 @@ func planSenderDemand(c *models.Campaign, plan *models.CampaignSendPlan, supply 
 		if !at.Before(end) {
 			continue
 		}
-		b := batch{index: -1, follow: g.FollowUp, count: count, at: at, loc: zones[zone]}
+		b := batch{index: -1, rule: g.ESPRule, follow: g.FollowUp, count: count, at: at, loc: zones[zone]}
 		if j, ok := indices[g.Sender]; ok && !c.FollowUpSender.Rotates() && plan.Mailboxes[j].Demand.Room > 0 {
 			b.index = j
 		} else {
@@ -108,7 +110,11 @@ func planSenderDemand(c *models.Campaign, plan *models.CampaignSendPlan, supply 
 		if (a.provider == "") != (b.provider == "") {
 			return cmp.Compare(b.provider, a.provider)
 		}
-		return cmp.Or(a.at.Compare(b.at), cmp.Compare(b.provider, a.provider), cmp.Compare(a.index, b.index), cmp.Compare(a.loc.String(), b.loc.String()))
+		// Rule pools can overlap: the one with fewer mailboxes picks first.
+		if d := cmp.Compare(len(pools[a.provider]), len(pools[b.provider])); d != 0 && a.index < 0 {
+			return d
+		}
+		return cmp.Or(a.at.Compare(b.at), cmp.Compare(b.provider, a.provider), cmp.Compare(a.rule, b.rule), cmp.Compare(a.index, b.index), cmp.Compare(a.loc.String(), b.loc.String()))
 	})
 	remaining := plan.ExpectedRemaining
 	newRoom := remaining
@@ -117,12 +123,16 @@ func planSenderDemand(c *models.Campaign, plan *models.CampaignSendPlan, supply 
 	}
 	// Keep rotating across batches, even when each has only one due step.
 	cursor := make(map[string]int)
+	providerRoom := maps.Clone(supply.ProviderRoom)
 	for _, b := range batches {
 		if !b.follow {
 			remaining = min(remaining, newRoom)
 		}
 		if remaining == 0 {
 			break
+		}
+		if room, capped := providerRoom[b.rule]; capped {
+			b.count = min(b.count, room)
 		}
 		targets, pos := pools[b.provider], cursor[b.provider]
 		if b.index >= 0 {
@@ -160,6 +170,9 @@ func planSenderDemand(c *models.Campaign, plan *models.CampaignSendPlan, supply 
 			m.ExpectedRemaining++
 			b.count--
 			remaining--
+			if _, capped := providerRoom[b.rule]; capped {
+				providerRoom[b.rule]--
+			}
 		}
 		if b.index < 0 {
 			cursor[b.provider] = pos

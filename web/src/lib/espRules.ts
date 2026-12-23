@@ -38,13 +38,32 @@ export function selectsSenders(action: EspRuleAction): boolean {
 
 type Mailbox = { id: string; email: string; provider: string; mail_host?: string };
 
-/** Who hosts a mailbox: the detected host, else read from how it connects. */
+// The free consumer domains, as mailhost.known reads them.
+const CONSUMER_DOMAINS: [RegExp, string][] = [
+    [/^(gmail|googlemail)\.com$/, "gmail"],
+    [/^((msn|passport|windowslive)\.com|(hotmail|live|outlook)(\.[a-z]{2,3}){1,2})$/, "outlook"],
+    [/^((ymail|rocketmail)\.com|yahoo(?!\.co\.jp$)(\.[a-z]{2,3}){1,2})$/, "yahoo"],
+    [/^(aol|aim)\.com$/, "aol"],
+    [/^(icloud|me|mac)\.com$/, "icloud"],
+    [/^(zoho\.(com|eu)|zohomail\.(com|eu|in))$/, "zoho"],
+    [/^(ya\.ru|yandex(\.[a-z]{2,3}){1,2})$/, "yandex"],
+    [/^(proton\.me|protonmail\.(com|ch)|pm\.me)$/, "proton"],
+    [/^fastmail\.(com|fm)$/, "fastmail"],
+    [/^gmx(\.[a-z]{2,3}){1,2}$/, "gmx"],
+];
+
+function consumerHost(address: string): string {
+    const domain = address.slice(address.lastIndexOf("@") + 1).trim().toLowerCase();
+    return CONSUMER_DOMAINS.find(([re]) => re.test(domain))?.[1] ?? "";
+}
+
+/** Who hosts a mailbox (mailhost.ForMailbox): the detected host, else read from how it connects and its address. */
 export function mailboxHost(m: Mailbox): string {
     if (m.mail_host === "gmail" || m.mail_host === "google_workspace" || (!m.mail_host && m.provider === "gmail"))
         return isPersonalGmail(m.email) ? "gmail" : "google_workspace";
-    if (m.mail_host) return m.mail_host;
-    if (m.provider === "outlook") return /@(outlook|hotmail|live|msn)\./i.test(m.email) ? "outlook" : "microsoft365";
-    return "";
+    const known = consumerHost(m.email);
+    if (m.mail_host === "microsoft365" || (!m.mail_host && m.provider === "outlook")) return known === "outlook" ? "outlook" : "microsoft365";
+    return m.mail_host || known;
 }
 
 /** Whether a rule names this mailbox, by id or by its provider. */
@@ -71,7 +90,11 @@ export function sameEspRules(a: EspRules | undefined, b: EspRules | undefined): 
     return canonical(a) === canonical(b);
 }
 
+export const DAILY_LIMIT_MAX = 5000;
+
 export function espRuleError(rule: EspRule): string | null {
+    const limit = rule.daily_limit ?? 0;
+    if (!Number.isInteger(limit) || limit < 0 || limit > DAILY_LIMIT_MAX) return `Daily limit must be a whole number from 0 to ${DAILY_LIMIT_MAX}.`;
     if (selectsSenders(rule.action) && !rule.senders?.length && !rule.mailboxes?.length) return "Pick at least one provider or mailbox.";
     return null;
 }

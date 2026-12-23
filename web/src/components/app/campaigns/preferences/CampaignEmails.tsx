@@ -166,7 +166,7 @@ export function EspMatchingSection({
     explicitAccounts: string[];
 }) {
     const rules = newCampaign.esp_rules ?? {};
-    const { pool, emails, isLoading, complete } = useCampaignPool(newCampaign.email_tags, explicitAccounts);
+    const { pool, emails, isLoading, complete } = useCampaignPool(newCampaign.email_tags, explicitAccounts, newCampaign.sender_strategy);
     return (
         <div className="space-y-5">
             <SettingRow

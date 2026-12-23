@@ -388,7 +388,7 @@ export default function CampaignPreferences() {
                             || (data.exclude_contacted !== undefined && saved?.exclude_contacted !== data.exclude_contacted)) {
                             throw new Error("The server did not store the outreach limits. Try again in a few minutes.");
                         }
-                        if (data.esp_rules !== undefined && !sameEspRules(saved?.esp_rules, data.esp_rules)) {
+                        if (data.esp_rules !== undefined && (!saved?.esp_rules || !sameEspRules(saved.esp_rules, data.esp_rules))) {
                             throw new Error("The server did not store the provider rules. Try again in a few minutes.");
                         }
                         // A backend from before this setting ignores it and omits it, so only a matching answer proves either value was stored.

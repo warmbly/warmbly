@@ -520,9 +520,17 @@ func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID
 		return false, nil
 	}
 
-	// Refuse a campaign that stopped running after the task read it; Reorder locks this row and needs it stopped.
+	// Refuse a campaign that stopped running, or whose provider rules now skip this lead, after the task read it;
+	// Reorder locks this row and needs it stopped.
 	var active bool
-	err = tx.QueryRow(ctx, `SELECT status = 'active' FROM campaigns WHERE id = $1 FOR KEY SHARE`, campaignID).Scan(&active)
+	var ruleKey string
+	var ruleLimit int
+	err = tx.QueryRow(ctx, `
+		SELECT outreach.status = 'active' AND NOT `+recipientSkipped("outreach")+`,
+			(`+recipientRuleKey("outreach")+`),
+			COALESCE((outreach.esp_rules -> (`+recipientRuleKey("outreach")+`) ->> 'daily_limit')::int, 0)
+		FROM campaigns outreach JOIN contacts c ON c.id = $2
+		WHERE outreach.id = $1 FOR KEY SHARE OF outreach`, campaignID, contactID).Scan(&active, &ruleKey, &ruleLimit)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return false, nil
@@ -530,6 +538,19 @@ func (r *campaignProgressRepository) ReserveSend(ctx context.Context, campaignID
 		return false, err
 	case !active:
 		return false, nil
+	}
+	if ruleLimit > 0 {
+		// One reservation at a time, so two passes cannot both take the day's last place. The count includes this claim.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('provider-limit:' || $1::text, 0))`, campaignID.String()); err != nil {
+			return false, err
+		}
+		sent, err := providerSendsSince(ctx, tx, campaignID, time.Now().UTC().Truncate(24*time.Hour))
+		if err != nil {
+			return false, err
+		}
+		if sent[ruleKey] > ruleLimit {
+			return false, nil
+		}
 	}
 
 	// Bind the lead to the mailbox this send leaves from. Written with the
@@ -1881,6 +1902,18 @@ func routeWindow(campaignID uuid.UUID, router *campaignRouter, window []uuid.UUI
 			noteDue(back, true)
 			continue
 		}
+		// Leads one rule may hold cannot fill the batch and hide the sendable leads behind them.
+		if router.waitingRules[res.ESPRule] && (in.sender == nil || router.rotates) {
+			held := 0
+			for _, p := range *pairs {
+				if p.ESPRule == res.ESPRule && (p.AssignedSender == nil || router.rotates) {
+					held++
+				}
+			}
+			if held >= max(1, limit/config.CampaignPlacementRuleShare) {
+				continue
+			}
+		}
 		*pairs = append(*pairs, ContactSequencePair{ContactID: contactID, SequenceID: *res.Target, IsNewLead: res.IsNewLead, Instant: res.Instant, NotBefore: res.DueAt, AssignedSender: in.sender, ESPRule: res.ESPRule})
 		if len(*pairs) >= limit {
 			// A full batch makes the deferral times collected so far
@@ -2317,6 +2350,10 @@ type campaignRouter struct {
 	campaignCreatedAt time.Time
 	// providerRoom is what each capped provider rule has left today, by rule key.
 	providerRoom map[string]int
+	// waitingRules are the rules that hold their leads until an allowed mailbox is free.
+	waitingRules map[string]bool
+	// rotates: follow-ups are placed like first emails, so a rule can hold them too.
+	rotates bool
 }
 
 // nextBudgetDay is when every daily counter resets: midnight UTC.
@@ -2358,6 +2395,18 @@ func loadProviderRoom(ctx context.Context, q sendResultDB, campaignID uuid.UUID,
 			room[key] = rule.DailyLimit
 		}
 	}
+	sent, err := providerSendsSince(ctx, q, campaignID, dayStart)
+	if err != nil {
+		return nil, err
+	}
+	for key := range room {
+		room[key] = max(0, room[key]-sent[key])
+	}
+	return room, nil
+}
+
+// providerSendsSince counts the emails reserved or sent since a moment, by the provider rule governing their recipient.
+func providerSendsSince(ctx context.Context, q sendResultDB, campaignID uuid.UUID, since time.Time) (map[string]int, error) {
 	rows, err := q.Query(ctx, `
 		SELECT `+recipientRuleKey("outreach")+` AS rule_key, COUNT(*)
 		FROM campaign_contact_progress p
@@ -2365,22 +2414,21 @@ func loadProviderRoom(ctx context.Context, q sendResultDB, campaignID uuid.UUID,
 		JOIN contacts c ON c.id = p.contact_id
 		JOIN sequences s ON s.id = p.sequence_id AND s.kind = 'email'
 		WHERE p.campaign_id = $1 AND (p.sent_at >= $2 OR (p.sent_at IS NULL AND p.dispatched_at >= $2))
-		GROUP BY 1`, campaignID, dayStart)
+		GROUP BY 1`, campaignID, since)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	sent := make(map[string]int)
 	for rows.Next() {
 		var key string
-		var sent int
-		if err := rows.Scan(&key, &sent); err != nil {
+		var n int
+		if err := rows.Scan(&key, &n); err != nil {
 			return nil, err
 		}
-		if left, ok := room[key]; ok {
-			room[key] = max(0, left-sent)
-		}
+		sent[key] = n
 	}
-	return room, rows.Err()
+	return sent, rows.Err()
 }
 
 func loadCampaignRouter(ctx context.Context, q sendResultDB, campaignID uuid.UUID) (*campaignRouter, error) {
@@ -2428,10 +2476,16 @@ func loadCampaignRouter(ctx context.Context, q sendResultDB, campaignID uuid.UUI
 	// completion. Compute the reply-flow step set once and load the flag.
 	var entryDelayMinutes int
 	var espRules models.ESPRules
+	var followUpSender models.FollowUpSender
 	if serr := q.QueryRow(ctx,
-		`SELECT stop_on_reply, stop_on_meeting, entry_delay_minutes, created_at, esp_rules FROM campaigns WHERE id = $1`,
-		campaignID).Scan(&cr.stopOnReply, &cr.stopOnMeeting, &entryDelayMinutes, &cr.campaignCreatedAt, &espRules); serr != nil {
+		`SELECT stop_on_reply, stop_on_meeting, entry_delay_minutes, created_at, esp_rules, follow_up_sender FROM campaigns WHERE id = $1`,
+		campaignID).Scan(&cr.stopOnReply, &cr.stopOnMeeting, &entryDelayMinutes, &cr.campaignCreatedAt, &espRules, &followUpSender); serr != nil {
 		return nil, serr
+	}
+	cr.rotates = followUpSender.Rotates()
+	cr.waitingRules = make(map[string]bool)
+	for key, rule := range espRules {
+		cr.waitingRules[key] = rule.Action == models.ESPRuleOnly || rule.Action == models.ESPRuleNever
 	}
 	if espRules.HasDailyLimit() {
 		if cr.providerRoom, err = loadProviderRoom(ctx, q, campaignID, espRules, cr.nextBudgetDay().Add(-24*time.Hour)); err != nil {
@@ -3387,6 +3441,8 @@ type LeadSupply struct {
 	WaitingOnSender int
 	// WaitingOnProviderLimit is the leads past today's limit for their provider.
 	WaitingOnProviderLimit int
+	// ProviderRoom is what each capped provider rule has left today, by rule key. Demand is not cut to it.
+	ProviderRoom map[string]int
 	// NextDueAt is the soonest moment a waiting lead becomes due.
 	NextDueAt *time.Time
 }
@@ -3413,6 +3469,7 @@ func (r *campaignProgressRepository) LeadSupply(ctx context.Context, campaignID 
 	if router == nil {
 		return out, nil
 	}
+	out.ProviderRoom = router.providerRoom
 	// Order-free (only counts and a minimum), and a lead whose last step ends the
 	// flow routes to nothing, so neither is paid for.
 	const plannerColumns = `, COALESCE(c.location_timezone, ''),
@@ -3438,7 +3495,6 @@ func (r *campaignProgressRepository) LeadSupply(ctx context.Context, campaignID 
 		if !key.FollowUp {
 			*newLeads++
 		}
-		out.Demand[key]++
 	}
 	// A capped provider's leads are held back until all are known, then the
 	// follow-ups and the earliest due take what the limit has left.
@@ -3494,6 +3550,7 @@ func (r *campaignProgressRepository) LeadSupply(ctx context.Context, campaignID 
 		if res.DueAt != nil && res.DueAt.After(router.now) {
 			key.DueAt = *res.DueAt
 		}
+		out.Demand[key]++
 		if _, ok := router.providerRoom[res.ESPRule]; ok {
 			capped[res.ESPRule] = append(capped[res.ESPRule], cappedLead{key, later})
 			continue

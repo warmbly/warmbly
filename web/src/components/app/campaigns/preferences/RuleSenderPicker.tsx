@@ -33,8 +33,9 @@ export default function RuleSenderPicker({
     const [open, setOpen] = React.useState(false);
     const [query, setQuery] = React.useState("");
     const ref = React.useRef<HTMLDivElement>(null);
+    const triggerRef = React.useRef<HTMLButtonElement>(null);
     const boxRef = React.useRef<HTMLDivElement>(null);
-    useClickOutside(open, () => setOpen(false), ref);
+    useClickOutside(open, () => setOpen(false), [triggerRef, ref]);
     const placement = useFlipPlacement(boxRef, open, 300);
 
     const byId = React.useMemo(() => new Map(allMailboxes.map((m) => [m.id, m])), [allMailboxes]);
@@ -69,6 +70,7 @@ export default function RuleSenderPicker({
                     return <Chip key={id} logo={m ? mailboxHost(m) : ""} label={m?.email ?? (loading ? "Loading…" : "Removed mailbox")} onRemove={() => toggleMailbox(id)} />;
                 })}
                 <button
+                    ref={triggerRef}
                     type="button"
                     aria-label={label}
                     aria-expanded={open}

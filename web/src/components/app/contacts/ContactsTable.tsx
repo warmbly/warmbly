@@ -973,6 +973,7 @@ export default function ContactsTable({
                     activeCampaign={current_campaign}
                     resetToken={filterResetToken}
                     {...filterResults}
+                    skippedStatus={contactsData.data?.pages[0]?.lead_counts?.skipped !== undefined}
                     onSaveAsSegment={saveAsSegment}
                 />
                 <LeadProgressStrip
