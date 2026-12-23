@@ -79,7 +79,7 @@ curl -X POST "https://api.warmbly.com/v1/oauth/register" \
 }
 ```
 
-The registration endpoint is open (unauthenticated) and rate-limited per source IP. Registering grants no access on its own: a human still signs in and approves scopes at the consent screen. Redirect URIs may be HTTPS, loopback (`http://127.0.0.1` or `localhost`, any port), or a private-use scheme (`myapp://`), matched exactly at authorize and token time. Self-registered clients can never request `SEND_CAMPAIGNS` or `API_KEYS`. The member can still give one `SEND_CAMPAIGNS` at consent (see [Launching campaigns](#launching-campaigns)).
+The registration endpoint is open (unauthenticated) and rate-limited per source IP. Registering grants no access on its own: a human still signs in and approves scopes at the consent screen. Redirect URIs may be HTTPS, loopback (`http://127.0.0.1` or `localhost`, any port), or a private-use scheme (`myapp://`). They are [matched exactly, except for a loopback port](#loopback-ports). Self-registered clients can never request `SEND_CAMPAIGNS` or `API_KEYS`. The member can still give one `SEND_CAMPAIGNS` at consent (see [Launching campaigns](#launching-campaigns)).
 
 Nobody vouches for a self-registered client, so the consent screen shows only what Warmbly can stand behind. `client_uri` and `logo_uri` are ignored, so the screen shows no website or logo for it. Its `client_name` is cleaned rather than refused: a bracketed part that names Warmbly is dropped (`Claude Code (warmbly)` is shown as `Claude Code`), and a name that still names Warmbly, or breaks the naming rules, is shown as `MCP client`.
 
@@ -103,7 +103,13 @@ Serve a JSON document directly at a public HTTPS URL with a path, such as `https
 }
 ```
 
-The `client_id` must match the document URL exactly. Each redirect must match a listed URI. The optional `scope` can narrow the available permissions. The same approval, PKCE, naming and launch rules apply as for other self-registered clients. Warmbly reads the document when preparing consent and caches it for one hour. If the preview expires, review the request again.
+The `client_id` must match the document URL exactly. Each redirect must match a listed URI, except for a [loopback port](#loopback-ports). The optional `scope` can narrow the available permissions. The same approval, PKCE, naming and launch rules apply as for other self-registered clients. Warmbly reads the document when preparing consent and caches it for one hour. If the preview expires, review the request again.
+
+### Loopback ports
+
+A native app often listens on whichever port is free when sign-in starts. For a public client, Warmbly ignores the port when it matches a loopback redirect URI ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252#section-7.3)). A client that lists `http://127.0.0.1/callback` can send `http://127.0.0.1:62366/callback`.
+
+The host, path and query must still match, so `localhost` and `127.0.0.1` are different URIs. The token request must repeat the exact `redirect_uri` from the authorization request, port included. Apps registered in the dashboard hold a secret, so their redirect URIs are matched exactly, port included.
 
 ## Scopes
 
@@ -494,7 +500,7 @@ Removes the listing and its link. Workspaces that installed the app keep their g
 ## Security notes
 
 - A token never acts beyond the approving member's current role, and never manages API keys or OAuth apps.
-- Redirect URIs are matched exactly, so register every callback you use.
+- Redirect URIs are matched exactly, so register every callback you use. Only the [loopback port](#loopback-ports) of a public client may vary.
 - Always send and verify `state`.
 - PKCE is required for public clients and recommended for confidential apps; when used, only `S256` is accepted.
 - Keep your client secret server-side. Native, mobile, and CLI apps should register as public clients and use PKCE rather than embedding a secret.

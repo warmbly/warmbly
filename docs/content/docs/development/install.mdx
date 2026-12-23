@@ -379,7 +379,7 @@ The dashboard discovers a separate realtime origin from the backend's existing p
 
 The version pill in the admin panel, then **Update and restart**. On an install created this way the updater runs in image mode: it writes the new tag into `.env`, pulls, and recreates the containers whose image changed. Nothing is built. See [updates](./updates.mdx).
 
-By hand, from the install directory:
+By hand, set `WARMBLY_TAG` in `.env` to the release you want, then run this from the install directory. The tag is pinned, so without that change the command pulls the version you already have:
 
 ```bash
 docker compose -p warmbly pull && docker compose -p warmbly up -d
