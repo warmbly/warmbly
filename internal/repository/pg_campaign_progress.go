@@ -1825,8 +1825,8 @@ func (r *campaignProgressRepository) FindRoutedPairs(ctx context.Context, campai
 			case !ok || router.inert(f, excludeNewLeads):
 			case !router.mayBeDue(f, floors):
 				notYetDue = append(notYetDue, contactID)
-			case router.ruleHolds(f.rule, f.sender) && share.full(f.rule):
-				// Neither the batch nor its overflow has a place for it.
+			case f.lastAt == nil && router.isEmailStep(router.entry) && router.ruleHolds(f.rule, f.sender) && share.full(f.rule):
+				// Its next step is an email, and neither the batch nor its overflow has a place for one.
 			default:
 				want = append(want, contactID)
 			}
@@ -2453,15 +2453,17 @@ func loadProviderRoom(ctx context.Context, q sendResultDB, campaignID uuid.UUID,
 }
 
 // providerSendsSQL counts campaign $1's emails for the day starting at $2, by the provider rule governing their recipient.
-// A reservation still unresolved from just before the day may yet send in it, so it counts for as long as the reclaimer leaves it.
+// One dispatched just before the day counts too while it is unresolved, or when its worker had not started it by then.
 var providerSendsSQL = `
 	SELECT ` + recipientRuleKey("outreach") + ` AS rule_key, COUNT(*) AS sends
 	FROM campaign_contact_progress p
 	JOIN campaigns outreach ON outreach.id = p.campaign_id
 	JOIN contacts c ON c.id = p.contact_id
 	JOIN sequences s ON s.id = p.sequence_id AND s.kind = 'email'
-	WHERE p.campaign_id = $1 AND (p.sent_at >= $2::timestamptz OR (p.sent_at IS NULL
-	  AND p.dispatched_at >= $2::timestamptz - make_interval(mins => ` + strconv.Itoa(config.CampaignSendReclaimAfterMinutes) + `)))
+	WHERE p.campaign_id = $1 AND (p.sent_at >= $2::timestamptz
+	  OR (p.dispatched_at >= $2::timestamptz - make_interval(mins => ` + strconv.Itoa(config.CampaignSendReclaimAfterMinutes) + `)
+	    AND (p.sent_at IS NULL OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = p.dispatch_task_id
+	      AND (t.send_executor_started_at IS NULL OR t.send_executor_started_at >= $2::timestamptz)))))
 	GROUP BY 1`
 
 func providerSendsSince(ctx context.Context, q sendResultDB, campaignID uuid.UUID, dayStart time.Time) (map[string]int, error) {
