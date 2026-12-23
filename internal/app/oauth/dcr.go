@@ -137,7 +137,7 @@ func (s *Service) RegisterDynamicClient(ctx context.Context, clientIP string, re
 // validateDCRRedirectURIs accepts the redirect shapes native apps use: https
 // (non-loopback), loopback http on any port (RFC 8252), and private-use / custom
 // schemes (cursor://, vscode://, com.example.app://). Plain http to a non-loopback
-// host is rejected. Matching at authorize/token time is still exact-string.
+// host is rejected. redirectAllowed does the matching at authorize time.
 func validateDCRRedirectURIs(uris []string) ([]string, error) {
 	out := make([]string, 0, len(uris))
 	seen := map[string]bool{}

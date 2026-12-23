@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -215,8 +216,8 @@ func (s *Service) IssueAuthorizationCode(ctx context.Context, orgID, userID uuid
 	return buildRedirect(req.RedirectURI, code, req.State, req.Issuer), nil
 }
 
-// validateAuthorize enforces response_type=code, a known active client, an exact
-// redirect match, mandatory PKCE (S256), and a scope set within the app's grant.
+// validateAuthorize enforces response_type=code, a known active client, a
+// registered redirect, mandatory PKCE (S256), and a scope set within the app's grant.
 func (s *Service) validateAuthorize(ctx context.Context, req AuthorizeRequest) (*models.OAuthApplication, uint64, error) {
 	if req.ResponseType != "code" {
 		return nil, 0, errInvalidRequest("response_type must be 'code'")
@@ -496,18 +497,33 @@ func (s *Service) authenticateClient(ctx context.Context, clientID, clientSecret
 	return app, nil
 }
 
-// redirectAllowed does an exact-string match against the app's registered URIs.
+// redirectAllowed matches a registered URI exactly, except that a public client's loopback port may vary (RFC 8252 section 7.3).
 func redirectAllowed(app *models.OAuthApplication, uri string) bool {
 	uri = strings.TrimSpace(uri)
 	if uri == "" {
 		return false
 	}
-	for _, r := range app.RedirectURIs {
-		if r == uri {
-			return true
-		}
+	if slices.Contains(app.RedirectURIs, uri) {
+		return true
 	}
-	return false
+	if !app.IsPublic {
+		return false
+	}
+	want, ok := portlessLoopback(uri)
+	return ok && slices.ContainsFunc(app.RedirectURIs, func(r string) bool {
+		got, ok := portlessLoopback(r)
+		return ok && got == want
+	})
+}
+
+// portlessLoopback returns a loopback redirect URI without its port, and false for any other URI.
+func portlessLoopback(uri string) (string, bool) {
+	u, err := url.Parse(uri)
+	if err != nil || !isLoopbackRedirect(u) || u.User != nil || strings.Contains(uri, "#") {
+		return "", false
+	}
+	u.Host = strings.TrimSuffix(u.Host, ":"+u.Port())
+	return u.String(), true
 }
 
 // RFC 9207 lets a client serving several instances bind the code to its issuer.

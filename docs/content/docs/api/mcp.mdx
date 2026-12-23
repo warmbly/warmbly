@@ -1,6 +1,6 @@
 ---
 title: MCP server
-description: Connect any MCP client (Claude Code, Claude Desktop, Cursor) to Warmbly and use your data and workflows as tools. Sign in with OAuth, or scope a static API key.
+description: Connect any MCP client (Claude Code, Codex, Claude Desktop, Cursor) to Warmbly and use your data and workflows as tools. Sign in with OAuth, or scope a static API key.
 ---
 
 Warmbly speaks the [Model Context Protocol](https://modelcontextprotocol.io). Point any MCP client at Warmbly's server and it can search contacts, check campaigns, read your inbox, draft replies, and create draft campaigns and automations, all scoped to what you grant it.
@@ -32,6 +32,15 @@ claude mcp add --transport http warmbly https://api.warmbly.com/v1/mcp
 ```
 
 Then run `/mcp` inside Claude Code and pick **Authenticate**. A browser opens, you sign in to Warmbly, approve the requested scopes, and you are connected. No header, no key.
+
+### Codex
+
+```
+codex mcp add warmbly --url https://api.warmbly.com/v1/mcp
+codex mcp login warmbly
+```
+
+A browser opens for you to sign in and approve. If a self-hosted instance on v0.9.38 or earlier answers "redirect_uri does not match the client metadata", update it, or sign in with `codex mcp login warmbly --oauth-client-registration dcr`.
 
 ### Claude Desktop and Cursor
 
@@ -67,6 +76,18 @@ Create a dedicated API key for each MCP client and grant it only the scopes it n
 claude mcp add --transport http warmbly https://api.warmbly.com/v1/mcp \
   --header "Authorization: Bearer wmbly_..."
 ```
+
+### Codex
+
+Add to `~/.codex/config.toml`, then restart Codex. If the file already has a `[mcp_servers.warmbly]` section, edit that one, because a second copy makes the file invalid. Use either `http_headers` or `bearer_token_env_var`, never both:
+
+```toml
+[mcp_servers.warmbly]
+url = "https://api.warmbly.com/v1/mcp"
+http_headers = { Authorization = "Bearer wmbly_..." }
+```
+
+To keep the key out of the file, replace `http_headers` with `bearer_token_env_var = "WARMBLY_API_KEY"`. That is the variable's name, not the key, and Codex must be able to see the variable when it starts. A desktop app often does not see variables set in your shell.
 
 ### Claude Desktop
 
