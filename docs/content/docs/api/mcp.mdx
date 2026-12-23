@@ -163,7 +163,7 @@ Use `list_campaign_steps` to find the step ID and `preview_campaign_batch` to ch
 
 ### Plan and launch a campaign
 
-`create_campaign_draft` and `update_campaign` accept `timezone_mode`, `max_per_company` and `exclude_contacted`. For one campaign across timezones, give each contact a `custom_fields.timezone` such as `Europe/Berlin`. A lead with no known timezone follows the campaign clock. Use a consistent `custom_fields.linkedin_company_id` or `custom_fields.company_domain` for [company matching](../guides/campaigns.mdx#avoid-duplicate-outreach).
+`create_campaign_draft` and `update_campaign` accept `timezone_mode`, `max_per_company`, `exclude_contacted`, `esp_match_mode` and `esp_rules` ([rules per recipient email provider](./reference/campaigns.mdx#provider-rules)). For one campaign across timezones, give each contact a `custom_fields.timezone` such as `Europe/Berlin`. A lead with no known timezone follows the campaign clock. Use a consistent `custom_fields.linkedin_company_id` or `custom_fields.company_domain` for [company matching](../guides/campaigns.mdx#avoid-duplicate-outreach).
 
 For example, pass this to `update_campaign` after creating a draft.
 

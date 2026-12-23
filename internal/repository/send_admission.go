@@ -19,6 +19,9 @@ var ErrSendAdmissionDenied = errors.New("current send authority or capacity unav
 
 var ErrCampaignDailyLimit = fmt.Errorf("%w: campaign daily limit reached for this mailbox", ErrSendAdmissionDenied)
 
+// ErrProviderSkipped refuses a campaign send whose recipient's provider the campaign's rules now skip.
+var ErrProviderSkipped = fmt.Errorf("%w: the campaign skips the recipient's email provider", ErrSendAdmissionDenied)
+
 var ErrMailboxSendingPlan = fmt.Errorf("%w: mailbox's current sending plan has no capacity", ErrSendAdmissionDenied)
 
 // ErrSendNotDue refuses a send whose start falls outside its mailbox's calendar or pacing.
@@ -58,6 +61,8 @@ func SendAdmissionCode(err error) string {
 	switch {
 	case errors.Is(err, ErrCampaignDailyLimit):
 		return "CAMPAIGN_DAILY_LIMIT_REACHED"
+	case errors.Is(err, ErrProviderSkipped):
+		return "PROVIDER_SKIPPED"
 	case errors.Is(err, ErrMailboxSendingPlan):
 		return "MAILBOX_SENDING_PLAN_DENIED"
 	case errors.Is(err, ErrManualSendLimit):
@@ -435,7 +440,7 @@ func checkCampaignReservation(ctx context.Context, tx pgx.Tx, task uuid.UUID) er
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,272))`, campaign.String()); err != nil {
 		return err
 	}
-	var allowed, capacity bool
+	var allowed, capacity, skipped bool
 	err := tx.QueryRow(ctx, `SELECT c.status='active' AND (c.end_date IS NULL OR c.end_date>=NOW())
 	 AND NOT recipient_suppressed(c.organization_id,contact.email) AND contact.subscribed IS DISTINCT FROM false
 	 AND NOT EXISTS(SELECT 1 FROM campaign_leads h WHERE h.campaign_id=c.id AND h.contact_id=ct.contact_id AND h.paused_at IS NOT NULL AND (h.paused_until IS NULL OR h.paused_until>NOW()))
@@ -443,13 +448,17 @@ func checkCampaignReservation(ctx context.Context, tx pgx.Tx, task uuid.UUID) er
 	 AND c.organization_id=ea.organization_id AND contact.organization_id=c.organization_id
 	 AND EXISTS(SELECT 1 FROM campaign_contact_progress p WHERE p.campaign_id=c.id AND p.contact_id=ct.contact_id AND p.sequence_id=ct.sequence_id AND p.dispatch_task_id=t.id),
 	 c.daily_limit<=0 OR (SELECT COUNT(*) FROM tasks t JOIN campaign_tasks sent ON sent.task_id=t.id
-	 WHERE sent.campaign_id=c.id AND t.email_account_id=ea.id AND t.id<>ct.task_id AND `+campaignSendToday+`)<c.daily_limit
-	 FROM campaign_tasks ct JOIN tasks t ON t.id=ct.task_id JOIN email_accounts ea ON ea.id=t.email_account_id JOIN campaigns c ON c.id=ct.campaign_id JOIN contacts contact ON contact.id=ct.contact_id WHERE ct.task_id=$1`, task).Scan(&allowed, &capacity)
+	 WHERE sent.campaign_id=c.id AND t.email_account_id=ea.id AND t.id<>ct.task_id AND `+campaignSendToday+`)<c.daily_limit,
+	 EXISTS(SELECT 1 FROM campaigns sk JOIN contacts c ON c.id=ct.contact_id WHERE sk.id=ct.campaign_id AND `+recipientSkipped("sk")+`)
+	 FROM campaign_tasks ct JOIN tasks t ON t.id=ct.task_id JOIN email_accounts ea ON ea.id=t.email_account_id JOIN campaigns c ON c.id=ct.campaign_id JOIN contacts contact ON contact.id=ct.contact_id WHERE ct.task_id=$1`, task).Scan(&allowed, &capacity, &skipped)
 	if err != nil {
 		return err
 	}
 	if !allowed {
 		return ErrSendAdmissionDenied
+	}
+	if skipped {
+		return ErrProviderSkipped
 	}
 	if !capacity {
 		return ErrCampaignDailyLimit

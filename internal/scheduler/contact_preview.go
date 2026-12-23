@@ -37,6 +37,11 @@ const (
 	// ConstraintRecipientHours is a recipient-local campaign waiting for the
 	// sending window to open on the lead's own clock.
 	ConstraintRecipientHours ContactSendConstraint = "recipient_hours"
+	// The provider rules' own waits: the lead's provider is still being read,
+	// its daily limit is spent, or no mailbox the rule allows is free.
+	ConstraintProviderDetect ContactSendConstraint = "provider_detect"
+	ConstraintProviderLimit  ContactSendConstraint = "provider_limit"
+	ConstraintProviderMatch  ContactSendConstraint = "provider_match"
 )
 
 // ContactSendPreview is a read-only "what happens next" for one contact in
@@ -122,7 +127,7 @@ func (s *schedulerService) PreviewContactSend(ctx context.Context, campaignID, c
 
 	pair := &repository.ContactSequencePair{
 		ContactID: contactID, SequenceID: *route.Target, IsNewLead: route.IsNewLead,
-		Instant: route.Instant, NotBefore: route.DueAt, AssignedSender: route.AssignedSender,
+		Instant: route.Instant, NotBefore: route.DueAt, AssignedSender: route.AssignedSender, ESPRule: route.ESPRule,
 	}
 	at, sendable, _, perr := s.placeCampaignSend(ctx, campaign, accounts, meta, pair, nil, true)
 	switch {
@@ -151,6 +156,9 @@ func (s *schedulerService) PreviewContactSend(ctx context.Context, campaignID, c
 		// blaming "no mailbox can take it" while two others sit idle.
 		if errors.Is(perr, ErrSenderBusy) && pv.Constraint == ConstraintCapacity {
 			pv.Constraint = ConstraintSenderBusy
+		}
+		if errors.Is(perr, ErrProviderUnmatched) && pv.Constraint == ConstraintCapacity {
+			pv.Constraint = ConstraintProviderMatch
 		}
 		return pv, nil
 	case errors.Is(perr, ErrCampaignEnded):
@@ -184,6 +192,12 @@ func (s *schedulerService) deferralConstraint(ctx context.Context, campaign *mod
 				clock, leadZone = loc, loc.String()
 			}
 		}
+	}
+	switch {
+	case route.ProviderWait == repository.ProviderWaitDetect:
+		return ConstraintProviderDetect, ""
+	case route.ProviderWait == repository.ProviderWaitLimit:
+		return ConstraintProviderLimit, ""
 	}
 	if route.DueAt != nil && route.DueAt.After(grace) {
 		// A first step's wait is the campaign's entry delay, not a step wait —

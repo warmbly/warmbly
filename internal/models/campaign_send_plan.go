@@ -136,6 +136,8 @@ type CampaignLeadSupply struct {
 	// today. Each contact keeps the address they first heard from, so these
 	// wait for it rather than going out from another mailbox.
 	WaitingOnSender int `json:"waiting_on_sender"`
+	// WaitingOnProviderLimit is the leads past today's limit for their email provider.
+	WaitingOnProviderLimit int `json:"waiting_on_provider_limit"`
 	// NewLeadsStartedToday and MaxNewLeadsPerDay are the new-lead throttle;
 	// the cap is 0 when unlimited.
 	NewLeadsStartedToday int `json:"new_leads_started_today"`

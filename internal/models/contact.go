@@ -191,13 +191,15 @@ const (
 	// "send to risky emails" toggle off). Distinct from pending, which is a
 	// lead still waiting its turn.
 	LeadStatusUndeliverable = "undeliverable"
+	// LeadStatusSkipped is an unfinished lead whose inbox provider the campaign skips (an ESPRules skip).
+	LeadStatusSkipped = "skipped"
 )
 
 // ValidLeadStatus reports whether s is one of the derived lead-status values.
 // Used to gate the single-campaign Leads-view `lead_status` search filter.
 func ValidLeadStatus(s string) bool {
 	switch s {
-	case LeadStatusPending, LeadStatusActive, LeadStatusCompleted, LeadStatusReplied, LeadStatusBounced, LeadStatusFailed, LeadStatusUnsubscribed, LeadStatusPaused, LeadStatusUndeliverable:
+	case LeadStatusPending, LeadStatusActive, LeadStatusCompleted, LeadStatusReplied, LeadStatusBounced, LeadStatusFailed, LeadStatusUnsubscribed, LeadStatusPaused, LeadStatusUndeliverable, LeadStatusSkipped:
 		return true
 	default:
 		return false
@@ -246,7 +248,7 @@ type ContactsResult struct {
 
 // CampaignLeadCounts are per-status lead totals within a single campaign,
 // derived the same way as ContactCampaignProgress.Status (unsubscribed >
-// bounced > replied > failed > completed > paused > processing >
+// bounced > replied > failed > completed > paused > skipped > processing >
 // undeliverable > queued). Drives the Leads-view scope chips.
 type CampaignLeadCounts struct {
 	Total        int `json:"total"`
@@ -262,6 +264,8 @@ type CampaignLeadCounts struct {
 	Paused int `json:"paused"`
 	// Undeliverable: address verification refused it, so routing skips it.
 	Undeliverable int `json:"undeliverable"`
+	// Skipped: the campaign does not email this lead's inbox provider.
+	Skipped int `json:"skipped"`
 	// Engagement totals, matching the `engagement` search filter: leads sent
 	// at least one step, and of those the ones with a human open, a click, or
 	// a reply on any step.

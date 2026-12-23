@@ -217,6 +217,7 @@ var leadColors = map[string]PanelLabel{
 	models.LeadStatusUnsubscribed:  {Color: "red", Label: "Unsubscribed"},
 	models.LeadStatusPaused:        {Color: "yellow", Label: "Paused"},
 	models.LeadStatusUndeliverable: {Color: "red", Label: "Undeliverable"},
+	models.LeadStatusSkipped:       {Color: "grey", Label: "Skipped"},
 }
 
 var statusColors = map[string]string{

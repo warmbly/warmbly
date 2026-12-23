@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
+	"github.com/warmbly/warmbly/internal/pkg/mailhost"
 )
 
 func companyLimitProp() map[string]any {
@@ -18,6 +21,39 @@ func companyLimitProp() map[string]any {
 
 func excludeContactedProp() map[string]any {
 	return boolProp("Skip contacts already reached or reserved by other campaigns in this workspace, including social outreach. Defaults to false.")
+}
+
+func espMatchModeProp() map[string]any {
+	return enumProp("Match the sending mailbox to the recipient's provider: off uses any mailbox, prefer uses a same-provider one when free, strict waits for one. Defaults to off.", "off", "prefer", "strict")
+}
+
+func espRulesProp() map[string]any {
+	providers := append([]string{}, models.ESPFamilies...)
+	for _, h := range mailhost.Hosts() {
+		if h != mailhost.Other {
+			providers = append(providers, string(h))
+		}
+	}
+	mailboxes := arrProp("Single mailboxes the action applies to, beside senders.", strProp("Mailbox UUID from this workspace."))
+	limit := intProp("Most emails a day this campaign sends to the provider. 0 is no limit.")
+	limit["minimum"], limit["maximum"] = 0, config.LimitMax
+	return map[string]any{
+		"type": "object",
+		"description": "Rules per recipient email provider, replacing the whole set; {} removes them all. Keys are google (every Google inbox), microsoft, other, or one provider: " + strings.Join(providers[len(models.ESPFamilies):], ", ") +
+			". A provider's own rule beats its family's. Leads with no rule follow esp_match_mode. Rules choose the mailbox for a lead's first email; skip and daily_limit cover every step.",
+		"additionalProperties": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"action": enumProp("default follows esp_match_mode, any uses every mailbox, prefer uses the selected senders first, only waits for a selected sender, never keeps the selected senders away, skip leaves these leads out.",
+					string(models.ESPRuleDefault), string(models.ESPRuleAny), string(models.ESPRulePrefer), string(models.ESPRuleOnly), string(models.ESPRuleNever), string(models.ESPRuleSkip)),
+				"senders":     arrProp("Sending providers for prefer, only and never. These three need senders or mailboxes.", enumProp("Sending provider.", providers...)),
+				"mailboxes":   mailboxes,
+				"daily_limit": limit,
+			},
+			"required":             []string{"action"},
+			"additionalProperties": false,
+		},
+	}
 }
 
 func recipientClockProp() map[string]any {
@@ -169,7 +205,7 @@ func (d Deps) planCampaign(ctx context.Context, inv Invocation, args json.RawMes
 		"day": plan.Day, "computed_at": plan.ComputedAt, "bottleneck": plan.Bottleneck, "limits": plan.Limits,
 		"window": plan.Window, "leads": plan.Leads, "organization": plan.Organization, "mailbox_count": len(plan.Mailboxes),
 		"sending_schedule": scheduleSummary(c), "timezone_mode": c.TimezoneMode, "effective_timezone": c.ClockTimezone(),
-		"max_per_company": c.MaxPerCompany, "exclude_contacted": c.ExcludeContacted, "lead_timezones": zones,
+		"max_per_company": c.MaxPerCompany, "exclude_contacted": c.ExcludeContacted, "esp_match_mode": c.ESPMatchMode, "esp_rules": c.ESPRules, "lead_timezones": zones,
 	}
 	if len(zones.Zones) > 100 {
 		out["omitted_zones"] = len(zones.Zones) - 100
