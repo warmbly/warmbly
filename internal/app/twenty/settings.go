@@ -111,6 +111,9 @@ func (s *Service) UpdateSettings(ctx context.Context, orgID uuid.UUID, upd *mode
 			return nil, xerr
 		}
 		if !wasTwenty || target.State == models.TwentyTargetPending {
+			if _, _, err := s.verifyTargetReadiness(ctx, client, target); err != nil {
+				return nil, userErrorWithAuth(ctx, s.d.Connections, target.ConnectionID, err)
+			}
 			// Route initial activation through CutoverService.Activate so authority
 			// transitions and requested settings are committed atomically.
 			cutover := &CutoverService{Repo: s.d.Repo, Connections: s.d.Connections}
@@ -176,18 +179,65 @@ func sameSettingsTimestamp(a, b *time.Time) bool {
 	return a.Equal(*b)
 }
 
+func (s *Service) verifyTargetReadiness(ctx context.Context, client *Client, target *models.TwentyTargetBinding) ([]MetadataObject, uuid.UUID, error) {
+	if target == nil {
+		return nil, uuid.Nil, errTargetUnavailable
+	}
+	expectedWS, parseErr := uuid.Parse(target.WorkspaceID)
+	if parseErr != nil || expectedWS == uuid.Nil {
+		return nil, uuid.Nil, errTargetUnavailable
+	}
+	objects, wsID, err := collectReadyMetadata(ctx, client, expectedWS)
+	if err != nil {
+		var pe *twentyrest.Error
+		if errors.As(err, &pe) {
+			return nil, uuid.Nil, err
+		}
+		return nil, uuid.Nil, errTargetUnavailable
+	}
+	if wsID != expectedWS {
+		return nil, uuid.Nil, errTargetUnavailable
+	}
+	if _, err := client.ListWorkspaceMembers(ctx, 1, ""); err != nil {
+		return nil, uuid.Nil, err
+	}
+	return objects, wsID, nil
+}
+
 func (s *Service) Metadata(ctx context.Context, orgID uuid.UUID) (*models.CRMMetadata, *errx.Error) {
 	o, xerr := s.mustResolve(ctx, orgID)
 	if xerr != nil {
 		return nil, xerr
 	}
-	page, err := o.Client.ListMetadata(ctx, 200, "")
-	if err != nil {
-		return nil, userErrorWithAuth(ctx, s.d.Connections, o.Target.ConnectionID, err)
-	}
 	workspaceID, parseErr := uuid.Parse(o.Target.WorkspaceID)
 	if parseErr != nil || workspaceID == uuid.Nil {
 		return nil, errTargetUnavailable
+	}
+	var objects []MetadataObject
+	after := ""
+	completed := false
+	for pageNo := 0; pageNo < 10; pageNo++ {
+		page, err := o.Client.ListMetadata(ctx, 200, after)
+		if err != nil {
+			return nil, userErrorWithAuth(ctx, s.d.Connections, o.Target.ConnectionID, err)
+		}
+		for _, obj := range page.Data {
+			if obj.WorkspaceID != uuid.Nil && obj.WorkspaceID != workspaceID {
+				return nil, errTargetUnavailable
+			}
+			objects = append(objects, obj)
+		}
+		if !page.PageInfo.HasNextPage {
+			completed = true
+			break
+		}
+		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == after {
+			return nil, errx.New(errx.Conflict, "Twenty returned an invalid metadata cursor")
+		}
+		after = page.PageInfo.EndCursor
+	}
+	if !completed {
+		return nil, errx.New(errx.Conflict, "Twenty workspace has too many metadata objects to read safely")
 	}
 	out := &models.CRMMetadata{LifecycleStages: []models.CRMOption{}, LeadStatuses: []models.CRMOption{}, TaskTypes: []models.CRMOption{}, Properties: []models.CRMProperty{}, Pipelines: []models.CRMOption{}}
 	if s.d.CRM != nil {
@@ -199,7 +249,7 @@ func (s *Service) Metadata(ctx context.Context, orgID uuid.UUID) (*models.CRMMet
 	}
 	lifecycleField := strings.TrimSpace(o.Config.FieldMap["lifecycle_stage"])
 	leadStatusField := strings.TrimSpace(o.Config.FieldMap["lead_status"])
-	for _, object := range page.Data {
+	for _, object := range objects {
 		if object.WorkspaceID != workspaceID {
 			return nil, errTargetUnavailable
 		}

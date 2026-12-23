@@ -144,3 +144,29 @@ func TestCRMServicePersistsUpdatesOnSyncPending(t *testing.T) {
 		t.Fatalf("expected persisted task with crm_sync_pending, got task=%+v err=%v updated=%d", task, xerr, repo.updatedTasks)
 	}
 }
+
+func TestCRMServiceRetainsUpdatesOnSyncRetryUnavailable(t *testing.T) {
+	orgID := uuid.New()
+	dealID := uuid.New()
+	taskID := uuid.New()
+	repo := &fakeCRMRepo{
+		deal: &models.Deal{ID: dealID, OrganizationID: orgID, StageID: uuid.New()},
+		task: &models.CRMTask{ID: taskID, OrganizationID: orgID},
+	}
+	svc := NewService(repo)
+	svc.AddExternal(&pendingExternal{
+		pending: errx.NewWithIdentifier(errx.ServiceUnavailable, "crm_sync_retry_unavailable", "retry unavailable"),
+	})
+
+	name := "Updated Deal"
+	deal, xerr := svc.UpdateDeal(context.Background(), orgID, dealID, nil, &models.UpdateDeal{Name: &name})
+	if deal == nil || xerr == nil || xerr.Identifier != "crm_sync_retry_unavailable" || repo.updatedDeals != 1 {
+		t.Fatalf("expected persisted deal with crm_sync_retry_unavailable, got deal=%+v err=%v updated=%d", deal, xerr, repo.updatedDeals)
+	}
+
+	title := "Updated Task"
+	task, xerr := svc.UpdateCRMTask(context.Background(), orgID, taskID, nil, &models.UpdateCRMTask{Title: &title})
+	if task == nil || xerr == nil || xerr.Identifier != "crm_sync_retry_unavailable" || repo.updatedTasks != 1 {
+		t.Fatalf("expected persisted task with crm_sync_retry_unavailable, got task=%+v err=%v updated=%d", task, xerr, repo.updatedTasks)
+	}
+}

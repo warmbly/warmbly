@@ -33,6 +33,8 @@ func TestRoutesThatNeedAFreshConfirmation(t *testing.T) {
 		"webhooks POST ":                                      false,
 		"webhooks PATCH /:id":                                 false,
 		"webhooks POST /:id/rotate-secret":                    false,
+		"integrations GET /connections/:id/webhook-secret":    false,
+		"integrations PUT /connections/:id/signing-key":       false,
 		"team POST /members/invite":                           false,
 		"org POST /transfer-ownership":                        false,
 		"org POST /current/danger-zone/delete":                false,

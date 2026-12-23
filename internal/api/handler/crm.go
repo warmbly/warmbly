@@ -43,9 +43,8 @@ func (h *Handler) CreateContactNote(c *gin.Context) {
 
 	note, xerr := h.CRMService.CreateNote(c.Request.Context(), *orgID, contactID, userID, &data)
 	if xerr != nil {
-		if xerr.Identifier == "crm_sync_pending" && note != nil {
+		if respondRetainedPending(c, xerr, note) {
 			h.auditOrg(c, models.AuditActionCreate, models.AuditEntityCRMNote, &note.ID, nil, map[string]string{"contact_id": contactID.String(), "sync_pending": "true"})
-			c.JSON(http.StatusAccepted, note)
 			return
 		}
 		errx.Handle(c, xerr)
@@ -416,9 +415,8 @@ func (h *Handler) CreateDeal(c *gin.Context) {
 
 	deal, xerr := h.CRMService.CreateDeal(c.Request.Context(), *orgID, &data)
 	if xerr != nil {
-		if xerr.Identifier == "crm_sync_pending" && deal != nil {
+		if respondRetainedPending(c, xerr, deal) {
 			h.auditOrg(c, models.AuditActionCreate, models.AuditEntityCRMDeal, &deal.ID, nil, map[string]string{"name": deal.Name, "pipeline_id": deal.PipelineID.String(), "sync_pending": "true"})
-			c.JSON(http.StatusAccepted, deal)
 			return
 		}
 		errx.Handle(c, xerr)
@@ -583,9 +581,8 @@ func (h *Handler) UpdateDeal(c *gin.Context) {
 	userID, _ := middleware.GetUserUUID(c)
 	deal, xerr := h.CRMService.UpdateDeal(c.Request.Context(), *orgID, dealID, &userID, &data)
 	if xerr != nil {
-		if xerr.Identifier == "crm_sync_pending" && deal != nil {
+		if respondRetainedPending(c, xerr, deal) {
 			h.auditOrg(c, models.AuditActionUpdate, models.AuditEntityCRMDeal, &dealID, nil, map[string]string{"sync_pending": "true"})
-			c.JSON(http.StatusAccepted, deal)
 			return
 		}
 		errx.Handle(c, xerr)
@@ -749,9 +746,8 @@ func (h *Handler) CreateCRMTask(c *gin.Context) {
 
 	task, xerr := h.CRMService.CreateCRMTask(c.Request.Context(), *orgID, userID, &data)
 	if xerr != nil {
-		if xerr.Identifier == "crm_sync_pending" && task != nil {
+		if respondRetainedPending(c, xerr, task) {
 			h.auditOrg(c, models.AuditActionCreate, models.AuditEntityCRMTask, &task.ID, nil, map[string]string{"title": task.Title, "sync_pending": "true"})
-			c.JSON(http.StatusAccepted, task)
 			return
 		}
 		errx.Handle(c, xerr)
@@ -921,9 +917,8 @@ func (h *Handler) UpdateCRMTask(c *gin.Context) {
 	userID, _ := middleware.GetUserUUID(c)
 	task, xerr := h.CRMService.UpdateCRMTask(c.Request.Context(), *orgID, taskID, &userID, &data)
 	if xerr != nil {
-		if xerr.Identifier == "crm_sync_pending" && task != nil {
+		if respondRetainedPending(c, xerr, task) {
 			h.auditOrg(c, models.AuditActionUpdate, models.AuditEntityCRMTask, &taskID, nil, map[string]string{"sync_pending": "true"})
-			c.JSON(http.StatusAccepted, task)
 			return
 		}
 		errx.Handle(c, xerr)
@@ -1036,4 +1031,26 @@ func (h *Handler) DeleteCRMTask(c *gin.Context) {
 	h.auditOrg(c, models.AuditActionDelete, models.AuditEntityCRMTask, &taskID, nil, nil)
 
 	c.Status(http.StatusNoContent)
+}
+
+func respondRetainedPending(c *gin.Context, xerr *errx.Error, entity any) bool {
+	if xerr == nil || entity == nil {
+		return false
+	}
+	switch xerr.Identifier {
+	case "crm_sync_pending":
+		c.JSON(http.StatusAccepted, entity)
+		return true
+	case "crm_sync_retry_unavailable":
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"code":       xerr.Identifier,
+			"error":      xerr.Message,
+			"message":    xerr.Message,
+			"request_id": c.GetString("request_id"),
+			"data":       entity,
+		})
+		return true
+	default:
+		return false
+	}
 }

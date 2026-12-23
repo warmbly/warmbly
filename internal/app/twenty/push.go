@@ -327,7 +327,7 @@ func (s *Service) PushDealCreate(ctx context.Context, orgID uuid.UUID, deal *mod
 			OwnerID:        ownerPtr,
 		}
 		if deal.ExpectedCloseDate != nil {
-			input.CloseDate = deal.ExpectedCloseDate.UTC().Format("2006-01-02")
+			input.CloseDate = deal.ExpectedCloseDate.UTC().Format(time.RFC3339)
 		}
 		if deal.Value != nil {
 			if micros, merr := MajorToMicros(*deal.Value); merr == nil {
@@ -452,7 +452,7 @@ func (s *Service) PushDealUpdate(ctx context.Context, orgID uuid.UUID, deal *mod
 		}
 	}
 	if upd.ExpectedCloseDate != nil {
-		cd := upd.ExpectedCloseDate.UTC().Format("2006-01-02")
+		cd := upd.ExpectedCloseDate.UTC().Format(time.RFC3339)
 		patch.CloseDate = &cd
 		hasPatch = true
 	}
@@ -890,7 +890,10 @@ func (s *Service) PushNoteUpdate(ctx context.Context, orgID, noteID uuid.UUID, c
 		return xerr
 	}
 	link, err := s.d.Repo.GetLinkByLocal(ctx, orgID, provider, models.CRMObjectNote, noteID)
-	if err != nil || link == nil {
+	if err != nil {
+		return errx.InternalError()
+	}
+	if link == nil {
 		return errx.New(errx.NotFound, "note is not linked to Twenty")
 	}
 	extID, perr := uuid.Parse(link.ExternalID)

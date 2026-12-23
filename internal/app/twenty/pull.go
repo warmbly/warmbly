@@ -643,7 +643,9 @@ func (p *Puller) pullTaskTargets(ctx context.Context, orgID uuid.UUID, target *m
 	var seenEdges []uuid.UUID
 	var scanStart *time.Time
 	if after == "" {
-		now := time.Now().UTC()
+		// Buffer 5s behind local wall clock so Postgres NOW() on upserted edges
+		// is never treated as older than scanStart due to clock skew.
+		now := time.Now().UTC().Add(-5 * time.Second)
 		scanStart = &now
 		cp.WindowLower = scanStart
 	} else {
@@ -728,7 +730,9 @@ func (p *Puller) pullNoteTargets(ctx context.Context, orgID uuid.UUID, target *m
 	var seenEdges []uuid.UUID
 	var scanStart *time.Time
 	if after == "" {
-		now := time.Now().UTC()
+		// Buffer 5s behind local wall clock so Postgres NOW() on upserted edges
+		// is never treated as older than scanStart due to clock skew.
+		now := time.Now().UTC().Add(-5 * time.Second)
 		scanStart = &now
 		cp.WindowLower = scanStart
 	} else {

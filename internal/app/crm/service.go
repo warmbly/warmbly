@@ -152,6 +152,10 @@ func toErrx(err error) *errx.Error {
 	return errx.InternalError()
 }
 
+func isRetainedPendingError(xerr *errx.Error) bool {
+	return xerr != nil && (xerr.Identifier == "crm_sync_pending" || xerr.Identifier == "crm_sync_retry_unavailable")
+}
+
 // =====================
 // Notes
 // =====================
@@ -174,7 +178,7 @@ func (s *crmService) CreateNote(ctx context.Context, orgID, contactID, userID uu
 	}
 	if ext != nil {
 		if xerr := ext.PushNoteCreate(ctx, orgID, note); xerr != nil {
-			if xerr.Identifier == "crm_sync_pending" {
+			if isRetainedPendingError(xerr) {
 				_ = s.repo.RecordActivity(ctx, orgID, contactID, &userID, models.ActivityNoteAdded, map[string]interface{}{
 					"note_id": note.ID.String(),
 				})
@@ -468,7 +472,7 @@ func (s *crmService) CreateDeal(ctx context.Context, orgID uuid.UUID, data *mode
 	}
 	if ext != nil {
 		if xerr := ext.PushDealCreate(ctx, orgID, deal); xerr != nil {
-			if xerr.Identifier == "crm_sync_pending" {
+			if isRetainedPendingError(xerr) {
 				if deal.ContactID != nil {
 					_ = s.repo.RecordActivity(ctx, orgID, *deal.ContactID, nil, models.ActivityDealCreated, map[string]interface{}{
 						"deal_id":   deal.ID.String(),
@@ -581,7 +585,7 @@ func (s *crmService) UpdateDeal(ctx context.Context, orgID, dealID uuid.UUID, us
 	if ext != nil && existingDeal != nil {
 		adjusted, xerr := ext.PushDealUpdate(ctx, orgID, existingDeal, data)
 		if xerr != nil {
-			if xerr.Identifier != "crm_sync_pending" {
+			if !isRetainedPendingError(xerr) {
 				return nil, xerr
 			}
 			pendingErr = xerr
@@ -684,7 +688,7 @@ func (s *crmService) CreateCRMTask(ctx context.Context, orgID, userID uuid.UUID,
 	}
 	if ext != nil {
 		if xerr := ext.PushTaskCreate(ctx, orgID, task); xerr != nil {
-			if xerr.Identifier == "crm_sync_pending" {
+			if isRetainedPendingError(xerr) {
 				if task.ContactID != nil {
 					_ = s.repo.RecordActivity(ctx, orgID, *task.ContactID, &userID, models.ActivityTaskCreated, map[string]interface{}{
 						"task_id":    task.ID.String(),
@@ -794,7 +798,7 @@ func (s *crmService) UpdateCRMTask(ctx context.Context, orgID, taskID uuid.UUID,
 			return nil, toErrx(err)
 		}
 		if xerr := ext.PushTaskUpdate(ctx, orgID, before, data); xerr != nil {
-			if xerr.Identifier != "crm_sync_pending" {
+			if !isRetainedPendingError(xerr) {
 				return nil, xerr
 			}
 			pendingErr = xerr

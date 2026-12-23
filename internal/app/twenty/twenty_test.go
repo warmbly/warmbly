@@ -2245,8 +2245,8 @@ func TestPerConnectionWebhookSecretVerifyAndEnsure(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "webhooks"):
 			_, _ = io.WriteString(w, `{"data":[]}`)
-		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "roles"):
-			_, _ = io.WriteString(w, `{"data":[{"id":"`+uuid.NewString()+`","label":"Admin"}]}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/metadata":
+			_, _ = io.WriteString(w, `{"data":{"getRoles":[{"id":"`+uuid.NewString()+`","label":"Admin"}]}}`)
 		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "webhooks"):
 			raw, _ := io.ReadAll(r.Body)
 			var payload WebhookCreate
@@ -2392,6 +2392,14 @@ func TestEnsureWebhooksForcedRotationReplacesHookWhenSecretOmitted(t *testing.T)
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "webhooks"):
 			// Twenty GET /metadata/webhooks omits secret
 			_, _ = io.WriteString(w, `{"data":[{"id":"`+hookID.String()+`","targetUrl":"https://app.example.test`+WebhookPath+connID.String()+`"}]}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/metadata":
+			_, _ = io.WriteString(w, `{"data":{"getRoles":[{"id":"`+uuid.NewString()+`","label":"Admin"}]}}`)
+		case r.Method == http.MethodPatch && strings.Contains(r.URL.Path, hookID.String()):
+			raw, _ := io.ReadAll(r.Body)
+			var payload WebhookCreate
+			_ = json.Unmarshal(raw, &payload)
+			createdSecret = payload.Secret
+			_, _ = io.WriteString(w, `{"data":{"id":"`+hookID.String()+`","targetUrl":"`+payload.TargetURL+`"}}`)
 		case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, hookID.String()):
 			deleted = true
 			_, _ = io.WriteString(w, `{"data":{"id":"`+hookID.String()+`"}}`)
@@ -2410,8 +2418,8 @@ func TestEnsureWebhooksForcedRotationReplacesHookWhenSecretOmitted(t *testing.T)
 	if err := svc.EnsureWebhooksForOrgSync(context.Background(), orgID, connID, true); err != nil {
 		t.Fatalf("EnsureWebhooksForOrgSync failed: %v", err)
 	}
-	if !deleted || createdSecret != newSecret {
-		t.Fatalf("expected forced rotation to delete old hook (%v) and create new hook with secret %q (got %q)", deleted, newSecret, createdSecret)
+	if deleted || createdSecret != newSecret {
+		t.Fatalf("expected forced rotation to PATCH existing hook in place (deleted=%v) with secret %q (got %q)", deleted, newSecret, createdSecret)
 	}
 }
 
@@ -2486,4 +2494,147 @@ type errOwnerLookupRepo struct {
 
 func (r *errOwnerLookupRepo) OwnerForUser(context.Context, uuid.UUID, models.CRMProvider, uuid.UUID) (string, error) {
 	return "", errors.New("owner lookup failed")
+}
+
+func TestExecutePushDealUpdatesLinkedOpportunity(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	dealID := uuid.New()
+	stageID := uuid.New()
+	extDealID := uuid.New()
+
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+		target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 1},
+		linksByLocal: map[uuid.UUID]*models.CRMExternalLink{
+			dealID:  {OrganizationID: orgID, Provider: provider, ObjectType: models.CRMObjectDeal, LocalID: dealID, ExternalID: extDealID.String()},
+			stageID: {OrganizationID: orgID, Provider: provider, ObjectType: models.CRMObjectStage, LocalID: stageID, ExternalID: "PROPOSAL"},
+		},
+	}
+	var patchedStage string
+	var patchedCloseDate string
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/rest/opportunities/"+extDealID.String()) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			patchedStage, _ = body["stage"].(string)
+			patchedCloseDate, _ = body["closeDate"].(string)
+			_, _ = io.WriteString(w, `{"data":{"updateOpportunity":{"id":"`+extDealID.String()+`","name":"Deal","stage":"PROPOSAL"}}}`)
+			return
+		}
+		t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+	})
+	closeAt := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
+	crmStub := &stubCRMRead{deal: &models.Deal{ID: dealID, OrganizationID: orgID, Name: "Deal", StageID: stageID, Currency: "USD", ExpectedCloseDate: &closeAt}}
+	svc := New(Deps{Repo: repo, CRM: crmStub, Connections: &auditHealthConn{conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}}})
+	svc.testClient = client
+
+	err := svc.execute(context.Background(), &models.CRMSyncJob{
+		OrganizationID: orgID,
+		Kind:           models.CRMJobPushDeal,
+		Payload:        map[string]any{"local_id": dealID.String()},
+	}, repo.target)
+	if err != nil {
+		t.Fatalf("execute CRMJobPushDeal failed: %v", err)
+	}
+	if patchedStage != "PROPOSAL" {
+		t.Fatalf("expected PATCH stage PROPOSAL, got %q", patchedStage)
+	}
+	if patchedCloseDate != "2026-06-15T00:00:00Z" {
+		t.Fatalf("expected RFC3339 closeDate, got %q", patchedCloseDate)
+	}
+}
+
+type stubCRMRead struct {
+	repository.CRMRepository
+	deal *models.Deal
+}
+
+func (s *stubCRMRead) GetDeal(context.Context, uuid.UUID, uuid.UUID) (*models.Deal, error) {
+	return s.deal, nil
+}
+
+func TestMetadataPaginatesObjects(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	wsID := uuid.New()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+		target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, WorkspaceID: wsID.String(), State: models.TwentyTargetActive, Generation: 1},
+	}
+	calls := 0
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		calls++
+		if calls == 1 {
+			_, _ = io.WriteString(w, `{"data":[{"id":"`+uuid.NewString()+`","workspaceId":"`+wsID.String()+`","nameSingular":"company","namePlural":"companies","labelSingular":"Company","labelPlural":"Companies","isActive":true}],"pageInfo":{"hasNextPage":true,"endCursor":"c2"},"errors":[]}`)
+			return
+		}
+		objID := uuid.NewString()
+		_, _ = io.WriteString(w, `{"data":[{"id":"`+objID+`","workspaceId":"`+wsID.String()+`","nameSingular":"person","namePlural":"people","labelSingular":"Person","labelPlural":"People","isActive":true,"fields":[{"id":"`+uuid.NewString()+`","objectMetadataId":"`+objID+`","workspaceId":"`+wsID.String()+`","name":"jobTitle","label":"Job Title","type":"TEXT","isActive":true,"isSystem":false}]}],"pageInfo":{"hasNextPage":false},"errors":[]}`)
+	})
+	svc := New(Deps{Repo: repo, Connections: &auditHealthConn{conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty}}})
+	svc.testClient = client
+
+	meta, xerr := svc.Metadata(context.Background(), orgID)
+	if xerr != nil {
+		t.Fatalf("Metadata failed: %v", xerr)
+	}
+	if calls != 2 || len(meta.Properties) != 1 || meta.Properties[0].Name != "jobTitle" {
+		t.Fatalf("expected paginated Metadata to find jobTitle on page 2, calls=%d props=%+v", calls, meta.Properties)
+	}
+}
+
+func TestUpdateSettingsReadinessProbeRejectsUnauthorizedTarget(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	wsID := uuid.New()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: models.CRMProviderNative},
+		target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, WorkspaceID: wsID.String(), Origin: "https://acme.twenty.com", State: models.TwentyTargetPending, Generation: 1},
+	}
+	conns := &auditHealthConn{conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty, Status: models.IntegrationStatusConnected}}
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"error":"unauthorized"}`)
+	})
+	svc := New(Deps{Repo: repo, Connections: conns})
+	svc.testClient = client
+
+	p := provider
+	_, xerr := svc.UpdateSettings(context.Background(), orgID, &models.UpdateCRMSettings{Provider: &p, ConnectionID: &connID})
+	if xerr == nil || xerr.Identifier != "crm_reauth_required" {
+		t.Fatalf("expected crm_reauth_required when readiness probe returns 401, got %+v", xerr)
+	}
+}
+
+func TestEnsureWebhooksRequiresRoles(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+		target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, State: models.TwentyTargetActive, Generation: 1},
+	}
+	conns := &auditHealthConn{
+		config: map[string]any{"origin": "https://crm.example.test", "api_key": "k", "webhook_secret": "whsec_test_1234"},
+		conn:   &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty},
+	}
+	client := newTestTwentyClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "webhooks") {
+			_, _ = io.WriteString(w, `{"data":[]}`)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/metadata" {
+			_, _ = io.WriteString(w, `{"data":{"getRoles":[]}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[]}`)
+	})
+	svc := New(Deps{Repo: repo, Connections: conns, PublicURL: "https://app.example.test"})
+	svc.testClient = client
+	if err := svc.EnsureWebhooksForOrgSync(context.Background(), orgID, connID, true); err == nil {
+		t.Fatal("expected error when Twenty returns no workspace roles")
+	}
 }

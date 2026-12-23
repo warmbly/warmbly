@@ -573,6 +573,45 @@ func (c *Client) CreateWebhook(ctx context.Context, input WebhookCreate) (Webhoo
 	return Webhook{}, errors.New("Twenty webhook create response did not contain a valid webhook id")
 }
 
+// UpdateWebhook updates an existing workspace webhook in Twenty by UUID.
+func (c *Client) UpdateWebhook(ctx context.Context, id uuid.UUID, input WebhookCreate) (Webhook, error) {
+	if id == uuid.Nil {
+		return Webhook{}, errors.New("webhook id is required")
+	}
+	var raw json.RawMessage
+	if err := c.rest.Do(ctx, "PATCH", verifiedRESTPrefix+"/metadata/webhooks/"+id.String(), nil, input, &raw); err != nil {
+		return Webhook{}, err
+	}
+	if err := checkProviderErrors(raw); err != nil {
+		return Webhook{}, err
+	}
+	var out Webhook
+	if json.Unmarshal(raw, &out) == nil && out.ID != uuid.Nil {
+		return out, nil
+	}
+	var env struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(raw, &env) == nil && len(bytes.TrimSpace(env.Data)) > 0 {
+		if json.Unmarshal(env.Data, &out) == nil && out.ID != uuid.Nil {
+			return out, nil
+		}
+		var nested struct {
+			Webhook       *Webhook `json:"webhook"`
+			UpdateWebhook *Webhook `json:"updateWebhook"`
+		}
+		if json.Unmarshal(env.Data, &nested) == nil {
+			if nested.UpdateWebhook != nil && nested.UpdateWebhook.ID != uuid.Nil {
+				return *nested.UpdateWebhook, nil
+			}
+			if nested.Webhook != nil && nested.Webhook.ID != uuid.Nil {
+				return *nested.Webhook, nil
+			}
+		}
+	}
+	return Webhook{ID: id, TargetURL: input.TargetURL, Operations: input.Operations, Description: input.Description, Secret: input.Secret}, nil
+}
+
 // DeleteWebhook deletes one workspace webhook in Twenty by UUID.
 func (c *Client) DeleteWebhook(ctx context.Context, id uuid.UUID) error {
 	if id == uuid.Nil {

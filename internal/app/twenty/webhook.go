@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -135,11 +136,23 @@ func (s *Service) EnsureWebhooksForOrgSync(ctx context.Context, orgID, connID uu
 		return nil
 	}
 	settings, err := s.d.Repo.GetSettings(ctx, orgID)
-	if err != nil || settings == nil || settings.Provider != provider || settings.ConnectionID == nil || *settings.ConnectionID != connID {
+	if err != nil {
+		if forceSecretUpdate {
+			return err
+		}
+		return nil
+	}
+	if settings == nil || settings.Provider != provider || settings.ConnectionID == nil || *settings.ConnectionID != connID {
 		return nil
 	}
 	target, err := s.d.Repo.GetTwentyTarget(ctx, orgID)
-	if err != nil || target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != connID {
+	if err != nil {
+		if forceSecretUpdate {
+			return err
+		}
+		return nil
+	}
+	if target == nil || target.State != models.TwentyTargetActive || target.ConnectionID == nil || *target.ConnectionID != connID {
 		return nil
 	}
 	client, xerr := s.clientWithTarget(ctx, orgID, connID, target)
@@ -174,40 +187,62 @@ func (s *Service) ensureWebhooks(ctx context.Context, orgID, connID uuid.UUID, c
 	if wantSecret == "" {
 		return nil
 	}
+	roles, rerr := client.ListRoles(ctx)
+	if rerr != nil {
+		log.Warn().Err(rerr).Str("org_id", orgID.String()).Msg("twenty: list roles failed")
+		return rerr
+	}
+	if len(roles) == 0 {
+		return errors.New("twenty: no workspace roles available for webhook registration")
+	}
+	roleID := roles[0].ID
+	for _, r := range roles {
+		if strings.EqualFold(strings.TrimSpace(r.Label), "Admin") {
+			roleID = r.ID
+			break
+		}
+	}
+
+	var matches []Webhook
 	for _, w := range existing {
 		if w.TargetURL == targetURL {
-			// Twenty's GET /metadata/webhooks may omit secret; accept empty only when not rotating.
-			if (!forceSecretUpdate && w.Secret == "") || w.Secret == wantSecret {
-				now := time.Now().UTC()
-				_ = s.d.Repo.SetCursor(ctx, orgID, provider, "webhooks", &now, "")
-				return nil
-			}
-			if derr := client.DeleteWebhook(ctx, w.ID); derr != nil {
-				log.Warn().Err(derr).Str("org_id", orgID.String()).Msg("twenty: delete webhook for rotation failed")
-				return derr
-			}
+			matches = append(matches, w)
 		}
 	}
-	var roleID *uuid.UUID
-	if roles, rerr := client.ListRoles(ctx); rerr == nil && len(roles) > 0 {
-		id := roles[0].ID
-		for _, r := range roles {
-			if strings.EqualFold(strings.TrimSpace(r.Label), "Admin") {
-				id = r.ID
-				break
-			}
-		}
-		roleID = &id
-	}
-	if _, err := client.CreateWebhook(ctx, WebhookCreate{
+	payload := WebhookCreate{
 		TargetURL:   targetURL,
 		Operations:  webhookOperations,
 		Description: "Warmbly CRM sync",
 		Secret:      wantSecret,
-		RoleID:      roleID,
-	}); err != nil {
+		RoleID:      &roleID,
+	}
+	if len(matches) > 0 {
+		primary := matches[0]
+		if (!forceSecretUpdate && primary.Secret == "") || primary.Secret == wantSecret {
+			now := time.Now().UTC()
+			_ = s.d.Repo.SetCursor(ctx, orgID, provider, "webhooks", &now, "")
+			return nil
+		}
+		if _, uerr := client.UpdateWebhook(ctx, primary.ID, payload); uerr == nil {
+			for _, dup := range matches[1:] {
+				_ = client.DeleteWebhook(ctx, dup.ID)
+			}
+			now := time.Now().UTC()
+			_ = s.d.Repo.SetCursor(ctx, orgID, provider, "webhooks", &now, "")
+			return nil
+		}
+	}
+
+	// Create the replacement webhook before removing stale hooks so a create
+	// failure never leaves the workspace without a webhook.
+	if _, err := client.CreateWebhook(ctx, payload); err != nil {
 		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("twenty: create webhook failed")
 		return err
+	}
+	for _, old := range matches {
+		if derr := client.DeleteWebhook(ctx, old.ID); derr != nil {
+			log.Warn().Err(derr).Str("org_id", orgID.String()).Msg("twenty: delete old webhook after rotation failed")
+		}
 	}
 	now := time.Now().UTC()
 	_ = s.d.Repo.SetCursor(ctx, orgID, provider, "webhooks", &now, "")

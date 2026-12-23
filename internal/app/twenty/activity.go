@@ -186,7 +186,7 @@ func (s *Service) replyOutcome(ctx context.Context, orgID uuid.UUID, target *mod
 			return derr
 		}
 		if xerr := s.PushDealCreate(ctx, orgID, deal); xerr != nil {
-			if xerr.Identifier != "crm_sync_pending" {
+			if xerr.Identifier != "crm_sync_pending" && xerr.Identifier != "crm_sync_retry_unavailable" {
 				_ = s.d.CRM.DeleteDeal(ctx, orgID, deal.ID)
 			}
 			return xerr

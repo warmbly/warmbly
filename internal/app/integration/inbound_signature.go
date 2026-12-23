@@ -99,13 +99,18 @@ func (s *service) SetInboundSigningKey(ctx context.Context, orgID, connID uuid.U
 			s.twentyConnectedHook(ctx, orgID, connID)
 		}
 		if rotErr != nil {
-			if hadPrevSecret {
-				cfg["webhook_secret"] = prevSecret
-			} else {
-				delete(cfg, "webhook_secret")
-			}
-			if prevSealed, serr := s.sealConfig(ctx, orgID, cfg); serr == nil {
-				_ = s.repo.SetInboundSigningConfig(ctx, orgID, connID, prevSealed, hadPrevSecret)
+			// Re-read the sealed config so a concurrent credential update is not overwritten.
+			if curSec, gerr := s.repo.GetConnectionSecrets(ctx, connID); gerr == nil && curSec != nil && curSec.Conn.OrganizationID == orgID {
+				if curCfg, oerr := s.openConfig(ctx, curSec); oerr == nil && stringFromMap(curCfg, "webhook_secret") == key {
+					if hadPrevSecret {
+						curCfg["webhook_secret"] = prevSecret
+					} else {
+						delete(curCfg, "webhook_secret")
+					}
+					if prevSealed, serr := s.sealConfig(ctx, orgID, curCfg); serr == nil {
+						_ = s.repo.SetInboundSigningConfig(ctx, orgID, connID, prevSealed, hadPrevSecret)
+					}
+				}
 			}
 			return nil, rotErr
 		}

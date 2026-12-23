@@ -238,7 +238,26 @@ func (s *Service) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 		if err != nil || deal == nil {
 			return err
 		}
-		if xerr := s.PushDealCreate(ctx, job.OrganizationID, deal); xerr != nil {
+		link, lerr := s.d.Repo.GetLinkByLocal(ctx, job.OrganizationID, provider, models.CRMObjectDeal, deal.ID)
+		if lerr != nil {
+			return lerr
+		}
+		if link == nil {
+			if xerr := s.PushDealCreate(ctx, job.OrganizationID, deal); xerr != nil {
+				return xerr
+			}
+			return nil
+		}
+		upd := &models.UpdateDeal{
+			Name:              &deal.Name,
+			StageID:           &deal.StageID,
+			Value:             deal.Value,
+			Currency:          &deal.Currency,
+			ContactID:         deal.ContactID,
+			ExpectedCloseDate: deal.ExpectedCloseDate,
+			AssignedTo:        deal.AssignedTo,
+		}
+		if _, xerr := s.PushDealUpdate(ctx, job.OrganizationID, deal, upd); xerr != nil {
 			return xerr
 		}
 		return nil
@@ -254,7 +273,25 @@ func (s *Service) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 		if err != nil || task == nil {
 			return err
 		}
-		if xerr := s.PushTaskCreate(ctx, job.OrganizationID, task); xerr != nil {
+		link, lerr := s.d.Repo.GetLinkByLocal(ctx, job.OrganizationID, provider, models.CRMObjectTask, task.ID)
+		if lerr != nil {
+			return lerr
+		}
+		if link == nil {
+			if xerr := s.PushTaskCreate(ctx, job.OrganizationID, task); xerr != nil {
+				return xerr
+			}
+			return nil
+		}
+		statusStr := string(task.Status)
+		upd := &models.UpdateCRMTask{
+			Title:       &task.Title,
+			Description: task.Description,
+			Status:      &statusStr,
+			DueDate:     task.DueDate,
+			AssignedTo:  task.AssignedTo,
+		}
+		if xerr := s.PushTaskUpdate(ctx, job.OrganizationID, task, upd); xerr != nil {
 			return xerr
 		}
 		return nil
@@ -270,7 +307,17 @@ func (s *Service) execute(ctx context.Context, job *models.CRMSyncJob, target *m
 		if err != nil || note == nil {
 			return err
 		}
-		if xerr := s.PushNoteCreate(ctx, job.OrganizationID, note); xerr != nil {
+		link, lerr := s.d.Repo.GetLinkByLocal(ctx, job.OrganizationID, provider, models.CRMObjectNote, note.ID)
+		if lerr != nil {
+			return lerr
+		}
+		if link == nil {
+			if xerr := s.PushNoteCreate(ctx, job.OrganizationID, note); xerr != nil {
+				return xerr
+			}
+			return nil
+		}
+		if xerr := s.PushNoteUpdate(ctx, job.OrganizationID, note.ID, note.Content); xerr != nil {
 			return xerr
 		}
 		return nil
