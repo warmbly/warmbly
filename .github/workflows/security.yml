@@ -97,6 +97,9 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           working-directory: tracking
+          # Same rule as .trivyignore: only ids with no reachable fix, each with a
+          # written decision in the CASA evidence pack.
+          ignore: RUSTSEC-2026-0620
 
   elixir:
     name: Elixir Dependencies
