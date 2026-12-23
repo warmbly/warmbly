@@ -32,7 +32,7 @@ export function Highlight({ text, q }: { text: string; q?: string }) {
 }
 
 export function ItemLogo({ item, size }: { item: StoreItem; size: 9 | 10 | 12 }) {
-    if (item.kind === "graphkit") return <DashboardImage src="/logos/vendors/graphkit.svg" alt="" className={cn("shrink-0", size === 12 ? "size-12" : size === 10 ? "size-10" : "size-9")} />;
+    if (item.kind === "graphkit") return <DashboardImage src="/logos/vendors/graphkit.svg" alt="" className={cn("shrink-0 dark:invert", size === 12 ? "size-12" : size === 10 ? "size-10" : "size-9")} />;
     return item.kind === "builtin" ? (
         <ProviderGlyph provider={item.entry.provider} name={item.name} size={size} />
     ) : (
