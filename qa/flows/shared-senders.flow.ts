@@ -23,8 +23,10 @@ test("share a sender automatically and preview a campaign override", async ({ pa
   await proof.shot("shared-senders-default", { caption: "Smart sharing and normal priority on an existing campaign" });
 
   await panel.getByRole("radio", { name: "High" }).click();
-  await panel.getByRole("radio", { name: /^Weighted/ }).click();
+  const weighted = panel.getByRole("radio", { name: /^Weighted/ });
+  await weighted.click();
   const weight = panel.getByLabel("Relative weight");
+  const originalWeight = await weight.inputValue();
   await weight.fill("70");
   await weight.blur();
   await expect(forecast).toBeVisible();
@@ -32,18 +34,32 @@ test("share a sender automatically and preview a campaign override", async ({ pa
   await expect(panel.getByText("Upcoming sends")).toBeVisible();
   await proof.shot("shared-senders-preview", { caption: "Review the mailbox forecast and queue before saving a custom weight" });
 
-  const save = page.getByRole("button", { name: "Save changes", exact: true });
-  await save.click();
-  await expect(save).toBeHidden();
-  await page.reload();
-  await open.click();
+  const campaignId = new URL(page.url()).pathname.split("/campaigns/")[1].split("/")[0];
+  const saveAndReopen = async () => {
+    const reset = page.getByRole("button", { name: "Reset", exact: true });
+    await expect(reset).toBeVisible();
+    const saved = page.waitForResponse((response) =>
+      response.request().method() === "PATCH" && new URL(response.url()).pathname.endsWith(`/v1/campaigns/${campaignId}`));
+    await page.getByRole("button", { name: "Save changes", exact: true }).click();
+    const response = await saved;
+    expect(response.ok()).toBe(true);
+    expect(await response.json()).toMatchObject(response.request().postDataJSON());
+    await expect(reset).toBeHidden();
+    await page.reload();
+    await open.click();
+  };
+  await saveAndReopen();
+  await expect(weighted).toHaveAttribute("aria-checked", "true");
   await expect(weight).toHaveValue("70");
   await expect(panel.getByRole("radio", { name: "High" })).toHaveAttribute("aria-checked", "true");
   await expect(forecast).toBeVisible();
   await proof.shot("shared-senders-saved", { caption: "The updated priority and weight survive a reload" });
 
+  await weight.fill(originalWeight);
+  await weight.blur();
   await normal.click();
   await smart.click();
-  await save.click();
-  await expect(save).toBeHidden();
+  await saveAndReopen();
+  await expect(normal).toHaveAttribute("aria-checked", "true");
+  await expect(smart).toHaveAttribute("aria-checked", "true");
 });

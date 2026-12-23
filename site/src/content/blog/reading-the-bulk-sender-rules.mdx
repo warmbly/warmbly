@@ -3,6 +3,7 @@ title: "What Google's bulk sender rules actually ask of cold emailers"
 seoTitle: "Google's Bulk Sender Rules for Cold Email, Explained"
 description: 'SPF, DKIM, DMARC alignment, one-click unsubscribe, spam under 0.10%: Google and Microsoft now enforce the same bulk bar. The checklist, and the two gotchas.'
 pubDate: 2026-06-08
+updatedDate: 2026-12-22
 tags: ['deliverability']
 ---
 import Callout from '../../components/blog/Callout.astro';
@@ -25,7 +26,7 @@ Google defines a bulk sender as anyone sending 5,000 or more messages to Gmail i
 | TLS | messages transmitted over TLS, not in the clear |
 | Honest headers | RFC 5322 formatting, a real `From:`, no impersonating Gmail or another domain |
 
-The quiet ones are PTR and TLS. Nobody talks about them because most managed sending already sets them, but a self-run mailserver on a fresh IP can ship without reverse DNS and fail the check before a single recipient sees the mail. For the DNS records themselves, our [SPF, DKIM, and DMARC guide](https://docs.warmbly.com/learn/spf-dkim-dmarc/) has the setup. The rest of this post is about the parts that pass a checker and still fail in production.
+The quiet ones are PTR and TLS. Nobody talks about them because most managed sending already sets them, but a self-run mailserver on a fresh IP can ship without reverse DNS and fail the check before a single recipient sees the mail. For the DNS records themselves, our [SPF, DKIM, and DMARC guide](https://docs.warmbly.com/learn/spf-dkim-dmarc/) has the setup, and the free [domain checker](/tools/domain-checker/) shows what is missing today. The rest of this post is about the parts that pass a checker and still fail in production.
 
 ## Microsoft joined Google, so there is one bar now
 

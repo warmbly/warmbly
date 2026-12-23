@@ -24698,7 +24698,7 @@
         ],
         "operationId": "deliverability-ops_add_suppressions",
         "summary": "Add to the suppression list",
-        "description": "Adds addresses and domains. Unparseable values are reported in `skipped`; existing entries are updated in place, so the call is safe to repeat. Scope `WRITE_CONTACTS`, org permission `manage_contacts`.",
+        "description": "Adds addresses and domains and updates team entries in place. Active recipient or provider blocks count as `unchanged`. Unrecognized values appear in `skipped`. Scope `WRITE_CONTACTS`, org permission `manage_contacts`.",
         "security": [
           {
             "bearerAuth": []
@@ -24775,7 +24775,7 @@
         ],
         "operationId": "deliverability-ops_remove_suppression",
         "summary": "Remove from the suppression list",
-        "description": "Lifts one entry so campaigns can email the address (or every address at the domain) again. Recorded in the audit log. Scope `WRITE_CONTACTS`, org permission `manage_contacts`.",
+        "description": "Lifts one entry and records the removal in the audit log. Removing a team block restores only the subscriptions it switched off, provided no later decision or address change intervened. Scope `WRITE_CONTACTS`, org permission `manage_contacts`.",
         "security": [
           {
             "bearerAuth": []
@@ -61330,7 +61330,7 @@
       "get": {
         "operationId": "social_get_connect_quote",
         "summary": "Price a social account connection",
-        "description": "What connecting an account costs now. A reconnect (account_id set), a linked workspace and an instance that charges nothing are free. Scope READ_SOCIAL, org permission manage_emails.",
+        "description": "What connecting an account costs now. Business covers one managed account per workspace. A quote does not reserve it. Reconnects, linked workspaces and instances that charge nothing also have no Warmbly charge. Scope READ_SOCIAL, org permission manage_emails.",
         "tags": [
           "social"
         ],
@@ -61429,7 +61429,7 @@
       "post": {
         "operationId": "social_create_connection",
         "summary": "Start connecting a social account",
-        "description": "Starts a connect or reconnect session. A new account Warmbly bills needs accept true and a paid plan, and charges its first month now from the balance and the saved card; a session that ends failed, cancelled or expired refunds it in full. Send an Idempotency-Key so a retry never charges twice. Scope MANAGE_SOCIAL, org permission manage_emails and manage_billing. A session needs a recent confirmation (POST /auth/reauth); API keys and OAuth tokens skip it.",
+        "description": "Starts a connect or reconnect session. A new managed account requires a paid plan when billing is enabled. Self-hosts with billing disabled do not require a paid plan. The account included with Business needs no charge acceptance. A paid connection requires accept true and charges its first month now from the balance and the saved card. A failed, cancelled or expired session refunds it in full. Send an Idempotency-Key so a retry never charges twice. Scope MANAGE_SOCIAL, org permission manage_emails and manage_billing. A session needs a recent confirmation (POST /auth/reauth). API keys and OAuth tokens skip it.",
         "tags": [
           "social"
         ],
@@ -61515,7 +61515,7 @@
             }
           },
           "409": {
-            "description": "social_accept_required (details.quote) when the charge was not accepted.",
+            "description": "social_accept_required (details.quote) when the charge was not accepted, or social_state_conflict when the allowance changed or is already in use by another sign-in.",
             "content": {
               "application/json": {
                 "schema": {
@@ -62818,6 +62818,127 @@
           },
           "409": {
             "description": "social_state_conflict or account_unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/social/accounts/{id}/resume-invites": {
+      "post": {
+        "operationId": "social_resume_invites",
+        "summary": "Resume LinkedIn invitations",
+        "description": "Resumes new invitations on an active LinkedIn account with an invite pause. Only invitations sent after this action count toward the next acceptance check. Scope MANAGE_SOCIAL, org permission manage_emails.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAccount"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "social_invalid_request, invalid_body, a malformed id or query value, or invalid_limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "social_unpaid. Pay the outstanding month before resuming invitations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "social_state_conflict or account_unavailable. The account must be active with invitations paused.",
             "content": {
               "application/json": {
                 "schema": {
@@ -79391,6 +79512,10 @@
           "added": {
             "type": "integer"
           },
+          "unchanged": {
+            "type": "integer",
+            "description": "Active recipient or provider blocks left in place. Omitted when zero."
+          },
           "skipped": {
             "type": "array",
             "items": {
@@ -89546,7 +89671,7 @@
               },
               "social_seats": {
                 "type": "integer",
-                "description": "Social accounts collected in the same charge."
+                "description": "Paid social accounts in this charge, excluding the account included with Business."
               }
             },
             "required": [
@@ -90748,6 +90873,10 @@
       "SocialPrice": {
         "type": "object",
         "properties": {
+          "included_accounts": {
+            "type": "integer",
+            "description": "Total managed accounts the plan covers across all channels. Business includes one per workspace."
+          },
           "monthly_micros": {
             "type": "integer"
           },
@@ -90764,7 +90893,7 @@
           "monthly_micros",
           "tier"
         ],
-        "description": "One price per account, the same on every channel."
+        "description": "Monthly rate per paid account, the same on every channel."
       },
       "SocialStatus": {
         "type": "object",
@@ -91005,7 +91134,11 @@
           },
           "free": {
             "type": "boolean",
-            "description": "A reconnect, a linked workspace, or an instance that charges nothing."
+            "description": "No Warmbly payment is due for this connection."
+          },
+          "included": {
+            "type": "boolean",
+            "description": "Business covers this account. Both monthly_micros and due_now_micros are zero."
           }
         },
         "required": [
@@ -91044,7 +91177,7 @@
           },
           "accept": {
             "type": "boolean",
-            "description": "Accepts the charge of a new account Warmbly bills."
+            "description": "Accepts a charge for a new account. Omit for the account included with Business."
           },
           "acknowledged": {
             "type": "boolean",
@@ -91166,6 +91299,7 @@
       },
       "SocialConnectSession": {
         "type": "object",
+        "description": "A loading checkpoint requires no answer. Poll the session while Warmbly finishes connecting the account and records its first billing period. A new managed account is ready when status is succeeded and billing.paid_through is set on the account.",
         "properties": {
           "id": {
             "type": "string"
@@ -91416,6 +91550,10 @@
       "SocialAccountBilling": {
         "type": "object",
         "properties": {
+          "included": {
+            "type": "boolean",
+            "description": "Business covers this managed account at its next renewal. The oldest connected account qualifies."
+          },
           "mode": {
             "type": "string",
             "enum": [
@@ -91482,6 +91620,10 @@
               "string",
               "null"
             ]
+          },
+          "invite_pause": {
+            "type": "string",
+            "description": "Present while LinkedIn invitations are paused. Includes the accepted count, total, rate and threshold at the time of the pause. Other actions continue on active accounts."
           },
           "display_name": {
             "type": "string"

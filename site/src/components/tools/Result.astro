@@ -1,0 +1,10 @@
+---
+/** Where a report is drawn. The slot is what shows before there is one. */
+interface Props { class?: string }
+const { class: className = '' } = Astro.props;
+---
+<div data-result class={className}>
+  <div data-head role="status"></div>
+  <ul data-rows hidden class="mt-5 divide-y divide-slate-100 border-t border-slate-100"></ul>
+  <div data-idle><slot /></div>
+</div>

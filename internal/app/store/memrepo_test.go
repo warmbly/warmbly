@@ -1064,23 +1064,23 @@ func (r *memRepo) reserveMailboxes(orgID uuid.UUID, rows []models.StoreMailbox, 
 	return n
 }
 
-func (r *memRepo) ReserveRun(_ context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, run repository.StoreBillingRun) (bool, error) {
+func (r *memRepo) ReserveRun(_ context.Context, orgID uuid.UUID, rows []models.StoreMailbox, key string, run repository.StoreBillingRun) (repository.BillingReservation, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.reserveErr; err != nil {
 		r.reserveErr = nil
-		return false, err
+		return repository.BillingReservation{}, err
 	}
 	a := r.accounts[orgID]
 	if a == nil || a.NextBillAnchor == nil || !a.NextBillAnchor.Equal(run.Anchor) || (run.Early && a.AutoReloadEnabled) {
-		return false, nil
+		return repository.BillingReservation{}, nil
 	}
 	n := r.reserveMailboxes(orgID, rows, key, true)
 	if run.Early && n == 0 {
-		return false, nil
+		return repository.BillingReservation{}, nil
 	}
 	a.NextBillAnchor = &run.Next
-	return n > 0, nil
+	return repository.BillingReservation{Pending: int(n)}, nil
 }
 
 func (r *memRepo) MailboxesByChargeKey(_ context.Context, orgID uuid.UUID, key string) ([]models.StoreMailbox, error) {

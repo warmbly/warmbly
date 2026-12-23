@@ -84,11 +84,12 @@ func (s *schedulerService) senderBooks(ctx context.Context, org uuid.UUID, ids [
 			// Never double-spend a snapshot. Debit live sends since it was computed.
 			spent := max(0, b.sent-m.SentToday)
 			b.demand.Room = max(0, min(m.CapToday-book.spent, b.demand.Room-max(0, book.spent-m.SentToday-m.SentByOtherCampaigns)))
-			if b.demand.FollowAt != nil && !b.demand.FollowAt.After(now) {
-				used := min(spent, b.demand.FollowUps)
-				b.demand.FollowUps -= used
-				spent -= used
+			for spent > 0 && b.demand.FollowUps > 0 && b.demand.FollowAt != nil && !b.demand.FollowAt.After(now) {
+				b.demand.FollowAt = dueAt(b.demand, true, 1)
+				b.demand.FollowUps--
+				spent--
 			}
+			b.demand.NewAt = dueAt(b.demand, false, spent)
 			b.demand.NewLeads = max(0, b.demand.NewLeads-spent)
 			switch {
 			case b.closes != nil && !now.Before(*b.closes) || p.Window.MinutesLeft == 0:
@@ -132,10 +133,11 @@ func (s *schedulerService) planDay(ctx context.Context, c *models.Campaign, limi
 		return nil, err
 	}
 	total := 0
+	now := time.Now()
 	for i, m := range plan.Mailboxes {
 		b := books[m.ID]
 		if len(b.bids) > 1 {
-			for _, x := range allocateDay(b.bids, b.room(), plan.ComputedAt) {
+			for _, x := range allocateDay(b.bids, b.room(), now) {
 				if x.row.CampaignID == c.ID {
 					plan.Mailboxes[i].ExpectedRemaining = x.row.Remaining
 				}
@@ -219,12 +221,8 @@ func (s *schedulerService) SenderCapacity(ctx context.Context, org uuid.UUID, ac
 		switch {
 		case acct.Status != "active":
 			day.Reason = "Mailbox is not active."
-		case len(day.Campaigns) == 0:
-			day.Reason = "No active campaigns use this mailbox."
 		case day.Remaining == 0:
 			day.Reason = "Today's mailbox budget is spent."
-		case len(day.Queue) == 0:
-			day.Reason = "No more eligible sends today."
 		}
 		out.Senders = append(out.Senders, day)
 	}

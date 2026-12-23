@@ -80,8 +80,13 @@ func (s *Service) applySocialEvent(ctx context.Context, orgID uuid.UUID, source 
 		if err := json.Unmarshal(ev.Data, &sa); err != nil {
 			return err
 		}
-		_, err := s.record(ctx, orgID, source, &sa, nil, false)
-		return err
+		write, err := s.saveAccount(ctx, orgID, source, &sa, nil, false)
+		if err != nil {
+			return err
+		}
+		// Redelivery can follow a crash between committing the snapshot and notifying dashboards.
+		s.publishAccount(ctx, write.Account)
+		return nil
 	case graphkit.EventSocialMessageReceived, graphkit.EventSocialMessageSent:
 		var me graphkit.MessageEvent
 		if err := json.Unmarshal(ev.Data, &me); err != nil {

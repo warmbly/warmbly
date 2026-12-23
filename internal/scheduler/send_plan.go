@@ -669,7 +669,16 @@ func (s *schedulerService) rawPlanDay(ctx context.Context, campaign *models.Camp
 	}
 
 	plan.ExpectedRemaining = remaining
-	planSenderDemand(campaign, plan, supply, lastSends)
+	if assigned := planSenderDemand(campaign, plan, supply, lastSends, accounts); assigned < remaining {
+		// Eligible leads can still outnumber their matching mailboxes' slots.
+		if n := len(plan.Limits); n > 0 && plan.Limits[n-1].Kind == models.SendLimitLeads {
+			plan.Limits[n-1].Emails += remaining - assigned
+		} else {
+			campaignLimit(models.SendLimitLeads, remaining-assigned)
+		}
+		remaining = assigned
+		plan.ExpectedRemaining = assigned
+	}
 	plan.Projected = plan.SentToday + remaining
 	if remaining == 0 && bottleneck == "" && plan.SentToday > 0 {
 		bottleneck = models.SendBottleneckBudgetSpent

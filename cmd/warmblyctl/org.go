@@ -33,6 +33,8 @@ func runOrg(ctx context.Context, args []string) error {
 		return runOrgImport(ctx, args[1:])
 	case "attachments-preflight":
 		return runOrgAttachmentsPreflight(ctx, args[1:])
+	case "repair-suppressions":
+		return runOrgRepairSuppressions(ctx, args[1:])
 	}
 
 	orgUsage(os.Stderr)
@@ -40,12 +42,12 @@ func runOrg(ctx context.Context, args []string) error {
 }
 
 func orgUsage(w *os.File) {
-	fmt.Fprint(w, "Move a workspace between instances or inspect a local archive.\n\nUsage:\n  warmblyctl org <subcommand> [flags]\n\nSubcommands:\n")
+	fmt.Fprint(w, "List, move and repair workspaces, or inspect a local archive.\n\nUsage:\n  warmblyctl org <subcommand> [flags]\n\nSubcommands:\n")
 	for _, c := range commands {
 		if !strings.HasPrefix(c.name, "org ") {
 			continue
 		}
-		fmt.Fprintf(w, "  %-16s %s\n", strings.TrimPrefix(c.name, "org "), c.summary)
+		fmt.Fprintf(w, "  %-22s %s\n", strings.TrimPrefix(c.name, "org "), c.summary)
 	}
 	fmt.Fprint(w, "\nExamples:\n")
 	for _, c := range commands {

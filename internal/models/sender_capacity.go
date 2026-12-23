@@ -96,4 +96,13 @@ type SenderDemand struct {
 	NewLeads  int        `json:"new_leads"`
 	FollowAt  *time.Time `json:"follow_at,omitempty"`
 	NewAt     *time.Time `json:"new_at,omitempty"`
+	// Multiple due times are stored only when the earliest time isn't enough.
+	FollowSchedule []SenderDue `json:"follow_schedule,omitempty"`
+	NewSchedule    []SenderDue `json:"new_schedule,omitempty"`
+}
+
+// SenderDue records the cumulative number of steps due by At.
+type SenderDue struct {
+	At      time.Time `json:"at"`
+	Through int       `json:"through"`
 }

@@ -1,7 +1,7 @@
 // The site-wide FAQ, shared by /faq/ and the agent-facing text files.
 // Product answers follow CLAUDE.md and the docs; residency, SOC 2 and
 // billing answers are the company's own statements.
-import { mailboxPriceLadder } from './addons';
+import { mailboxPriceLadder, socialPricing } from './addons';
 
 export const faqGroups = [
   {
@@ -36,7 +36,7 @@ export const faqGroups = [
     id: 'social', title: 'LinkedIn and social',
     items: [
       ['Can a campaign mix email with LinkedIn?', 'Yes. Social steps run in the same campaign as your emails, on LinkedIn, Instagram, WhatsApp, Telegram and Facebook: connection requests, messages, InMail, voice notes, profile visits, follows, likes, comments and endorsements. A reply on any channel stops the sequence on every channel when Stop on reply is on.'],
-      ['What does a social account cost?', 'Each connected account is $49 a month on any channel, $32 on Agency and $19 on Agency Pro. LinkedIn lead search is included with every LinkedIn account.'],
+      ['What does a social account cost?', `${socialPricing} Every LinkedIn account includes lead search.`],
       ['Where do social replies go?', 'Into the unified inbox, under Social, matched to the contact who has that handle. You answer from Warmbly and the message goes out from the connected account.'],
       ['Who can I message on WhatsApp, Telegram and Facebook?', 'Only contacts with a consent basis recorded on that channel: opt-in, an existing conversation, imported with consent, or a Facebook friend. LinkedIn and Instagram need none.'],
     ],

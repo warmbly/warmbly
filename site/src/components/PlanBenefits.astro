@@ -1,0 +1,25 @@
+---
+import Icon from './Icon.astro';
+import Mark from './scenes/social/Mark.astro';
+import { channelList } from '../lib/addons';
+import type { PlanBenefit } from '../lib/plans';
+
+interface Props {
+  benefits: PlanBenefit[];
+}
+const { benefits } = Astro.props;
+const pricing = Astro.url.pathname === '/pricing/' ? '' : '/pricing/';
+---
+<ul aria-label="Included in this plan" class="flex flex-col items-start gap-1.5 text-[11.5px] font-medium leading-tight">
+  {benefits.map(({ icon, label, anchor }) => (
+    <li>
+      <a href={pricing + anchor} class:list={[
+        'inline-flex min-h-6 items-center gap-1.5 rounded-md px-2 py-1 ring-1 transition-colors',
+        icon === 'flame' ? 'bg-amber-50 text-amber-800 ring-amber-200/70 hover:bg-amber-100' : 'bg-sky-50 text-sky-800 ring-sky-200/70 hover:bg-sky-100',
+      ]}>
+        {icon === 'flame' ? <Icon name="flame" size={13} class="shrink-0" /> : <Mark channel="linkedin" size={13} />}
+        <span>{label}{icon === 'linkedin' && <span class="sr-only">. Choose from {channelList}.</span>}</span>
+      </a>
+    </li>
+  ))}
+</ul>
