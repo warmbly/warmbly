@@ -29,12 +29,31 @@ func (s *Service) Settings(ctx context.Context, orgID uuid.UUID) (*models.CRMSet
 	if out.Provider == models.CRMProviderNative && !out.Config.BelongsTo(provider) {
 		out.Config = models.DefaultCRMProviderConfigFor(provider)
 	}
-	if target, targetErr := s.d.Repo.GetTwentyTarget(ctx, orgID); targetErr == nil {
+	var target *models.TwentyTargetBinding
+	if t, targetErr := s.d.Repo.GetTwentyTarget(ctx, orgID); targetErr == nil {
+		target = t
 		out.TwentyTarget = target
 	}
 	if out.ConnectionID != nil && s.d.Connections != nil {
 		if conn, cerr := s.d.Connections.GetConnection(ctx, orgID, *out.ConnectionID); cerr == nil && conn != nil {
-			out.Account = &models.CRMAccount{ExternalID: conn.ExternalAccountID, Name: conn.ExternalAccountName, Status: string(conn.Status), Health: conn.Health}
+			acct := &models.CRMAccount{
+				ExternalID: conn.ExternalAccountID,
+				Name:       conn.ExternalAccountName,
+				Status:     string(conn.Status),
+				Health:     conn.Health,
+			}
+			if acct.Name == "" {
+				acct.Name = conn.Label
+			}
+			if target != nil {
+				if acct.ExternalID == "" {
+					acct.ExternalID = target.WorkspaceID
+				}
+				if target.Origin != "" {
+					acct.AppURL = strings.TrimRight(target.Origin, "/")
+				}
+			}
+			out.Account = acct
 		}
 	}
 	return out, nil

@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	drainEvery    = 2 * time.Second
-	drainIdleMax  = 10 * time.Second
+	drainEvery    = 1 * time.Second
+	drainIdleMax  = 3 * time.Second
 	drainPerTick  = 25
 	drainLease    = 3 * time.Minute
 	maxRetries    = 6
@@ -114,6 +114,12 @@ func (s *Service) runJob(ctx context.Context, job *models.CRMSyncJob) {
 		markAuthError(jctx, s.d.Connections, *target.ConnectionID, err)
 	}
 	msg, retry, retryAfter := s.classify(err)
+	log.Warn().Err(err).
+		Str("org_id", job.OrganizationID.String()).
+		Str("kind", job.Kind).
+		Int("attempt", job.Attempts).
+		Bool("retry", retry).
+		Msg("twenty: sync job failed")
 	if retry && job.Attempts < maxRetries {
 		delay := drainRetryDelays[min(max(job.Attempts-1, 0), len(drainRetryDelays)-1)]
 		if retryAfter > 0 {

@@ -2638,3 +2638,58 @@ func TestEnsureWebhooksRequiresRoles(t *testing.T) {
 		t.Fatal("expected error when Twenty returns no workspace roles")
 	}
 }
+
+func TestSettingsPopulatesAccountFromTargetAndConnection(t *testing.T) {
+	orgID := uuid.New()
+	connID := uuid.New()
+	wsID := uuid.NewString()
+	repo := &auditBatchRepo{
+		settings: &repository.CRMSettingsRow{OrganizationID: orgID, Provider: provider, ConnectionID: &connID},
+		target:   &models.TwentyTargetBinding{OrganizationID: orgID, ConnectionID: &connID, Origin: "https://twenty.aurumor.com/", WorkspaceID: wsID, State: models.TwentyTargetActive},
+	}
+	conns := &auditHealthConn{
+		conn: &models.IntegrationConnection{ID: connID, OrganizationID: orgID, Provider: models.IntegrationTwenty, Label: "Twenty E2E", Status: models.IntegrationStatusConnected, Health: "healthy"},
+	}
+	svc := New(Deps{Repo: repo, Connections: conns})
+	out, xerr := svc.Settings(context.Background(), orgID)
+	if xerr != nil || out.Account == nil {
+		t.Fatalf("Settings failed: %v %+v", xerr, out)
+	}
+	if out.Account.ExternalID != wsID || out.Account.Name != "Twenty E2E" || out.Account.AppURL != "https://twenty.aurumor.com" {
+		t.Fatalf("unexpected Account hydration: %+v", out.Account)
+	}
+}
+
+type stubSaveCheckpointRepo struct {
+	*auditBatchRepo
+}
+
+func (r *stubSaveCheckpointRepo) SaveTwentyCheckpoint(context.Context, *models.TwentyPullCheckpoint, uuid.UUID) (bool, error) {
+	return true, nil
+}
+
+func TestPullPrepareWindowBuffersClockSkewAndCapsCompletedThrough(t *testing.T) {
+	orgID := uuid.New()
+	prev := time.Now().UTC().Add(-2 * time.Minute)
+	cp := &models.TwentyPullCheckpoint{
+		OrganizationID:   orgID,
+		Generation:       1,
+		ObjectKind:       kindOpportunity,
+		CompletedThrough: &prev,
+	}
+	p := &Puller{Deps: PullDeps{Checkpoints: &stubSaveCheckpointRepo{auditBatchRepo: &auditBatchRepo{}}}}
+	before := time.Now().UTC()
+	if err := p.prepareWindow(context.Background(), cp, uuid.New(), 1); err != nil {
+		t.Fatalf("prepareWindow failed: %v", err)
+	}
+	if cp.WindowLower == nil || !cp.WindowLower.Equal(prev.Add(-time.Minute)) {
+		t.Fatalf("expected WindowLower = prev - 1m, got %v", cp.WindowLower)
+	}
+	if cp.WindowUpper == nil || !cp.WindowUpper.After(before.Add(4*time.Second)) {
+		t.Fatalf("expected WindowUpper buffered ahead of now, got %v", cp.WindowUpper)
+	}
+	advanceCheckpointWindow(cp, PageInfo{HasNextPage: false})
+	if cp.CompletedThrough == nil || cp.CompletedThrough.After(time.Now().UTC().Add(time.Second)) {
+		t.Fatalf("expected CompletedThrough capped to current time, got %v", cp.CompletedThrough)
+	}
+}

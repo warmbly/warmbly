@@ -834,11 +834,14 @@ func (p *Puller) prepareWindow(ctx context.Context, cp *models.TwentyPullCheckpo
 		return nil
 	}
 	now := time.Now().UTC()
+	// Buffer WindowUpper slightly ahead to absorb local/remote clock skew and
+	// advance CompletedThrough to `now` (not the future buffer) when finished.
+	upper := now.Add(5 * time.Second)
 	if cp.CompletedThrough != nil {
 		lower := cp.CompletedThrough.Add(-time.Minute).UTC()
 		cp.WindowLower = &lower
 	}
-	cp.WindowUpper = &now
+	cp.WindowUpper = &upper
 	cp.QueryRevision = &rev
 	ok, err := p.Deps.Checkpoints.SaveTwentyCheckpoint(ctx, cp, lease)
 	if err != nil {
@@ -856,11 +859,11 @@ func advanceCheckpointWindow(cp *models.TwentyPullCheckpoint, pi PageInfo) {
 		return
 	}
 	cp.NextCursor = ""
-	if cp.WindowUpper != nil {
+	now := time.Now().UTC()
+	if cp.WindowUpper != nil && !cp.WindowUpper.After(now) {
 		completed := *cp.WindowUpper
 		cp.CompletedThrough = &completed
 	} else {
-		now := time.Now().UTC()
 		cp.CompletedThrough = &now
 	}
 	cp.WindowLower = nil
