@@ -165,7 +165,8 @@ export default function OnboardingPage() {
             // it this browser's timezone when it has none, so campaigns and
             // warmup windows start in the user's own day. Best effort: a hiccup
             // here must never block completing onboarding.
-            const workspace = normalizeName(data.workspace);
+            // Unset for someone who was not asked for it.
+            const workspace = normalizeName(data.workspace ?? "");
             // A submit that beats the organization query still has to know what to patch.
             const current = org ?? (await refetchOrg().catch(() => undefined))?.data;
             const patch: Partial<Organization> = {};

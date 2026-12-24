@@ -17,6 +17,8 @@ export default function useUpdateOrganization() {
                 // An empty list is one not loaded yet; setting it would drop the selected workspace.
                 if (organizations.length > 0) setOrganizations(organizations.map((o) => (o.id === org.id ? { ...o, name: org.name } : o)));
             }
+            // The list is confirmed in the background; nothing waits on it.
+            void queryClient.invalidateQueries({ queryKey: organizationsQuery.queryKey });
             return queryClient.invalidateQueries({ queryKey: ["organizations", "current"] });
         },
     });

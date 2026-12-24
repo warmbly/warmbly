@@ -7,6 +7,8 @@ import { Link } from "@tanstack/react-router";
 import { BotIcon, ChevronRightIcon, CompassIcon, MailIcon, ShoppingBagIcon } from "lucide-react";
 import { Google, Outlook } from "@/components/svg";
 import { addMailboxesCopy } from "@/components/app/store/addMailboxesCopy";
+import { useShowsOrders } from "@/components/app/store/StoreLinks";
+import CloudPoolBanner from "@/components/app/emails/CloudPoolBanner";
 import MailboxImportsMenu from "@/components/app/emails/import/MailboxImportsMenu";
 import { useClientBrand } from "@/hooks/useClientBrand";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -36,6 +38,7 @@ export default function StartScreen({ selfHosted, onConnect, onInvite }: { selfH
     const partner = usePartnerManaged();
     const { writable } = useWorkspaceWritable();
     const store = useStoreState();
+    const showsOrders = useShowsOrders();
     const selling = writable && store.kind === "on" && !storeSalesPaused(store.status);
     const price = store.kind === "on" && store.status.metered && store.status.mailbox_monthly_micros > 0 ? store.status.mailbox_monthly_micros : null;
 
@@ -76,12 +79,12 @@ export default function StartScreen({ selfHosted, onConnect, onInvite }: { selfH
                 )}
 
                 <div className="mt-9 -mx-2 border-t border-slate-100 pt-2">
-                    {selling && (
+                    {(selling || (writable && store.kind === "locked")) && (
                         <Link to="/app/emails/buy" className={ROW}>
                             <RowBody
                                 icon={<ShoppingBagIcon className="size-4" />}
                                 title="Buy new mailboxes"
-                                text={`A domain with mailboxes that set themselves up${price ? `, from ${fmtMonthly(price)}` : ""}`}
+                                text={selling ? `A domain with mailboxes that set themselves up${price ? `, from ${fmtMonthly(price)}` : ""}` : "Not set up on this instance yet"}
                             />
                         </Link>
                     )}
@@ -105,9 +108,10 @@ export default function StartScreen({ selfHosted, onConnect, onInvite }: { selfH
                         </>
                     )}
                     <Link to="/app/emails/domains" className={MORE}>Sending domains</Link>
-                    {store.kind === "on" && <Link to="/app/emails/buy/orders" className={MORE}>Orders</Link>}
+                    {showsOrders && <Link to="/app/emails/buy/orders" className={MORE}>Orders</Link>}
                 </div>
             </div>
+            {selfHosted && <div className="mx-auto mt-12 max-w-[920px]"><CloudPoolBanner /></div>}
         </div>
     );
 }

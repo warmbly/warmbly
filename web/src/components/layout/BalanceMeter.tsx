@@ -46,16 +46,15 @@ export function BalanceMeter() {
     const low = alert === "low" && !covered;
 
     const u = usage.data;
-    const spendWindow =
-        u?.limit_daily_usd != null
-            ? { spent: u.spent_today_usd, limit: u.limit_daily_usd, word: "today", short: "today" }
-            : u?.limit_weekly_usd != null
-              ? { spent: u.spent_week_usd, limit: u.limit_weekly_usd, word: "this week", short: "wk" }
-              : u?.limit_monthly_usd != null
-                ? { spent: u.spent_month_usd, limit: u.limit_monthly_usd, word: "this month", short: "mo" }
-                : null;
-
-    const limitReached = !!spendWindow && spendWindow.spent >= spendWindow.limit;
+    const windows = [
+        ...(u?.limit_daily_usd != null ? [{ spent: u.spent_today_usd, limit: u.limit_daily_usd, word: "today", short: "today" }] : []),
+        ...(u?.limit_weekly_usd != null ? [{ spent: u.spent_week_usd, limit: u.limit_weekly_usd, word: "this week", short: "wk" }] : []),
+        ...(u?.limit_monthly_usd != null ? [{ spent: u.spent_month_usd, limit: u.limit_monthly_usd, word: "this month", short: "mo" }] : []),
+    ];
+    // Any reached limit stops spending, whichever window it is on.
+    const reached = windows.find((w) => w.spent >= w.limit);
+    const limitReached = !!reached;
+    const spendWindow = reached ?? windows[0] ?? null;
     // An open panel stays put when the balance recovers under it.
     if (!empty && !low && !limitReached && !open) return null;
 
