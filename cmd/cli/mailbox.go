@@ -50,7 +50,7 @@ shown once.`,
 				return err
 			}
 			printer := f.Printer()
-			if printer.JSON || printer.Template != "" {
+			if printer.JSON || printer.Template != "" || !f.IO.IsStdoutTTY() {
 				return printer.Print(resp.Body, output.Table{})
 			}
 			var out models.CreatedClientConnectLink

@@ -28,6 +28,9 @@ var (
 	// ErrAgentCode is a wrong code, named so an agent can ask for it again instead of starting over.
 	ErrAgentCode = errx.NewWithIdentifier(errx.BadRequest, "agent_code_invalid",
 		"That code is not right. Check it with the person who received it and try again.")
+	// ErrAgentScopes answers a request made only of scopes an emailed code cannot give.
+	ErrAgentScopes = errx.NewWithIdentifier(errx.BadRequest, "agent_scopes_unavailable",
+		"An emailed code cannot give any of the scopes requested. Ask for them through the browser approval.")
 	// ErrAgentApprovalRequired is what an address that already has an account gets: its owner approves in the browser.
 	ErrAgentApprovalRequired = errx.NewWithIdentifier(errx.Conflict, "agent_approval_required",
 		"This address already has an account, so its owner approves this in the browser. Send them verification_uri_complete and keep polling.")
@@ -59,6 +62,13 @@ func (s *authService) AgentSignInStart(ctx context.Context, data *AgentSignInSta
 	if parsed, err := mail.ParseAddress(address); err != nil || parsed.Address != address || models.InternalAddress(address) {
 		return nil, errx.ErrEmail
 	}
+	if data.Scopes == 0 {
+		data.Scopes = models.AgentSignInScopes
+	}
+	// Known bits beyond the agent set are dropped; unknown ones stay for StartCode to refuse.
+	if data.Scopes &= models.AgentSignInScopes | ^models.AllAPIPermissionsMask; data.Scopes == 0 {
+		return nil, ErrAgentScopes
+	}
 	if xerr := s.agentSignInBudget(ctx, "agent_sign_in_to:"+crypt.SHA256(address), AgentSignInAddressLimit, AgentSignInAddressTTL); xerr != nil {
 		return nil, xerr
 	}
@@ -82,11 +92,6 @@ func (s *authService) AgentSignInStart(ctx context.Context, data *AgentSignInSta
 		return nil, errx.InternalError()
 	}
 
-	// Known bits beyond the agent set are dropped; unknown ones stay for StartCode to refuse.
-	data.Scopes &= models.AgentSignInScopes | ^models.AllAPIPermissionsMask
-	if data.Scopes == 0 {
-		data.Scopes = models.AgentSignInScopes
-	}
 	if data.ClientName == "" {
 		data.ClientName = "AI agent"
 	}
@@ -202,7 +207,8 @@ func (s *authService) AgentSignInVerify(ctx context.Context, data *AgentSignInVe
 	if xerr != nil || org == nil {
 		return nil, ErrAgentApprovalRequired
 	}
-	if _, xerr := s.agentHandshakes.ApproveCode(keyCtx, pending.UserCode, org.ID, user.ID, models.CLIAuthAccessRequested); xerr != nil {
+	approved, xerr := s.agentHandshakes.ApproveCode(keyCtx, pending.UserCode, org.ID, user.ID, models.CLIAuthAccessRequested)
+	if xerr != nil {
 		errs.CaptureException(xerr)
 		return nil, ErrAgentApprovalRequired
 	}
@@ -211,6 +217,8 @@ func (s *authService) AgentSignInVerify(ctx context.Context, data *AgentSignInVe
 		errs.CaptureException(xerr)
 		return nil, ErrAgentApprovalRequired
 	}
+	// Known here, so the answer and its audit record never depend on the poll's lookup.
+	key.UserID, key.OrganizationID, key.APIKeyID = &user.ID, &org.ID, approved.APIKeyID
 	return &models.AgentSignInResult{CLIAuthPollResponse: *key, Created: true}, nil
 }
 

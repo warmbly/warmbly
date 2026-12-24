@@ -81,10 +81,8 @@ func (s *authService) createAccount(ctx context.Context, address, passwordHash s
 		}
 	}
 
+	// Only a cached copy: the account is stored, and the next read loads it from there.
 	if err := s.userService.SaveUser(ctx, u); err != nil {
-		if member == nil {
-			return nil, err
-		}
 		errs.CaptureException(err)
 	}
 

@@ -54,7 +54,7 @@ warmbly auth login --wait          # they approved the link: connects their acco
 
 - `agent_approval_required` means the address already has an account. The code
   cannot connect it; they have to open the link.
-- `--wait` gives up after 90 seconds. Run it again once they say they approved.
+- `--wait` gives up after about 90 seconds, longer on a slow connection. Run it again once they say they approved.
 - Never guess an address or a code, and never ask for their password.
 
 Unless the person chose full access when approving, the key cannot start
@@ -63,7 +63,8 @@ status` shows its scopes. When the person asks for something it lacks, `warmbly
 auth refresh --scopes full --no-wait` prints a link for them to approve and
 `warmbly auth login --wait` finishes it. Ask only when it is needed, and still confirm before every send.
 
-To connect their mailbox, run `warmbly mailbox connect` and give them the link.
+To connect their mailbox, run `warmbly mailbox connect` and give them the `url`
+it answers with.
 They sign in to their own mail provider there, with no Warmbly sign-in, so no
 password reaches you. `warmbly mailbox list` shows it once connected.
 

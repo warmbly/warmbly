@@ -60,8 +60,9 @@ func startEmailLogin(ctx context.Context, f *Factory, host, base, email string, 
 		if f.Debug {
 			f.IO.Errorf("* no emailed code, using the browser approval: %v\n", err)
 		}
-		if scopes &= models.AgentSignInScopes; scopes == 0 {
-			scopes = models.AgentSignInScopes
+		// Scopes named outside the agent set stay as asked, for the owner to decide on.
+		if narrowed := scopes & models.AgentSignInScopes; narrowed != 0 {
+			scopes = narrowed
 		}
 		device, derr := startDeviceFlow(ctx, client, name, machine, scopes)
 		if derr != nil {
@@ -224,14 +225,11 @@ func finishPendingLogin(ctx context.Context, f *Factory, code string) error {
 	if err != nil {
 		return err
 	}
+	old := hosts[p.Host]
 	if err := saveSignIn(f, cfg, hosts, p.Host, entry); err != nil {
 		return err
 	}
-	if p.Replaces != "" && p.Replaces != entry.APIKeyID {
-		if err := revokeKeyWith(ctx, f, entry, p.Replaces); err != nil && f.Debug {
-			f.IO.Errorf("* could not revoke the previous key: %v\n", err)
-		}
-	}
+	revokeReplaced(ctx, f, old, entry, p.Replaces)
 	noteSendingOff(f.IO, entry)
 	return nil
 }
@@ -251,7 +249,7 @@ func verifyEmailCode(ctx context.Context, f *Factory, p *config.PendingLogin, co
 	if out.Created {
 		f.IO.Errorf("%s Created a Warmbly account for %s\n", f.IO.Tick(), p.Email)
 	}
-	return hostEntry(ctx, f, p.APIURL, p.AppURL, &out.devicePoll)
+	return hostEntry(ctx, f, p.APIURL, p.AppURL, &out.devicePoll), nil
 }
 
 // waitForApproval polls the browser half. limit 0 waits until the code expires.
@@ -263,7 +261,7 @@ func waitForApproval(ctx context.Context, f *Factory, p *config.PendingLogin, li
 	if err != nil {
 		return nil, err
 	}
-	return hostEntry(ctx, f, p.APIURL, p.AppURL, result)
+	return hostEntry(ctx, f, p.APIURL, p.AppURL, result), nil
 }
 
 func anonymousClient(f *Factory, base string) *api.Client {

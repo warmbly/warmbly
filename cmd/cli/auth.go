@@ -254,13 +254,19 @@ func saveSignIn(f *Factory, cfg *config.Config, hosts config.Hosts, host string,
 		}
 	}
 
-	io.Errorf("%s Signed in to %s as %s\n", io.Tick(), io.Bold(host), io.Bold(entry.User))
+	who := ""
+	if entry.User != "" {
+		who = " as " + io.Bold(entry.User)
+	}
+	io.Errorf("%s Signed in to %s%s\n", io.Tick(), io.Bold(host), who)
 	if entry.Organization != "" {
 		io.Errorf("  Workspace %s\n", entry.Organization)
 	}
 	io.Errorf("  Credentials written to %s\n", config.HostsPath())
-	// The credential is saved, so a leftover pending sign-in is only clutter.
-	_ = config.ClearPendingLogin()
+	// This host is signed in, so its pending sign-in is done. Another host's still waits.
+	if p, perr := config.LoadPendingLogin(); perr == nil && p != nil && p.Host == host {
+		_ = config.ClearPendingLogin()
+	}
 	if f.JSONOut {
 		out, err := json.MarshalIndent(map[string]any{
 			"status": "signed_in", "host": host, "user": entry.User,
@@ -388,11 +394,12 @@ func loginWithBrowser(ctx context.Context, f *Factory, cfg *config.Config, base 
 	if err != nil {
 		return nil, err
 	}
-	return hostEntry(ctx, f, base, appURLFromVerification(start.VerificationURL), result)
+	return hostEntry(ctx, f, base, appURLFromVerification(start.VerificationURL), result), nil
 }
 
-// hostEntry is what a finished handshake is stored as.
-func hostEntry(ctx context.Context, f *Factory, base, appURL string, result *devicePoll) (*config.Host, error) {
+// hostEntry is what a finished handshake is stored as. The server hands the key
+// over once, so a failed identity lookup leaves the labels empty and keeps the key.
+func hostEntry(ctx context.Context, f *Factory, base, appURL string, result *devicePoll) *config.Host {
 	entry := &config.Host{
 		APIURL:         base,
 		AppURL:         appURL,
@@ -407,11 +414,11 @@ func hostEntry(ctx context.Context, f *Factory, base, appURL string, result *dev
 	}
 	if entry.User == "" {
 		// The approval did not carry an identity; ask the API who we are.
-		if err := fillIdentity(ctx, f, entry); err != nil {
-			return nil, err
+		if err := fillIdentity(ctx, f, entry); err != nil && f.Debug {
+			f.IO.Errorf("* could not look up the account: %v\n", err)
 		}
 	}
-	return entry, nil
+	return entry
 }
 
 // appURLFromVerification recovers the dashboard origin from the approval link
@@ -672,9 +679,11 @@ pass it on. ` + "`warmbly auth login --wait`" + ` finishes once it was approved.
 			// Revoke the key we replaced, so refreshing does not accumulate a
 			// key per run under Settings > API keys.
 			if old != nil && old.APIKeyID != "" {
-				if err := revokeKey(c.Context(), f, old.APIKeyID); err != nil && f.Debug {
-					f.IO.Errorf("* could not revoke the previous key: %v\n", err)
+				r, err := f.Resolved()
+				if err != nil {
+					return err
 				}
+				revokeReplaced(c.Context(), f, old, r.Entry, old.APIKeyID)
 			}
 			return nil
 		},
@@ -772,12 +781,22 @@ func runAuthLogout(ctx context.Context, f *Factory, hostname string, keepKey boo
 	return nil
 }
 
-func revokeKey(ctx context.Context, f *Factory, keyID string) error {
-	r, err := f.Resolved()
-	if err != nil {
-		return err
+// revokeReplaced ends the key a refresh superseded and says so when it could not.
+// The old key revokes itself, since the new one may be too narrow to.
+func revokeReplaced(ctx context.Context, f *Factory, old, entry *config.Host, keyID string) {
+	if keyID == "" || (entry != nil && entry.APIKeyID == keyID) {
+		return
 	}
-	return revokeKeyWith(ctx, f, r.Entry, keyID)
+	itself := old != nil && old.APIKeyID == keyID
+	if itself {
+		entry = old
+	}
+	err := revokeKeyWith(ctx, f, entry, keyID)
+	if err == nil || (itself && api.StatusOf(err) == http.StatusUnauthorized) {
+		return
+	}
+	f.IO.Errorf("%s The previous key still works, because it could not be revoked: %v\n", f.IO.Yellow("!"), err)
+	f.IO.Errorln(f.IO.Gray("  Revoke it under Settings > API keys."))
 }
 
 // revokeKeyWith ends a key using the credential in entry.

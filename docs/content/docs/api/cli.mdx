@@ -321,7 +321,7 @@ warmbly campaign preflight CAMPAIGN_ID
 warmbly campaign start CAMPAIGN_ID
 
 # Mailbox health across the workspace
-warmbly mailbox connect --provider gmail --max 1   # prints a link for the mailbox's owner
+warmbly mailbox connect --provider gmail --max 1   # a link for the mailbox's owner; `url` in the JSON when piped
 warmbly mailbox list
 warmbly mailbox check MAILBOX_ID
 warmbly mailbox edit MAILBOX_ID --daily-limit 40

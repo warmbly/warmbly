@@ -1174,13 +1174,14 @@ The same call answers the [registration refusals](#registration-and-invitation-r
 
 #### Agent sign-in refusals
 
-`POST /auth/agent/start` and `/auth/agent/verify` also answer `email_sign_in_disabled` and the [registration refusals](#registration-and-invitation-refusals). In each case the browser approval still works, through `POST /auth/cli/code`.
+`POST /auth/agent/start` and `/auth/agent/verify` also answer `email_sign_in_disabled` and the [registration refusals](#registration-and-invitation-refusals). Someone who has an account can still approve in the browser, through `POST /auth/cli/code`. Where registration refused the address, its owner first needs an account: an invitation on an invite-only server, or one an administrator creates.
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
 | `agent_sign_in_limit` | 429 | Too many codes were emailed to this address, or by this instance. Use the browser approval, or try again later |
 | `agent_code_invalid` | 400 | The code is wrong. Ask for it again; five wrong codes end the attempt |
-| `agent_approval_required` | 409 | The address already has an account, or the request was already decided in the browser. Send its owner `verification_uri_complete` and poll `/auth/cli/poll` |
+| `agent_approval_required` | 409 | The address already has an account, or the request was already decided in the browser. Send its owner `verification_uri_complete` and poll `/auth/cli/poll`. If the poll answers `denied`, that request is over: start a new one if they want to go ahead |
+| `agent_scopes_unavailable` | 400 | `scopes` named only permissions an emailed code cannot give. Ask for them through the browser approval |
 
 #### Registration and invitation refusals
 
