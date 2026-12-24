@@ -167,6 +167,15 @@ func (s *authService) loginCodeRequired(ctx context.Context, userID uuid.UUID, d
 	} else if exempt {
 		return false
 	}
+	// The authenticator code asked for next is the stronger check, so an account
+	// with TOTP on is asked for that one alone. A read failure keeps the email.
+	if s.twofa != nil {
+		if enabled, err := s.twofa.IsEnabled(ctx, userID); err != nil {
+			errs.CaptureExceptionContext(ctx, err, errs.Tag("area", "login_code_totp"))
+		} else if enabled {
+			return false
+		}
+	}
 	switch s.policy.LoginCode {
 	case config.LoginCodeOff:
 		// An operator who turned codes off has made that choice explicitly,

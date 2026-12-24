@@ -17,7 +17,7 @@ These endpoints are public (no session required). Login and registration are two
 
 `POST /auth/login`
 
-Sends a login code to the account email and returns a signed session token to carry into the confirm step.
+Checks the password, then sends a login code to the account email and returns a signed session token to carry into the confirm step. When no emailed code is needed (the deployment does not ask for one, or the browser is remembered) the response is the `token` pair itself. An account with 2FA enabled is not sent a code: the response is the `two_fa_required` challenge for [`/auth/2fa/verify/`](#two-factor-authentication).
 
 Auth: public (not available to API keys).
 
