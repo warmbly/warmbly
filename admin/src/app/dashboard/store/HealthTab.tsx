@@ -76,7 +76,7 @@ export function HealthTab() {
                 )}
             </Section>
 
-            <Section title="Recent store alerts" description="store.unavailable operator alerts, newest first.">
+            <Section title="Recent store alerts" description="Store operator alerts (store.unavailable and store.change_refused), newest first.">
                 {h.alerts.length === 0 ? (
                     <div className="rounded-xl border border-border px-4 py-6 text-center text-[13px] text-muted-foreground">No recent alerts</div>
                 ) : (
