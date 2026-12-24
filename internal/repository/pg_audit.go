@@ -54,9 +54,12 @@ func (r *auditRepository) Log(ctx context.Context, log *models.CreateAuditLog) e
 	return err
 }
 
+// AuditPageMax is the largest page of audit logs one read returns.
+const AuditPageMax = 200
+
 func (r *auditRepository) Search(ctx context.Context, params *models.AuditLogSearch) (*models.AuditLogsResult, error) {
 	limit := params.Limit
-	if limit <= 0 || limit > 200 {
+	if limit <= 0 || limit > AuditPageMax {
 		limit = 50
 	}
 

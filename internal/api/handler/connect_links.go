@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/api/middleware"
+	"github.com/warmbly/warmbly/internal/app/connectlink"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 )
@@ -70,7 +71,7 @@ func (h *Handler) ListConnectLinks(c *gin.Context) {
 	if raw := c.Query("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil {
-			errx.Handle(c, errx.ErrLimit)
+			errx.Handle(c, errx.PageLimit(connectlink.ListMax))
 			return
 		}
 		limit = n

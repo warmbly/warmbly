@@ -3,7 +3,6 @@ package validate
 import (
 	"strconv"
 
-	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 )
 
@@ -15,14 +14,15 @@ import (
 // error and the client kept retrying.
 const LimitDefault int32 = 50
 
-func Limit(limit string) (int32, *errx.Error) {
+// Limit reads a ?limit= of 1 to max.
+func Limit(limit string, max int) (int32, *errx.Error) {
 	if limit == "" {
 		return LimitDefault, nil
 	}
 	i, err := strconv.ParseInt(limit, 10, 32)
 	// A page holds at least one row: the lists read the last row of a full page as the next cursor.
-	if err != nil || i > config.LimitMax || i < 1 {
-		return 0, errx.ErrLimit
+	if err != nil || i > int64(max) || i < 1 {
+		return 0, errx.PageLimit(max)
 	}
 
 	return int32(i), nil

@@ -119,13 +119,9 @@ func (h *Handler) ListMailboxImports(c *gin.Context) {
 		errx.Handle(c, errx.ErrNoOrganization)
 		return
 	}
-	limit, xerr := validate.Limit(c.Query("limit"))
+	limit, xerr := validate.Limit(c.Query("limit"), 100)
 	if xerr != nil {
 		errx.Handle(c, xerr)
-		return
-	}
-	if limit > 100 {
-		errx.Handle(c, errx.ErrLimit)
 		return
 	}
 	list, next, xerr := h.MailboxImportService.List(c.Request.Context(), *orgID, c.Query("cursor"), int(limit))
@@ -176,13 +172,9 @@ func (h *Handler) ListMailboxImportRows(c *gin.Context) {
 	if !ok {
 		return
 	}
-	limit, xerr := validate.Limit(c.Query("limit"))
+	limit, xerr := validate.Limit(c.Query("limit"), 200)
 	if xerr != nil {
 		errx.Handle(c, xerr)
-		return
-	}
-	if limit > 200 {
-		errx.Handle(c, errx.ErrLimit)
 		return
 	}
 	var statuses []string
