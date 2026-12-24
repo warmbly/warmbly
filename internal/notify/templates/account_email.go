@@ -87,11 +87,10 @@ func GenerateEmailSignInHTML(code, link string, ttl time.Duration) (string, erro
 	}
 	if link != "" {
 		e.Preheader = "Enter it to sign in, or use the button inside."
-		e.Lead = "Use this code or the button below to continue."
-		e.Link, e.LinkLabel = link, "Sign in with one click"
+		e.Lead = "Enter this code, or use the button."
+		e.Link, e.LinkLabel = link, "Sign in"
 		e.Notes = []string{
-			"The button works in the browser you started in. Anywhere else, use the code.",
-			"If you didn't ask for this, you can safely ignore this email.",
+			"The button only works in the browser you started in. If you didn't ask for this, you can ignore it.",
 		}
 	}
 	return e.render()

@@ -32,7 +32,7 @@ func TestBaseTemplate_Structure(t *testing.T) {
 		// Grey wrapper, white card, hairline border.
 		"#f5f6f8",
 		"#ffffff",
-		"#e2e8f0",
+		"#e8edf3",
 		"border-radius:20px",
 	}
 
@@ -221,7 +221,7 @@ func TestGenerateResetPasswordHTML(t *testing.T) {
 		substr string
 	}{
 		{"reset URL in button href", url},
-		{"button text", "Reset password&nbsp;"},
+		{"button text", "Reset password</a>"},
 		{"reset prompt", "Reset your password"},
 		{"ignore notice", "safely ignore this email"},
 		{"expiry notice", "expires in 1 hour"},
