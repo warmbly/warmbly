@@ -291,7 +291,7 @@ func (c *Client) ensureFolder(ctx context.Context, name string) (string, error) 
 	c.mu.Unlock()
 
 	// Graph pages the folder list and treats display names as case-insensitive, so every page is read and matched that way.
-	next := c.root() + "/mailFolders?$select=id,displayName&$top=100"
+	next, complete := c.root()+"/mailFolders?$select=id,displayName&$top=100", false
 	for range folderListMaxPages {
 		var list struct {
 			Value []struct {
@@ -310,6 +310,7 @@ func (c *Client) ensureFolder(ctx context.Context, name string) (string, error) 
 			}
 		}
 		if list.NextLink == "" {
+			complete = true
 			break
 		}
 		link, ok := pinnedGraphLink(list.NextLink)
@@ -317,6 +318,11 @@ func (c *Client) ensureFolder(ctx context.Context, name string) (string, error) 
 			return "", errUnpinnedLink
 		}
 		next = link
+	}
+
+	// Only a list read to its end shows the folder is absent.
+	if !complete {
+		return "", errFolderLookupIncomplete
 	}
 
 	// Create it.
@@ -332,6 +338,8 @@ func (c *Client) ensureFolder(ctx context.Context, name string) (string, error) 
 
 // folderListMaxPages bounds the folder listing at 50 pages of 100.
 const folderListMaxPages = 50
+
+var errFolderLookupIncomplete = errx.MError(errx.MailErrorWarning, errx.MailErrorCodeServerUnreachable, "The folder list could not be read to its end, so the folder was not created. Retry later.", errx.MailErrorResolveMethodRetry)
 
 func (c *Client) cacheFolder(name, id string) {
 	c.mu.Lock()
