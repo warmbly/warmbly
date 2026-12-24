@@ -68,7 +68,7 @@ import {
     PopoverMenuSeparator,
 } from "@/components/ui/popover-menu";
 import { cn } from "@/lib/utils";
-import { useAccessRestricted } from "@/hooks/usePermission";
+import { useAccessRestricted, usePermission } from "@/hooks/usePermission";
 import {
     bodyHasContent,
     bodyTooLong,
@@ -293,12 +293,13 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
         ...(quoteOn ? { quote_history_ids: savedParents } : { quote_off: true as const }),
         ...(guessedRecipients ? { recipients_unresolved: true as const } : {}),
     });
+    const saveBeforeLeaving = () => {
+        const saved = draft.flush();
+        if (!saved) toast.error("Could not save this draft in your browser. Keep a copy before leaving.");
+        return saved;
+    };
     const closeKeepingDraft = () => {
-        if (!draft.flush()) {
-            toast.error("Could not save this draft in your browser. Keep a copy before leaving.");
-            return;
-        }
-        onClose();
+        if (saveBeforeLeaving()) onClose();
     };
 
     const [scheduleOpen, setScheduleOpen] = React.useState(false);
@@ -419,6 +420,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
     const templatesQuery = useTemplates();
     // Templates and booking links are workspace registries a restricted member does not reach.
     const restricted = useAccessRestricted();
+    const managesMailboxes = usePermission("MANAGE_EMAILS");
 
     // Scheduled-sends pending cap. Disable the Schedule button at 100%
     // so users cannot queue a send that would 429 server-side. Cached
@@ -964,7 +966,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
             </>
             )}
 
-            <SignaturePreview mailbox={mailbox} canEdit={!restricted} />
+            <SignaturePreview mailbox={mailbox} canEdit={managesMailboxes && !restricted} onLeave={saveBeforeLeaving} />
 
             {mode === "forward" && <ForwardedMessage email={replyTo} />}
             {isReply && (
