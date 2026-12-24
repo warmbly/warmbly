@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/warmbly/warmbly/internal/app/mailpush"
+	"maps"
 	"math/rand"
 	"strings"
 	"time"
@@ -154,7 +155,7 @@ func reconcileDue(rows []repository.MailboxAssignment, seen map[uuid.UUID]reconc
 // workerReloadTimeout bounds one reload pass; a full worker is a thousand or more mailboxes loaded one by one.
 const workerReloadTimeout = 10 * time.Minute
 
-// workerReloadRetries is how many passes in a row retry what a pass failed to ship; then the reconciler's turn is the safety net.
+// workerReloadRetries is how many times what a pass failed to ship is retried; then the reconciler's turn is the safety net.
 const workerReloadRetries = 3
 
 // workerReloadRetryWait is the pause before the first retry, doubling for each one after it.
@@ -165,7 +166,11 @@ type workerReload struct {
 	running bool
 	full    bool
 	ids     map[uuid.UUID]struct{}
-	// retries counts the passes in a row that failed to ship something.
+	// retryFull and retryIDs are what failed to ship and waits for the armed retry; fresh requests never wait with them.
+	retryFull bool
+	retryIDs  map[uuid.UUID]struct{}
+	armed     bool
+	// retries counts the retries armed since a pass last left nothing waiting.
 	retries int
 }
 
@@ -182,7 +187,7 @@ func (s *emailService) RequestWorkerReload(workerID uuid.UUID, full bool, ids []
 	}
 	r := s.reloads[workerID]
 	if r == nil {
-		r = &workerReload{ids: make(map[uuid.UUID]struct{})}
+		r = &workerReload{ids: make(map[uuid.UUID]struct{}), retryIDs: make(map[uuid.UUID]struct{})}
 		s.reloads[workerID] = r
 	}
 	r.full = r.full || full
@@ -203,7 +208,9 @@ func (s *emailService) runWorkerReloads(workerID uuid.UUID, r *workerReload) {
 		full, ids := r.full, r.ids
 		if !full && len(ids) == 0 {
 			r.running = false
-			delete(s.reloads, workerID)
+			if !r.armed {
+				delete(s.reloads, workerID)
+			}
 			s.reloadMu.Unlock()
 			return
 		}
@@ -218,25 +225,68 @@ func (s *emailService) runWorkerReloads(workerID uuid.UUID, r *workerReload) {
 		for _, id := range unreached {
 			r.ids[id] = struct{}{}
 		}
-		var wait time.Duration
-		if (len(failed) > 0 || !listed) && r.retries < workerReloadRetries {
-			wait = workerReloadRetryWait << r.retries
-			r.retries++
-			r.full = r.full || full && !listed
-			for _, id := range failed {
-				r.ids[id] = struct{}{}
-			}
-			if !listed {
-				for id := range ids {
-					r.ids[id] = struct{}{}
-				}
-			}
-		} else {
-			r.retries = 0
+		r.settle(full, ids, failed, listed)
+		if wait, ok := r.armRetry(); ok {
+			time.AfterFunc(wait, func() { s.retryWorkerReload(workerID, r) })
 		}
 		s.reloadMu.Unlock()
-		time.Sleep(wait)
 	}
+}
+
+// retryWorkerReload puts what waited for the retry back in line, joining a pass that is already running.
+func (s *emailService) retryWorkerReload(workerID uuid.UUID, r *workerReload) {
+	s.reloadMu.Lock()
+	r.armed = false
+	r.full = r.full || r.retryFull
+	maps.Copy(r.ids, r.retryIDs)
+	r.retryFull = false
+	clear(r.retryIDs)
+	start := !r.running
+	r.running = true
+	s.reloadMu.Unlock()
+	if start {
+		s.runWorkerReloads(workerID, r)
+	}
+}
+
+// settle records what a pass left to retry and forgets what it shipped. The caller holds reloadMu.
+func (r *workerReload) settle(full bool, ids map[uuid.UUID]struct{}, failed []uuid.UUID, listed bool) {
+	if !listed {
+		r.retryFull = r.retryFull || full
+		maps.Copy(r.retryIDs, ids)
+		return
+	}
+	if full {
+		r.retryFull = false
+		clear(r.retryIDs)
+	}
+	for id := range ids {
+		delete(r.retryIDs, id)
+	}
+	for _, id := range failed {
+		r.retryIDs[id] = struct{}{}
+	}
+}
+
+// armRetry returns the pause before the next retry, or false when nothing waits, one is armed or the retries ran out.
+// The caller holds reloadMu.
+func (r *workerReload) armRetry() (time.Duration, bool) {
+	if !r.retryFull && len(r.retryIDs) == 0 {
+		r.retries = 0
+		return 0, false
+	}
+	if r.armed {
+		return 0, false
+	}
+	if r.retries >= workerReloadRetries {
+		r.retryFull, r.retries = false, 0
+		clear(r.retryIDs)
+		return 0, false
+	}
+	wait := workerReloadRetryWait << r.retries
+	r.retries++
+	r.armed = true
+	return wait, true
 }
 
 // reloadWorkerAccounts publishes the active mailboxes assigned to workerID back onto it: all of them, or those in only.
