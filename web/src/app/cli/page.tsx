@@ -248,7 +248,7 @@ function IconMark({ icon: Icon }: { icon: typeof BotIcon }) {
 
 function AccessChoice({ checked, onSelect, title, children }: { checked: boolean; onSelect: () => void; title: string; children: React.ReactNode }) {
     return (
-        <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 px-3.5 py-3 hover:bg-slate-50 has-checked:border-[#123d47] has-checked:bg-slate-50 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-sky-600 has-disabled:cursor-not-allowed dark:has-checked:border-[#afdad5]">
+        <label className="relative flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 px-3.5 py-3 hover:bg-slate-50 has-checked:border-[#123d47] has-checked:bg-slate-50 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-sky-600 has-disabled:cursor-not-allowed dark:has-checked:border-[#afdad5]">
             <input type="radio" name="access" checked={checked} onChange={onSelect} className="peer sr-only" />
             <span aria-hidden className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-slate-300 text-transparent peer-checked:border-[#123d47] peer-checked:text-[#123d47] dark:peer-checked:border-[#afdad5] dark:peer-checked:text-[#afdad5]">
                 <span className="size-2 rounded-full bg-current" />

@@ -161,10 +161,11 @@ test("an AI agent signs someone up", async ({ page, request, proof }) => {
   await expect(page.getByRole("heading", { name: /wants access to/ })).toBeVisible({ timeout: 20_000 });
   await proof.dwell();
   await proof.shot("agent-approval", { caption: "Someone with an account approves the link instead, sees it is not affiliated with Warmbly and picks how much it may do" });
-  await page.getByRole("radio", { name: /Full access/ }).click();
+  await page.getByText("Full access", { exact: true }).click();
+  await expect(page.getByRole("radio", { name: /Full access/ })).toBeChecked();
   await proof.dwell();
   await proof.shot("agent-approval-full", { caption: "Full access is the member's own choice, up to what their role allows" });
-  await page.getByRole("radio", { name: /Set up and manage/ }).click();
+  await page.getByText("Set up and manage", { exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await proof.shot("agent-approval-phone", { caption: "The same request on a phone" });
   await page.setViewportSize({ width: 1920, height: 1080 });
