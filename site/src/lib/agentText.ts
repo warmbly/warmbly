@@ -220,7 +220,7 @@ export function authMd(): string {
     '2. With the code: `POST /auth/agent/verify` with `{"session": "<session>", "device_code": "<device_code>", "code": "123456"}` returns the API key in `token`, once.',
     '3. With the link: `POST /auth/cli/poll` with `{"device_code": "<device_code>"}` every `interval` seconds. It returns the key in `token` after they approve.',
     '',
-    'Send the key as `Authorization: Bearer <token>`. If a start is refused with 403 or 429, `POST /auth/cli/code` with `{"client_name": "Your agent\'s name", "scopes": 91335139071}` opens the approval link alone.',
+    'Send the key as `Authorization: Bearer <token>`. If a start is refused with 403, 429 or `agent_scopes_unavailable`, `POST /auth/cli/code` with `{"client_name": "Your agent\'s name", "scopes": 91335139071}`, or the scopes you need, opens the approval link alone.',
     '',
     'Both starts take `scopes`, a number. 91335139071 is the default set above and 546601697279 is full access, which only the link can grant.',
     '',

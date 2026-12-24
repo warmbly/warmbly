@@ -182,7 +182,7 @@ The agent asks for the access it needs. By default that is everything except sta
 warmbly auth login --email jane@example.com --scopes full
 ```
 
-Only approving the link grants them. A key from the emailed code leaves them out, whatever was asked for. Someone else could have made the app that is asking, so authorize only what you trust and started yourself.
+Only approving the link grants them. A key from the emailed code leaves them out, whatever was asked for. When a code could give none of the scopes named, no code is sent and the command prints the approval link alone. Someone else could have made the app that is asking, so authorize only what you trust and started yourself.
 
 To widen a key later, for example after opening an account with a code, the agent runs:
 

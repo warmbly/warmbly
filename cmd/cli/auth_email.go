@@ -55,7 +55,10 @@ func startEmailLogin(ctx context.Context, f *Factory, host, base, email string, 
 	var start emailStart
 	err = client.JSON(ctx, api.Request{Method: http.MethodPost, Path: "/auth/agent/start", Body: body, Anonymous: true}, &start)
 	if err != nil {
-		if status := api.StatusOf(err); status == 0 || status == http.StatusBadRequest {
+		// Scopes no code can give are still the owner's to approve; any other 400 is a bad address.
+		var apiErr *api.Error
+		scopesOnly := errors.As(err, &apiErr) && apiErr.Code == "agent_scopes_unavailable"
+		if status := api.StatusOf(err); !scopesOnly && (status == 0 || status == http.StatusBadRequest) {
 			return nil, err
 		}
 		if f.Debug {
