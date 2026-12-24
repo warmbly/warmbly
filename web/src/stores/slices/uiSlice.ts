@@ -79,8 +79,12 @@ export interface UISlice {
   // AI assistant panel (right-side, persistent across routes)
   aiAssistantOpen: boolean
 
-  // Product tour overlay; not persisted, whether it is still owed rides the user record.
+  // Product tour overlay; not persisted.
   productTourOpen: boolean
+
+  // Header surfaces other places open too: the AI agent setup and a self-host's update dialog.
+  agentMenuOpen: boolean
+  updateDialogOpen: boolean
 
   // Unibox layout preferences (persisted). The list column is drag-resizable
   // against the thread pane; the CRM rail remembers the last explicit toggle
@@ -119,6 +123,8 @@ export interface UISlice {
   setAIAssistantOpen: (open: boolean) => void
   toggleAIAssistant: () => void
   setProductTourOpen: (open: boolean) => void
+  setAgentMenuOpen: (open: boolean) => void
+  setUpdateDialogOpen: (open: boolean) => void
 
   // Actions - Unibox layout
   setUniboxListWidth: (width: number) => void
@@ -216,6 +222,8 @@ export const createUISlice: StateCreator<UISlice, [], [], UISlice> = (set, get) 
   commandPaletteOpen: false,
   aiAssistantOpen: false,
   productTourOpen: false,
+  agentMenuOpen: false,
+  updateDialogOpen: false,
 
   // Unibox layout
   uniboxListWidth: UNIBOX_LIST_DEFAULT_WIDTH,
@@ -298,6 +306,10 @@ export const createUISlice: StateCreator<UISlice, [], [], UISlice> = (set, get) 
   toggleAIAssistant: () => set((state) => ({ aiAssistantOpen: !state.aiAssistantOpen })),
   setProductTourOpen: (productTourOpen) =>
     set((state) => (state.productTourOpen === productTourOpen ? state : { productTourOpen })),
+  setAgentMenuOpen: (agentMenuOpen) =>
+    set((state) => (state.agentMenuOpen === agentMenuOpen ? state : { agentMenuOpen })),
+  setUpdateDialogOpen: (updateDialogOpen) =>
+    set((state) => (state.updateDialogOpen === updateDialogOpen ? state : { updateDialogOpen })),
 
   // Actions - Unibox layout
   setUniboxRailWidth: (width) => {

@@ -17,6 +17,9 @@ const PERSONAL_DOMAINS = new Set([
     "mail.ru", "zohomail.com", "qq.com", "163.com", "126.com", "naver.com", "hey.com", "fastmail.com", "tutanota.com",
 ]);
 
+/** Whether a domain is free mail rather than a company's own. */
+export const isPersonalDomain = (domain: string) => PERSONAL_DOMAINS.has(domain.toLowerCase());
+
 // companyLogosEnabled reads the instance's choice; selfHosted is the backend's
 // own answer, undefined until it has loaded (logos stay off until then).
 export function companyLogosEnabled(selfHosted: boolean | undefined): boolean {

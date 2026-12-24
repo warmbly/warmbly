@@ -1152,7 +1152,7 @@ With [multiple dashboards sharing a backend](../development/configuration.mdx#mu
 - `POST /auth/portal/exchange` (public, from the portal's own origin: trades `code` once for a session bound to that portal's agency, answered like a sign-in. A code that expired, was already spent, or is presented from another origin answers `400 portal_handoff_invalid`, and any attempt spends it)
 - `GET /auth/captcha-frame?origin=` (public: an HTML security check rendered on the API's host for the dashboard on a verified portal domain to embed. Only that origin may frame it and only it receives the token, which goes through the same sign-in checks as on the main address; any other origin answers `400`)
 - `POST /auth/app-attest/challenge`, `/auth/app-attest/keys` (the native app's [App Attest](./reference/account-org.mdx#app-attest-native-apps) challenge and one-time key registration, on their own per-IP budget `APP_ATTEST_IP_RATE_LIMIT`)
-- `GET /auth/instance` (JWT only: the running Warmbly version of a self-hosted instance and whether a newer release exists, for the dashboard's version pill; a hosted deployment answers `self_hosted: false` and nothing else)
+- `GET /auth/instance` (JWT only: the running Warmbly version of a self-hosted instance and whether a newer release exists, for the dashboard's version row and update notice; a hosted deployment answers `self_hosted: false` and nothing else)
 
 Sent from an agency [portal domain](../guides/white-label.mdx#where-clients-sign-in), `POST /auth/register` and `/auth/register/confirm` need an `invite` for the submitted address; without one they answer `403 portal_registration_closed`.
 

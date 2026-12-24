@@ -7,6 +7,7 @@ import { AgentStack, AppMark } from "@/components/shared/AgentLogos";
 import { useAuthorizedApps } from "@/lib/api/hooks/app/oauth/useAuthorizedApps";
 import type { OAuthAuthorizedApp } from "@/lib/api/models/app/oauth/OAuthApp";
 import { agentSetupPrompt, mcpServerUrl } from "@/lib/agentSetupPrompt";
+import { connectedAgents } from "@/lib/connectedAgents";
 import { API_URL } from "@/lib/information";
 import timeAgo from "@/lib/helper/timeAgo";
 import { useAppStore } from "@/stores";
@@ -14,12 +15,6 @@ import { cn } from "@/lib/utils";
 
 /** How long after the prompt is copied the menu keeps looking for the agent it connects. */
 const WAIT_MS = 10 * 60_000;
-
-// MCP agents register themselves; an integration someone authorized is not one. An older backend sends no flag.
-const isAgent = (a: OAuthAuthorizedApp) => a.self_registered !== false;
-
-const byLastUsed = (apps: OAuthAuthorizedApp[]) =>
-    apps.filter(isAgent).sort((a, b) => String(b.last_used_at ?? "").localeCompare(String(a.last_used_at ?? "")));
 
 type CopyKind = "prompt" | "url";
 
@@ -31,13 +26,15 @@ export function AgentMenu() {
     const workspaceName = useAppStore((s) => s.currentOrganization?.name) ?? "my workspace";
     const url = mcpServerUrl(API_URL || window.location.origin);
     const prompt = agentSetupPrompt({ url, workspaceName });
-    const [open, setOpen] = useState(false);
+    // In the store: the workspace menu and the start screen open it too.
+    const open = useAppStore((s) => s.agentMenuOpen);
+    const setOpen = useAppStore((s) => s.setAgentMenuOpen);
     // Set once the prompt is on the clipboard: when, and how many agents there were then.
     const [copied, setCopied] = useState<{ at: number; had: number; kind: CopyKind } | null>(null);
     // The button says "Copied" for a moment; the menu keeps waiting far longer.
     const [flash, setFlash] = useState<CopyKind | null>(null);
     const apps = useAuthorizedApps({ poll: copied?.kind === "prompt" || (open && copied?.kind === "url") });
-    const mine = byLastUsed(apps.data?.authorized_apps ?? []);
+    const mine = connectedAgents(apps.data?.authorized_apps);
     const count = mine.length;
 
     useEffect(() => {
@@ -68,7 +65,7 @@ export function AgentMenu() {
     };
 
     const first = mine[0];
-    const label = first ? (count > 1 ? `${first.name} +${count - 1}` : first.name) : "Copy setup prompt";
+    const label = first ? (count > 1 ? `${first.name} +${count - 1}` : first.name) : "Connect an agent";
 
     return (
         <PopoverMenu
@@ -81,29 +78,22 @@ export function AgentMenu() {
             }}
         >
             <PopoverMenuTrigger asChild>
-                {first ? (
-                    <button
-                        type="button"
-                        aria-haspopup="dialog"
-                        aria-label={`AI agents: ${label}`}
-                        className="h-7 pl-1 pr-1 xl:pr-2 inline-flex items-center gap-1.5 rounded-md text-[12.5px] font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-200/60 data-[state=open]:bg-slate-200/60 transition-colors"
-                    >
+                <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    aria-label={first ? `AI agents: ${label}` : label}
+                    disabled={apps.isPending}
+                    className="group h-8 px-2 inline-flex items-center gap-2 rounded-md text-[12.5px] text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 data-[state=open]:bg-slate-200/60 data-[state=open]:text-slate-900 transition-colors"
+                >
+                    {first ? (
                         <AppMark name={first.name} logoUrl={first.logo_url} size={20} />
-                        <span className="hidden xl:inline max-w-32 truncate">{label}</span>
-                    </button>
-                ) : (
-                    <button
-                        type="button"
-                        aria-haspopup="dialog"
-                        aria-label={apps.isError ? "AI agent setup" : "Copy setup prompt for an AI agent"}
-                        disabled={apps.isPending}
-                        className="h-7 pl-2 xl:pl-2.5 pr-1 inline-flex items-center gap-2 rounded-md bg-sky-600 text-white text-[12.5px] font-medium shadow-sm shadow-sky-900/10 hover:bg-sky-700 data-[state=open]:bg-sky-700 transition-colors"
-                    >
-                        {apps.isPending ? <Loader2 className="size-3.5 animate-spin" /> : flash ? <Check className="size-3.5 shrink-0" /> : <Copy className="size-3.5 shrink-0" />}
-                        <span className="hidden xl:inline whitespace-nowrap" aria-live="polite">{flash ? "Copied" : apps.isError ? "AI agent setup" : label}</span>
-                        <AgentStack size={20} ring="ring-sky-600" />
-                    </button>
-                )}
+                    ) : (
+                        <span className="grayscale opacity-80 transition-[filter,opacity] group-hover:grayscale-0 group-hover:opacity-100">
+                            <AgentStack size={20} ring="ring-slate-100" />
+                        </span>
+                    )}
+                    <span className="hidden lg:inline max-w-36 truncate">{label}</span>
+                </button>
             </PopoverMenuTrigger>
             <PopoverMenuContent role="dialog" aria-label="AI agents" minWidth={0} className="w-[360px] max-w-[calc(100vw-16px)] overflow-y-auto p-2">
                 {apps.isError && (

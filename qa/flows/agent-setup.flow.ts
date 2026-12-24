@@ -18,10 +18,10 @@ test.beforeEach(async ({ page, context }) => {
 
 test("header copies the AI agent setup prompt", async ({ page, proof }) => {
   await page.goto("/app/emails");
-  const trigger = page.getByRole("button", { name: "Copy setup prompt for an AI agent" });
+  const trigger = page.getByRole("button", { name: "Connect an agent" });
   await expect(trigger).toBeVisible();
   await proof.chapter("Connect an agent", "One button in the header copies a prompt for Claude Code, Codex or Cursor");
-  await proof.shot("agent-setup-header", { caption: "Copy setup prompt in the header" });
+  await proof.shot("agent-setup-header", { caption: "Connect an agent in the header" });
 
   await trigger.click();
   const menu = page.getByRole("dialog", { name: "AI agents" });
@@ -44,7 +44,7 @@ test("header copies the AI agent setup prompt", async ({ page, proof }) => {
 test("the menu shows the agent once it signs in", async ({ page, context, proof }) => {
   test.setTimeout(90_000);
   await page.goto("/app/emails");
-  await page.getByRole("button", { name: "Copy setup prompt for an AI agent" }).click();
+  await page.getByRole("button", { name: "Connect an agent" }).click();
   await expect(page.getByText("Waiting for your agent to connect")).toBeVisible();
 
   const redirect = "http://127.0.0.1:43219/callback";
