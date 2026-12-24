@@ -2,7 +2,7 @@
 // authorizes it into one of their workspaces, which mints the API key.
 
 import Request from "@/lib/api/client/Request";
-import type { CLIAuthAccess, CLIAuthCode } from "@/lib/api/models/app/cliauth/CLIAuth";
+import type { CLIAuthCode } from "@/lib/api/models/app/cliauth/CLIAuth";
 
 export async function describeCLIAuthCode(code: string, organizationId?: string): Promise<CLIAuthCode> {
     return await Request<CLIAuthCode>({
@@ -13,11 +13,11 @@ export async function describeCLIAuthCode(code: string, organizationId?: string)
     });
 }
 
-export async function approveCLIAuthCode(code: string, organizationId: string, access: CLIAuthAccess): Promise<CLIAuthCode> {
+export async function approveCLIAuthCode(code: string, organizationId: string): Promise<CLIAuthCode> {
     return await Request<CLIAuthCode>({
         method: "POST",
         url: `/auth/cli/codes/${encodeURIComponent(code)}/approve`,
-        data: { organization_id: organizationId, access },
+        data: { organization_id: organizationId },
         authorization: true,
     });
 }

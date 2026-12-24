@@ -132,9 +132,12 @@ test("the sign-in email", async ({ page, request, proof }) => {
   await proof.shot("email-dark", { caption: "The same email in a mail app's dark mode" });
 });
 
+// The Full access preset in docs/content/docs/api/permissions.mdx.
+const FULL_ACCESS = 546601697279;
+
 test("an AI agent signs someone up", async ({ page, request, proof }) => {
   const address = `sam.${Date.now()}@acme.test`;
-  const res = await request.post(`${env.apiURL}/v1/auth/agent/start`, { data: { email: address, client_name: "AI agent", hostname: "workbench" } });
+  const res = await request.post(`${env.apiURL}/v1/auth/agent/start`, { data: { email: address, client_name: "AI agent", hostname: "workbench", scopes: FULL_ACCESS } });
   expect(res.status()).toBe(201);
   const start = await res.json();
 
@@ -160,12 +163,7 @@ test("an AI agent signs someone up", async ({ page, request, proof }) => {
   await page.getByRole("button", { name: /^Use \d{6}$/ }).click();
   await expect(page.getByRole("heading", { name: /wants access to/ })).toBeVisible({ timeout: 20_000 });
   await proof.dwell();
-  await proof.shot("agent-approval", { caption: "Someone with an account approves the link instead, sees it is not affiliated with Warmbly and picks how much it may do" });
-  await page.getByText("Full access", { exact: true }).click();
-  await expect(page.getByRole("radio", { name: /Full access/ })).toBeChecked();
-  await proof.dwell();
-  await proof.shot("agent-approval-full", { caption: "Full access is the member's own choice, up to what their role allows" });
-  await page.getByText("Set up and manage", { exact: true }).click();
+  await proof.shot("agent-approval", { caption: "Someone with an account approves the link instead, and sees what the agent asked for, here full access" });
   await page.setViewportSize({ width: 390, height: 844 });
   await proof.shot("agent-approval-phone", { caption: "The same request on a phone" });
   await page.setViewportSize({ width: 1920, height: 1080 });

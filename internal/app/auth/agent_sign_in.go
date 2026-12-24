@@ -41,7 +41,7 @@ var (
 type AgentHandshakes interface {
 	StartCode(ctx context.Context, req models.CLIAuthStartRequest) (*models.CLIAuthStartResponse, *errx.Error)
 	DescribeCode(ctx context.Context, userCode string) (*models.CLIAuthCode, *errx.Error)
-	ApproveCode(ctx context.Context, userCode string, orgID, userID uuid.UUID, access models.CLIAuthAccess) (*models.CLIAuthCode, *errx.Error)
+	ApproveCode(ctx context.Context, userCode string, orgID, userID uuid.UUID, limit uint64) (*models.CLIAuthCode, *errx.Error)
 	PollCode(ctx context.Context, deviceCode string) (*models.CLIAuthPollResponse, *errx.Error)
 }
 
@@ -65,8 +65,8 @@ func (s *authService) AgentSignInStart(ctx context.Context, data *AgentSignInSta
 	if data.Scopes == 0 {
 		data.Scopes = models.AgentSignInScopes
 	}
-	// Known bits beyond the agent set are dropped; unknown ones stay for StartCode to refuse.
-	if data.Scopes &= models.AgentSignInScopes | ^models.AllAPIPermissionsMask; data.Scopes == 0 {
+	// The approval link carries everything asked for; the code gives only the agent set, so it needs some of it.
+	if data.Scopes&models.AgentSignInScopes == 0 {
 		return nil, ErrAgentScopes
 	}
 	if xerr := s.agentSignInBudget(ctx, "agent_sign_in_to:"+crypt.SHA256(address), AgentSignInAddressLimit, AgentSignInAddressTTL); xerr != nil {
@@ -207,7 +207,8 @@ func (s *authService) AgentSignInVerify(ctx context.Context, data *AgentSignInVe
 	if xerr != nil || org == nil {
 		return nil, ErrAgentApprovalRequired
 	}
-	approved, xerr := s.agentHandshakes.ApproveCode(keyCtx, pending.UserCode, org.ID, user.ID, models.CLIAuthAccessRequested)
+	// No one signed in to approve this, so the key stays inside the agent set whatever was asked for.
+	approved, xerr := s.agentHandshakes.ApproveCode(keyCtx, pending.UserCode, org.ID, user.ID, models.AgentSignInScopes)
 	if xerr != nil {
 		errs.CaptureException(xerr)
 		return nil, ErrAgentApprovalRequired

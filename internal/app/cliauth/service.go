@@ -37,7 +37,6 @@ var (
 	ErrCodeNotPending = errx.NewWithIdentifier(errx.Conflict, "cli_auth_code_used", "That code has already been used.")
 	ErrBadRequest     = errx.NewWithIdentifier(errx.BadRequest, "cli_auth_request", "device_code is required.")
 	ErrBadScopes      = errx.NewWithIdentifier(errx.BadRequest, "cli_auth_scopes", "The requested scopes include bits this instance does not grant.")
-	ErrBadAccess      = errx.NewWithIdentifier(errx.BadRequest, "cli_auth_access", "access must be requested or full.")
 	ErrForbidden      = errx.NewWithIdentifier(errx.Forbidden, "cli_auth_forbidden", "Managing API keys is required to authorize a CLI in this workspace.")
 	ErrNoGrantable    = errx.NewWithIdentifier(errx.Forbidden, "cli_auth_scopes_role", "Your role in this workspace allows none of the scopes this CLI asked for.")
 )
@@ -51,8 +50,8 @@ type Service interface {
 	DescribeCode(ctx context.Context, userCode string) (*models.CLIAuthCode, *errx.Error)
 	// GrantableScopes is the part of requested a member's role in orgID lets them grant.
 	GrantableScopes(ctx context.Context, orgID, userID uuid.UUID, requested uint64) (uint64, *errx.Error)
-	// ApproveCode mints the key into the named workspace with the access the approver chose, capped to their role.
-	ApproveCode(ctx context.Context, userCode string, orgID, userID uuid.UUID, access models.CLIAuthAccess) (*models.CLIAuthCode, *errx.Error)
+	// ApproveCode mints the key into the named workspace with what was asked for, capped to limit and the approver's role.
+	ApproveCode(ctx context.Context, userCode string, orgID, userID uuid.UUID, limit uint64) (*models.CLIAuthCode, *errx.Error)
 	DenyCode(ctx context.Context, userCode string) *errx.Error
 }
 
@@ -222,7 +221,7 @@ func (s *service) DescribeCode(ctx context.Context, userCode string) (*models.CL
 	return code, nil
 }
 
-func (s *service) ApproveCode(ctx context.Context, userCode string, orgID, userID uuid.UUID, access models.CLIAuthAccess) (*models.CLIAuthCode, *errx.Error) {
+func (s *service) ApproveCode(ctx context.Context, userCode string, orgID, userID uuid.UUID, limit uint64) (*models.CLIAuthCode, *errx.Error) {
 	userCode = NormalizeUserCode(userCode)
 	code, xerr := s.DescribeCode(ctx, userCode)
 	if xerr != nil {
@@ -239,15 +238,7 @@ func (s *service) ApproveCode(ctx context.Context, userCode string, orgID, userI
 	if !allowed {
 		return nil, ErrForbidden
 	}
-	requested := code.Scopes
-	switch access {
-	case "", models.CLIAuthAccessRequested:
-	case models.CLIAuthAccessFull:
-		requested = models.APIPermFullAccess
-	default:
-		return nil, ErrBadAccess
-	}
-	scopes, xerr := s.GrantableScopes(ctx, orgID, userID, requested)
+	scopes, xerr := s.GrantableScopes(ctx, orgID, userID, code.Scopes&limit)
 	if xerr != nil {
 		return nil, xerr
 	}

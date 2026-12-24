@@ -121,12 +121,8 @@ const GROUPS: Group[] = [
 
 const REACHES_PEOPLE_OR_MONEY = ["send_campaigns", "write_unibox", "manage_store", "manage_social", "graphkit"];
 
-function list(parts: string[]): string {
-    return new Intl.ListFormat("en-GB", { type: "conjunction", style: "long" }).format(parts);
-}
-
 function sentence(parts: string[]): string {
-    const joined = list(parts);
+    const joined = new Intl.ListFormat("en-GB", { type: "conjunction", style: "long" }).format(parts);
     return `${joined.charAt(0).toUpperCase()}${joined.slice(1)}.`;
 }
 
@@ -206,19 +202,4 @@ export function accessRows(scopes: string[]): Permission[] {
 /** Whether nothing here contacts anyone or spends the balance on a purchase. */
 export function staysInside(scopes: string[]): boolean {
     return !scopes.some((s) => REACHES_PEOPLE_OR_MONEY.includes(s));
-}
-
-/** The sentence under the full access choice, naming what matters most in it. */
-export function fullAccessText(scopes: string[]): string {
-    const has = (...names: string[]) => names.some((s) => scopes.includes(s));
-    const parts = [
-        ...(has("send_campaigns") ? ["launch campaigns"] : []),
-        ...(has("write_unibox", "manage_social") ? ["send messages"] : []),
-        ...(has("manage_store", "manage_social") ? ["spend your balance"] : []),
-        ...(has("graphkit") ? ["act in GraphKit"] : []),
-        ...(has("manage_team") ? ["manage your team"] : []),
-        ...(has("api_keys") ? ["create API keys"] : []),
-    ];
-    const everything = "Everything your role allows, without asking you again.";
-    return parts.length ? `${everything} It can ${list(parts)}.` : everything;
 }

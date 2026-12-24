@@ -57,8 +57,10 @@ warmbly auth login --wait          # they approved the link: connects their acco
 - `--wait` gives up after about 90 seconds, longer on a slow connection. Run it again once they say they approved.
 - Never guess an address or a code, and never ask for their password.
 
-Unless the person chose full access when approving, the key cannot start
-campaigns, send, reply, buy anything or use GraphKit tools. `warmbly auth
+Ask for the access the job needs. By default the key cannot start campaigns,
+send, reply, buy anything or use GraphKit tools. If the person wants one of
+those, add `--scopes full` to the first command, or name the scopes. Only
+approving the link grants them; a key from the code never holds them. `warmbly auth
 status` shows its scopes. When the person asks for something it lacks, `warmbly
 auth refresh --scopes full --no-wait` prints a link for them to approve and
 `warmbly auth login --wait` finishes it. Ask only when it is needed, and still confirm before every send.

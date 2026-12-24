@@ -52,10 +52,10 @@ export function WithheldPermissions({ scopes, detailed = false }: { scopes: stri
 }
 
 /** The "Requested access" heading, with every permission behind its count. */
-export function RequestedAccessHeading({ title = "Requested access", count, children, footer }: { title?: string; count: number; children: ReactNode; footer: ReactNode }) {
+export function RequestedAccessHeading({ count, children, footer }: { count: number; children: ReactNode; footer: ReactNode }) {
     return (
         <div className="flex flex-wrap items-center justify-between gap-x-2 md:mb-1.5">
-            <h2 id="requested-access" className="text-[17px] font-semibold tracking-tight sm:text-[19px] md:text-[21px]">{title}</h2>
+            <h2 id="requested-access" className="text-[17px] font-semibold tracking-tight sm:text-[19px] md:text-[21px]">Requested access</h2>
             <Dialog>
                 <DialogTrigger className="inline-flex min-h-9 items-center gap-0.5 rounded text-[12.5px] font-medium text-sky-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600">
                     {count} {count === 1 ? "permission" : "permissions"}

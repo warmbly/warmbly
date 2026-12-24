@@ -90,10 +90,11 @@ creates a key for this machine, an emailed code, or a key you already have.
 an account for an address that has none; the link connects one that does. With
 no terminal to ask at, as when an AI agent runs it, the command prints both and
 returns, and a second one finishes: --code with the code, or --wait after the
-link was approved. A key made this way cannot send mail or buy anything;
-` + "`warmbly auth refresh --scopes full`" + ` asks its owner to allow that.`,
+link was approved. Without --scopes the key cannot send mail or buy anything.
+--scopes full asks for that too, and only approving the link grants it.`,
 		Example: `  $ warmbly auth login
   $ warmbly auth login --email jane@example.com
+  $ warmbly auth login --email jane@example.com --scopes full
   $ warmbly auth login --code 123456
   $ warmbly auth login --hostname warmbly.acme.com
   $ warmbly auth login --scopes read-only
@@ -210,6 +211,9 @@ func runAuthLogin(ctx context.Context, f *Factory, hostname, apiURL string, with
 
 	var entry *config.Host
 	if email != "" {
+		if strings.TrimSpace(scopeStr) == "" {
+			scopes = 0
+		}
 		pending, serr := startEmailLogin(ctx, f, host, base, email, scopes)
 		if serr != nil {
 			return serr

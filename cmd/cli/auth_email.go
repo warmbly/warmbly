@@ -36,6 +36,7 @@ type emailVerified struct {
 
 // startEmailLogin asks for the code. A server that will not send one still
 // offers the browser approval, so any refusal but a bad address becomes that.
+// Scopes 0 leaves the choice to the server, which picks the agent set.
 func startEmailLogin(ctx context.Context, f *Factory, host, base, email string, scopes uint64) (*config.PendingLogin, error) {
 	client := anonymousClient(f, base)
 	name := "Warmbly CLI"
@@ -60,9 +61,8 @@ func startEmailLogin(ctx context.Context, f *Factory, host, base, email string, 
 		if f.Debug {
 			f.IO.Errorf("* no emailed code, using the browser approval: %v\n", err)
 		}
-		// Scopes named outside the agent set stay as asked, for the owner to decide on.
-		if narrowed := scopes & models.AgentSignInScopes; narrowed != 0 {
-			scopes = narrowed
+		if scopes == 0 {
+			scopes = models.AgentSignInScopes
 		}
 		device, derr := startDeviceFlow(ctx, client, name, machine, scopes)
 		if derr != nil {

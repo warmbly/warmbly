@@ -13,10 +13,10 @@ import { useSearchParams } from "@/hooks/useSearchParams";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import { useApproveCLIAuthCode, useCLIAuthCode, useCLIAuthGrant, useDenyCLIAuthCode } from "@/lib/api/hooks/app/cliauth/useCLIAuth";
 import useOrganizations from "@/lib/api/hooks/app/organizations/useOrganizations";
-import type { CLIAuthAccess, CLIAuthCode } from "@/lib/api/models/app/cliauth/CLIAuth";
+import type { CLIAuthCode } from "@/lib/api/models/app/cliauth/CLIAuth";
 import buildError from "@/lib/helper/buildError";
 import getToken from "@/lib/helper/getToken";
-import { accessRows, accessSummary, fullAccessText, staysInside } from "./access";
+import { accessRows, accessSummary, staysInside } from "./access";
 
 const CODE_LENGTH = 8;
 const STATUS_BUTTON = "mt-5 inline-flex min-h-10 items-center rounded-lg border border-slate-300 px-4 text-sm font-medium hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600";
@@ -73,8 +73,6 @@ function Request({ info }: { info: CLIAuthCode }) {
     const approve = useApproveCLIAuthCode();
     const deny = useDenyCLIAuthCode();
     const [picked, setPicked] = React.useState("");
-    // Full access is always the member's own choice, and picking another workspace asks again.
-    const [access, setAccess] = React.useState<CLIAuthAccess>("requested");
     const [outcome, setOutcome] = React.useState<"approved" | "denied" | null>(null);
 
     const workspaces = orgs.data ?? [];
@@ -83,13 +81,11 @@ function Request({ info }: { info: CLIAuthCode }) {
     const grant = useCLIAuthGrant(info.user_code, org?.id ?? "", pending && !outcome);
     const name = info.client_name || "Warmbly CLI";
     const busy = approve.isPending || deny.isPending;
-    const fullScopes = grant.data?.full_scope_names?.map((s) => s.toLowerCase());
-    const full = access === "full" && !!fullScopes;
 
     const decide = async (decision: "approved" | "denied") => {
         if (busy || !org) return;
         try {
-            if (decision === "approved") await approve.mutateAsync({ code: info.user_code, organizationId: org.id, access: full ? "full" : "requested" });
+            if (decision === "approved") await approve.mutateAsync({ code: info.user_code, organizationId: org.id });
             else await deny.mutateAsync(info.user_code);
             setOutcome(decision);
         } catch (e) {
@@ -122,9 +118,8 @@ function Request({ info }: { info: CLIAuthCode }) {
     }
 
     const several = workspaces.length > 1;
-    const requested = (grant.data?.granted_scope_names ?? []).map((s) => s.toLowerCase());
-    const scopes = full ? fullScopes : requested;
-    const withheld = grant.data && !full ? info.scope_names.map((s) => s.toLowerCase()).filter((s) => !scopes.includes(s)) : [];
+    const scopes = (grant.data?.granted_scope_names ?? []).map((s) => s.toLowerCase());
+    const withheld = grant.data ? info.scope_names.map((s) => s.toLowerCase()).filter((s) => !scopes.includes(s)) : [];
     // The name is only a claim, so even the CLI's own is never presented as confirmed.
     const claimsCLI = /\bCLI\b/.test(name);
 
@@ -139,38 +134,24 @@ function Request({ info }: { info: CLIAuthCode }) {
                             Says it’s on <bdi className="font-medium">{info.hostname}</bdi>
                         </p>
                     )}
-                    picker={several && <WorkspacePicker label="Workspace" value={org.id} workspaces={workspaces} onChange={(id) => { setPicked(id); setAccess("requested"); }} disabled={busy} />}
+                    picker={several && <WorkspacePicker label="Workspace" value={org.id} workspaces={workspaces} onChange={setPicked} disabled={busy} />}
                 />
             }
         >
-            {claimsCLI ? (
-                <ConsentWarning title="Warmbly can’t confirm who is asking">
-                    It says it’s the Warmbly CLI. Authorize it only if you just ran <span className="font-mono text-[12.5px]">warmbly auth</span> yourself.
-                </ConsentWarning>
-            ) : (
-                <ConsentWarning>This agent chose its own name, so Warmbly cannot say who made it. Authorize it only if you trust it and started this yourself.</ConsentWarning>
-            )}
+            <ConsentWarning>
+                {claimsCLI
+                    ? <>It says it’s the Warmbly CLI, but could be made by someone else. Authorize it only if you just ran <span className="font-mono text-[12.5px]">warmbly auth</span> yourself.</>
+                    : "It chose its own name and could be made by someone else. Authorize it only if you trust it and started this yourself."}
+            </ConsentWarning>
             <section aria-labelledby="requested-access">
-                <RequestedAccessHeading title={fullScopes ? "Choose its access" : undefined} count={full ? scopes.length : info.scope_names.length} footer="You can revoke access in API keys at any time.">
+                <RequestedAccessHeading count={info.scope_names.length} footer="You can revoke access in API keys at any time.">
                     <PermissionList rows={accessRows(scopes)} detailed />
                     <WithheldPermissions scopes={withheld} detailed />
                 </RequestedAccessHeading>
                 {grant.isLoading && <p role="status" className="py-3.5 text-[13.5px] text-slate-600">Checking what your role allows…</p>}
                 {grant.isError && <p role="alert" className="py-3.5 text-[13.5px] text-slate-600">{buildError(grant.error as unknown as AppError)}</p>}
-                {fullScopes ? (
-                    <fieldset className="mt-2 space-y-2" disabled={busy}>
-                        <legend className="sr-only">How much it can do</legend>
-                        {requested.length > 0 && (
-                            <AccessChoice checked={!full} onSelect={() => setAccess("requested")} title={staysInside(requested) && requested.some((s) => /^(write|manage)_/.test(s)) ? "Set up and manage" : "What it asked for"}>
-                                {accessSummary(requested).map((row) => row.description ?? row.title).join(" ")}
-                                {staysInside(requested) && " It can’t launch campaigns, send messages or buy anything."}
-                                {staysInside(requested) && requested.includes("write_emails") && " Warmup can still send email."}
-                            </AccessChoice>
-                        )}
-                        <AccessChoice checked={full} onSelect={() => setAccess("full")} title="Full access">{fullAccessText(fullScopes)}</AccessChoice>
-                    </fieldset>
-                ) : <PermissionList rows={accessSummary(scopes)} />}
-                {!fullScopes && scopes.length > 0 && staysInside(scopes) && (
+                <PermissionList rows={accessSummary(scopes)} />
+                {scopes.length > 0 && staysInside(scopes) && (
                     <div className="flex items-start gap-3 border-t border-slate-200 pt-4 text-[13px] leading-normal text-pretty text-slate-600 sm:gap-3.5">
                         <MailMinusIcon aria-hidden className="mt-px h-[17px] w-[19px] shrink-0" strokeWidth={1.75} />
                         <p>It can’t launch campaigns, send messages or buy anything.{scopes.includes("write_emails") && " Warmup can still send email."}</p>
@@ -243,21 +224,6 @@ function IconMark({ icon: Icon }: { icon: typeof BotIcon }) {
         <span aria-hidden className="mt-0.5 grid size-11 place-items-center rounded-xl bg-white text-slate-700 min-[42rem]:mt-0 min-[42rem]:size-[50px]">
             <Icon className="size-[22px] min-[42rem]:size-6" strokeWidth={1.75} />
         </span>
-    );
-}
-
-function AccessChoice({ checked, onSelect, title, children }: { checked: boolean; onSelect: () => void; title: string; children: React.ReactNode }) {
-    return (
-        <label className="relative flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 px-3.5 py-3 hover:bg-slate-50 has-checked:border-[#123d47] has-checked:bg-slate-50 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-sky-600 has-disabled:cursor-not-allowed dark:has-checked:border-[#afdad5]">
-            <input type="radio" name="access" checked={checked} onChange={onSelect} className="peer sr-only" />
-            <span aria-hidden className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-slate-300 text-transparent peer-checked:border-[#123d47] peer-checked:text-[#123d47] dark:peer-checked:border-[#afdad5] dark:peer-checked:text-[#afdad5]">
-                <span className="size-2 rounded-full bg-current" />
-            </span>
-            <span className="min-w-0">
-                <span className="block text-sm font-semibold text-slate-800">{title}</span>
-                <span className="mt-0.5 block text-[13px] leading-normal text-pretty text-slate-600">{children}</span>
-            </span>
-        </label>
     );
 }
 

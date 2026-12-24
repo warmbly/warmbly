@@ -198,7 +198,7 @@ Auth: public (not available to API keys). There is no captcha, so starts are lim
 | `email` | string | yes | The person's address. The answer is the same whether or not it has an account. |
 | `client_name` | string | no | What the key is called, shown on the approval page. Defaults to `AI agent`. |
 | `hostname` | string | no | The machine the agent runs on, up to the first dot. |
-| `scopes` | integer | no | The [scope bitmask](../permissions.mdx) to ask for. Scopes an agent may not start with are dropped. Defaults to every one it may. |
+| `scopes` | integer | no | The [scope bitmask](../permissions.mdx) to ask for. The approval link asks for all of them. A key from the emailed code holds only the ones [an agent may start with](../authentication.mdx), which is also the default. |
 
 ```json
 {

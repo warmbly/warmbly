@@ -172,11 +172,17 @@ warmbly auth login --email jane@example.com
 That emails you a 6-digit code and gives the agent an approval link. Use whichever fits:
 
 - **No account yet?** Read the code to the agent. It finishes with `warmbly auth login --code 123456`, which opens an account for your address and signs the agent in to its new workspace. By sharing the code you agree to the Terms of Service.
-- **Already have an account?** Open the link, choose how much it may do and authorize it. The agent finishes with `warmbly auth login --wait`. A code never signs an agent in to an existing account, so reading it out does nothing there.
+- **Already have an account?** Open the link, check what the agent asks for and authorize it. The agent finishes with `warmbly auth login --wait`. A code never signs an agent in to an existing account, so reading it out does nothing there.
 
 Both last ten minutes. Without a terminal to ask at, the first command prints both options and returns, and keeps the sign-in at 0600 until the second command finishes it. At a terminal the same command prompts for the code. Add `--json` for output a program can read.
 
-Unless you choose more, the key can set up everything but cannot start campaigns, send or reply, buy domains, mailboxes or social seats, use your GraphKit tools, manage members or create keys. Choose **Full access** on the approval page to allow everything your role does, without another approval. Anyone can call themselves anything on that page, so authorize only what you trust and started yourself.
+The agent asks for the access it needs. By default that is everything except starting campaigns, sending or replying, buying domains, mailboxes or social seats, using your GraphKit tools, managing members and creating keys. An agent that needs those too adds `--scopes full`, or names the [scopes](#scopes), and the approval page shows you what it asked for:
+
+```bash
+warmbly auth login --email jane@example.com --scopes full
+```
+
+Only approving the link grants them. A key from the emailed code leaves them out, whatever was asked for. Someone else could have made the app that is asking, so authorize only what you trust and started yourself.
 
 To widen a key later, for example after opening an account with a code, the agent runs:
 
@@ -193,7 +199,7 @@ Where the instance does not offer [email sign-in](../development/accounts-and-ac
 
 ### Scopes
 
-The CLI asks for full access by default. The key it gets never carries more than your role in the chosen workspace allows: the approval screen lists the scopes the key will actually have for that workspace, and anything the CLI asked for beyond your role is left out. If your role allows none of them, the approval is refused with `cli_auth_scopes_role`. Narrow the request with `--scopes`:
+The CLI asks for full access by default, or for the smaller set [above](#from-an-ai-agent) with `--email`. The key it gets never carries more than your role in the chosen workspace allows: the approval screen lists the scopes the key will actually have for that workspace, and anything the CLI asked for beyond your role is left out. If your role allows none of them, the approval is refused with `cli_auth_scopes_role`. Narrow the request with `--scopes`:
 
 ```bash
 warmbly auth login --scopes read-only

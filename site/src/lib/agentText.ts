@@ -208,7 +208,7 @@ export function authMd(): string {
     '## 5. What you can and cannot do',
     '',
     '- You can set up contacts, campaigns, templates, warmup and automations, and read results. Add `--json` to any command.',
-    '- Unless they chose full access when approving, you cannot start a campaign, send or reply, buy domains, mailboxes or social seats, use their GraphKit tools, manage members or create keys. When they ask for one of those, run `warmbly auth refresh --scopes full --no-wait`, give them the link, then run `warmbly auth login --wait`.',
+    '- By default you cannot start a campaign, send or reply, buy domains, mailboxes or social seats, use their GraphKit tools, manage members or create keys. If you already know they want one of those, add `--scopes full` to the command in step 2, or name the scopes: the approval link then asks for them. A key from the code never holds them. To ask later, run `warmbly auth refresh --scopes full --no-wait`, give them the link, then run `warmbly auth login --wait`.',
     '- Confirm with them before every command that sends real mail, even once you are allowed to.',
     '- The key is stored for the CLI on this machine. Do not print it or paste it into the chat.',
     '',

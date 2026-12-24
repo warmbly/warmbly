@@ -238,9 +238,9 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
             {!info.verified && (
                 <ConsentWarning>
                     {info.self_registered
-                        ? "This app registered itself and chose its own name, so Warmbly cannot say who made it."
-                        : "Someone outside Warmbly made this app, and Warmbly has not reviewed it."}{" "}
-                    Approve only if you trust it and started this connection yourself.
+                        ? "It chose its own name and could be made by someone else."
+                        : "It was made by someone outside Warmbly, and Warmbly has not reviewed it."}{" "}
+                    Authorize it only if you trust it and started this yourself.
                 </ConsentWarning>
             )}
 

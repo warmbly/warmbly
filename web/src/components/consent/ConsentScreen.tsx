@@ -56,12 +56,12 @@ export function ConsentIdentity({ mark, title, eyebrow, meta, picker }: Identity
 }
 
 /** Who Warmbly cannot vouch for, and what that asks of the person approving. */
-export function ConsentWarning({ title = "Not affiliated with Warmbly", children }: { title?: string; children: ReactNode }) {
+export function ConsentWarning({ children }: { children: ReactNode }) {
     return (
         <div className="mb-4 flex gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[13px] leading-normal text-amber-800">
             <ShieldAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
             <div>
-                <p className="mb-1 font-semibold text-amber-900">{title}</p>
+                <p className="mb-1 font-semibold text-amber-900">Check the app you’re connecting</p>
                 <p>{children}</p>
             </div>
         </div>
