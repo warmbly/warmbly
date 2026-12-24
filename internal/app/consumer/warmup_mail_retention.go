@@ -181,6 +181,10 @@ func (s *JobsService) retireWarmupMailBatch(ctx context.Context, run *retireRun)
 	}
 
 	retire := func(m *repository.WarmupMailToRetire, stamp func() error) {
+		// Nothing is published that this context can no longer stamp.
+		if ctx.Err() != nil {
+			return
+		}
 		if err := s.publishWarmupDelete(ctx, m); err != nil {
 			failures = append(failures, err)
 			return
@@ -205,6 +209,12 @@ func (s *JobsService) retireWarmupMailBatch(ctx context.Context, run *retireRun)
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		if run.spent() {
+			return false, errors.Join(failures...)
+		}
+		failures = append(failures, err)
+	}
 	if len(failures) > 0 {
 		// A row whose publish failed was not retired and is offered again;
 		// the pass is not complete until every row of the batch went.
