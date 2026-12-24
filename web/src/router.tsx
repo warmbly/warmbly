@@ -19,6 +19,8 @@ import { BlankPending, RouteFallback, RouteError, ShellSkeleton } from "./compon
 import getToken from "./lib/helper/getToken";
 import { bootDashboard, requireDashboardToken } from "./lib/boot";
 import { queryClient } from "./lib/queryClient";
+import { organizationsQuery } from "./lib/api/hooks/app/organizations/useOrganizations";
+import { currentOrganizationQuery } from "./lib/api/hooks/app/organizations/useCurrentOrganization";
 import { parseSearch, stringifySearch, type SearchParams } from "./lib/routerSearch";
 import { acquisitionSearch } from "./lib/acquisition";
 import { currentPortal, mainSignInURL, resolvePortal, signsInOnMain } from "./lib/portal";
@@ -264,6 +266,10 @@ const onboardingRoute = createRoute({
 const onboardingIndex = createRoute({
     getParentRoute: () => onboardingRoute,
     path: "/",
+    // The first step depends on whether they own the workspace or joined it.
+    loader: async ({ context }) => {
+        await Promise.allSettled([context.queryClient.ensureQueryData(organizationsQuery), context.queryClient.ensureQueryData(currentOrganizationQuery)]);
+    },
     component: lazyRouteComponent(() => import("./app/onboarding/page")),
     staticData: { title: "Welcome" },
 });
