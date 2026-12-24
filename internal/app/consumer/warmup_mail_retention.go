@@ -113,14 +113,14 @@ type retireRun struct {
 	retired int
 }
 
-// spent reports a run past its budget; the rows it did not reach stay listed for the next one.
+// spent reports a run past its budget that has retired something; the rows it did not reach stay listed for the next one.
 func (r *retireRun) spent() bool {
-	return !r.deadline.IsZero() && time.Now().After(r.deadline)
+	return r.retired > 0 && !r.deadline.IsZero() && time.Now().After(r.deadline)
 }
 
 // ranOut reports a listing cut short by the run's own time after it made progress, which is not a failure.
 func (r *retireRun) ranOut(err error) bool {
-	return r.retired > 0 && r.spent() && errors.Is(err, context.DeadlineExceeded)
+	return r.spent() && errors.Is(err, context.DeadlineExceeded)
 }
 
 func newRetireRun() *retireRun {
@@ -148,8 +148,8 @@ func keys(m map[uuid.UUID]bool) []uuid.UUID {
 
 // retireWarmupMailBatch offers one batch of received copies and one of sent
 // copies to the workers, skipping mailboxes this run already served. It
-// reports done when both listings came back drained, and stops between rows
-// once the run's budget is spent.
+// reports done when both listings came back drained. The two are taken in
+// turn, so neither waits on the other's backlog when the run's budget ends.
 func (s *JobsService) retireWarmupMailBatch(ctx context.Context, run *retireRun) (bool, error) {
 	days, _ := s.warmupRetentionDays(ctx)
 
@@ -161,43 +161,38 @@ func (s *JobsService) retireWarmupMailBatch(ctx context.Context, run *retireRun)
 		return false, err
 	}
 	var failures []error
-	for i := range received {
-		if run.spent() {
-			return false, errors.Join(failures...)
-		}
-		m := &received[i]
-		if err := s.publishWarmupDelete(ctx, m); err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		if err := s.WarmupRepo.RetireWarmupReceived(ctx, m.EmailAccountID, m.InternalID); err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		run.retired++
-	}
-
 	sent, err := s.WarmupRepo.ListWarmupSentCopiesToRetire(ctx, days, warmupRetentionBatch, keys(run.sent))
 	if err != nil {
 		if run.ranOut(err) {
-			return false, errors.Join(failures...)
+			return false, nil
 		}
-		return false, errors.Join(append(failures, err)...)
+		// The received copies already listed still go.
+		failures = append(failures, err)
 	}
-	for i := range sent {
+
+	retire := func(m *repository.WarmupMailToRetire, stamp func() error) {
+		if err := s.publishWarmupDelete(ctx, m); err != nil {
+			failures = append(failures, err)
+			return
+		}
+		if err := stamp(); err != nil {
+			failures = append(failures, err)
+			return
+		}
+		run.retired++
+	}
+	for i := range max(len(received), len(sent)) {
 		if run.spent() {
 			return false, errors.Join(failures...)
 		}
-		m := &sent[i]
-		if err := s.publishWarmupDelete(ctx, m); err != nil {
-			failures = append(failures, err)
-			continue
+		if i < len(received) {
+			m := &received[i]
+			retire(m, func() error { return s.WarmupRepo.RetireWarmupReceived(ctx, m.EmailAccountID, m.InternalID) })
 		}
-		if err := s.WarmupRepo.RetireWarmupSentCopy(ctx, m.Token); err != nil {
-			failures = append(failures, err)
-			continue
+		if i < len(sent) {
+			m := &sent[i]
+			retire(m, func() error { return s.WarmupRepo.RetireWarmupSentCopy(ctx, m.Token) })
 		}
-		run.retired++
 	}
 
 	if len(failures) > 0 {
