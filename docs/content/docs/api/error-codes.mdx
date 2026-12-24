@@ -948,7 +948,7 @@ The [Buy mailboxes](../guides/buy-mailboxes.mdx) routes (`/store/*`, see [domain
 | `mailbox_orders_paused` | 503 | `POST /store/quotes` or `POST /store/orders` with mailboxes while new mailbox orders of every provider are paused for a while (one provider paused on its own is `provider_unavailable`). Nothing is charged. `GET /store/status` shows it in advance as `mailbox_orders_paused: true`. Domains without mailboxes can still be bought, and everything already bought keeps working. Try again later |
 | `provider_unavailable` | 422 | Mailboxes from a provider that is not offered right now, for example while its ordering is paused. Only the providers `GET /store/status` lists in `providers` can be ordered. Nothing is charged |
 | `mailbox_limit` | 422 | The order would put more mailboxes on one domain than `limits.mailboxes_per_domain_max` |
-| `store_change_refused` | 422 | The change was refused for a reason the workspace cannot act on, and the instance operator was told. Retrying the same request does not help; contact support |
+| `store_change_refused` | 422 | The change was refused for a reason the workspace cannot act on. The instance operator finds the cause in the backend logs or the `store.change_refused` alert. Retrying the same request does not help; contact support |
 | `renewal_not_due` | 422 | `POST /store/domains/:id/renew` before the domain's renewal window opens |
 | `renewal_window_closed` | 422 | The domain can no longer be renewed. Any charge for the attempt was refunded to the balance |
 | `rate_limited` | 429 | The store is taking too many requests. Wait for `Retry-After` and try again |

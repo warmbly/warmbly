@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/rs/zerolog/log"
 
@@ -334,7 +335,7 @@ var (
 
 func cleanQuery(q string) (string, *errx.Error) {
 	// A search runs as the name is typed, so it can end in the dot or hyphen before the next letter.
-	q = strings.Trim(strings.ToLower(q), " .-")
+	q = strings.TrimFunc(strings.ToLower(q), func(r rune) bool { return unicode.IsSpace(r) || r == '.' || r == '-' })
 	if !queryRe.MatchString(q) {
 		return "", invalidQuery()
 	}
