@@ -663,6 +663,8 @@ backend:
 	SMTP_PORT=11025 \
 	SMTP_SECURITY=none \
 	AUTH_LOGIN_CODE=always \
+	AUTH_EMAIL_SIGN_IN=true \
+	AUTH_SHOW_CODES=true \
 	GEODB_PATH=data/GeoLite2-City.mmdb \
 	INTERNAL_API_TOKEN=local-dev-internal-token \
 	go run ./cmd/backend

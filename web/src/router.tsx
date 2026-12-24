@@ -38,6 +38,7 @@ declare module "@tanstack/react-router" {
     interface HistoryState {
         two_fa_pending?: string;
         sso_link?: SSOLinkChallenge;
+        email_link?: { id: string; secret: string };
     }
     interface StaticDataRouteOption {
         /** Tab title, without the brand. */
@@ -219,6 +220,13 @@ const ssoRoute = createRoute({
     getParentRoute: () => authRoute,
     path: "sso",
     component: lazyRouteComponent(() => import("./app/auth/sso/page")),
+    staticData: { title: "Signing you in" },
+});
+// The link in a sign-in email.
+const emailLinkRoute = createRoute({
+    getParentRoute: () => authRoute,
+    path: "email",
+    component: lazyRouteComponent(() => import("./app/auth/email/page")),
     staticData: { title: "Signing you in" },
 });
 const resetRoute = createRoute({
@@ -512,6 +520,7 @@ const routeTree = rootRoute.addChildren([
         registerRoute.addChildren([registerIndex, registerConfirm]),
         loginRoute.addChildren([loginIndex, loginConfirm]),
         ssoRoute,
+        emailLinkRoute,
         resetRoute.addChildren([resetIndex, resetConfirm]),
     ]),
     onboardingRoute.addChildren([onboardingIndex]),

@@ -151,6 +151,12 @@ x-selfhost-env: &selfhost-env
   # for all authentication, and neither NIST SP 800-63B nor OWASP ASVS counts
   # email as a second factor. TOTP and passkeys both remain available.
   AUTH_LOGIN_CODE: ${AUTH_LOGIN_CODE:-}
+  # true lets an emailed link or code sign someone in without a password. Off by
+  # default on a self-host, and off whenever the transport does not deliver.
+  AUTH_EMAIL_SIGN_IN: ${AUTH_EMAIL_SIGN_IN:-}
+  # Development only: shows emailed codes on the sign-in page. Ignored unless
+  # APP_ENV is dev and APP_URL is localhost.
+  AUTH_SHOW_CODES: ${AUTH_SHOW_CODES:-}
   REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-}
   # true | false | invite_only. Self-host defaults to invite_only, with a
   # first-launch exemption so the very first signup always works: while the

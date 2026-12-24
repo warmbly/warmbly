@@ -80,14 +80,14 @@ func (s *authService) RegistrationStart(ctx context.Context, data *AuthData, ori
 		return nil, errx.InternalError()
 	}
 
-	text, xerr := templates.GenerateRegistrationCodeHTML(code)
+	text, xerr := templates.GenerateRegistrationCodeHTML(code, AuthSessionTTL)
 	if xerr != nil {
 		errs.CaptureException(xerr)
 		return nil, errx.InternalError()
 	}
 
 	// Reported by the transport; see LoginStart.
-	if xerr := s.sendAuthEmail(ctx, data.Email, "Your Verification Code", text); xerr != nil {
+	if xerr := s.sendCodeEmail(ctx, data.Email, code, text); xerr != nil {
 		return nil, errx.ErrMailUndeliverable
 	}
 
@@ -123,6 +123,7 @@ func (s *authService) RegistrationStart(ctx context.Context, data *AuthData, ori
 	return &models.AuthSession{
 		Session:      sessionToken,
 		CodeRequired: true,
+		DevCode:      s.devOnly(code),
 	}, nil
 }
 

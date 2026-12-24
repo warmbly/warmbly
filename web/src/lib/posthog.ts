@@ -306,10 +306,20 @@ function isStaleChunk(properties: Properties): boolean {
     });
 }
 
+// Addresses are reported without their fragment, which is where single-use links carry their secret.
+function dropFragments(bag: Properties | undefined): void {
+    if (!bag) return;
+    for (const [key, value] of Object.entries(bag)) {
+        if (typeof value === "string" && /^https?:\/\/[^\s#]*#/.test(value)) bag[key] = value.slice(0, value.indexOf("#"));
+        else if ((key === "$set" || key === "$set_once") && value) dropFragments(value as Properties);
+    }
+}
+
 // decorate is the last thing to touch an event before it is sent. Exceptions
 // get the account and workspace ids as flat properties on top of the person,
 // so "every error this workspace hit" is a property filter.
 function decorate(event: CaptureResult | null): CaptureResult | null {
+    if (event) for (const bag of [event.properties, event.$set, event.$set_once]) dropFragments(bag);
     if (!event?.properties || event.event !== "$exception") return event;
     if (isNoise(event.properties)) return null;
     if (isStaleChunk(event.properties) && canReloadForStaleChunk()) return null;

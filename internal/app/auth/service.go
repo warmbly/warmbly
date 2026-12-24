@@ -86,6 +86,9 @@ type AuthService interface {
 	// WireAppAttest accepts native app proofs on the captcha-gated paths (nil = off).
 	WireAppAttest(a *appattest.Service)
 
+	EmailSignInStart(ctx context.Context, data *EmailSignInStart, ipaddr string) (*models.EmailSignInSession, *errx.Error)
+	EmailSignInVerify(ctx context.Context, data *EmailSignInVerify, origin SignupOrigin) (*models.EmailSignInResult, *errx.Error)
+
 	RegistrationStart(ctx context.Context, data *AuthData, origin SignupOrigin) (*models.AuthSession, *errx.Error)
 	RegistrationConfirm(ctx context.Context, data *ConfirmData, session string, origin SignupOrigin) (*models.AuthSession, *errx.Error)
 	WireAcquisition(r AcquisitionRecorder)

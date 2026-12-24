@@ -59,11 +59,16 @@ For authenticating the domains you send from (SPF, DKIM, DMARC), see [Deliverabi
 
 | Method | Steps |
 |--------|-------|
+| Email link or code | Enter your email. Open the link we send in the same browser, or type the 6-digit code from the same email. If 2FA is on, your authenticator code comes next |
 | Password | Email, password, then one code: from your authenticator app if 2FA is on, otherwise a 6-digit code we email you |
 | Passkey | Pick the passkey and unlock with Touch ID, Face ID, Windows Hello, or a security key. No password, no emailed code |
 | Google / Apple | One tap, in the dashboard or natively in the iOS app. No emailed code, since the provider already verified you |
 
-A first sign-in with a new address via Google or Apple creates your account, workspace, and free trial automatically.
+The sign-in page puts the way you signed in last at the top. A self-hosted instance shows only the methods its operator turned on.
+
+The emailed link and code last ten minutes and work once. The link finishes only in the browser you started in: open it in another tab and the first tab signs in too. If you read your mail on another device, type the code instead. If the address has no account yet, Warmbly asks before creating one.
+
+A first sign-in with a new address via Google or Apple creates your account, workspace, and free trial automatically. You can also create an account with just your email address, and add a password later or never.
 
 If the address already has a Warmbly account with a password, the first Google, Apple or single sign-on with it asks for that password before the provider is attached to the account. The provider confirms the address is yours; the password confirms the account is. Once linked, later sign-ins with that provider go straight through. An account that never set a password (created through a provider or an invitation) is linked on the first sign-in.
 
@@ -71,7 +76,7 @@ In the iOS app, the email and password fields offer a password you saved for the
 
 When the server asks for the emailed code only on new devices, the code step in the iOS app can offer **Remember this device for 30 days**. It is off until you turn it on. It skips only the emailed code on that device. Your password and the server's other checks still apply, and the app never stores your password. Logging out of the app makes it forget the device.
 
-Accounts created through an external sign-in provider have no password initially. Trying password sign-in returns the same invalid-credentials response as an incorrect password. Continue with your provider, or set a password: while signed in, open **Settings > Security** and choose **Email me a link** under **Password**, or use **Forgot password** on the sign-in page. A reset link works once and only for the password it was requested against: changing your password by any route, including using another reset link, makes every earlier link invalid before it expires.
+Accounts created through an external sign-in provider or an emailed link have no password initially. Trying password sign-in returns the same invalid-credentials response as an incorrect password. Continue with your provider or an emailed link, or set a password: while signed in, open **Settings > Security** and choose **Email me a link** under **Password**, or use **Forgot password** on the sign-in page. A reset link works once and only for the password it was requested against: changing your password by any route, including using another reset link, makes every earlier link invalid before it expires.
 
 ### Move from Google or Apple sign-in to email sign-in
 

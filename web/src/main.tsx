@@ -1,3 +1,4 @@
+import "@/lib/emailLink"; // first: see the file
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './global.css'

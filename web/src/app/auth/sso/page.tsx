@@ -9,8 +9,10 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useSearchParams } from "@/hooks/useSearchParams";
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2Icon, AlertCircleIcon } from "lucide-react";
+import { Loader2Icon } from "lucide-react";
 
+import AuthButton from "@/components/auth/button";
+import { AuthHeading } from "@/components/auth/fields";
 import exchangeSSO from "@/lib/api/client/auth/exchangeSSO";
 import { takeSSOBinding } from "@/lib/api/client/auth/beginSSO";
 import getUser from "@/lib/api/client/auth/getUser";
@@ -105,30 +107,13 @@ export default function SSOCallbackPage() {
         })();
     }, [params, navigate, queryClient]);
 
+    if (!error) return <Loader2Icon aria-label="Signing you in" className="size-5 animate-spin text-slate-400" />;
     return (
-        <div className="min-h-screen grid place-items-center bg-slate-50 px-4">
-            <div className="w-full max-w-sm bg-white rounded-xl border border-slate-200 p-6 shadow-sm text-center">
-                {error ? (
-                    <>
-                        <div className="mx-auto w-12 h-12 rounded-xl bg-red-50 grid place-items-center mb-4">
-                            <AlertCircleIcon className="w-6 h-6 text-red-500" />
-                        </div>
-                        <h1 className="text-[18px] font-semibold text-slate-900">Sign-in failed</h1>
-                        <p className="text-sm text-slate-500 mt-2">{error}</p>
-                        <button
-                            onClick={() => navigate({ to: "/auth/login", replace: true })}
-                            className="mt-5 w-full h-10 rounded-md bg-slate-900 text-white text-[13px] font-medium hover:bg-slate-800 transition-colors"
-                        >
-                            Back to sign in
-                        </button>
-                    </>
-                ) : (
-                    <>
-                        <Loader2Icon className="w-5 h-5 animate-spin text-slate-400 mx-auto" />
-                        <p className="text-sm text-slate-500 mt-3">Signing you in…</p>
-                    </>
-                )}
+        <>
+            <AuthHeading title="Sign-in failed">{error}</AuthHeading>
+            <div className="mt-[30px]">
+                <AuthButton type="button" onClick={() => navigate({ to: "/auth/login", replace: true })}>Back to sign in</AuthButton>
             </div>
-        </div>
+        </>
     );
 }

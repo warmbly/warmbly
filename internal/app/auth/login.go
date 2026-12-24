@@ -119,7 +119,7 @@ func (s *authService) continuePasswordLogin(ctx context.Context, uid uuid.UUID, 
 		return nil, errx.InternalError()
 	}
 
-	text, xerr := templates.GenerateLoginCodeHTML(code)
+	text, xerr := templates.GenerateLoginCodeHTML(code, AuthSessionTTL)
 	if xerr != nil {
 		errs.CaptureException(xerr)
 		return nil, errx.InternalError()
@@ -127,7 +127,7 @@ func (s *authService) continuePasswordLogin(ctx context.Context, uid uuid.UUID, 
 
 	// The transport reports the send failure itself; capturing it again here
 	// filed the same rejection as a second issue under a second file.
-	if xerr := s.sendAuthEmail(ctx, email, "Your Login Code", text); xerr != nil {
+	if xerr := s.sendCodeEmail(ctx, email, code, text); xerr != nil {
 		return nil, errx.ErrMailUndeliverable
 	}
 
@@ -156,6 +156,7 @@ func (s *authService) continuePasswordLogin(ctx context.Context, uid uuid.UUID, 
 	return &models.AuthSession{
 		Session:      sessionToken,
 		CodeRequired: true,
+		DevCode:      s.devOnly(code),
 	}, nil
 }
 

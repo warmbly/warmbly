@@ -235,7 +235,7 @@ Avatars, OAuth app logos, form logos, covers and backgrounds, and images placed 
 | `password_reused` | 400 | `POST /auth/login/initial-password` was given the issued initial password itself. Choose a password of your own |
 | `password_change_expired` | 400 | The pending token from a `password_change_required` sign-in is unknown, expired (ten minutes) or already used, or the issued password it was for has run out. Sign in again; an issued password past its 48 hours is refused like a wrong password, so ask whoever issued it for a new one |
 | `initial_password_web_only` | 403 | `POST /auth/login` was given a valid issued initial password by a Warmbly iOS app build that cannot choose a new password in the app. Nothing was opened. Finish the first sign-in on the web, where you choose your own password, then sign in to the app with it, or update the app. Clients that send `supports_password_change: true`, browsers and API clients get the `password_change_required` step instead |
-| `password_change_required` | 403 | `POST /auth/sso/link` was given an issued initial password. Sign in with email and password first, which asks you to choose your own, then link the provider |
+| `password_change_required` | 403 | `POST /auth/sso/link` was given an issued initial password, or `POST /auth/email/verify` was called for an account that still has one. Sign in with email and password first, which asks you to choose your own, then link the provider |
 | `reset_link_invalid` | 401 | `POST /auth/reset-password/session` or `/confirm` was given a reset link or reset session that expired, was already used, or was issued before the password last changed. Request a new link |
 | `api_credentials_revoke_unsupported` | 400 | `POST /auth/reset-password/confirm` or `POST /auth/me/password` asked to end connected apps and API keys (`revoke_api_credentials`) on a server that cannot. The password was not changed. Send it again without that option, then remove apps and keys from Settings |
 | `sessions_not_ended` | 503 | The same two routes could not sign out every device on the account, so the password was not changed. From `DELETE /auth/me/identities/:provider` it means the provider was removed but not every device that signed in with it was signed out; repeating the request finishes it. The response carries `Retry-After`; retry after it |
@@ -1161,6 +1161,15 @@ A `403` whose `code` is `plan_offer_required` comes from `POST /subscription/che
 
 **How to fix:**
 - Pick a plan from `GET /plans`, or one listed by `GET /subscription/offers`. See [plans offered to a workspace](../guides/billing.mdx#plans-offered-to-a-workspace)
+
+#### Email sign-in refusals
+
+| `code` | Status | Meaning |
+|--------|--------|---------|
+| `email_sign_in_disabled` | 403 | `POST /auth/email/start` or `/verify` on a server that does not offer email sign-in. `GET /auth/config` reports it in `email_sign_in`. Use another sign-in method |
+| `no_account` | 404 | `POST /auth/email/verify` proved an address that has no account. Nothing was created and the attempt is still good: send the same code or secret with `create: true` to open one |
+
+The same call answers the [registration refusals](#registration-and-invitation-refusals) below when the address has no account and the deployment would not create one, and `password_change_required` for an account whose issued initial password has not been replaced.
 
 #### Registration and invitation refusals
 

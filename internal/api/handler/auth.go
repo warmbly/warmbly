@@ -55,6 +55,45 @@ func (h *Handler) LoginConfirm(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// EmailSignInStart emails a sign-in link and code.
+func (h *Handler) EmailSignInStart(c *gin.Context) {
+	var data auth.EmailSignInStart
+	if err := c.ShouldBindJSON(&data); err != nil {
+		errx.Handle(c, errx.InvalidBody(err))
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request.Context(), authRequestTimeout)
+	defer cancel()
+
+	resp, err := h.AuthService.EmailSignInStart(ctx, &data, c.ClientIP())
+	if err != nil {
+		errx.Handle(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// EmailSignInVerify completes one. No captcha, like /login/confirm: the
+// signed, single-use session from the start is the proof.
+func (h *Handler) EmailSignInVerify(c *gin.Context) {
+	var data auth.EmailSignInVerify
+	if err := c.ShouldBindJSON(&data); err != nil {
+		errx.Handle(c, errx.InvalidBody(err))
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request.Context(), authRequestTimeout)
+	defer cancel()
+
+	resp, err := h.AuthService.EmailSignInVerify(ctx, &data, auth.SignupOrigin{IP: c.ClientIP(), UserAgent: c.Request.UserAgent()})
+	if err != nil {
+		errx.Handle(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
 // LoginInitialPassword answers a password_change_required sign-in. Public
 // like /login/confirm: the single-use challenge from LoginStart is the proof.
 func (h *Handler) LoginInitialPassword(c *gin.Context) {

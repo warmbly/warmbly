@@ -124,6 +124,7 @@ var (
 	blockElements  = regexp.MustCompile(`(?i)</(p|div|tr|h[1-6]|li|table|blockquote)>|<br\s*/?>`)
 	anchorTag      = regexp.MustCompile(`(?is)<a\b[^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>`)
 	dropElements   = regexp.MustCompile(`(?is)<(script|style|head)\b.*?</(script|style|head)>`)
+	hiddenPreview  = regexp.MustCompile(`(?is)<span style="display:none[^>]*>.*?</span>`)
 	anyTag         = regexp.MustCompile(`(?s)<[^>]*>`)
 	blankLineRun   = regexp.MustCompile(`\n{3,}`)
 	trailingSpaces = regexp.MustCompile(`[ \t]+\n`)
@@ -134,6 +135,7 @@ var (
 // carrying a reset or invite URL.
 func htmlToPlainText(html string) string {
 	s := dropElements.ReplaceAllString(html, "")
+	s = hiddenPreview.ReplaceAllString(s, "")
 	s = anchorTag.ReplaceAllString(s, "$2 <$1>")
 	s = blockElements.ReplaceAllString(s, "\n")
 	s = anyTag.ReplaceAllString(s, "")
