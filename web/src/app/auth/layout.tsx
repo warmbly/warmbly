@@ -42,7 +42,12 @@ export default function AuthLayout({
     // A reset link is opened from mail, often in the browser that is signed in; a portal sign-in may use another account,
     // and an emailed link knows only after opening whether it was for a portal.
     const portalHandoff = useLocation({ select: (l) => new URLSearchParams(l.searchStr).has("portal") });
-    const opensSignedIn = pathname.startsWith("/auth/reset-password") || pathname.startsWith("/auth/email") || portalHandoff;
+    // The sign-in page clears the link from history once it has it, so the layout remembers that one was opened.
+    const holdsEmailLink = useLocation({ select: (l) => !!l.state.email_link });
+    const [openedEmailLink, setOpenedEmailLink] = React.useState(holdsEmailLink);
+    if (holdsEmailLink && !openedEmailLink) setOpenedEmailLink(true);
+    const opensSignedIn =
+        pathname.startsWith("/auth/reset-password") || pathname.startsWith("/auth/email") || portalHandoff || holdsEmailLink || openedEmailLink;
     if (redirectIfAuthenticated && !opensSignedIn && getToken()) {
         return <Navigate to="/app/emails" replace />;
     }
