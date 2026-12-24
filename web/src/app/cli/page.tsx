@@ -76,7 +76,10 @@ function Request({ info }: { info: CLIAuthCode }) {
     const [outcome, setOutcome] = React.useState<"approved" | "denied" | null>(null);
 
     const workspaces = orgs.data ?? [];
-    const org = workspaces.find((o) => o.id === picked) ?? workspaces[0];
+    // Held from the first load, so a list that refreshes never moves the request to another workspace.
+    const [first, setFirst] = React.useState("");
+    if (!first && workspaces[0]) setFirst(workspaces[0].id);
+    const org = workspaces.find((o) => o.id === (picked || first));
     const pending = info.status === "pending";
     const grant = useCLIAuthGrant(info.user_code, org?.id ?? "", pending && !outcome);
     const name = info.client_name || "Warmbly CLI";
@@ -114,7 +117,10 @@ function Request({ info }: { info: CLIAuthCode }) {
     }
     if (orgs.isLoading || (!picked && grant.isLoading)) return <ConsentLoading />;
     if (!org) {
-        return <Status icon={ShieldAlertIcon} title="This request can’t be completed" text={orgs.isError ? "Your workspaces could not be loaded. Reload the page to try again." : "You are not a member of any workspace yet."} />;
+        const text = orgs.isError
+            ? "Your workspaces could not be loaded. Reload the page to try again."
+            : workspaces.length ? "You no longer have access to that workspace. Reload the page to pick another." : "You are not a member of any workspace yet.";
+        return <Status icon={ShieldAlertIcon} title="This request can’t be completed" text={text} />;
     }
 
     const several = workspaces.length > 1;

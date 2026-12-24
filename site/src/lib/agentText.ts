@@ -217,17 +217,19 @@ export function authMd(): string {
     'The same sign-in over HTTP, against `https://api.warmbly.com/v1`:',
     '',
     '1. `POST /auth/agent/start` with `{"email": "jane@example.com", "client_name": "Your agent\'s name"}`. Keep `session` and `device_code`, and send the person `verification_uri_complete`.',
-    '2. With the code: `POST /auth/agent/verify` with `{"session", "device_code", "code"}` returns the API key in `token`, once.',
-    '3. With the link: `POST /auth/cli/poll` with `{"device_code"}` every `interval` seconds. It returns the key in `token` after they approve.',
+    '2. With the code: `POST /auth/agent/verify` with `{"session": "<session>", "device_code": "<device_code>", "code": "123456"}` returns the API key in `token`, once.',
+    '3. With the link: `POST /auth/cli/poll` with `{"device_code": "<device_code>"}` every `interval` seconds. It returns the key in `token` after they approve.',
     '',
-    'Send the key as `Authorization: Bearer <token>`. If a start is refused with 403 or 429, `POST /auth/cli/code` opens the approval link alone.',
+    'Send the key as `Authorization: Bearer <token>`. If a start is refused with 403 or 429, `POST /auth/cli/code` with `{"client_name": "Your agent\'s name", "scopes": 91335139071}` opens the approval link alone.',
+    '',
+    'Both starts take `scopes`, a number. 91335139071 is the default set above and 546601697279 is full access, which only the link can grant.',
     '',
     '## More',
     '',
     `- [CLI reference](${DOCS}/api/cli/)`,
     `- [API reference](${DOCS}/openapi.json)`,
     '- MCP clients can connect to `https://api.warmbly.com/v1/mcp` with OAuth instead.',
-    '- Self-hosted instance: add `--hostname <host>` to the first command. Its operator decides whether new accounts are open.',
+    '- Self-hosted instance: add `--hostname <host>` to `warmbly auth login --email` in step 2. Its operator decides whether new accounts are open.',
   ].join('\n');
 }
 

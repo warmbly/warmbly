@@ -191,11 +191,11 @@ func (s *service) PollCode(ctx context.Context, deviceCode string) (*models.CLIA
 	res.Scopes = code.Scopes
 	res.ScopeNames = code.ScopeNames
 	res.OrganizationID = code.OrganizationID
+	res.APIKeyID = code.APIKeyID
 
 	// Identity is a convenience for `warmbly auth status`, not part of the
 	// grant, so a lookup failure must not lose the user their token.
 	if key, kerr := s.keys.ValidateKey(ctx, secret); kerr == nil && key != nil {
-		res.APIKeyID = &key.ID
 		res.UserID = &key.UserID
 		if u, uerr := s.users.GetUser(ctx, key.UserID); uerr == nil && u != nil {
 			res.UserEmail = u.VisibleEmail()
