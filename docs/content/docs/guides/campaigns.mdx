@@ -664,7 +664,7 @@ Two more controls keep the rules honest:
 - **Only after** is the sample floor. No rule fires below this many sends in the window, because one bounce out of four is not a `25%` bounce rate. Default `50`.
 - **Measured over the last** is the rolling window in days. `0` measures the campaign's whole history. Default `7`.
 
-A bounce here is one that says something about the campaign: an address that does not exist, one Warmbly cannot classify, or a provider refusing the sender for spam, policy or reputation. A full mailbox or a temporary failure still counts in the campaign's bounce numbers but never toward a pause. The workspace's own bounce auto-pause (`pause_bounce_rate_threshold` in the bounce pipeline settings, `8%` by default) counts the same bounces.
+A bounce here is one that says something about the campaign: an address that does not exist, one Warmbly cannot classify, or a provider refusing the sender for spam, policy or reputation. A full mailbox or a temporary failure still counts in the campaign's bounce numbers but never toward a pause. A refusal the provider gave before accepting the email is a failed send that is offered again, so it counts in neither. Both rules measure bounces of the sends in their window, so a late bounce on an older send does not raise the rate. The workspace's own bounce auto-pause (`pause_bounce_rate_threshold` in the bounce pipeline settings, `8%` by default) counts the same bounces.
 
 Setting a rate to `0` turns that rule off. The check runs every 15 minutes, and when several bands are breached at once the campaign is paused with the most damaging reason attached: complaints first, then bounces, then replies.
 
