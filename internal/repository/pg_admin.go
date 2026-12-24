@@ -1400,7 +1400,7 @@ func (r *adminRepository) SearchCampaigns(ctx context.Context, search *models.Ad
 		whereClause += " AND EXISTS (SELECT 1 FROM campaign_leads cl WHERE cl.campaign_id = c.id)"
 	}
 	if search.HasBounces {
-		whereClause += " AND EXISTS (SELECT 1 FROM campaign_contact_progress ccp WHERE ccp.campaign_id = c.id AND ccp.bounced_at IS NOT NULL)"
+		whereClause += " AND EXISTS (SELECT 1 FROM campaign_contact_progress ccp WHERE ccp.campaign_id = c.id AND " + progressBounced + ")"
 	}
 
 	addInt := func(frag string, v *int) {
@@ -1481,7 +1481,7 @@ func (r *adminRepository) SearchCampaigns(ctx context.Context, search *models.Ad
 			(SELECT COUNT(*) FROM campaign_contact_progress ccp WHERE ccp.campaign_id = c.id AND ccp.opened_at IS NOT NULL),
 			(SELECT COUNT(*) FROM campaign_contact_progress ccp WHERE ccp.campaign_id = c.id AND ccp.clicked_at IS NOT NULL),
 			(SELECT COUNT(*) FROM campaign_contact_progress ccp WHERE ccp.campaign_id = c.id AND ccp.replied_at IS NOT NULL),
-			(SELECT COUNT(*) FROM campaign_contact_progress ccp WHERE ccp.campaign_id = c.id AND ccp.bounced_at IS NOT NULL)
+			(SELECT COUNT(*) FROM campaign_contact_progress ccp WHERE ccp.campaign_id = c.id AND ` + progressBounced + `)
 		FROM campaigns c
 		JOIN users u ON u.id = c.user_id
 		LEFT JOIN organizations o ON o.id = c.organization_id

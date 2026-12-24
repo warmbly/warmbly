@@ -1439,7 +1439,7 @@ func (r *campaignProgressRepository) GetCampaignProgress(ctx context.Context, ca
 			COUNT(*) FILTER (WHERE ccp.opened_at IS NOT NULL AND NOT ccp.opened_machine) AS emails_opened,
 			COUNT(*) FILTER (WHERE ccp.clicked_at IS NOT NULL) AS emails_clicked,
 			COUNT(*) FILTER (WHERE ccp.replied_at IS NOT NULL) AS emails_replied,
-			COUNT(*) FILTER (WHERE ccp.bounced_at IS NOT NULL) AS emails_bounced,
+			COUNT(*) FILTER (WHERE ` + progressBounced + `) AS emails_bounced,
 			COUNT(*) FILTER (WHERE ccp.complained_at IS NOT NULL) AS emails_complained
 		FROM campaign_contact_progress ccp
 		-- At most one match per row (sequences.id is the key), so no row is duplicated or dropped.
@@ -1469,15 +1469,16 @@ func (r *campaignProgressRepository) GetCampaignProgress(ctx context.Context, ca
 
 // GetCampaignRollingRates returns send/bounce/complaint counts for a campaign
 // within the window [since, now], computed from the per-contact progress
-// timestamps so the breaker can react to recent behaviour.
+// timestamps so the breaker can react to recent behaviour. A bounce is one an
+// auto-pause counts; a zero since covers the campaign's whole history.
 func (r *campaignProgressRepository) GetCampaignRollingRates(ctx context.Context, campaignID uuid.UUID, since time.Time) (*CampaignRollingRates, error) {
 	query := `
 		SELECT
-			COUNT(*) FILTER (WHERE sent_at IS NOT NULL AND sent_at >= $2)             AS sent,
-			COUNT(*) FILTER (WHERE bounced_at IS NOT NULL AND bounced_at >= $2)       AS bounced,
-			COUNT(*) FILTER (WHERE complained_at IS NOT NULL AND complained_at >= $2) AS complained
-		FROM campaign_contact_progress p
-		WHERE campaign_id = $1 AND ` + progressIsEmailStep("p") + `
+			COUNT(*) FILTER (WHERE ccp.sent_at >= $2)       AS sent,
+			COUNT(*) FILTER (WHERE ccp.bounced_at >= $2 OR ` + progressBounceEvent(providerBlocked+` AND de.created_at >= $2`) + `) AS bounced,
+			COUNT(*) FILTER (WHERE ccp.complained_at >= $2) AS complained
+		FROM campaign_contact_progress ccp
+		WHERE ccp.campaign_id = $1 AND ` + progressIsEmailStep("ccp") + `
 	`
 	out := &CampaignRollingRates{}
 	err := resultDB(ctx, r.db).QueryRow(ctx, query, campaignID, since).Scan(&out.Sent, &out.Bounced, &out.Complained)
