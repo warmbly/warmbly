@@ -176,7 +176,7 @@ That emails you a 6-digit code and gives the agent an approval link. Use whichev
 
 Both last ten minutes. Without a terminal to ask at, the first command prints both options and returns, and keeps the sign-in at 0600 until the second command finishes it. At a terminal the same command prompts for the code. Add `--json` for output a program can read.
 
-The agent asks for the access it needs. By default that is everything except starting campaigns, sending or replying, buying domains, mailboxes or social seats, using your GraphKit tools, managing members and creating keys. An agent that needs those too adds `--scopes full`, or names the [scopes](#scopes), and the approval page shows you what it asked for:
+The agent asks for the access it needs. By default that is everything except starting campaigns, sending or replying, sharing or emailing reports, buying domains, mailboxes or social seats, using your GraphKit tools, managing members and creating keys. An agent that needs those too adds `--scopes full`, or names the [scopes](#scopes), and the approval page shows you what it asked for:
 
 ```bash
 warmbly auth login --email jane@example.com --scopes full

@@ -96,12 +96,12 @@ const GROUPS: Group[] = [
         icon: ChartColumnIcon,
         scopes: {
             read_analytics: "view analytics",
-            manage_reports: "create and share reports",
+            manage_reports: "create, share and email reports",
             read_audit_logs: "view the audit log",
             read_team: "view your team",
         },
         summaries: [
-            { scopes: ["read_analytics", "manage_reports", "read_audit_logs", "read_team"], text: "Create and share reports. View analytics, your team and the audit log." },
+            { scopes: ["read_analytics", "manage_reports", "read_audit_logs", "read_team"], text: "Create, share and email reports. View analytics, your team and the audit log." },
             { scopes: ["read_analytics", "read_audit_logs", "read_team"], text: "View analytics, your team and the audit log." },
         ],
     },
@@ -119,7 +119,7 @@ const GROUPS: Group[] = [
     },
 ];
 
-const REACHES_PEOPLE_OR_MONEY = ["send_campaigns", "write_unibox", "manage_store", "manage_social", "graphkit"];
+const REACHES_PEOPLE_OR_MONEY = ["send_campaigns", "write_unibox", "manage_reports", "manage_store", "manage_social", "graphkit"];
 
 function sentence(parts: string[]): string {
     const joined = new Intl.ListFormat("en-GB", { type: "conjunction", style: "long" }).format(parts);

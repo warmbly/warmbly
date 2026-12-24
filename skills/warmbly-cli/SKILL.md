@@ -58,7 +58,7 @@ warmbly auth login --wait          # they approved the link: connects their acco
 - Never guess an address or a code, and never ask for their password.
 
 Ask for the access the job needs. By default the key cannot start campaigns,
-send, reply, buy anything or use GraphKit tools. If the person wants one of
+send, reply, share or email reports, buy anything or use GraphKit tools. If the person wants one of
 those, add `--scopes full` to the first command, or name the scopes. Only
 approving the link grants them; a key from the code never holds them. `warmbly auth
 status` shows its scopes. When the person asks for something it lacks, `warmbly

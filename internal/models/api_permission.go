@@ -282,6 +282,7 @@ func APIPermissionsFor(m *OrganizationMember) uint64 {
 const AppGrantableScopes = AllAPIPermissionsMask &^ (APIPermAPIKeys | APIPermManageTeam)
 
 // AgentSignInScopes is the most a key from an emailed code may hold. What sends
-// mail or buys something needs its owner to approve the request in the browser.
+// mail to people (scheduled reports too) or buys something needs its owner to
+// approve the request in the browser.
 const AgentSignInScopes = AppGrantableScopes &^
-	(APIPermSendCampaigns | APIPermWriteUnibox | APIPermManageStore | APIPermManageSocial | APIPermGraphKit)
+	(APIPermSendCampaigns | APIPermWriteUnibox | APIPermManageReports | APIPermManageStore | APIPermManageSocial | APIPermGraphKit)
