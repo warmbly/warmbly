@@ -149,7 +149,7 @@ func (s *authService) EmailSignInVerify(ctx context.Context, data *EmailSignInVe
 		if subtle.ConstantTimeCompare([]byte(crypt.SHA256(data.Secret)), []byte(pending.LinkHash)) != 1 {
 			return nil, errx.ErrSession
 		}
-	} else if xerr := s.checkEmailSignInCode(ctx, sessKey, address, data.Code, pending.CodeHash, time.Until(claims.ExpiresAt.Time)); xerr != nil {
+	} else if xerr := s.checkEmailedCode(ctx, sessKey, getEmailSignInFailureKey(address), data.Code, pending.CodeHash, time.Until(claims.ExpiresAt.Time)); xerr != nil {
 		return nil, xerr
 	}
 
@@ -185,11 +185,10 @@ func (s *authService) EmailSignInVerify(ctx context.Context, data *EmailSignInVe
 	}}, nil
 }
 
-// checkEmailSignInCode charges the session and the address before the code is
-// compared. The code is this sign-in's only secret, so the address carries its
-// own budget: a fresh session never buys fresh guesses.
-func (s *authService) checkEmailSignInCode(ctx context.Context, sessKey, address, code, codeHash string, ttl time.Duration) *errx.Error {
-	failKey := getEmailSignInFailureKey(address)
+// checkEmailedCode charges the session and the address (failKey) before the
+// code is compared. The code is the sign-in's only secret, so the address
+// carries its own budget: a fresh session never buys fresh guesses.
+func (s *authService) checkEmailedCode(ctx context.Context, sessKey, failKey, code, codeHash string, ttl time.Duration) *errx.Error {
 	if ok, xerr := s.reserveAttempt(ctx, sessKey+":tries", EmailSignInAttempts, ttl); xerr != nil {
 		return xerr
 	} else if !ok {

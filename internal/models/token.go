@@ -176,6 +176,31 @@ type EmailSignInPending struct {
 	Acquisition *OrgAcquisition `json:"acquisition,omitempty"`
 }
 
+// AgentSignInSession is what an agent sign-in starts with: the browser approval
+// handshake, plus the session the emailed code goes with.
+type AgentSignInSession struct {
+	CLIAuthStartResponse
+	Session   string    `json:"session"`
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// DevCode is the emailed code, on a development instance with AUTH_SHOW_CODES.
+	DevCode string `json:"dev_code,omitempty"`
+}
+
+// AgentSignInResult is the key of the account an agent's code opened.
+type AgentSignInResult struct {
+	CLIAuthPollResponse
+	Created bool `json:"created"`
+}
+
+// AgentSignInPending is the Redis-backed state behind an AgentSignInSession.
+type AgentSignInPending struct {
+	CodeHash   string `json:"code_hash"`
+	Nonce      string `json:"nonce"`
+	UserCode   string `json:"user_code"`
+	DeviceHash string `json:"device_hash"`
+}
+
 type LoginSession struct {
 	CodeHash string `json:"code_hash"`
 	Nonce    string `json:"nonce"`

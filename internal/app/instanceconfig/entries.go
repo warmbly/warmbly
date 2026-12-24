@@ -503,10 +503,16 @@ var table = []Entry{
 		Resolve: func(rt *Runtime) string { return yesNo(policy(rt).SSOAutoProvision) },
 	},
 	{
-		Key: "AUTH_IP_RATE_LIMIT", Group: GroupAuth, RuntimeChangeable: ChangePerRequest,
+		Key: "AUTH_IP_RATE_LIMIT", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
 		Effect:     "Unauthenticated auth requests allowed per IP per 15 minutes.",
 		DocsAnchor: docsSignIn,
 		Resolve:    envOr("AUTH_IP_RATE_LIMIT", "60"),
+	},
+	{
+		Key: "AGENT_SIGN_IN_IP_RATE_LIMIT", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Agent sign-ins one IP may start per hour.",
+		DocsAnchor: docsSignIn,
+		Resolve:    envOr("AGENT_SIGN_IN_IP_RATE_LIMIT", "20"),
 	},
 	{
 		Key: "WEBAUTHN_RP_ID", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,

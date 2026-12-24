@@ -281,7 +281,7 @@ const selectOrgRoute = standalone("select-org", () => import("./app/select-org/p
 const inviteRoute = standalone("invite", () => import("./app/invite/page"), "Join workspace");
 const connectRoute = standalone("connect", () => import("./app/connect/page"), "Connect");
 // Where `warmbly auth login` sends the browser to approve its code.
-const cliRoute = standalone("cli", () => import("./app/cli/page"), "Authorize CLI");
+const cliRoute = standalone("cli", () => import("./app/cli/page"), "Authorize access");
 // Where a "confirm it is you" provider window reports back to the dashboard tab.
 const reauthCompleteRoute = standalone("reauth/complete", () => import("./app/reauth/complete/page"), "Confirm it is you");
 // The main address's sign-in for an agency portal, and the portal page that takes its one-time code.

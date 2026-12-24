@@ -280,3 +280,9 @@ func APIPermissionsFor(m *OrganizationMember) uint64 {
 
 // AppGrantableScopes is every scope a third-party app may be granted. Keys and members stay with people: either would outlive revoking the app.
 const AppGrantableScopes = AllAPIPermissionsMask &^ (APIPermAPIKeys | APIPermManageTeam)
+
+// AgentSignInScopes is the most a key from an emailed code may hold. What sends
+// mail to people (scheduled reports too) or buys something needs its owner to
+// approve the request in the browser.
+const AgentSignInScopes = AppGrantableScopes &^
+	(APIPermSendCampaigns | APIPermWriteUnibox | APIPermManageReports | APIPermManageStore | APIPermManageSocial | APIPermGraphKit)

@@ -25,6 +25,13 @@ const (
 	EmailSignInFailureLimit = 20
 	EmailSignInFailureTTL   = 24 * time.Hour
 
+	// Agent sign-ins carry no captcha, so starts are bounded per address and
+	// across the instance as well as per source IP on the route.
+	AgentSignInAddressLimit  = 5
+	AgentSignInAddressTTL    = 24 * time.Hour
+	AgentSignInInstanceLimit = 300
+	AgentSignInInstanceTTL   = 1 * time.Hour
+
 	AuthSessionTTL   = 10 * time.Minute
 	AuthEmailTTL     = 30 * time.Minute
 	AuthEmailLimit   = 5

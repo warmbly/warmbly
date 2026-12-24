@@ -1,7 +1,8 @@
 ---
 import ScaledStage from '../../ScaledStage.astro';
+import Photo from '../../Photo.astro';
 import Glyph from '../Glyph.astro';
-import { WINDOW, FLOAT, EYEBROW } from '../../../lib/scene';
+import { WINDOW } from '../../../lib/scene';
 
 /**
  * The warmbly CLI (docs/content/docs/api/cli.mdx): a browser sign-in, the
@@ -27,7 +28,11 @@ const lines: Line[] = [
   { t: 'warmbly campaign start 0d5a3e8f…', k: 'cmd' },
   { t: '`warmbly campaign start` sends real mail. Continue? [y/N]', k: 'warn' },
 ];
-const scopes = ['Read campaigns', 'Write campaigns', 'Read contacts', 'Read unibox', 'Send campaigns'];
+const access = [
+  { icon: 'layers', title: 'Work in your workspace', text: 'Contacts, deals, campaigns, mailboxes, inbox, reports and integrations.' },
+  { icon: 'send', title: 'Send and spend for you', text: 'Launch campaigns, send email, buy with your balance and use AI.' },
+  { icon: 'settings', title: 'Manage your team and API keys', text: 'Invite and remove members and create and revoke keys.' },
+] as const;
 ---
 <ScaledStage w={680} h={510} photo="frost-blue">
   <div class={`${WINDOW} left-[30px] top-[44px] w-[680px] h-[480px]`}>
@@ -49,27 +54,33 @@ const scopes = ['Read campaigns', 'Write campaigns', 'Read contacts', 'Read unib
     </div>
   </div>
 
-  <!-- The browser half of auth login: the code matches, and the scopes are shown. -->
+  <!-- The browser half of auth login: the code matches, and the access is listed. -->
   <div class="enter-fade absolute left-[436px] top-[18px] w-[226px]" style="--d:900ms">
-    <div class="float-layer overflow-hidden rounded-[10px] bg-white ring-1 ring-slate-900/[0.07] shadow-[0_24px_60px_-26px_rgba(15,23,42,0.5)]">
-      <div class="px-3.5 pt-3.5">
-        <div class="text-[14px] font-semibold tracking-[-0.02em] text-slate-900">Authorize this terminal</div>
-        <div class="mt-2.5 flex items-center gap-2.5 rounded-lg border border-slate-200 bg-gradient-to-b from-sky-50/60 to-white px-2.5 py-2">
-          <span class="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-slate-900 text-white"><Glyph name="terminal" size={13} /></span>
-          <div class="min-w-0 flex-1">
-            <div class="truncate text-[11.5px] font-semibold text-slate-900">Warmbly CLI</div>
-            <div class="truncate text-[10px] text-slate-500">jane-macbook</div>
-          </div>
-          <span class="font-mono text-[9.5px] tracking-[0.14em] text-slate-400">K4TM-9RQD</span>
-        </div>
-        <div class={`mt-3 ${EYEBROW}`}>This terminal will be able to</div>
-        <div class="mt-1.5 flex flex-wrap gap-1">
-          {scopes.map((s) => <span class="inline-flex h-5 items-center rounded-md bg-slate-100 px-1.5 text-[10px] text-slate-700">{s}</span>)}
-        </div>
+    <div class="float-layer overflow-hidden rounded-[12px] bg-white ring-1 ring-slate-900/[0.07] shadow-[0_24px_60px_-26px_rgba(15,23,42,0.5)]">
+      <div class="relative isolate overflow-hidden bg-[#e9f4f1] p-3.5 text-[#102e36]">
+        <Photo name="lake-mist" sizes="226px" class="absolute inset-0 -z-10 h-full w-full object-cover [mask-image:linear-gradient(100deg,transparent_25%,#0009_85%,#000c)]" />
+        <span class="inline-flex size-7 items-center justify-center rounded-lg bg-white text-slate-700"><Glyph name="terminal" size={14} /></span>
+        <div class="mt-2 text-[14px] font-semibold leading-[1.15] tracking-[-0.04em]">Warmbly CLI wants access to Acme</div>
+        <div class="mt-1.5 text-[10px] leading-[1.45] text-[#254750]">Says it’s on jane-macbook</div>
       </div>
-      <div class="mt-3 flex items-center gap-1.5 border-t border-slate-100 px-3.5 py-2.5">
-        <span class="h-7 px-2 rounded-md border border-slate-200 inline-flex items-center gap-1 text-[11px] text-slate-700"><Glyph name="x" size={11} />Decline</span>
-        <span class="h-7 flex-1 rounded-md bg-sky-600 inline-flex items-center justify-center gap-1 text-[11px] font-medium text-white"><Glyph name="check" size={11} />Authorize terminal</span>
+      <div class="px-3.5 pb-3.5 pt-3">
+        <div class="text-[12px] font-semibold tracking-[-0.02em] text-slate-900">Requested access</div>
+        <div class="mt-0.5 divide-y divide-slate-200">
+          {access.map((a) => (
+            <div class="flex items-start gap-2 py-2">
+              <Glyph name={a.icon} size={12} class="mt-px text-slate-600" />
+              <div class="min-w-0">
+                <div class="text-[10.5px] font-semibold leading-[1.35] text-slate-800">{a.title}</div>
+                <div class="text-[10px] leading-[1.4] text-slate-600">{a.text}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div class="mt-1.5 flex gap-1.5 text-[11px] font-semibold">
+          <span class="inline-flex h-7 flex-1 items-center justify-center rounded-md border border-slate-300 text-slate-800">Deny</span>
+          <span class="inline-flex h-7 flex-[1.3] items-center justify-center rounded-md bg-[#123d47] text-white">Authorize</span>
+        </div>
+        <div class="mt-2 text-center text-[9px] text-slate-500">Your code is <span class="font-mono font-medium text-slate-700">K4TM-9RQD</span></div>
       </div>
     </div>
   </div>

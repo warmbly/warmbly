@@ -39,6 +39,16 @@ All three produce the same thing: a `wmbly_` key with a scope bitmask, listed un
 
 Codes expire after ten minutes, both halves are per-IP rate limited, and the `device_code` is stored hashed. Anything else can drive the same flow: it is two public endpoints and a browser.
 
+### The agent sign-in
+
+An AI agent has no browser and often works for someone who has no account yet, so it can drive the same handshake with an email address:
+
+1. The agent calls `POST /v1/auth/agent/start` with the address. It gets back everything `/v1/auth/cli/code` returns plus a `session`, and the address is emailed a 6-digit code.
+2. If the person has no account, they read the code to the agent, which calls `POST /v1/auth/agent/verify`. That opens their account and answers with the key.
+3. If they have an account, they open `verification_uri_complete` and approve, and the agent polls `/v1/auth/cli/poll` as the CLI does. Verifying a code for an address that already has an account answers `agent_approval_required`.
+
+A key from the emailed code always leaves out the scopes that start campaigns, send or reply, share or email reports, buy domains, mailboxes or social seats, use GraphKit tools, manage members or create keys: `SEND_CAMPAIGNS`, `WRITE_UNIBOX`, `MANAGE_REPORTS`, `MANAGE_STORE`, `MANAGE_SOCIAL`, `GRAPHKIT`, `MANAGE_TEAM` and `API_KEYS`. An agent that needs them names them in `scopes`, and the owner grants them by approving the link, which shows what was asked for. Leave `scopes` out and the link asks for the same set as the code. The [reference](./reference/account-org.mdx#sign-in-from-an-agent) has the requests, and `https://warmbly.com/auth.md` is the version written for the agent.
+
 ### Ending a key
 
 `DELETE /v1/api-keys/:id` revokes any key in the workspace and needs the `API_KEYS` scope. `DELETE /v1/api-keys/self` revokes the key the call was made with and needs no scope at all, so a narrowly scoped credential can always end itself. This is what `warmbly auth logout` uses.

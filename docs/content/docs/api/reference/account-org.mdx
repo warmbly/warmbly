@@ -185,6 +185,57 @@ Keep `session` on the device that asked. The link opens `<APP_URL>/auth/email#id
 
 The response has the shape of a completed [`/auth/login`](#start-login), a `token` pair or a `two_fa_required` challenge, plus `created`, which is `true` when an account was opened. The attempt lasts ten minutes and signs in once, so a repeat after success is refused rather than signed in twice.
 
+### Sign in from an agent
+
+`POST /auth/agent/start` emails a 6-digit code to the person an AI agent is working for and opens the [CLI's browser approval](../cli.mdx#signing-in). `POST /auth/agent/verify` takes the code, opens an account for an address that has none, and returns its API key. It needs [email sign-in](#sign-in-by-email) to be on.
+
+Auth: public (not available to API keys). There is no captcha, so starts are limited: 20 an hour from one IP address, 5 a day to one email address, and an hourly cap across the instance.
+
+`POST /auth/agent/start` takes:
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `email` | string | yes | The person's address. The answer is the same whether or not it has an account. |
+| `client_name` | string | no | What the key is called, shown on the approval page. Defaults to `AI agent`. |
+| `hostname` | string | no | The machine the agent runs on, up to the first dot. |
+| `scopes` | integer | no | The [scope bitmask](../permissions.mdx) to ask for. The approval link asks for all of them. A key from the emailed code holds only the ones [an agent may start with](../authentication.mdx), which is also the default. |
+
+```json
+{
+  "session": "eyJhbGciOiJIUzI1NiIs...",
+  "expires_at": "2026-06-12T12:10:00Z",
+  "device_code": "Zk3v...",
+  "user_code": "K4TM-9RQD",
+  "verification_uri": "https://app.warmbly.com/cli",
+  "verification_uri_complete": "https://app.warmbly.com/cli?code=K4TM-9RQD",
+  "expires_in": 600,
+  "interval": 3
+}
+```
+
+Keep `session` and `device_code` private. `POST /auth/agent/verify` takes:
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `session` | string | yes | From the start. |
+| `device_code` | string | yes | From the start. |
+| `code` | string | yes | The 6-digit code the person read out. |
+
+```json
+{
+  "status": "approved",
+  "token": "wmbly_...",
+  "api_key_id": "2b0c...",
+  "scope_names": ["READ_EMAILS", "READ_CAMPAIGNS"],
+  "user_email": "jane@example.com",
+  "organization_id": "60ce...",
+  "organization_name": "jane's Organization",
+  "created": true
+}
+```
+
+The key is returned once. An address that already has an account answers [`agent_approval_required`](../error-codes.mdx#agent-sign-in-refusals): its owner opens `verification_uri_complete`, and `POST /auth/cli/poll` with the `device_code` returns the key after they approve. Polling works for a new person too, since they can create an account from that page.
+
 ### Start registration
 
 `POST /auth/register`

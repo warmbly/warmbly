@@ -131,3 +131,44 @@ test("the sign-in email", async ({ page, request, proof }) => {
   await proof.dwell();
   await proof.shot("email-dark", { caption: "The same email in a mail app's dark mode" });
 });
+
+// The Full access preset in docs/content/docs/api/permissions.mdx.
+const FULL_ACCESS = 546601697279;
+
+test("an AI agent signs someone up", async ({ page, request, proof }) => {
+  const address = `sam.${Date.now()}@acme.test`;
+  const res = await request.post(`${env.apiURL}/v1/auth/agent/start`, { data: { email: address, client_name: "AI agent", hostname: "workbench", scopes: FULL_ACCESS } });
+  expect(res.status()).toBe(201);
+  const start = await res.json();
+
+  let id = "";
+  await expect.poll(async () => {
+    const found = await request.get(`${env.mailpitURL}/api/v1/search?query=${encodeURIComponent(`to:"${address}"`)}&limit=1`);
+    id = (await found.json()).messages[0]?.ID ?? "";
+    return id;
+  }, { timeout: 20_000 }).not.toBe("");
+  await page.goto(`${env.mailpitURL}/view/${id}.html`);
+  await expect(page.getByRole("heading", { name: "Connect your agent" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await proof.chapter("From an agent", "Read the code to the agent, or approve its link");
+  await proof.dwell();
+  await proof.shot("agent-email", { caption: "The code someone reads to the agent setting Warmbly up for them" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await proof.shot("agent-email-dark", { caption: "The same email in dark mode" });
+  await page.emulateMedia({ colorScheme: "light" });
+
+  await page.goto(start.verification_uri_complete);
+  await page.getByPlaceholder("name@company.com").pressSequentially(env.email, { delay: 20 });
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("button", { name: /^Use \d{6}$/ }).click();
+  await expect(page.getByRole("heading", { name: /wants access to/ })).toBeVisible({ timeout: 20_000 });
+  await proof.dwell();
+  await proof.shot("agent-approval", { caption: "Someone with an account approves the link instead, and sees what the agent asked for, here full access" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("button", { name: "Authorize", exact: true })).toBeVisible();
+  await proof.shot("agent-approval-phone", { caption: "The same request on a phone" });
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.getByRole("button", { name: "Authorize", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "AI agent is connected" })).toBeVisible();
+  await proof.shot("agent-approved", { caption: "Approved: the agent picks its key up by itself" });
+});

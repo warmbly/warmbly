@@ -115,7 +115,7 @@ func (h *Handler) CLIAuthApproveCode(c *gin.Context) {
 		}
 	}
 
-	code, xerr := h.CLIAuthService.ApproveCode(c.Request.Context(), c.Param("code"), orgID, userID)
+	code, xerr := h.CLIAuthService.ApproveCode(c.Request.Context(), c.Param("code"), orgID, userID, models.AllAPIPermissionsMask)
 	if xerr != nil {
 		errx.JSON(c, xerr)
 		return

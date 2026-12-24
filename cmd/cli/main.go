@@ -88,7 +88,7 @@ func reportError(io *iostreams.IOStreams, err error) int {
 			// A standing on the account or workspace, not a missing scope; the message says what to do.
 			return 4
 		case apiErr.Status == 403:
-			fmt.Fprintln(io.ErrOut, io.Gray("The key is missing a scope for this call. `warmbly auth refresh` re-runs the sign-in and can ask for more."))
+			fmt.Fprintln(io.ErrOut, io.Gray("The key is missing a scope for this call. `warmbly auth refresh --scopes full` asks for more in the browser; --no-wait prints the link to pass on."))
 			return 4
 		}
 		return 1
