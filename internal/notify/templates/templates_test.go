@@ -16,7 +16,9 @@ var previewTime = time.Date(2026, time.July, 1, 9, 0, 0, 0, time.UTC)
 // ─── Base template (shared chrome) ───────────────────────────────
 
 func TestBaseTemplate_Structure(t *testing.T) {
-	html, err := GenerateLoginCodeHTML("000000")
+	t.Setenv("APP_URL", "https://app.warmbly.com")
+
+	html, err := GenerateLoginCodeHTML("000000", 10*time.Minute)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -24,15 +26,13 @@ func TestBaseTemplate_Structure(t *testing.T) {
 	checks := []string{
 		"<!DOCTYPE html>",
 		"<html lang=\"en\">",
-		// Inline SVG logo, dashboard slate fill.
-		"<svg",
-		"M222.805 644.772",
-		"fill=\"#0f172a\"",
-		// Brae chrome: cream wrapper + white card + hairline border.
+		// The dashboard's own icon, hosted so every client shows it.
+		"/web-app-manifest-192x192.png",
+		// Grey wrapper, white card, hairline border.
 		"#f5f6f8",
 		"#ffffff",
 		"#e2e8f0",
-		"border-radius:8px",
+		"border-radius:12px",
 	}
 
 	for _, s := range checks {
@@ -45,7 +45,7 @@ func TestBaseTemplate_Structure(t *testing.T) {
 func TestBaseTemplate_BusinessDetails(t *testing.T) {
 	t.Setenv("DEPLOYMENT_MODE", "cloud")
 
-	html, err := GenerateLoginCodeHTML("000000")
+	html, err := GenerateLoginCodeHTML("000000", 10*time.Minute)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestBaseTemplate_SelfHostBranding(t *testing.T) {
 	t.Setenv("EMAIL_BRAND_LEGAL_ENTITY", "Acme GmbH")
 	t.Setenv("EMAIL_BRAND_WEBSITE_URL", "https://acme.example")
 
-	html, err := GenerateLoginCodeHTML("000000")
+	html, err := GenerateLoginCodeHTML("000000", 10*time.Minute)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestBaseTemplate_SelfHostBranding(t *testing.T) {
 
 func TestGenerateLoginCodeHTML(t *testing.T) {
 	code := "123456"
-	html, err := GenerateLoginCodeHTML(code)
+	html, err := GenerateLoginCodeHTML(code, 10*time.Minute)
 	if err != nil {
 		t.Fatalf("GenerateLoginCodeHTML returned error: %v", err)
 	}
@@ -130,12 +130,12 @@ func TestGenerateLoginCodeHTML(t *testing.T) {
 		substr string
 	}{
 		{"contains the verification code", code},
-		{"code monospace tracking", "letter-spacing:6px"},
-		{"heading", "Your login code"},
-		{"sign-in helper", "finish logging in"},
-		{"expiry notice", "Expires in 15 minutes"},
-		{"safety notice", "safely ignore"},
-		{"title tag", "<title>Your Login Code</title>"},
+		{"code monospace tracking", "letter-spacing:0.24em"},
+		{"heading", "Sign in to Warmbly"},
+		{"sign-in helper", "finish signing in"},
+		{"expiry notice", "expires in 10 minutes"},
+		{"safety notice", "Never share it"},
+		{"title tag", "<title>123456 is your Warmbly code</title>"},
 	}
 
 	for _, c := range checks {
@@ -148,12 +148,12 @@ func TestGenerateLoginCodeHTML(t *testing.T) {
 func TestGenerateLoginCodeHTML_DifferentCodes(t *testing.T) {
 	codes := []string{"000000", "999999", "ABC123", "1"}
 	for _, code := range codes {
-		html, err := GenerateLoginCodeHTML(code)
+		html, err := GenerateLoginCodeHTML(code, 10*time.Minute)
 		if err != nil {
-			t.Fatalf("GenerateLoginCodeHTML(%q) returned error: %v", code, err)
+			t.Fatalf("GenerateLoginCodeHTML(%q, 10*time.Minute) returned error: %v", code, err)
 		}
 		if !strings.Contains(html, code) {
-			t.Errorf("GenerateLoginCodeHTML(%q): code not found in output", code)
+			t.Errorf("GenerateLoginCodeHTML(%q, 10*time.Minute): code not found in output", code)
 		}
 	}
 }
@@ -162,7 +162,7 @@ func TestGenerateLoginCodeHTML_DifferentCodes(t *testing.T) {
 
 func TestGenerateRegistrationCodeHTML(t *testing.T) {
 	code := "789012"
-	html, err := GenerateRegistrationCodeHTML(code)
+	html, err := GenerateRegistrationCodeHTML(code, 10*time.Minute)
 	if err != nil {
 		t.Fatalf("GenerateRegistrationCodeHTML returned error: %v", err)
 	}
@@ -178,8 +178,8 @@ func TestGenerateRegistrationCodeHTML(t *testing.T) {
 		{"contains the verification code", code},
 		{"welcome heading", "Welcome to Warmbly"},
 		{"registration prompt", "finish creating your account"},
-		{"expiry notice", "Expires in 15 minutes"},
-		{"title tag", "<title>Your Verification Code</title>"},
+		{"expiry notice", "expires in 10 minutes"},
+		{"title tag", "<title>789012 is your Warmbly code</title>"},
 	}
 
 	for _, c := range checks {
@@ -192,12 +192,12 @@ func TestGenerateRegistrationCodeHTML(t *testing.T) {
 func TestGenerateRegistrationCodeHTML_DifferentCodes(t *testing.T) {
 	codes := []string{"000000", "999999", "ABC123", "1"}
 	for _, code := range codes {
-		html, err := GenerateRegistrationCodeHTML(code)
+		html, err := GenerateRegistrationCodeHTML(code, 10*time.Minute)
 		if err != nil {
-			t.Fatalf("GenerateRegistrationCodeHTML(%q) returned error: %v", code, err)
+			t.Fatalf("GenerateRegistrationCodeHTML(%q, 10*time.Minute) returned error: %v", code, err)
 		}
 		if !strings.Contains(html, code) {
-			t.Errorf("GenerateRegistrationCodeHTML(%q): code not found in output", code)
+			t.Errorf("GenerateRegistrationCodeHTML(%q, 10*time.Minute): code not found in output", code)
 		}
 	}
 }
@@ -277,12 +277,12 @@ func TestGenerateResetPasswordHTML_URLEncoding(t *testing.T) {
 // ─── Cross-template checks ──────────────────────────────────────
 
 func TestTemplatesProduceDistinctOutput(t *testing.T) {
-	loginHTML, err := GenerateLoginCodeHTML("111111")
+	loginHTML, err := GenerateLoginCodeHTML("111111", 10*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	regHTML, err := GenerateRegistrationCodeHTML("111111")
+	regHTML, err := GenerateRegistrationCodeHTML("111111", 10*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestTemplatesProduceDistinctOutput(t *testing.T) {
 }
 
 func TestLoginCodeDoesNotContainResetContent(t *testing.T) {
-	html, _ := GenerateLoginCodeHTML("123456")
+	html, _ := GenerateLoginCodeHTML("123456", 10*time.Minute)
 	if strings.Contains(html, "Reset Password</a>") {
 		t.Error("login code template should not contain reset password button")
 	}
@@ -335,8 +335,11 @@ func TestPreview(t *testing.T) {
 		name string
 		gen  func() (string, error)
 	}{
-		{"login-code.html", func() (string, error) { return GenerateLoginCodeHTML("123456") }},
-		{"registration-code.html", func() (string, error) { return GenerateRegistrationCodeHTML("789012") }},
+		{"login-code.html", func() (string, error) { return GenerateLoginCodeHTML("123456", 10*time.Minute) }},
+		{"email-sign-in.html", func() (string, error) {
+			return GenerateEmailSignInHTML("482913", AppURL()+"/auth/email#id=abc&secret=def", 10*time.Minute)
+		}},
+		{"registration-code.html", func() (string, error) { return GenerateRegistrationCodeHTML("789012", 10*time.Minute) }},
 		{"reset-password.html", func() (string, error) {
 			return GenerateResetPasswordHTML("", "https://app.warmbly.com/reset?token=abc123def456", time.Hour)
 		}},
@@ -598,7 +601,7 @@ func TestTemplatesUseTheConfiguredName(t *testing.T) {
 			return GenerateInvitationHTML("Jane", "Acme Inc", "https://x/invite", 48*time.Hour)
 		},
 		"notification":      func() (string, error) { return GenerateNotificationHTML("Hi", "Body", "https://x", "") },
-		"registration code": func() (string, error) { return GenerateRegistrationCodeHTML("123456") },
+		"registration code": func() (string, error) { return GenerateRegistrationCodeHTML("123456", 10*time.Minute) },
 		"user deletion":     func() (string, error) { return GenerateUserDeletionScheduledHTML("Jane", previewTime, 30, "https://x") },
 	}
 

@@ -131,6 +131,9 @@ type AuthSession struct {
 	// PasswordChangeRequired: the password was an issued initial one, and
 	// PendingToken goes to POST /auth/login/initial-password with the new one.
 	PasswordChangeRequired bool `json:"password_change_required,omitempty"`
+
+	// DevCode is the emailed code, on a development instance with AUTH_SHOW_CODES.
+	DevCode string `json:"dev_code,omitempty"`
 }
 
 // InitialPasswordPending is a password sign-in parked until the holder of an
@@ -142,6 +145,35 @@ type InitialPasswordPending struct {
 	AnomalyReason string    `json:"anomaly_reason,omitempty"`
 	// PasswordDigest is a SHA-256 of the issued password hash the challenge was opened with.
 	PasswordDigest string `json:"password_digest,omitempty"`
+}
+
+// EmailSignInSession is what an email sign-in starts with. ID names the attempt
+// in the emailed link, so the browser that asked can match the two.
+type EmailSignInSession struct {
+	ID        uuid.UUID `json:"id"`
+	Session   string    `json:"session"`
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// DevCode and DevLink are what the email carries, on a development instance
+	// with AUTH_SHOW_CODES.
+	DevCode string `json:"dev_code,omitempty"`
+	DevLink string `json:"dev_link,omitempty"`
+}
+
+// EmailSignInResult is a completed email sign-in, in the shape LoginStart answers.
+type EmailSignInResult struct {
+	AuthSession
+	// Created is true when the address had no account and one was opened.
+	Created bool `json:"created"`
+}
+
+// EmailSignInPending is the Redis-backed state behind an EmailSignInSession.
+type EmailSignInPending struct {
+	CodeHash    string          `json:"code_hash"`
+	LinkHash    string          `json:"link_hash"`
+	Nonce       string          `json:"nonce"`
+	Invite      string          `json:"invite,omitempty"`
+	Acquisition *OrgAcquisition `json:"acquisition,omitempty"`
 }
 
 type LoginSession struct {

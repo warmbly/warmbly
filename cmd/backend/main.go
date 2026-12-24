@@ -1174,8 +1174,8 @@ func main() {
 				aware.WireOperatorNotifier(opsNotifier)
 			}
 		}
-		log.Printf("Auth policy: login_code=%s registration=%s (DISABLE_REGISTRATION) email_verification=%t sso_auto_provision=%t",
-			authPolicy.LoginCode, authPolicy.Registration, authPolicy.RequireEmailVerification, authPolicy.SSOAutoProvision)
+		log.Printf("Auth policy: login_code=%s email_sign_in=%t show_codes=%t registration=%s (DISABLE_REGISTRATION) email_verification=%t sso_auto_provision=%t",
+			authPolicy.LoginCode, authPolicy.EmailSignIn, authPolicy.ShowCodes, authPolicy.Registration, authPolicy.RequireEmailVerification, authPolicy.SSOAutoProvision)
 
 		// Native-app social sign-in. Declared as the interface type so an
 		// unconfigured provider stays a true nil (no typed-nil pitfall) and

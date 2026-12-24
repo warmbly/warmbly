@@ -342,6 +342,142 @@
         }
       }
     },
+    "/auth/email/start": {
+      "post": {
+        "operationId": "auth_email_sign_in_start",
+        "summary": "Start an email sign-in (request a link and code)",
+        "description": "Emails a sign-in link and a 6-digit code to the address. Answers the same way whether or not the address has an account.",
+        "tags": [
+          "auth"
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailSignInStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Email sent; returns the attempt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailSignInSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request body, address or captcha.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Email sign-in is off on this server (email_sign_in_disabled).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/email/verify": {
+      "post": {
+        "operationId": "auth_email_sign_in_verify",
+        "summary": "Complete an email sign-in",
+        "description": "Exchanges the session plus the emailed code, or the secret from the emailed link, for a token pair or a 2FA challenge. An address with no account answers no_account unless create is true.",
+        "tags": [
+          "auth"
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailSignInVerify"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in, or a 2FA challenge.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailSignInResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request body, a wrong or expired code, too many attempts, or an expired or already used session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Email sign-in is off, the account must replace an issued password first, or this server would not create the account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The address has no account and create was not set (no_account).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/register": {
       "post": {
         "operationId": "auth_register_start",
@@ -66166,6 +66302,89 @@
             "description": "The access/refresh token pair. Present only when the sign-in completed."
           }
         }
+      },
+      "EmailSignInStart": {
+        "type": "object",
+        "description": "Request body for /auth/email/start.",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "turnstile": {
+            "type": "string",
+            "description": "Cloudflare Turnstile token. Not needed with app_attest."
+          },
+          "app_attest": {
+            "$ref": "#/components/schemas/AppAttestProof"
+          },
+          "invite": {
+            "type": "string",
+            "description": "Invitation token, used only if an account is created."
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "EmailSignInSession": {
+        "type": "object",
+        "description": "A started email sign-in.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Names the attempt in the emailed link."
+          },
+          "session": {
+            "type": "string",
+            "description": "Opaque session handle for /auth/email/verify."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "EmailSignInVerify": {
+        "type": "object",
+        "description": "Request body for /auth/email/verify. Send code or secret.",
+        "properties": {
+          "session": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "The 6-digit code from the email."
+          },
+          "secret": {
+            "type": "string",
+            "description": "The secret from the emailed link's fragment."
+          },
+          "create": {
+            "type": "boolean",
+            "description": "Create an account when the address has none."
+          }
+        },
+        "required": [
+          "session"
+        ]
+      },
+      "EmailSignInResult": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AuthSession"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "created": {
+                "type": "boolean",
+                "description": "True when an account was opened for the address."
+              }
+            }
+          }
+        ]
       },
       "InitialPasswordRequest": {
         "type": "object",

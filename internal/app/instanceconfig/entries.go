@@ -467,6 +467,18 @@ var table = []Entry{
 		Resolve: func(rt *Runtime) string { return policy(rt).LoginCode },
 	},
 	{
+		Key: "AUTH_EMAIL_SIGN_IN", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "true lets an emailed link or code sign someone in without a password. Off whenever the transport does not deliver or DISABLE_PASSWORD_LOGIN is on.",
+		DocsAnchor: docsSignIn, WhenUnset: SourceDerived,
+		Resolve: func(rt *Runtime) string { return yesNo(policy(rt).EmailSignIn) },
+	},
+	{
+		Key: "AUTH_SHOW_CODES", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "true shows emailed sign-in codes and links on the sign-in page. Honoured only with APP_ENV=dev and a localhost APP_URL.",
+		DocsAnchor: docsSignIn, WhenUnset: SourceDerived,
+		Resolve: func(rt *Runtime) string { return yesNo(policy(rt).ShowCodes) },
+	},
+	{
 		Key: "DISABLE_REGISTRATION", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
 		Effect:     "false is open signup, invite_only accepts only invited addresses, true closes signup and invitations both.",
 		DocsAnchor: docsSignIn, WhenUnset: SourceDerived,

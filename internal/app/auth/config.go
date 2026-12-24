@@ -18,6 +18,11 @@ const (
 	LoginFailureLimit = 50
 	LoginFailureTTL   = 1 * time.Hour
 
+	// EmailSignInFailureLimit bounds wrong emailed codes per address across every
+	// session, because that code is the whole sign-in. The link is unaffected.
+	EmailSignInFailureLimit = 20
+	EmailSignInFailureTTL   = 24 * time.Hour
+
 	AuthSessionTTL   = 10 * time.Minute
 	AuthEmailTTL     = 30 * time.Minute
 	AuthEmailLimit   = 5
@@ -39,4 +44,5 @@ const (
 const (
 	emailFlowLogin        = "login"
 	emailFlowRegistration = "registration"
+	emailFlowEmailSignIn  = "email_sign_in"
 )

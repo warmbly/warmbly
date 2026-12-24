@@ -461,6 +461,9 @@ func Run(
 		auth.POST("/login/confirm", h.LoginConfirm)
 		// An issued initial password is replaced here before the sign-in continues.
 		auth.POST("/login/initial-password", h.LoginInitialPassword)
+		// Email sign-in: one message with a link and a code, either of which finishes it.
+		auth.POST("/email/start", h.EmailSignInStart)
+		auth.POST("/email/verify", h.EmailSignInVerify)
 		auth.POST("/register", h.RegistrationStart)
 		auth.POST("/register/confirm", h.RegistrationConfirm)
 		auth.POST("/refresh", h.RefreshToken)

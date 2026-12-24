@@ -27,6 +27,10 @@ type DeploymentAuthConfig struct {
 	// OIDC or passkeys.
 	PasswordLogin bool `json:"password_login"`
 
+	// EmailSignIn reports whether an emailed code or link alone signs someone
+	// in (POST /auth/email/start). Off, email means email and password.
+	EmailSignIn bool `json:"email_sign_in"`
+
 	// LoginCode is always, new_device or off. The client uses it to decide
 	// whether to expect a code step, and to explain the flow up front.
 	LoginCode string `json:"login_code"`
@@ -141,6 +145,7 @@ func (h *Handler) AuthConfig(c *gin.Context) {
 		Captcha:           config.CaptchaProvider() != "none",
 		AppAttest:         h.AppAttestService.Enabled(),
 		PasswordLogin:     !policy.DisablePasswordLogin,
+		EmailSignIn:       policy.EmailSignIn,
 		LoginCode:         policy.LoginCode,
 		Registration:      registration,
 		EmailVerification: policy.RequireEmailVerification,

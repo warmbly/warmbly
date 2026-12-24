@@ -56,14 +56,6 @@ export function useResetPasswordConfirmForm() {
     const [password2, setPassword2] = useState("");
     const [captcha, setCaptcha] = useState(false);
     const [pending, setPending] = useState(false);
-    const [strength, setStrength] = useState<{ score: 0 | 1 | 2 | 3 | 4; warning: string }>({ score: 0, warning: "" });
-
-    useEffect(() => {
-        if (!password) { setStrength({ score: 0, warning: "" }); return; }
-        let cancelled = false;
-        evaluate(password).then((r) => { if (!cancelled) setStrength({ score: r.score, warning: r.warning }); });
-        return () => { cancelled = true; };
-    }, [password, evaluate]);
 
     const submit = async (turnstileToken: string) => {
         setPending(true);
@@ -93,5 +85,5 @@ export function useResetPasswordConfirmForm() {
     };
     const onToken = async (t: string) => { setCaptcha(false); await submit(t); };
 
-    return { isValidToken, password, setPassword, password2, setPassword2, strength, captcha, pending, onSubmit, onToken };
+    return { isValidToken, password, setPassword, password2, setPassword2, captcha, pending, onSubmit, onToken };
 }

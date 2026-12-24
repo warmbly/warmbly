@@ -148,6 +148,43 @@ When 2FA is enabled, a challenge instead of a session:
 }
 ```
 
+### Sign in by email
+
+`POST /auth/email/start` emails a link and a 6-digit code to an address. `POST /auth/email/verify` takes either one and signs the address's owner in. `GET /auth/config` reports whether a deployment offers it in `email_sign_in`; where it does not, both answer [`email_sign_in_disabled`](../error-codes.mdx#email-sign-in-refusals).
+
+Auth: public (not available to API keys).
+
+`POST /auth/email/start` takes:
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `email` | string | yes | The address to sign in with. The answer is the same whether or not it has an account. |
+| `turnstile` | string | yes, unless `app_attest` is sent | Cloudflare Turnstile token. |
+| `app_attest` | object | no | The native app's [App Attest proof](#app-attest-native-apps), sent instead of `turnstile`. The email then carries the code without a link. |
+| `invite` | string | no | An invitation token, used only if an account is created. |
+| `acquisition` | object | no | Where the signup came from, used only if an account is created. |
+
+```json
+{
+  "id": "7d1c0a52-0d2f-4a35-9d6e-3f0c1f2b8a11",
+  "session": "eyJhbGciOiJIUzI1NiIs...",
+  "expires_at": "2026-06-12T12:10:00Z"
+}
+```
+
+Keep `session` on the device that asked. The link opens `<APP_URL>/auth/email#id=...&secret=...`, where `id` matches the attempt, and its `secret` is worth nothing without that `session`.
+
+`POST /auth/email/verify` takes:
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `session` | string | yes | The token returned by the start. |
+| `code` | string | one of the two | The 6-digit code from the email. |
+| `secret` | string | one of the two | The secret from the link's fragment. |
+| `create` | boolean | no | Create an account when the address has none. Without it the answer is `no_account`, and the same code or secret can be sent again with `create: true`. |
+
+The response has the shape of a completed [`/auth/login`](#start-login), a `token` pair or a `two_fa_required` challenge, plus `created`, which is `true` when an account was opened. The attempt lasts ten minutes and signs in once, so a repeat after success is refused rather than signed in twice.
+
 ### Start registration
 
 `POST /auth/register`
@@ -376,7 +413,7 @@ The iOS app proves it is a genuine copy of the app with Apple App Attest, and th
 
 The server verifies the attestation's certificate chain against Apple's App Attest root, the nonce, the app id, a counter of 0, the environment (a development-signed build is refused unless the instance allows them) and the key id, then stores the key. A key id is registered once; a second registration of the same id is refused with `app_attest_failed`.
 
-A captcha-gated call (`POST /auth/login`, `/auth/register`, `/auth/reset-password`, `/auth/reset-password/confirm`) then carries an `app_attest` object in place of `turnstile`:
+A captcha-gated call (`POST /auth/login`, `/auth/email/start`, `/auth/register`, `/auth/reset-password`, `/auth/reset-password/confirm`) then carries an `app_attest` object in place of `turnstile`:
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
@@ -404,7 +441,7 @@ warmbly-app-attest/v1
 <challenge>
 ```
 
-`<action>` names the call: `login`, `register`, `reset_password` or `reset_password_confirm`. A proof made for one call does not verify on another. Each challenge is spent by the first call that presents it, and the assertion's counter must be higher than the last one the key presented. Each registered key also has its own budget of 30 protected calls per hour; past it the call answers `400` with the message `Too many attempts, please try again later.`, the same answer as the other sign-in attempt budgets.
+`<action>` names the call: `login`, `email_sign_in`, `register`, `reset_password` or `reset_password_confirm`. A proof made for one call does not verify on another. Each challenge is spent by the first call that presents it, and the assertion's counter must be higher than the last one the key presented. Each registered key also has its own budget of 30 protected calls per hour; past it the call answers `400` with the message `Too many attempts, please try again later.`, the same answer as the other sign-in attempt budgets.
 
 A proof that does not verify answers [`app_attest_failed`](../error-codes.mdx#app-attest-refusals). A key id this server has never registered answers `app_attest_key_unknown`: register the key again with a fresh challenge, then retry the call. When the deployment runs no captcha, neither `turnstile` nor `app_attest` is checked.
 

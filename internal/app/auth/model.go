@@ -36,6 +36,26 @@ type ConfirmData struct {
 	RememberDevice bool `json:"remember_device"`
 }
 
+// EmailSignInStart is what POST /auth/email/start takes.
+type EmailSignInStart struct {
+	Email     string           `json:"email"`
+	Turnstile string           `json:"turnstile"`
+	AppAttest *appattest.Proof `json:"app_attest,omitempty"`
+	// Invite and Acquisition apply only if this ends up creating an account; see AuthData.
+	Invite      string                `json:"invite"`
+	Acquisition models.OrgAcquisition `json:"acquisition"`
+}
+
+// EmailSignInVerify is what POST /auth/email/verify takes: the session from the
+// start, and either the emailed code or the secret from the emailed link.
+type EmailSignInVerify struct {
+	Session string `json:"session"`
+	Code    string `json:"code"`
+	Secret  string `json:"secret"`
+	// Create opens an account when the address has none. Without it the answer is no_account.
+	Create bool `json:"create"`
+}
+
 type ResetPasswordStart struct {
 	Email     string           `json:"email"`
 	Turnstile string           `json:"turnstile"`

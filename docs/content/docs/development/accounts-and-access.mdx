@@ -12,6 +12,7 @@ If you landed here after seeing **"This server is not accepting new accounts"** 
 | Setting | Self-host default | What it does |
 |---|---|---|
 | `AUTH_LOGIN_CODE` | `off` | Whether a login also requires a code emailed to the account |
+| `AUTH_EMAIL_SIGN_IN` | `false` | Whether an emailed link or code signs someone in without a password. See [email sign-in](#email-sign-in) |
 | `REQUIRE_EMAIL_VERIFICATION` | `false` | Whether a signup must confirm an emailed code before the account exists |
 | `DISABLE_REGISTRATION` | `invite_only` | Who may create an account from the sign-up form |
 | `DISABLE_PASSWORD_LOGIN` | `false` | Turns off email and password entirely, for single sign-on only deployments |
@@ -78,6 +79,7 @@ Older builds returned the invite-only refusal with the text "This server is not 
 | Method | Needs a mail relay | Notes |
 |---|---|---|
 | Email and password | No | The default. Turn it off with `DISABLE_PASSWORD_LOGIN=true` for a single sign-on only deployment |
+| Emailed link or code | Yes | Off on self-host. Set `AUTH_EMAIL_SIGN_IN=true` to offer it. See [email sign-in](#email-sign-in) |
 | Emailed login code | Yes, when enabled | Off on self-host, and never asked for on an account with TOTP on. See [login codes](#login-codes) |
 | TOTP | No | Applies to every sign-in path, including Google, Apple and single sign-on |
 | Passkeys | No | Requires a secure context, so `APP_URL` must be HTTPS or a `localhost` address |
@@ -87,6 +89,16 @@ Older builds returned the invite-only refusal with the text "This server is not 
 <Callout type="warn" title="Do not disable everything at once">
 `DISABLE_PASSWORD_LOGIN=true` with no configured provider leaves no way to sign in at all. The `no_sign_in_method` check on [Instance health](./instance-health.mdx#no_sign_in_method) fires when that happens.
 </Callout>
+
+## Email sign-in
+
+`AUTH_EMAIL_SIGN_IN=true` lets someone sign in with their address alone. One email carries a link and a 6-digit code. Both last ten minutes and either one finishes the sign-in, once. It is on by default on the hosted product and off on self-host, where signing in should not depend on a relay you have not set up. It stays off, whatever the setting says, while the mail transport does not deliver or `DISABLE_PASSWORD_LOGIN` is on.
+
+- **The link opens only in the browser that asked for it.** Anywhere else the page asks for the code to be typed where the sign-in started.
+- **An authenticator still applies.** An account with TOTP on is asked for its code after the link or the emailed code.
+- **New addresses follow the registration mode.** An address with no account is asked before one is created, and [registration modes](#registration-modes) decide whether that is allowed. The account has no password until its owner sets one under **Settings > Security**.
+- **An issued initial password is still replaced first**, through the password sign-in.
+- **Guesses are limited** to five wrong codes per email and 20 per address in 24 hours.
 
 ## Login codes
 

@@ -119,7 +119,7 @@ async function login(account: Account): Promise<Tokens> {
 type MailpitSummary = { ID: string; Created: string };
 
 async function loginCode(email: string, since: number): Promise<string> {
-  const query = encodeURIComponent(`to:"${email}" subject:"Your Login Code"`);
+  const query = encodeURIComponent(`to:"${email}" subject:"Warmbly code"`);
   for (let i = 0; i < 40; i++) {
     const res = await fetch(`${env.mailpitURL}/api/v1/search?query=${query}&limit=5`);
     if (res.ok) {
