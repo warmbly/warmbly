@@ -11,6 +11,7 @@ import (
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/db"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/dsn"
 )
 
 type AnalyticsRepository interface {
@@ -169,11 +170,22 @@ const (
 	positiveReplyCount = `COUNT(CASE WHEN ` + positiveReply + ` THEN 1 END) as positive_replies`
 )
 
-// A recorded send bounced on any bounce reported for the task that made it; bounced_at marks only the bounces that stop the lead.
-const progressBounced = `(ccp.bounced_at IS NOT NULL OR (ccp.sent_at IS NOT NULL AND EXISTS (
+// progressBounceEvent holds for a recorded send (alias ccp) with a bounce reported for the task that made it, narrowed by extra on de.
+func progressBounceEvent(extra string) string {
+	return `(ccp.sent_at IS NOT NULL AND EXISTS (
 	SELECT 1 FROM deliverability_events de
 	WHERE de.task_id = ccp.dispatch_task_id AND de.event_type = 'bounce'
-	  AND de.campaign_id = ccp.campaign_id AND de.contact_id = ccp.contact_id)))`
+	  AND de.campaign_id = ccp.campaign_id AND de.contact_id = ccp.contact_id` + extra + `))`
+}
+
+// providerBlocked narrows a bounce event to a provider refusing the sender.
+const providerBlocked = ` AND de.metadata->>'bounce_cause' = '` + string(dsn.CauseReputationBlock) + `'`
+
+// A recorded send bounced on any bounce reported for the task that made it; bounced_at marks only the bounces that stop the lead.
+var progressBounced = `(ccp.bounced_at IS NOT NULL OR ` + progressBounceEvent("") + `)`
+
+// An auto-pause counts a send whose address bounced or whose provider refused the sender; a full mailbox or a temporary failure says nothing about the campaign.
+var progressPauseBounced = `(ccp.bounced_at IS NOT NULL OR ` + progressBounceEvent(providerBlocked) + `)`
 
 // A rate of opens or clicks is of the sends that could register one, so a
 // send made while tracking was off is in neither half. A send recorded before
@@ -943,6 +955,19 @@ func (r *analyticsRepository) GetRecentActivity(ctx context.Context, orgID uuid.
 			JOIN campaigns c ON c.id = ccp.campaign_id
 			JOIN contacts co ON co.id = ccp.contact_id
 			WHERE c.organization_id = $1 AND ccp.bounced_at IS NOT NULL` + inScope + `
+
+			UNION ALL
+
+			-- Bounces that left the lead running (a provider block, a full mailbox), on the send whose task they name
+			SELECT 'bounced' as type, ccp.campaign_id, c.name as campaign_name,
+				   co.email as contact_email, ccp.contact_id, ccp.sequence_id, de.created_at as timestamp, NULL as link
+			FROM deliverability_events de
+			JOIN campaign_contact_progress ccp
+			  ON ccp.dispatch_task_id = de.task_id AND ccp.campaign_id = de.campaign_id AND ccp.contact_id = de.contact_id
+			JOIN campaigns c ON c.id = ccp.campaign_id
+			JOIN contacts co ON co.id = ccp.contact_id
+			WHERE de.organization_id = $1 AND de.event_type = 'bounce' AND c.organization_id = $1
+			  AND ccp.bounced_at IS NULL AND ccp.sent_at IS NOT NULL` + inScope + `
 		), page AS (
 			SELECT * FROM recent_events
 			ORDER BY timestamp DESC

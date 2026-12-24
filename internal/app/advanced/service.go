@@ -2438,8 +2438,8 @@ func (s *service) evaluateCampaignBreaker(ctx context.Context, orgID, campaignID
 	sent, bounced, complained := 0, 0, 0
 	if rolling, err := s.campaignProgressRepo.GetCampaignRollingRates(ctx, campaignID, time.Now().Add(-campaignBreakerWindow)); err == nil && rolling != nil && rolling.Sent >= campaignBreakerMinSample {
 		sent, bounced, complained = rolling.Sent, rolling.Bounced, rolling.Complained
-	} else if progress, pErr := s.campaignProgressRepo.GetCampaignProgress(ctx, campaignID); pErr == nil && progress != nil {
-		sent, bounced, complained = progress.EmailsSent, progress.EmailsBounced, progress.EmailsComplained
+	} else if all, aErr := s.campaignProgressRepo.GetCampaignRollingRates(ctx, campaignID, time.Time{}); aErr == nil && all != nil {
+		sent, bounced, complained = all.Sent, all.Bounced, all.Complained
 	}
 
 	// Not enough delivered volume yet to judge — never pause on a tiny sample.

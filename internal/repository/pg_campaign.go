@@ -1783,20 +1783,28 @@ var validCampaignTransitions = map[string]map[string]bool{
 
 // UpdateStatus updates only the status of a campaign with state machine validation
 func (r *campaignRepository) UpdateStatus(ctx context.Context, campaignID uuid.UUID, status string) error {
-	query := `UPDATE campaigns SET status = $1, idle_since = NULL, updated_at = NOW() WHERE id = $2 AND status != $1`
-
-	// Validate that the transition is allowed
-	var currentStatus string
-	if err := resultDB(ctx, r.DB).QueryRow(ctx, `SELECT status FROM campaigns WHERE id = $1`, campaignID).Scan(&currentStatus); err != nil {
+	// The allowed predecessors are checked in the write itself, so a status
+	// another writer commits first (a completion, say) is never overwritten.
+	from := []string{}
+	for prev, next := range validCampaignTransitions {
+		if next[status] {
+			from = append(from, prev)
+		}
+	}
+	tag, err := resultDB(ctx, r.DB).Exec(ctx,
+		`UPDATE campaigns SET status = $1, idle_since = NULL, updated_at = NOW() WHERE id = $2 AND status::text = ANY($3::text[])`,
+		status, campaignID, from)
+	if err != nil {
 		return err
 	}
-	allowed, ok := validCampaignTransitions[currentStatus]
-	if !ok || !allowed[status] {
+	if tag.RowsAffected() == 0 {
+		var currentStatus string
+		if err := resultDB(ctx, r.DB).QueryRow(ctx, `SELECT status FROM campaigns WHERE id = $1`, campaignID).Scan(&currentStatus); err != nil {
+			return err
+		}
 		return fmt.Errorf("invalid campaign transition from %q to %q", currentStatus, status)
 	}
-
-	_, err := resultDB(ctx, r.DB).Exec(ctx, query, status, campaignID)
-	return err
+	return nil
 }
 
 // ErrCampaignSendsSettling refuses to close a campaign one of whose sends was
