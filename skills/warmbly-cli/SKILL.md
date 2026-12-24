@@ -26,7 +26,7 @@ product work, use `warmbly`.
 
 ## Getting authenticated
 
-Check first, because a non-interactive agent cannot complete a browser flow:
+Check first:
 
 ```bash
 warmbly auth status
@@ -37,9 +37,34 @@ warmbly auth status
   1. `WARMBLY_TOKEN` in the environment. It overrides everything and is never
      written to disk, so it is the right answer for a script or a CI job.
   2. `echo "$KEY" | warmbly auth login --with-token`, when a key was supplied.
-  3. `warmbly auth login`, which needs a human at a browser. Print the code and
-     the URL it shows and hand back to the user; do not sit in the poll loop
-     waiting for something only they can do.
+  3. The person's email address. Ask for it, then follow the steps below. It
+     works whether or not they have an account.
+
+```bash
+warmbly auth login --email jane@example.com   # emails a code, prints a link, returns
+```
+
+Send them both options in one message, word for word as the command prints
+them. Then finish with whichever they used:
+
+```bash
+warmbly auth login --code 123456   # they read you the code: opens their account
+warmbly auth login --wait          # they approved the link: connects their account
+```
+
+- `agent_approval_required` means the address already has an account. The code
+  cannot connect it; they have to open the link.
+- `--wait` gives up after 90 seconds. Run it again once they say they approved.
+- Never guess an address or a code, and never ask for their password.
+
+A key made this way cannot start campaigns, send, reply or buy anything. When the
+person asks for something that does, `warmbly auth refresh --scopes full
+--no-wait` prints a link for them to approve and `warmbly auth login --wait`
+finishes it. Ask only when it is needed, and still confirm before every send.
+
+To connect their mailbox, run `warmbly mailbox connect` and give them the link.
+They sign in to their own mail provider there, with no Warmbly sign-in, so no
+password reaches you. `warmbly mailbox list` shows it once connected.
 
 Set `WARMBLY_HOST` (or `--host`) for a self-hosted instance, and
 `WARMBLY_API_URL` only when the API is not at `api.<host>`.
@@ -74,7 +99,7 @@ gives the arguments and flags. Ids are positional, not flags.
 | `status` | one call for "what is happening": mailboxes needing attention, what is sending, what is unread |
 | `campaign` | list, view, create, edit, delete, steps, senders, segments, preflight, test, start, stop, logs, plan, pause-lead / resume-lead, lead-cc / set-lead-cc / lead-cc-suggestions |
 | `contact` | list, view, create, edit, delete, lookup, timeline, emails, notes, import, imports, import-status, import-start, import-cancel, export, verify |
-| `mailbox` | list, view, edit, check, sync, skip-folders, identity, refresh-identity, behavior, warmup, hold, release, send |
+| `mailbox` | list, connect (a link for its owner), view, edit, check, sync, skip-folders, identity, refresh-identity, behavior, warmup, hold, release, send |
 | `inbox` | list, view, thread, read, reply, compose, drafts, scheduled, snooze |
 | `store` | status, search, quote, buy, orders, `order view` / `order watch`, `domains` (list, view, renew, auto-renew, forwarding, transfer-out, connect, check-connection, remove, `dns` list/add/edit/delete/check), `mailboxes` (list, rename, cancel, resume, sign-in), `registrant` view/set |
 | `suppression` | the list of addresses and domains that get no campaign mail |

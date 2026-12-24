@@ -131,3 +131,37 @@ test("the sign-in email", async ({ page, request, proof }) => {
   await proof.dwell();
   await proof.shot("email-dark", { caption: "The same email in a mail app's dark mode" });
 });
+
+test("an AI agent signs someone up", async ({ page, request, proof }) => {
+  const address = `sam.${Date.now()}@acme.test`;
+  const res = await request.post(`${env.apiURL}/v1/auth/agent/start`, { data: { email: address, client_name: "AI agent", hostname: "workbench" } });
+  expect(res.status()).toBe(201);
+  const start = await res.json();
+
+  let id = "";
+  await expect.poll(async () => {
+    const found = await request.get(`${env.mailpitURL}/api/v1/search?query=${encodeURIComponent(`to:"${address}"`)}&limit=1`);
+    id = (await found.json()).messages[0]?.ID ?? "";
+    return id;
+  }, { timeout: 20_000 }).not.toBe("");
+  await page.goto(`${env.mailpitURL}/view/${id}.html`);
+  await expect(page.getByRole("heading", { name: "Connect your agent" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await proof.chapter("From an agent", "Read the code to the agent, or approve its link");
+  await proof.dwell();
+  await proof.shot("agent-email", { caption: "The code someone reads to the agent setting Warmbly up for them" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await proof.shot("agent-email-dark", { caption: "The same email in dark mode" });
+  await page.emulateMedia({ colorScheme: "light" });
+
+  await page.goto(start.verification_uri_complete);
+  await page.getByPlaceholder("name@company.com").pressSequentially(env.email, { delay: 20 });
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("button", { name: /^Use \d{6}$/ }).click();
+  await expect(page.getByRole("heading", { name: "Approve this sign-in" })).toBeVisible({ timeout: 20_000 });
+  await proof.dwell();
+  await proof.shot("agent-approval", { caption: "Someone with an account approves the link instead, and sees what the key may do" });
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Approved" })).toBeVisible();
+  await proof.shot("agent-approved", { caption: "Approved: the agent picks its key up by itself" });
+});

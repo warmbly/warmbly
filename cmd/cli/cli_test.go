@@ -261,7 +261,7 @@ func TestDeviceFlow(t *testing.T) {
 	defer srv.Close()
 
 	client := api.New(srv.URL, "", "test")
-	start, err := startDeviceFlow(context.Background(), client, "laptop", models.APIPermReadOnly)
+	start, err := startDeviceFlow(context.Background(), client, "Warmbly CLI", "laptop", models.APIPermReadOnly)
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -269,7 +269,7 @@ func TestDeviceFlow(t *testing.T) {
 		t.Errorf("user code = %q", start.UserCode)
 	}
 
-	result, err := pollDeviceFlow(context.Background(), client, start)
+	result, err := pollDeviceFlow(context.Background(), client, start, 0)
 	if err != nil {
 		t.Fatalf("poll: %v", err)
 	}
@@ -288,7 +288,7 @@ func TestDeviceFlowStopsOnDenial(t *testing.T) {
 	defer srv.Close()
 
 	client := api.New(srv.URL, "", "test")
-	_, err := pollDeviceFlow(context.Background(), client, &deviceStart{DeviceCode: "dc", UserCode: "X", Interval: 1, ExpiresIn: 60})
+	_, err := pollDeviceFlow(context.Background(), client, &deviceStart{DeviceCode: "dc", UserCode: "X", Interval: 1, ExpiresIn: 60}, 0)
 	if err == nil || !strings.Contains(err.Error(), "declined") {
 		t.Errorf("a denial must end the wait, got %v", err)
 	}

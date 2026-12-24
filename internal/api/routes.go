@@ -424,6 +424,10 @@ func Run(
 		cliAuthPublic.POST("/poll", h.CLIAuthPoll)
 	}
 
+	// An agent has no captcha to solve, so what it may start is bounded here per
+	// source IP, on a budget the browser's sign-in does not share.
+	v1.POST("/auth/agent/start", m.AgentSignInIPRateLimitMiddleware(), h.AgentSignInStart)
+
 	// Minting a discoverable-login challenge is page furniture, not an attempt
 	// at anything: the sign-in screen asks for one on load, before the person
 	// has typed. It gets its own per-IP budget so opening that page repeatedly
@@ -464,6 +468,8 @@ func Run(
 		// Email sign-in: one message with a link and a code, either of which finishes it.
 		auth.POST("/email/start", h.EmailSignInStart)
 		auth.POST("/email/verify", h.EmailSignInVerify)
+		// Trying the emailed code is an attempt like any other, so it spends this budget.
+		auth.POST("/agent/verify", h.AgentSignInVerify)
 		auth.POST("/register", h.RegistrationStart)
 		auth.POST("/register/confirm", h.RegistrationConfirm)
 		auth.POST("/refresh", h.RefreshToken)

@@ -328,7 +328,7 @@ function ReviewStep({
             </button>
 
             <h1 className="mt-3 text-[22px] sm:text-[26px] font-semibold tracking-[-0.03em] leading-[1.1] text-slate-900">
-                {pending ? "Authorize this terminal" : "This code was already used"}
+                {pending ? "Approve this sign-in" : "This code was already used"}
             </h1>
 
             <div className="mt-5 flex items-center gap-4 rounded-xl border border-slate-200 bg-gradient-to-b from-sky-50/60 to-white px-4 py-4">
@@ -348,8 +348,7 @@ function ReviewStep({
                 </span>
             </div>
             <p className="mt-2 text-[11.5px] text-slate-500 leading-relaxed">
-                The name and machine above are reported by the terminal itself and are not verified. Only continue if you just ran{" "}
-                <span className="font-mono">warmbly auth login</span> and the code matches the one it printed.
+                The name and machine above are reported by whoever is asking and are not verified. Only continue if you, or an AI agent you are working with, just asked to sign in and the code matches the one you were given.
             </p>
 
             {!pending ? (
@@ -405,7 +404,7 @@ function ReviewStep({
 
                     <div className="mt-5">
                         <p className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">
-                            This terminal will be able to
+                            It will be able to
                         </p>
                         {grantLoading ? (
                             <div className="mt-2 h-6 flex items-center text-slate-400">
@@ -457,7 +456,7 @@ function ReviewStep({
                             className="flex-1 h-10 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[13.5px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
                         >
                             {approving ? <Loader2Icon className="w-4 h-4 animate-spin" /> : <CheckIcon className="w-4 h-4" />}
-                            Authorize terminal
+                            Approve
                         </button>
                     </div>
                 </>
@@ -490,12 +489,12 @@ function DoneStep({ approved, info, orgName, onAnother }: { approved: boolean; i
                 {approved ? <CheckIcon className="w-8 h-8" /> : <XIcon className="w-8 h-8" />}
             </motion.span>
             <h1 className="mt-5 text-[24px] sm:text-[28px] font-semibold tracking-[-0.03em] leading-[1.1] text-slate-900">
-                {approved ? "Terminal authorized" : "Request declined"}
+                {approved ? "Approved" : "Request declined"}
             </h1>
             <p className="mt-2.5 text-[13.5px] text-slate-500 leading-relaxed max-w-sm">
                 {approved ? (
                     <>
-                        <span className="font-medium text-slate-700">{info.hostname || "Your terminal"}</span> picks this up on its own within a few seconds
+                        <span className="font-medium text-slate-700">{info.client_name || "The CLI"}</span> picks this up on its own within a few seconds
                         {orgName ? (
                             <>
                                 {" "}
@@ -507,7 +506,7 @@ function DoneStep({ approved, info, orgName, onAnother }: { approved: boolean; i
                         You can close this tab.
                     </>
                 ) : (
-                    "Nothing was created. The terminal will show that the request was declined."
+                    "Nothing was created. Whoever asked is told that the request was declined."
                 )}
             </p>
             <div className="mt-7 flex flex-wrap items-center justify-center gap-2">
@@ -526,7 +525,7 @@ function DoneStep({ approved, info, orgName, onAnother }: { approved: boolean; i
                 </HelpLink>
             </div>
             <button type="button" onClick={onAnother} className="mt-5 text-[12px] text-slate-500 hover:text-slate-900 transition-colors">
-                Authorize another terminal
+                Enter another code
             </button>
         </div>
     );

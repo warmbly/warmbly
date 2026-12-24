@@ -18,6 +18,7 @@ If you landed here after seeing **"This server is not accepting new accounts"** 
 | `DISABLE_PASSWORD_LOGIN` | `false` | Turns off email and password entirely, for single sign-on only deployments |
 | `SSO_AUTO_PROVISION` | `false` | Whether an identity provider assertion alone may create an account |
 | `AUTH_IP_RATE_LIMIT` | `60` | Unauthenticated auth requests allowed per source IP per 15 minutes |
+| `AGENT_SIGN_IN_IP_RATE_LIMIT` | `20` | Agent sign-ins allowed per source IP per hour |
 
 ## First owner
 
@@ -99,6 +100,8 @@ Older builds returned the invite-only refusal with the text "This server is not 
 - **New addresses follow the registration mode.** An address with no account is asked before one is created, and [registration modes](#registration-modes) decide whether that is allowed. The account has no password until its owner sets one under **Settings > Security**.
 - **An issued initial password is still replaced first**, through the password sign-in.
 - **Guesses are limited** to five wrong codes per email and 20 per address in 24 hours.
+
+The same setting lets [an AI agent open an account](../api/cli.mdx#from-an-ai-agent) with a code its owner reads out. That follows the registration mode too, so an invite-only or closed instance creates no account this way, and it never signs an agent in to an existing account: the owner approves that in the browser. An agent solves no captcha, so its sign-ins are limited to 5 a day per address, 300 an hour across the instance, and `AGENT_SIGN_IN_IP_RATE_LIMIT` an hour per IP address.
 
 ## Login codes
 

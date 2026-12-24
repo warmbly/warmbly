@@ -96,6 +96,24 @@ func GenerateEmailSignInHTML(code, link string, ttl time.Duration) (string, erro
 	return e.render()
 }
 
+// GenerateAgentCodeHTML renders the code a person reads to the AI agent that asked for it.
+func GenerateAgentCodeHTML(code string, ttl time.Duration) (string, error) {
+	brand := config.Brand()
+	opens := "Sharing it opens a " + brand.Name + " account in your name that the agent can work in."
+	if brand.TermsURL != "" {
+		opens = "Sharing it opens a " + brand.Name + " account in your name, under our Terms of Service, that the agent can work in."
+	}
+	return accountEmail{
+		Subject:   CodeSubject(code),
+		Preheader: "Give it to the AI agent you are working with.",
+		Heading:   "Connect your agent",
+		Lead:      "Give this code to the AI agent you're working with.",
+		Code:      code,
+		Expiry:    humanExpiry(ttl),
+		Notes:     []string{opens + " Not setting up an agent? Don't share the code, and ignore this email."},
+	}.render()
+}
+
 // GenerateResetPasswordHTML takes the link's lifetime rather than quoting one,
 // so the email always states the token's real expiry.
 func GenerateResetPasswordHTML(firstName, url string, ttl time.Duration) (string, error) {

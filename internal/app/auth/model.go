@@ -56,6 +56,21 @@ type EmailSignInVerify struct {
 	Create bool `json:"create"`
 }
 
+// AgentSignInStart is what POST /auth/agent/start takes: the address to email,
+// and what the key it leads to is called and may do.
+type AgentSignInStart struct {
+	Email string `json:"email"`
+	models.CLIAuthStartRequest
+}
+
+// AgentSignInVerify is what POST /auth/agent/verify takes: both secrets the
+// start returned, and the code its owner read from their email.
+type AgentSignInVerify struct {
+	Session    string `json:"session"`
+	DeviceCode string `json:"device_code"`
+	Code       string `json:"code"`
+}
+
 type ResetPasswordStart struct {
 	Email     string           `json:"email"`
 	Turnstile string           `json:"turnstile"`

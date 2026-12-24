@@ -488,6 +488,162 @@
         }
       }
     },
+    "/auth/agent/start": {
+      "post": {
+        "operationId": "auth_agent_sign_in_start",
+        "summary": "Start an agent sign-in",
+        "description": "Emails a 6-digit code to the person an AI agent is working for and opens a browser approval. The code opens an account for an address that has none; the approval connects one that exists. The answer is the same for every address.",
+        "tags": [
+          "auth"
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSignInStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Code emailed and approval opened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSignInSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid email address or unknown scopes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Email sign-in is off on this server (email_sign_in_disabled).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many starts from this source IP (rate_limit_exceeded), or for this address or instance (agent_sign_in_limit). Use the browser approval.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The code could not be emailed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/agent/verify": {
+      "post": {
+        "operationId": "auth_agent_sign_in_verify",
+        "summary": "Finish an agent sign-in with the emailed code",
+        "description": "Opens an account for the address and returns its API key, once. An address that already has an account is connected by its owner in the browser instead.",
+        "tags": [
+          "auth"
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSignInVerify"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Account opened; the key is in token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSignInResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A wrong code (agent_code_invalid), too many attempts, or an invalid or used session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The session token is invalid or has expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Email sign-in is off, or this server would not create the account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The address already has an account, or the request was already decided (agent_approval_required). Poll /auth/cli/poll.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/register": {
       "post": {
         "operationId": "auth_register_start",
@@ -66395,6 +66551,145 @@
             }
           }
         ]
+      },
+      "AgentSignInStart": {
+        "type": "object",
+        "description": "Request body for /auth/agent/start.",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "client_name": {
+            "type": "string",
+            "description": "What the key is called, shown on the approval page."
+          },
+          "hostname": {
+            "type": "string",
+            "description": "The machine the agent runs on."
+          },
+          "cli_version": {
+            "type": "string",
+            "description": "Shown on the approval page."
+          },
+          "scopes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Scope bitmask to ask for. Scopes an agent may not start with are dropped."
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "AgentSignInSession": {
+        "type": "object",
+        "description": "A started agent sign-in.",
+        "properties": {
+          "session": {
+            "type": "string",
+            "description": "Goes with the emailed code to /auth/agent/verify."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "device_code": {
+            "type": "string",
+            "description": "Secret for /auth/agent/verify and /auth/cli/poll."
+          },
+          "user_code": {
+            "type": "string",
+            "description": "The code shown on the approval page."
+          },
+          "verification_uri": {
+            "type": "string",
+            "format": "uri"
+          },
+          "verification_uri_complete": {
+            "type": "string",
+            "format": "uri",
+            "description": "The approval link to send to an account's owner."
+          },
+          "expires_in": {
+            "type": "integer"
+          },
+          "interval": {
+            "type": "integer",
+            "description": "Seconds between polls."
+          }
+        }
+      },
+      "AgentSignInVerify": {
+        "type": "object",
+        "description": "Request body for /auth/agent/verify.",
+        "properties": {
+          "session": {
+            "type": "string"
+          },
+          "device_code": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "The 6-digit code from the email."
+          }
+        },
+        "required": [
+          "session",
+          "device_code",
+          "code"
+        ]
+      },
+      "AgentSignInResult": {
+        "type": "object",
+        "description": "The key of the account the code opened.",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "approved"
+            ]
+          },
+          "token": {
+            "type": "string",
+            "description": "The API key. Returned once."
+          },
+          "api_key_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scopes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "scope_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_email": {
+            "type": "string"
+          },
+          "user_name": {
+            "type": "string"
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_name": {
+            "type": "string"
+          },
+          "created": {
+            "type": "boolean"
+          }
+        }
       },
       "InitialPasswordRequest": {
         "type": "object",

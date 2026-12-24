@@ -509,6 +509,12 @@ var table = []Entry{
 		Resolve:    envOr("AUTH_IP_RATE_LIMIT", "60"),
 	},
 	{
+		Key: "AGENT_SIGN_IN_IP_RATE_LIMIT", Group: GroupAuth, RuntimeChangeable: ChangePerRequest,
+		Effect:     "Agent sign-ins one IP may start per hour.",
+		DocsAnchor: docsSignIn,
+		Resolve:    envOr("AGENT_SIGN_IN_IP_RATE_LIMIT", "20"),
+	},
+	{
 		Key: "WEBAUTHN_RP_ID", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
 		Effect:     "The domain passkeys are cryptographically bound to. Changing it invalidates every enrolled passkey.",
 		DocsAnchor: docsSignIn, WhenUnset: SourceDerived,

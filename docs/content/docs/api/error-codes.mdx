@@ -1171,6 +1171,16 @@ A `403` whose `code` is `plan_offer_required` comes from `POST /subscription/che
 
 The same call answers the [registration refusals](#registration-and-invitation-refusals) below when the address has no account and the deployment would not create one, and `password_change_required` for an account whose issued initial password has not been replaced.
 
+#### Agent sign-in refusals
+
+`POST /auth/agent/start` and `/auth/agent/verify` also answer `email_sign_in_disabled` and the [registration refusals](#registration-and-invitation-refusals). In each case the browser approval still works, through `POST /auth/cli/code`.
+
+| `code` | Status | Meaning |
+|--------|--------|---------|
+| `agent_sign_in_limit` | 429 | Too many codes were emailed to this address, or by this instance. Use the browser approval, or try again later |
+| `agent_code_invalid` | 400 | The code is wrong. Ask for it again; five wrong codes end the attempt |
+| `agent_approval_required` | 409 | The address already has an account, or the request was already decided in the browser. Send its owner `verification_uri_complete` and poll `/auth/cli/poll` |
+
 #### Registration and invitation refusals
 
 Signup and invitation refusals carry their own `code`, so a client can branch on the specific condition instead of matching on text. They describe the deployment's policy and never say anything about whether a given address exists.
