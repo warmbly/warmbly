@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<meta name="color-scheme" content="{{if .Adaptive}}light dark{{else}}light only{{end}}"/>
+<meta name="supported-color-schemes" content="{{if .Adaptive}}light dark{{else}}light{{end}}"/>
+<meta name="x-apple-disable-message-reformatting"/>
+<title>{{.Subject}}</title>
+<style>
+{{if .Adaptive}}:root{color-scheme:light dark;supported-color-schemes:light dark}
+@media (prefers-color-scheme:dark){
+body,.page{background-color:#0a111e!important}
+.card{background-color:#111c2e!important;border-color:#22314a!important}
+.content{color:#b6c2d4!important}
+.heading,.brand,.digits{color:#f8fafc!important}
+.notes,.expiry,.footer,.footer a{color:#94a3b8!important}
+.notes a{color:#7dd3fc!important}
+.code{background-color:#16263d!important;border-color:#2b4467!important}
+.action,.action a{background-color:#38bdf8!important;color:#082f49!important}
+.logo-light{display:none!important}
+.logo-dark{display:inline-block!important;max-height:44px!important;overflow:visible!important}
+}
+[data-ogsc] .logo-light{display:none!important}
+[data-ogsc] .logo-dark{display:inline-block!important;max-height:44px!important;overflow:visible!important}
+{{end}}@media only screen and (max-width:480px){
+.outer{padding:16px 8px 28px!important}
+.content{padding:28px 20px 20px!important}
+.heading{font-size:25px!important}
+.digits{font-size:33px!important;letter-spacing:6px!important;padding-left:6px!important}
+}
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:#f5f6f8;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">
+{{if .Preheader}}<span style="display:none!important;visibility:hidden;opacity:0;height:0;width:0;overflow:hidden;mso-hide:all;">{{.Preheader}}</span>
+{{end}}<table class="page" width="100%" cellpadding="0" cellspacing="0" border="0" role="presentation" style="background-color:#f5f6f8;">
+<tr><td class="outer" align="center" style="padding:40px 16px;">
+<table width="100%" cellpadding="0" cellspacing="0" border="0" align="center" role="presentation" style="max-width:544px;width:100%;table-layout:fixed;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<tr><td class="card" style="background-color:#ffffff;border:1px solid #e2e8f0;border-radius:20px;">
+<table width="100%" cellpadding="0" cellspacing="0" border="0" role="presentation" style="table-layout:fixed;">
+<tr><td class="content" align="{{if .Centered}}center{{else}}left{{end}}" style="padding:36px 44px {{if .AssetURL}}20px{{else}}40px{{end}};font-size:16px;line-height:24px;color:#475569;overflow-wrap:anywhere;">
+<div style="margin:0 0 {{if .Centered}}24px{{else}}22px -10px{{end}};">{{if .AssetURL}}<img class="logo-light" src="{{.AssetURL}}/email-logo.png" width="163" height="44" alt="{{.CompanyName}}" style="display:inline-block;border:0;border-radius:10px;color:#0f172a;font-size:20px;font-weight:700;"/>{{if .Adaptive}}<img class="logo-dark" src="{{.AssetURL}}/email-logo-dark.png" width="163" height="44" alt="{{.CompanyName}}" style="display:none;max-height:0;overflow:hidden;mso-hide:all;border:0;color:#f8fafc;font-size:20px;font-weight:700;"/>{{end}}{{else}}<span class="brand" style="{{if not .Centered}}padding-left:10px;{{end}}font-size:21px;line-height:44px;font-weight:700;letter-spacing:-0.02em;color:#0f172a;">{{.CompanyName}}</span>{{end}}</div>
+{{.Content}}
+</td></tr>
+{{if .AssetURL}}<tr><td style="font-size:0;line-height:0;"><img src="{{.AssetURL}}/email-folds.png" width="542" alt="" style="display:block;border:0;width:100%;height:auto;border-radius:0 0 19px 19px;"/></td></tr>
+{{end}}</table>
+</td></tr>
+{{if or .FooterLinks .LegalLine .RegisteredAddr}}<tr><td class="footer" align="center" style="padding:22px 8px 0;font-size:12px;line-height:19px;color:#64748b;">
+{{if .FooterLinks}}<div style="margin:0 0 4px;">{{range $i, $link := .FooterLinks}}{{if $i}}&nbsp;&nbsp;·&nbsp;&nbsp;{{end}}<a href="{{$link.URL}}" style="color:#334155;text-decoration:none;">{{$link.Label}}</a>{{end}}</div>{{end}}
+{{if .LegalLine}}<div>{{.LegalLine}}</div>{{end}}
+{{if .RegisteredAddr}}<div>{{.RegisteredAddr}}</div>{{end}}
+</td></tr>{{end}}
+</table>
+</td></tr>
+</table>
+</body>
+</html>

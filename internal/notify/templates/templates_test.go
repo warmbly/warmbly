@@ -26,13 +26,14 @@ func TestBaseTemplate_Structure(t *testing.T) {
 	checks := []string{
 		"<!DOCTYPE html>",
 		"<html lang=\"en\">",
-		// The dashboard's own icon, hosted so every client shows it.
-		"/web-app-manifest-192x192.png",
+		// The logo and artwork the dashboard serves.
+		"https://app.warmbly.com/email-logo.png",
+		"https://app.warmbly.com/email-folds.png",
 		// Grey wrapper, white card, hairline border.
 		"#f5f6f8",
 		"#ffffff",
 		"#e2e8f0",
-		"border-radius:12px",
+		"border-radius:20px",
 	}
 
 	for _, s := range checks {
@@ -130,11 +131,11 @@ func TestGenerateLoginCodeHTML(t *testing.T) {
 		substr string
 	}{
 		{"contains the verification code", code},
-		{"code monospace tracking", "letter-spacing:0.24em"},
+		{"code monospace tracking", "letter-spacing:9px"},
 		{"heading", "Sign in to Warmbly"},
 		{"sign-in helper", "finish signing in"},
-		{"expiry notice", "expires in 10 minutes"},
-		{"safety notice", "Never share it"},
+		{"expiry notice", "Expires in 10 minutes"},
+		{"safety notice", "Never share this code"},
 		{"title tag", "<title>123456 is your Warmbly code</title>"},
 	}
 
@@ -178,7 +179,7 @@ func TestGenerateRegistrationCodeHTML(t *testing.T) {
 		{"contains the verification code", code},
 		{"welcome heading", "Welcome to Warmbly"},
 		{"registration prompt", "finish creating your account"},
-		{"expiry notice", "expires in 10 minutes"},
+		{"expiry notice", "Expires in 10 minutes"},
 		{"title tag", "<title>789012 is your Warmbly code</title>"},
 	}
 
@@ -220,7 +221,7 @@ func TestGenerateResetPasswordHTML(t *testing.T) {
 		substr string
 	}{
 		{"reset URL in button href", url},
-		{"button text", "Reset password</a>"},
+		{"button text", "Reset password&nbsp;"},
 		{"reset prompt", "Reset your password"},
 		{"ignore notice", "safely ignore this email"},
 		{"expiry notice", "expires in 1 hour"},
@@ -315,7 +316,7 @@ func TestLoginCodeDoesNotContainResetContent(t *testing.T) {
 
 func TestResetPasswordDoesNotContainCodeBlock(t *testing.T) {
 	html, _ := GenerateResetPasswordHTML("", "https://example.com/reset", time.Hour)
-	if strings.Contains(html, "letter-spacing:8px") {
+	if strings.Contains(html, "letter-spacing:9px") {
 		t.Error("reset password template should not contain a code display block")
 	}
 	if strings.Contains(html, "verify your login") {
