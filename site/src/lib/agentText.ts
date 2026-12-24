@@ -173,7 +173,7 @@ export function authMd(): string {
     'irm https://warmbly.com/cli.ps1 | iex          # Windows',
     '```',
     '',
-    'Run `warmbly auth status` first. If it is already signed in, tell them which account and workspace it uses, and skip to step 4 if that is the one they want. If it has no `--email` flag, run `warmbly upgrade`.',
+    'Run `warmbly auth status` first. If it is already signed in, tell them which account and workspace it uses, and skip to step 4 if that is the one they want. To replace it once they agree, add `--force` to the command in step 2. If it has no `--email` flag, run `warmbly upgrade`.',
     '',
     '## 2. Ask for their email address, then start',
     '',

@@ -149,9 +149,9 @@ export function accessSummary(scopes: string[]): Permission[] {
     }
 
     const ai = has("ai_agent", "ai_research");
-    const acts = has("send_campaigns", "write_unibox", "manage_social", "manage_store", "graphkit");
+    const acts = has("send_campaigns", "write_unibox", "manage_reports", "manage_social", "manage_store", "graphkit");
     if (acts.length) {
-        const sends = has("send_campaigns", "write_unibox", "manage_social", "graphkit").length > 0;
+        const sends = has("send_campaigns", "write_unibox", "manage_reports", "manage_social", "graphkit").length > 0;
         const spends = has("manage_store", "manage_social", "graphkit").length > 0;
         rows.push({
             scopes: [...acts, ...ai],
@@ -160,6 +160,7 @@ export function accessSummary(scopes: string[]): Permission[] {
             description: sentence([
                 ...has("send_campaigns").map(() => "launch campaigns"),
                 ...has("write_unibox").map(() => "send email"),
+                ...has("manage_reports").map(() => "email reports"),
                 ...has("manage_social").map(() => "message on social"),
                 ...(has("manage_store", "manage_social").length ? ["buy with your balance"] : []),
                 ...(ai.length ? ["use AI"] : []),
