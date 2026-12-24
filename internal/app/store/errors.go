@@ -15,6 +15,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/opsnotify"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/pkg/graphkit"
+	"github.com/warmbly/warmbly/internal/pkg/requestid"
 )
 
 // Response codes the store answers with. Every GraphKit refusal maps to one
@@ -190,13 +191,13 @@ func rootCNAME() *errx.Error {
 
 // refused tells the operator about a change GraphKit turned down for a reason the workspace cannot
 // act on, at most once an hour per operation, and answers the workspace.
-func (s *Service) refused(op string, ge *graphkit.Error) *errx.Error {
+func (s *Service) refused(ctx context.Context, op string, ge *graphkit.Error) *errx.Error {
 	if s.alertDue("refused:" + op) {
 		s.recordAlert(ge.Code, "A store change was refused ("+op+")")
 		if s.Ops != nil {
 			s.Ops.NotifyOperator(opsnotify.EventStoreChangeRefused, "A store change was refused",
-				"GraphKit refused a change a workspace asked for, and trying again will not help. Look up the request in GraphKit for the cause.",
-				map[string]string{"operation": op, "code": ge.Code, "request_id": ge.RequestID})
+				"GraphKit refused a change a workspace asked for, and trying again will not help. request_id is the one the customer sees; look up graphkit_request_id in GraphKit for the cause.",
+				map[string]string{"operation": op, "code": ge.Code, "request_id": requestid.From(ctx), "graphkit_request_id": ge.RequestID})
 		}
 	}
 	return errx.NewWithIdentifier(errx.Unprocessable, CodeChangeRefused, "This change didn't go through. If it happens again, contact support.")
@@ -211,8 +212,8 @@ func unavailable() *errx.Error {
 // upstream maps a GraphKit failure to a Warmbly error and logs the real cause.
 // op names the call ("dns.add", "domain.remove", ...), since GraphKit's
 // generic refusals mean different things to the workspace per operation.
-func (s *Service) upstream(_ context.Context, op string, err error) *errx.Error {
-	logUpstream(op, err)
+func (s *Service) upstream(ctx context.Context, op string, err error) *errx.Error {
+	logUpstreamFor(requestid.From(ctx), op, err)
 	ge, ok := graphkit.AsError(err)
 	if !ok {
 		return unavailable()
@@ -263,9 +264,9 @@ func (s *Service) upstream(_ context.Context, op string, err error) *errx.Error 
 		case op == "domain.forward":
 			return forwardingInvalid()
 		}
-		return s.refused(op, ge)
+		return s.refused(ctx, op, ge)
 	case graphkit.CodeProvisioningFailed:
-		return s.refused(op, ge)
+		return s.refused(ctx, op, ge)
 	case graphkit.CodeDomainPremium:
 		return id(errx.Unprocessable, CodeDomainPremium, "Premium domains can't be bought here. Pick another one.")
 	case graphkit.CodeTLDUnsupported:

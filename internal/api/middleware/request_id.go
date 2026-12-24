@@ -5,6 +5,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+
+	"github.com/warmbly/warmbly/internal/pkg/requestid"
 )
 
 const (
@@ -24,6 +26,7 @@ func RequestIDMiddleware() gin.HandlerFunc {
 
 		c.Set(RequestIDContextKey, requestID)
 		c.Header(RequestIDHeader, requestID)
+		c.Request = c.Request.WithContext(requestid.With(c.Request.Context(), requestID))
 		c.Next()
 	}
 }

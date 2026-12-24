@@ -723,11 +723,17 @@ func offerReason(o graphkit.DomainOffer) *string {
 }
 
 // logUpstream records GraphKit's refusal against our own context; its wording never reaches a caller.
-func logUpstream(op string, err error) {
+func logUpstream(op string, err error) { logUpstreamFor("", op, err) }
+
+// logUpstreamFor is logUpstream with the ID of the API request that made the call.
+func logUpstreamFor(requestID, op string, err error) {
 	if errors.Is(err, context.Canceled) {
 		return // the caller left, such as a search typed over by the next one
 	}
 	ev := log.Warn().Str("store_op", op)
+	if requestID != "" {
+		ev = ev.Str("request_id", requestID)
+	}
 	if ge, ok := graphkit.AsError(err); ok {
 		ev = ev.Str("upstream_code", ge.Code).Int("upstream_status", ge.Status).Str("upstream_request", ge.RequestID)
 	} else {
