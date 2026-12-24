@@ -90,7 +90,7 @@ export default function PresenceAvatars() {
             <button
                 type="button"
                 aria-label={`${members.length} teammate${members.length === 1 ? "" : "s"} online`}
-                className="flex items-center -space-x-1.5 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
+                className="flex items-center -space-x-1 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
                 onClick={() => setOpen((v) => !v)}
             >
                 {visible.map((m) => {

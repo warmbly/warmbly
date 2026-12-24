@@ -1,11 +1,11 @@
-// BalanceMeter: the workspace balance in the top header, beside the plan badge.
+// BalanceMeter: the workspace balance in the top header, only when it needs attention.
 //
-// The trigger blends with the header chrome and shows dollars left (or spent
-// against the tightest spend limit when one is set, since that is the real
-// ceiling). It takes on color only when something needs attention: amber when
-// low and nothing will reload it, red when used up. The panel has the full
-// picture and a way to add money. Rendered for members who manage billing (the
-// endpoints are gated on it) and refreshed by the realtime spine.
+// Amber when it runs low with nothing to reload it or a spend limit is reached,
+// red when used up; a healthy balance is a row in the workspace menu instead.
+// The trigger shows dollars left (or spent against the tightest spend limit,
+// since that is the real ceiling) and the panel has the full picture and a way
+// to add money. Rendered for members who manage billing (the endpoints are
+// gated on it) and refreshed by the realtime spine.
 
 import React from "react";
 import { Link } from "@tanstack/react-router";
@@ -55,6 +55,10 @@ export function BalanceMeter() {
                 ? { spent: u.spent_month_usd, limit: u.limit_monthly_usd, word: "this month", short: "mo" }
                 : null;
 
+    const limitReached = !!spendWindow && spendWindow.spent >= spendWindow.limit;
+    // An open panel stays put when the balance recovers under it.
+    if (!empty && !low && !limitReached && !open) return null;
+
     const fraction = spendWindow
         ? Math.max(0, 1 - spendWindow.spent / Math.max(0.01, spendWindow.limit))
         : b.monthly_allowance_usd > 0
@@ -76,10 +80,10 @@ export function BalanceMeter() {
                 aria-expanded={open}
                 title={open ? undefined : label}
                 className={cn(
-                    "flex items-center gap-1.5 px-2 h-7 rounded-md text-[11.5px] font-medium tabular-nums transition-colors",
+                    "flex items-center gap-1.5 px-2 h-7 rounded-md text-[12.5px] font-medium tabular-nums transition-colors",
                     empty
                         ? "text-red-600 hover:bg-red-50"
-                        : low
+                        : low || limitReached
                           ? "text-amber-600 hover:bg-amber-50"
                           : "text-slate-500 hover:text-slate-900 hover:bg-slate-200/60",
                 )}

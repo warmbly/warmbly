@@ -14,6 +14,9 @@ import { AUTH_LABEL } from "@/components/auth/styles";
 import useCompleteOnboarding from "@/lib/api/hooks/auth/useCompleteOnboarding";
 import useUpdateOrganization from "@/lib/api/hooks/app/organizations/useUpdateOrganization";
 import useCurrentOrganization from "@/lib/api/hooks/app/organizations/useCurrentOrganization";
+import useOrganizations from "@/lib/api/hooks/app/organizations/useOrganizations";
+import useUser from "@/lib/api/hooks/auth/useUser";
+import { isDefaultWorkspaceName, workspaceNameFromEmail } from "@/lib/workspaceName";
 import type Organization from "@/lib/api/models/app/organizations/Organization";
 import { browserTimezone } from "@/lib/timezone";
 import type { AppError } from "@/lib/api/client/normalizeError";
@@ -49,14 +52,9 @@ type OnboardingForm = z.infer<typeof schema>;
 
 const STEPS = [
     {
-        fields: ["first_name", "last_name"] as const,
+        fields: ["first_name", "last_name", "workspace"] as const,
         title: "Welcome to Warmbly",
-        subtitle: "Let's set up your account. First, your name.",
-    },
-    {
-        fields: ["workspace"] as const,
-        title: "Name your workspace",
-        subtitle: "Where your team, mailboxes and campaigns live. You can rename it later.",
+        subtitle: "Your name, and a name for your team's workspace.",
     },
     {
         fields: ["role", "team_size", "referral_source"] as const,
@@ -128,7 +126,7 @@ function Pills({
 const FieldLabel = ({ children }: { children: React.ReactNode }) => <p className={AUTH_LABEL}>{children}</p>;
 
 /* ═══════════════════════════════════════════
-   Onboarding — a 3-step wizard
+   Onboarding: who you are, then a few questions
    ═══════════════════════════════════════════ */
 
 export default function OnboardingPage() {
@@ -137,7 +135,11 @@ export default function OnboardingPage() {
     const completeOnboarding = useCompleteOnboarding();
     const updateOrganization = useUpdateOrganization();
     const { data: org, refetch: refetchOrg } = useCurrentOrganization();
-
+    const { data: user } = useUser();
+    const { data: orgs } = useOrganizations();
+    // Someone who joined a workspace by invitation does not name it.
+    const role = orgs?.find((o) => o.id === org?.id)?.role;
+    const namesWorkspace = role === undefined || role === "owner";
 
     const [step, setStep] = useState(0);
     const isLast = step === STEPS.length - 1;
@@ -147,12 +149,12 @@ export default function OnboardingPage() {
         mode: "onTouched",
     });
 
-    // Prefill the workspace name with the org auto-created at signup.
+    // A name someone chose is kept. The one made up at sign-up is not offered back: a company address suggests a better one.
     useEffect(() => {
-        if (org?.name && !getValues("workspace")) {
-            setValue("workspace", org.name);
-        }
-    }, [org?.name, getValues, setValue]);
+        if (!org?.name || getValues("workspace")) return;
+        const suggested = isDefaultWorkspaceName(org.name) ? workspaceNameFromEmail(user?.email) : org.name;
+        if (suggested) setValue("workspace", suggested);
+    }, [org?.name, user?.email, getValues, setValue]);
 
     const pending = completeOnboarding.isPending || updateOrganization.isPending;
 
@@ -167,7 +169,7 @@ export default function OnboardingPage() {
             // A submit that beats the organization query still has to know what to patch.
             const current = org ?? (await refetchOrg().catch(() => undefined))?.data;
             const patch: Partial<Organization> = {};
-            if (current?.name && current.name !== workspace) patch.name = workspace;
+            if (namesWorkspace && workspace && current?.name && current.name !== workspace) patch.name = workspace;
             const zone = browserTimezone();
             if (current && !current.timezone && zone) patch.timezone = zone;
             if (Object.keys(patch).length > 0) {
@@ -201,7 +203,8 @@ export default function OnboardingPage() {
     const onSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (pending) return;
-        const ok = await trigger(STEPS[step].fields as unknown as (keyof OnboardingForm)[]);
+        const fields: (keyof OnboardingForm)[] = STEPS[step].fields.filter((f) => f !== "workspace" || namesWorkspace);
+        const ok = await trigger(fields);
         if (!ok) return;
         if (isLast) await finish();
         else setStep((s) => s + 1);
@@ -246,20 +249,21 @@ export default function OnboardingPage() {
                         transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
                         className="space-y-5"
                     >
-                        <AuthHeading title={STEPS[step].title}>{STEPS[step].subtitle}</AuthHeading>
+                        <AuthHeading title={STEPS[step].title}>{step === 0 && !namesWorkspace ? "What should your team call you?" : STEPS[step].subtitle}</AuthHeading>
 
                         {step === 0 && (
                             <div className="space-y-4">
+                                <div className="grid gap-4 sm:grid-cols-2 sm:gap-3 [&>*]:min-w-0">
                                 <AuthField label="First name" type="text" placeholder="John" maxLength={PERSON_NAME_MAX} autoComplete="given-name" autoFocus error={errors.first_name?.message} {...register("first_name")} />
                                 <AuthField label="Last name" type="text" placeholder="Doe" maxLength={PERSON_NAME_MAX} autoComplete="family-name" error={errors.last_name?.message} {...register("last_name")} />
+                                </div>
+                                {namesWorkspace && (
+                                    <AuthField label="Workspace name" type="text" placeholder="Acme Inc." maxLength={WORKSPACE_NAME_MAX} autoComplete="organization" error={errors.workspace?.message} {...register("workspace")} />
+                                )}
                             </div>
                         )}
 
                         {step === 1 && (
-                            <AuthField label="Workspace name" type="text" placeholder="Acme Inc." maxLength={WORKSPACE_NAME_MAX} autoFocus error={errors.workspace?.message} {...register("workspace")} />
-                        )}
-
-                        {step === 2 && (
                             <div className="space-y-5">
                                 <Controller
                                     control={control}

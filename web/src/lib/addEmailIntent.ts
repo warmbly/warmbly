@@ -1,8 +1,8 @@
 // Where the Add account dialog should open, for a caller that knows what the person came to do:
-// the agency's mailbox page sends them straight to the vendor import or the file import of a client.
+// the start screen opens one provider, the agency's mailbox page the vendor or file import of a client.
 
 export interface AddEmailIntent {
-    view: "pick" | "bulk" | "vendor";
+    view: "pick" | "google" | "microsoft" | "smtp_imap" | "bulk" | "vendor";
     /** The vendor account the import starts on. */
     vendorConnectionId?: string;
     /** Open on that account's mailboxes rather than the account step. */

@@ -1,6 +1,7 @@
 import { DashboardImage } from "@/components/ui/dashboard-image";
 
-// Workspace switcher in the header. Each agency the user is staff of comes
+// Workspace switcher in the header, with the workspace's own plan, balance and
+// agents on top (WorkspaceRows). Each agency the user is staff of comes
 // first, opening the agency view, with its client workspaces under it; then
 // the user's other workspaces. A search appears once the list is long.
 
@@ -15,9 +16,10 @@ import { currentPortal } from "@/lib/portal";
 import { NewWorkspaceDialog } from "@/components/app/organizations/NewWorkspaceDialog";
 import { AgencyMark } from "@/components/app/agency/AgencyMark";
 import { SearchInput } from "@/components/ui/field";
-import { useWorkspaceAgency } from "@/hooks/useClientBrand";
+import { useClientBrand, useWorkspaceAgency } from "@/hooks/useClientBrand";
 import { groupWorkspaces, matchesQuery } from "@/lib/agencyView";
 import type { Organization } from "@/stores/slices/organizationSlice";
+import { WorkspaceRows } from "./WorkspaceRows";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import buildError from "@/lib/helper/buildError";
 import {
@@ -73,6 +75,8 @@ export function OrgSwitcher() {
     const agencies = useAgencies().data?.data ?? [];
     const { agency: workspaceAgency, staff } = useWorkspaceAgency();
     const onPortal = currentPortal().portal;
+    // A client member of a branded workspace sees none of Warmbly's own plan or release surfaces.
+    const clientBrand = useClientBrand();
 
     const name = currentOrganization?.name ?? "Workspace";
     const { groups, own } = groupWorkspaces(organizations, agencies);
@@ -136,6 +140,7 @@ export function OrgSwitcher() {
             </PopoverMenuTrigger>
 
             <PopoverMenuContent minWidth={256}>
+                {!clientBrand && !q && <WorkspaceRows />}
                 {workspaceAgency && !staff && (
                     <>
                         <div className="px-3 py-2 text-[11.5px] text-slate-500">

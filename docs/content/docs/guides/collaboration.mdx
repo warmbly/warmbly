@@ -69,7 +69,7 @@ A member restricted to [selected resources](./team-roles.mdx#access-scope) recei
 
 ## Connection status
 
-A dot in the header reports the live connection: green **Live** when it is healthy, amber **Slow connection** or red **Poor connection** when heartbeats are taking longer than they should, amber **Reconnecting...** while it retries, and red **Disconnected** when it is down. The reading comes from the measured round trip to the realtime service, so amber means your connection genuinely is slow rather than merely busy.
+Live updates are the normal state, so the header says nothing while the connection is healthy. When it is not, a dot with a label appears after a couple of seconds: amber **Slow connection** or red **Poor connection** when heartbeats are taking longer than they should, amber **Reconnecting** while it retries, and red **Disconnected** when it is down. The reading comes from the measured round trip to the realtime service, so amber means your connection genuinely is slow rather than merely busy.
 
 Stored data still catches up while it is down. Warmbly refreshes counts and lists on a slower cycle, and on reconnect it refetches everything that could have drifted. The events themselves are never replayed, so live-only signals such as presence and cursors resume from wherever things stand rather than backfilling what you missed. On a self-hosted install a permanently disconnected dot usually means the realtime service is not running; see [troubleshooting](../development/troubleshooting.mdx).
 

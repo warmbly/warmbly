@@ -86,8 +86,6 @@ export default function ProductTour() {
     const [index, setIndex] = useState(0);
     const [dir, setDir] = useState(1);
     const [billingInterval, setBillingInterval] = useState<BillingInterval>("annual");
-    // Set once a skip has been turned into a last look at the plans.
-    const [jumped, setJumped] = useState(false);
     const slides = TOUR_SLIDES;
     // An instance without billing has every feature on; its plans are the hosted ones on warmbly.com.
     const selfHost = !access.billing;
@@ -127,10 +125,9 @@ export default function ProductTour() {
             done.current = true;
             markDone();
             setOpen(false);
-            capture("product_tour_finished", { outcome, step: `${slide.chapter.id}.${slide.id}`, index, skipped_to_plans: jumped });
-            if (outcome === "skipped") toast("You can replay the tour any time from your profile menu.");
+            capture("product_tour_finished", { outcome, step: `${slide.chapter.id}.${slide.id}`, index });
         },
-        [setOpen, slide, index, jumped, markDone],
+        [setOpen, slide, index, markDone],
     );
 
     const go = useCallback(
@@ -142,15 +139,7 @@ export default function ProductTour() {
         [index, slides.length],
     );
 
-    // Skipping early still ends on the plans, once.
-    const skip = useCallback(() => {
-        if (!jumped && slide.chapter.id !== "plans") {
-            setJumped(true);
-            go(slides.length - 1);
-            return;
-        }
-        finish(last && !jumped ? "completed" : "skipped");
-    }, [jumped, slide.chapter.id, go, slides.length, finish, last]);
+    const skip = useCallback(() => finish(last ? "completed" : "skipped"), [finish, last]);
 
     // Fetch every screenshot up front, so no slide opens on a blank window.
     useEffect(() => {
@@ -225,14 +214,14 @@ export default function ProductTour() {
     const planName = selfHost ? null : access.warmupOnly ? getPlan(access.plan).label : productPaid ? getPlan(access.plan).label : null;
     const heading = selfHost
         ? {
-              lead: jumped ? "Before you go." : "Hosted plans.",
+              lead: "Hosted plans.",
               title: "Rather we ran it for you?",
               body: "Every feature in this tour is already on here, on your own server. A plan on warmbly.com is the same product, hosted, updated and backed up for you.",
           }
         : !planName
-        ? { lead: jumped ? "Before you go." : undefined }
+        ? { lead: undefined }
         : {
-              lead: jumped ? "Before you go." : "Your plan.",
+              lead: "Your plan.",
               title: `You're on ${planName}.`,
               body: productPaid
                   ? "Everything in this tour is already on for your workspace. Need more sending or AI usage? Change plan any time, and the difference is prorated."
@@ -266,7 +255,7 @@ export default function ProductTour() {
         const label = index === 0 ? "Show me around" : next.si === 0 && !stack ? `Next: ${next.chapter.name}` : "Next";
         primary = { label, onClick: () => go(index + 1), icon: true };
     } else if (canChoose && !productPaid) {
-        primary = { label: "Maybe later", onClick: () => finish(jumped ? "skipped" : "completed"), quiet: true };
+        primary = { label: "Maybe later", onClick: () => finish("completed"), quiet: true };
     } else if (mailboxAction) {
         primary = { label: mailboxAction.label, onClick: () => act(mailboxAction.outcome, mailboxAction.run) };
     } else {
