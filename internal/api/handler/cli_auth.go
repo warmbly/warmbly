@@ -85,6 +85,14 @@ func (h *Handler) CLIAuthDescribeCode(c *gin.Context) {
 			return
 		}
 		code.GrantedScopes, code.GrantedScopeNames = &granted, models.APIScopeNames(granted)
+		full, xerr := h.CLIAuthService.GrantableScopes(c.Request.Context(), orgID, userID, models.APIPermFullAccess)
+		if xerr != nil {
+			errx.JSON(c, xerr)
+			return
+		}
+		if full&^granted != 0 {
+			code.FullScopeNames = models.APIScopeNames(full)
+		}
 	}
 	c.JSON(http.StatusOK, code)
 }
@@ -115,15 +123,19 @@ func (h *Handler) CLIAuthApproveCode(c *gin.Context) {
 		}
 	}
 
-	code, xerr := h.CLIAuthService.ApproveCode(c.Request.Context(), c.Param("code"), orgID, userID)
+	code, xerr := h.CLIAuthService.ApproveCode(c.Request.Context(), c.Param("code"), orgID, userID, req.Access)
 	if xerr != nil {
 		errx.JSON(c, xerr)
 		return
 	}
 	// Logged against the org that was picked on screen, which is not always the
 	// session's, so this cannot go through auditOrg.
+	access := req.Access
+	if access == "" {
+		access = models.CLIAuthAccessRequested
+	}
 	h.AuditService.LogAction(c.Request.Context(), orgID, userID, models.AuditActionCreate, models.AuditEntityAPIKey, code.APIKeyID,
-		c.ClientIP(), c.Request.UserAgent(), nil, map[string]string{"source": "cli", "client": code.ClientName, "hostname": code.Hostname})
+		c.ClientIP(), c.Request.UserAgent(), nil, map[string]string{"source": "cli", "client": code.ClientName, "hostname": code.Hostname, "access": string(access)})
 	c.JSON(http.StatusOK, code)
 }
 

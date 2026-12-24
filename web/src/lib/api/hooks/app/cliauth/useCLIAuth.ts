@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import type { CLIAuthAccess } from "@/lib/api/models/app/cliauth/CLIAuth";
 import { approveCLIAuthCode, denyCLIAuthCode, describeCLIAuthCode } from "@/lib/api/client/app/cliauth/cliAuth";
 
 export const CLI_AUTH_KEY = ["cli-auth"];
@@ -28,7 +29,8 @@ export function useCLIAuthGrant(code: string, organizationId: string, enabled: b
 export function useApproveCLIAuthCode() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: ({ code, organizationId }: { code: string; organizationId: string }) => approveCLIAuthCode(code, organizationId),
+        mutationFn: ({ code, organizationId, access }: { code: string; organizationId: string; access: CLIAuthAccess }) =>
+            approveCLIAuthCode(code, organizationId, access),
         // The approval mints a key, so the API keys list is stale everywhere.
         onSuccess: () => void qc.invalidateQueries({ queryKey: ["api-keys"] }),
     });

@@ -30,10 +30,12 @@ type CLIAuthCode struct {
 	Scopes     uint64    `json:"scopes"`
 	ScopeNames []string  `json:"scope_names"`
 	// GrantedScopes is what approving into ?organization_id= would mint, capped to the caller's role.
-	GrantedScopes     *uint64           `json:"granted_scopes,omitempty"`
-	GrantedScopeNames []string          `json:"granted_scope_names,omitempty"`
-	Status            CLIAuthCodeStatus `json:"status"`
-	OrganizationID    *uuid.UUID        `json:"organization_id,omitempty"`
+	GrantedScopes     *uint64  `json:"granted_scopes,omitempty"`
+	GrantedScopeNames []string `json:"granted_scope_names,omitempty"`
+	// FullScopeNames is what choosing full access there would mint instead, when that is more.
+	FullScopeNames []string          `json:"full_scope_names,omitempty"`
+	Status         CLIAuthCodeStatus `json:"status"`
+	OrganizationID *uuid.UUID        `json:"organization_id,omitempty"`
 	// APIKeyID is set only on the approval response: the key that was minted.
 	APIKeyID  *uuid.UUID `json:"api_key_id,omitempty"`
 	ExpiresAt time.Time  `json:"expires_at"`
@@ -76,9 +78,21 @@ type CLIAuthPollResponse struct {
 	OrganizationName string     `json:"organization_name,omitempty"`
 }
 
-// CLIAuthApproveRequest names the workspace the key is minted in.
+// CLIAuthAccess is the approving member's choice of how much the key may do.
+type CLIAuthAccess string
+
+const (
+	// CLIAuthAccessRequested grants what the client asked for.
+	CLIAuthAccessRequested CLIAuthAccess = "requested"
+	// CLIAuthAccessFull grants everything the member's role allows.
+	CLIAuthAccessFull CLIAuthAccess = "full"
+)
+
+// CLIAuthApproveRequest names the workspace the key is minted in, and how much it may do.
 type CLIAuthApproveRequest struct {
 	OrganizationID string `json:"organization_id"`
+	// Access defaults to CLIAuthAccessRequested.
+	Access CLIAuthAccess `json:"access"`
 }
 
 // APIScopeNames turns a permission bitmask into the scope names the CLI and the

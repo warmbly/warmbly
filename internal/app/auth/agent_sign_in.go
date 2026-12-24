@@ -38,7 +38,7 @@ var (
 type AgentHandshakes interface {
 	StartCode(ctx context.Context, req models.CLIAuthStartRequest) (*models.CLIAuthStartResponse, *errx.Error)
 	DescribeCode(ctx context.Context, userCode string) (*models.CLIAuthCode, *errx.Error)
-	ApproveCode(ctx context.Context, userCode string, orgID, userID uuid.UUID) (*models.CLIAuthCode, *errx.Error)
+	ApproveCode(ctx context.Context, userCode string, orgID, userID uuid.UUID, access models.CLIAuthAccess) (*models.CLIAuthCode, *errx.Error)
 	PollCode(ctx context.Context, deviceCode string) (*models.CLIAuthPollResponse, *errx.Error)
 }
 
@@ -202,7 +202,7 @@ func (s *authService) AgentSignInVerify(ctx context.Context, data *AgentSignInVe
 	if xerr != nil || org == nil {
 		return nil, ErrAgentApprovalRequired
 	}
-	if _, xerr := s.agentHandshakes.ApproveCode(keyCtx, pending.UserCode, org.ID, user.ID); xerr != nil {
+	if _, xerr := s.agentHandshakes.ApproveCode(keyCtx, pending.UserCode, org.ID, user.ID, models.CLIAuthAccessRequested); xerr != nil {
 		errs.CaptureException(xerr)
 		return nil, ErrAgentApprovalRequired
 	}

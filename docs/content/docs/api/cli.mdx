@@ -172,18 +172,20 @@ warmbly auth login --email jane@example.com
 That emails you a 6-digit code and gives the agent an approval link. Use whichever fits:
 
 - **No account yet?** Read the code to the agent. It finishes with `warmbly auth login --code 123456`, which opens an account for your address and signs the agent in to its new workspace. By sharing the code you agree to the Terms of Service.
-- **Already have an account?** Open the link and approve. The agent finishes with `warmbly auth login --wait`. A code never signs an agent in to an existing account, so reading it out does nothing there.
+- **Already have an account?** Open the link, choose how much it may do and authorize it. The agent finishes with `warmbly auth login --wait`. A code never signs an agent in to an existing account, so reading it out does nothing there.
 
 Both last ten minutes. Without a terminal to ask at, the first command prints both options and returns, and keeps the sign-in at 0600 until the second command finishes it. At a terminal the same command prompts for the code. Add `--json` for output a program can read.
 
-A key made this way can set up everything but cannot start campaigns, send or reply, buy domains, mailboxes or social seats, use your GraphKit tools, manage members or create keys. To allow more, the agent runs:
+Unless you choose more, the key can set up everything but cannot start campaigns, send or reply, buy domains, mailboxes or social seats, use your GraphKit tools, manage members or create keys. Choose **Full access** on the approval page to allow everything your role does, without another approval. Anyone can call themselves anything on that page, so authorize only what you trust and started yourself.
+
+To widen a key later, for example after opening an account with a code, the agent runs:
 
 ```bash
 warmbly auth refresh --scopes full --no-wait
 warmbly auth login --wait
 ```
 
-The first prints a link for you to approve, where the scopes are listed. The second collects the new key and revokes the one it replaces.
+The first prints a link for you to approve. The second collects the new key and revokes the one it replaces.
 
 A new account has no password. Sign in to the dashboard with the same address and an emailed code, and set a password or a passkey under **Settings > Security** if you want one.
 

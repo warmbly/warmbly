@@ -377,6 +377,7 @@ These come from Warmbly Cloud's side of the connection (`/v1/pool-link/*`), whic
 |--------|--------|---------|
 | `cli_auth_request` | 400 | `POST /auth/cli/poll` was sent without a `device_code` |
 | `cli_auth_scopes` | 400 | The CLI asked for [scopes](./cli.mdx#scopes) that include permission bits this instance does not grant |
+| `cli_auth_access` | 400 | An approval sent an `access` other than `requested` or `full` |
 | `cli_auth_code_not_found` | 404 | The code is unknown or has expired. Run `warmbly auth login` again for a fresh one |
 | `cli_auth_code_used` | 409 | The code has already been used |
 | `cli_auth_forbidden` | 403 | Approving a CLI sign-in needs the `manage_api_keys` permission in the workspace, because the approval mints an API key |

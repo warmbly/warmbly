@@ -8,7 +8,7 @@
 import React from "react";
 import { useSearchParams } from "@/hooks/useSearchParams";
 import { Building2Icon, ShieldAlertIcon } from "lucide-react";
-import { ConsentActions, ConsentCard, ConsentLoading, ConsentStatus, WorkspacePicker } from "@/components/consent/ConsentScreen";
+import { ConsentActions, ConsentCard, ConsentLoading, ConsentStatus, ConsentWarning, WorkspacePicker } from "@/components/consent/ConsentScreen";
 import useOrganizations from "@/lib/api/hooks/app/organizations/useOrganizations";
 import useSwitchOrganization from "@/lib/api/hooks/app/organizations/useSwitchOrganization";
 import { useAppStore } from "@/stores";
@@ -236,18 +236,12 @@ function ConsentRequest({ params }: { params: Record<string, string> }) {
     return (
         <ConsentCard identity={<AppIdentity info={info} graphKit={graphKit} picker={picker} />}>
             {!info.verified && (
-                <div className="mb-4 flex gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[13px] leading-normal text-amber-800">
-                    <ShieldAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-                    <div>
-                        <p className="mb-1 font-semibold text-amber-900">Not affiliated with Warmbly</p>
-                        <p>
-                            {info.self_registered
-                                ? "This app registered itself and chose its own name, so Warmbly cannot say who made it."
-                                : "Someone outside Warmbly made this app, and Warmbly has not reviewed it."}{" "}
-                            Approve only if you started this connection yourself.
-                        </p>
-                    </div>
-                </div>
+                <ConsentWarning>
+                    {info.self_registered
+                        ? "This app registered itself and chose its own name, so Warmbly cannot say who made it."
+                        : "Someone outside Warmbly made this app, and Warmbly has not reviewed it."}{" "}
+                    Approve only if you trust it and started this connection yourself.
+                </ConsentWarning>
             )}
 
             {wrongWorkspace && (

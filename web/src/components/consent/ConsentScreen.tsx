@@ -1,7 +1,7 @@
 // The approval screen every access request shares: apps on /oauth/authorize, the CLI and AI agents on /cli.
 
 import type { ComponentProps, ReactNode } from "react";
-import { LoaderCircleIcon } from "lucide-react";
+import { LoaderCircleIcon, ShieldAlertIcon } from "lucide-react";
 import ReauthModal from "@/components/app/modals/ReauthModal";
 import BrandMark from "@/components/shared/BrandMark";
 import { SelectMenu } from "@/components/ui/select-menu";
@@ -52,6 +52,19 @@ export function ConsentIdentity({ mark, title, eyebrow, meta, picker }: Identity
             </div>
             {picker && <div className="mt-5">{picker}</div>}
         </header>
+    );
+}
+
+/** Who Warmbly cannot vouch for, and what that asks of the person approving. */
+export function ConsentWarning({ title = "Not affiliated with Warmbly", children }: { title?: string; children: ReactNode }) {
+    return (
+        <div className="mb-4 flex gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[13px] leading-normal text-amber-800">
+            <ShieldAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+            <div>
+                <p className="mb-1 font-semibold text-amber-900">{title}</p>
+                <p>{children}</p>
+            </div>
+        </div>
     );
 }
 
