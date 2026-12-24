@@ -139,7 +139,7 @@ export default function OnboardingPage() {
     const { data: orgs } = useOrganizations();
     // Someone who joined a workspace by invitation does not name it.
     const role = orgs?.find((o) => o.id === org?.id)?.role;
-    const namesWorkspace = role === undefined || role === "owner";
+    const namesWorkspace = role === "owner";
 
     const [step, setStep] = useState(0);
     const isLast = step === STEPS.length - 1;
