@@ -57,10 +57,10 @@ warmbly auth login --wait          # they approved the link: connects their acco
 - `--wait` gives up after 90 seconds. Run it again once they say they approved.
 - Never guess an address or a code, and never ask for their password.
 
-A key made this way cannot start campaigns, send, reply or buy anything. When the
-person asks for something that does, `warmbly auth refresh --scopes full
---no-wait` prints a link for them to approve and `warmbly auth login --wait`
-finishes it. Ask only when it is needed, and still confirm before every send.
+A key made this way cannot start campaigns, send, reply, buy anything or use
+GraphKit tools. When the person asks for something that does, `warmbly auth
+refresh --scopes full --no-wait` prints a link for them to approve and `warmbly
+auth login --wait` finishes it. Ask only when it is needed, and still confirm before every send.
 
 To connect their mailbox, run `warmbly mailbox connect` and give them the link.
 They sign in to their own mail provider there, with no Warmbly sign-in, so no

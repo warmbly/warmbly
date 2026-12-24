@@ -158,10 +158,13 @@ test("an AI agent signs someone up", async ({ page, request, proof }) => {
   await page.getByPlaceholder("name@company.com").pressSequentially(env.email, { delay: 20 });
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByRole("button", { name: /^Use \d{6}$/ }).click();
-  await expect(page.getByRole("heading", { name: "Approve this sign-in" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: /wants access to/ })).toBeVisible({ timeout: 20_000 });
   await proof.dwell();
   await proof.shot("agent-approval", { caption: "Someone with an account approves the link instead, and sees what the key may do" });
-  await page.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Approved" })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await proof.shot("agent-approval-phone", { caption: "The same request on a phone" });
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.getByRole("button", { name: "Authorize", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "AI agent is connected" })).toBeVisible();
   await proof.shot("agent-approved", { caption: "Approved: the agent picks its key up by itself" });
 });

@@ -47,7 +47,7 @@ An AI agent has no browser and often works for someone who has no account yet, s
 2. If the person has no account, they read the code to the agent, which calls `POST /v1/auth/agent/verify`. That opens their account and answers with the key.
 3. If they have an account, they open `verification_uri_complete` and approve, and the agent polls `/v1/auth/cli/poll` as the CLI does. Verifying a code for an address that already has an account answers `agent_approval_required`.
 
-The key leaves out the scopes that start campaigns, send or reply, buy domains, mailboxes or social seats, manage members or create keys: `SEND_CAMPAIGNS`, `WRITE_UNIBOX`, `MANAGE_STORE`, `MANAGE_SOCIAL`, `MANAGE_TEAM` and `API_KEYS`. The owner adds those with a separate browser approval. The [reference](./reference/account-org.mdx#sign-in-from-an-agent) has the requests, and `https://warmbly.com/auth.md` is the version written for the agent.
+The key leaves out the scopes that start campaigns, send or reply, buy domains, mailboxes or social seats, use GraphKit tools, manage members or create keys: `SEND_CAMPAIGNS`, `WRITE_UNIBOX`, `MANAGE_STORE`, `MANAGE_SOCIAL`, `GRAPHKIT`, `MANAGE_TEAM` and `API_KEYS`. The owner adds those with a separate browser approval. The [reference](./reference/account-org.mdx#sign-in-from-an-agent) has the requests, and `https://warmbly.com/auth.md` is the version written for the agent.
 
 ### Ending a key
 

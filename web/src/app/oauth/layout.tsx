@@ -6,14 +6,8 @@
 
 import { Outlet } from "@tanstack/react-router";
 
-import ReauthModal from "@/components/app/modals/ReauthModal";
+import { ConsentPage } from "@/components/consent/ConsentScreen";
 
 export default function OAuthLayout() {
-    return (
-        <main className="flex min-h-dvh w-full items-center justify-center bg-[#f2f5f6] px-3.5 py-5 font-sans tracking-[-0.012em] text-slate-900 sm:p-6 lg:p-8 dark:bg-[#0c1418]">
-            <Outlet />
-            {/* Approving an app needs a recent sign-in; the API client opens this prompt and retries. */}
-            <ReauthModal />
-        </main>
-    );
+    return <ConsentPage><Outlet /></ConsentPage>;
 }

@@ -284,4 +284,4 @@ const AppGrantableScopes = AllAPIPermissionsMask &^ (APIPermAPIKeys | APIPermMan
 // AgentSignInScopes is what an agent sign-in may ask for. What sends mail
 // or buys something is left for the owner to add in the browser.
 const AgentSignInScopes = AppGrantableScopes &^
-	(APIPermSendCampaigns | APIPermWriteUnibox | APIPermManageStore | APIPermManageSocial)
+	(APIPermSendCampaigns | APIPermWriteUnibox | APIPermManageStore | APIPermManageSocial | APIPermGraphKit)

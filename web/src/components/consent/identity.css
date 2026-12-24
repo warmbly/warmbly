@@ -26,7 +26,7 @@
 @media (min-width: 42rem) {
     .oauth-identity::before {
         top: auto;
-        height: min(65%, 350px);
+        height: min(55%, 350px);
         background-position: 40% bottom;
         mask-image: linear-gradient(transparent 12%, #0004 34%, black 57%);
     }
