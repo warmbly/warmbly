@@ -17,7 +17,7 @@ These endpoints are public (no session required). Login and registration are two
 
 `POST /auth/login`
 
-Checks the password, then sends a login code to the account email and returns a signed session token to carry into the confirm step. When no emailed code is needed (the deployment does not ask for one, or the browser is remembered) the response is the `token` pair itself. An account with 2FA enabled is not sent a code: the response is the `two_fa_required` challenge for [`/auth/2fa/verify/`](#two-factor-authentication).
+Checks the password, then sends a login code to the account email and returns a signed session token to carry into the confirm step. When no emailed code is needed (the deployment does not ask for one, or the browser is remembered) the response carries the pair in `token`. An account with 2FA enabled is not sent a code: the response is a `two_fa_required` challenge for [`/auth/2fa/verify`](#verify-2fa-login).
 
 Auth: public (not available to API keys).
 
@@ -43,7 +43,33 @@ Auth: public (not available to API keys).
 
 ```json
 {
+  "code_required": true,
   "session": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+}
+```
+
+With no code to send, the sign-in is complete:
+
+```json
+{
+  "code_required": false,
+  "token": {
+    "access_token": "eyJhbGc...",
+    "access_token_expires_at": "2026-06-12T13:00:00Z",
+    "refresh_token": "eyJhbGc...",
+    "refresh_token_expires_at": "2026-07-12T12:00:00Z"
+  }
+}
+```
+
+With 2FA enabled, the authenticator's code comes next:
+
+```json
+{
+  "code_required": false,
+  "two_fa_required": true,
+  "pending_token": "eyJhbGc...",
+  "expires_in": 300
 }
 ```
 

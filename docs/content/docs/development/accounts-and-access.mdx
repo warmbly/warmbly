@@ -96,7 +96,7 @@ That default is deliberate. Emailing a code on every sign-in makes the mail rela
 
 Set `new_device` to require one only from a device the user has not asked to remember, or `always` to require one on every sign-in. If the transport does not deliver, `always` is demoted to `new_device` at boot, because otherwise nobody could complete a login at all.
 
-An account with an authenticator turned on is never asked for the emailed code after its password, under any of the three settings. It confirms with its authenticator code instead, which is the stronger of the two, including on a sign-in the risk assessment flags. If the server cannot tell whether an authenticator is on, it asks for the emailed code.
+An account with an authenticator turned on is never asked for the emailed code after its password, under any of the three settings. It confirms with its authenticator code instead, which is the stronger of the two, including on a sign-in the risk assessment flags. If the server cannot tell whether an authenticator is on, `AUTH_LOGIN_CODE` decides about the emailed code as usual, and the sign-in does not complete until the server can tell.
 
 ### Remembered devices
 
