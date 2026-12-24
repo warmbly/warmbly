@@ -107,3 +107,27 @@ test("an agency's clients sign in under the agency's own brand", async ({ page, 
   await proof.dwell();
   await proof.shot("portal-code", { caption: "The code step inside an agency's page" });
 });
+
+test("the sign-in email", async ({ page, request, proof }) => {
+  const address = `alex.${Date.now()}@acme.test`;
+  await page.goto("/auth/login");
+  await page.getByPlaceholder("name@company.com").fill(address);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+
+  let id = "";
+  await expect.poll(async () => {
+    const res = await request.get(`${env.mailpitURL}/api/v1/search?query=${encodeURIComponent(`to:"${address}"`)}&limit=1`);
+    id = (await res.json()).messages[0]?.ID ?? "";
+    return id;
+  }, { timeout: 20_000 }).not.toBe("");
+
+  await page.goto(`${env.mailpitURL}/view/${id}.html`);
+  await expect(page.getByRole("heading", { name: "Sign in to Warmbly" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await proof.chapter("The email", "One code, one button, in light and dark mail apps");
+  await proof.shot("email-light", { caption: "The code email: the code in a box, one button, and the sign-in page's sky" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await proof.dwell();
+  await proof.shot("email-dark", { caption: "The same email in a mail app's dark mode" });
+});
