@@ -26,7 +26,8 @@ export interface PasskeySignIn {
     prepare: () => void;
 }
 
-export function usePasskeySignIn(enabled: boolean, onToken: (token: Token) => Promise<void>): PasskeySignIn {
+/** `autofill` is whether an email field that can offer passkeys is on screen. */
+export function usePasskeySignIn(enabled: boolean, autofill: boolean, onToken: (token: Token) => Promise<void>): PasskeySignIn {
     const [pending, setPending] = useState(false);
     const [note, setNote] = useState("");
     const challenge = useRef<PasskeyLoginChallenge | null>(null);
@@ -67,13 +68,23 @@ export function usePasskeySignIn(enabled: boolean, onToken: (token: Token) => Pr
         if (!enabled) return;
         const challenges = new AbortController();
         prepare(challenges.signal);
-        void offerInAutofill(challenges.signal);
+        // A named reason keeps leaving the page recognisable as a cancellation wherever the rejection surfaces.
+        return () => challenges.abort(new PasskeyCancelled("aborted"));
+    }, [enabled, prepare]);
+
+    // The browser attaches the offer to a field, so it starts when one appears and ends when it goes.
+    useEffect(() => {
+        if (!enabled || !autofill) return;
+        const offer = new AbortController();
+        void offerInAutofill(offer.signal);
         return () => {
-            // A named reason keeps leaving the page recognisable as a cancellation wherever the rejection surfaces.
-            challenges.abort(new PasskeyCancelled("aborted"));
+            offer.abort(new PasskeyCancelled("aborted"));
             cancelPasskeyCeremony();
         };
-    }, [enabled, prepare, offerInAutofill]);
+    }, [enabled, autofill, offerInAutofill]);
+
+    // A prompt from the button must not outlive the page either.
+    useEffect(() => () => cancelPasskeyCeremony(), []);
 
     const start = useCallback(() => {
         const begun = challenge.current;
@@ -101,10 +112,10 @@ export function usePasskeySignIn(enabled: boolean, onToken: (token: Token) => Pr
             } finally {
                 setPending(false);
                 prepare();
-                if (!signedIn) void offerInAutofill();
+                if (!signedIn && autofill) void offerInAutofill();
             }
         })();
-    }, [offerInAutofill, onToken, prepare]);
+    }, [autofill, offerInAutofill, onToken, prepare]);
 
     return { available: enabled && passkeySupported(), pending, note, start, prepare };
 }

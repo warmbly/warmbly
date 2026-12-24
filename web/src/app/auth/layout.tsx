@@ -39,9 +39,10 @@ export default function AuthLayout({
         return () => window.removeEventListener("message", receiveMessage);
     }, [navigate]);
 
-    // A reset link is opened from mail, often in the browser that is signed in; a portal sign-in may use another account.
+    // A reset link is opened from mail, often in the browser that is signed in; a portal sign-in may use another account,
+    // and an emailed link knows only after opening whether it was for a portal.
     const portalHandoff = useLocation({ select: (l) => new URLSearchParams(l.searchStr).has("portal") });
-    const opensSignedIn = pathname.startsWith("/auth/reset-password") || portalHandoff;
+    const opensSignedIn = pathname.startsWith("/auth/reset-password") || pathname.startsWith("/auth/email") || portalHandoff;
     if (redirectIfAuthenticated && !opensSignedIn && getToken()) {
         return <Navigate to="/app/emails" replace />;
     }

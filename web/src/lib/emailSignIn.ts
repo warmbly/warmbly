@@ -1,7 +1,8 @@
 // Email sign-ins this browser is waiting on. The emailed link finishes only here: it carries a secret, and the session
 // it belongs to never leaves the browser that asked.
 
-const KEY = "warmbly-email-sign-ins";
+// One key per sign-in, so two tabs starting at once cannot overwrite each other.
+const PREFIX = "warmbly-email-sign-in:";
 const CHANNEL = "warmbly-email-sign-in";
 const MAX = 5;
 
@@ -16,43 +17,50 @@ export interface PendingEmailSignIn {
     expires: number;
 }
 
-function read(): PendingEmailSignIn[] {
+function parse(raw: string | null): PendingEmailSignIn | undefined {
     try {
-        const parsed: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-        if (!Array.isArray(parsed)) return [];
-        return (parsed as PendingEmailSignIn[]).filter((p) => p && typeof p.id === "string" && p.expires > Date.now());
+        const p = JSON.parse(raw ?? "null") as PendingEmailSignIn | null;
+        return p && typeof p.id === "string" && p.expires > Date.now() ? p : undefined;
     } catch {
-        return [];
+        return undefined;
     }
 }
 
-function write(list: PendingEmailSignIn[]) {
+/** Drops what expired or cannot be read, and the oldest past MAX. */
+function sweep() {
+    const keys = Object.keys(localStorage).filter((key) => key.startsWith(PREFIX));
+    const live = keys.flatMap((key) => {
+        const pending = parse(localStorage.getItem(key));
+        if (!pending) localStorage.removeItem(key);
+        return pending ? [{ key, expires: pending.expires }] : [];
+    });
+    live.sort((a, b) => b.expires - a.expires);
+    for (const { key } of live.slice(MAX)) localStorage.removeItem(key);
+}
+
+export function rememberEmailSignIn(pending: PendingEmailSignIn) {
     try {
-        if (list.length) localStorage.setItem(KEY, JSON.stringify(list.slice(-MAX)));
-        else localStorage.removeItem(KEY);
+        localStorage.setItem(PREFIX + pending.id, JSON.stringify(pending));
+        sweep();
     } catch {
         /* storage unavailable: the code still works, the link does not */
     }
 }
 
-export function rememberEmailSignIn(pending: PendingEmailSignIn) {
-    write([...read().filter((p) => p.id !== pending.id), pending]);
-}
-
 export function findEmailSignIn(id: string): PendingEmailSignIn | undefined {
-    return read().find((p) => p.id === id);
+    try {
+        return parse(localStorage.getItem(PREFIX + id));
+    } catch {
+        return undefined;
+    }
 }
 
 export function forgetEmailSignIn(id: string) {
-    write(read().filter((p) => p.id !== id));
-}
-
-/** The emailed link's fragment, which never reaches a server. */
-export function emailLinkParts(hash: string): { id: string; secret: string } | null {
-    const params = new URLSearchParams(hash.replace(/^#/, ""));
-    const id = params.get("id") ?? "";
-    const secret = params.get("secret") ?? "";
-    return id && secret ? { id, secret } : null;
+    try {
+        localStorage.removeItem(PREFIX + id);
+    } catch {
+        /* storage unavailable: nothing was kept */
+    }
 }
 
 interface Finished {

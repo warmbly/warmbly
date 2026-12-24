@@ -7,20 +7,20 @@ import { Loader2Icon } from "lucide-react";
 
 import { AuthHeading } from "@/components/auth/fields";
 import { AUTH_QUIET } from "@/components/auth/styles";
-import { emailLinkParts, findEmailSignIn } from "@/lib/emailSignIn";
+import { takeEmailLink } from "@/lib/emailLink";
+import { findEmailSignIn } from "@/lib/emailSignIn";
 import { hrefTarget } from "@/lib/routerSearch";
 
 export default function EmailLinkPage() {
     const navigate = useNavigate();
     const [elsewhere, setElsewhere] = useState(false);
-    // The effect clears the address bar, so a second run would find nothing.
+    // The link can be taken once, so a second run would find nothing.
     const started = useRef(false);
 
     useEffect(() => {
         if (started.current) return;
         started.current = true;
-        const link = emailLinkParts(window.location.hash);
-        window.history.replaceState(window.history.state, "", window.location.pathname);
+        const link = takeEmailLink();
         const pending = link && findEmailSignIn(link.id);
         if (!link || !pending) {
             setElsewhere(true);

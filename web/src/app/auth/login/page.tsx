@@ -238,8 +238,19 @@ export default function LoginPage() {
     const finishLogin = (res: LoginResult, method: SignInMethod) =>
         finish({ ...res, token: res.access_token ? (res as Token) : undefined }, method);
 
+    const signin = mode === "signin";
+    const emailSignIn = config.email_sign_in === true;
+    const passwordSignIn = config.password_login !== false;
+    const providers = (["google", "apple", "oidc"] as const).filter((p) => config.providers.includes(p));
+    const last = signin ? lastUsed : null;
+    const listed = providers.length > 0 || !(emailSignIn || passwordSignIn);
+    const emailStep: Step = emailSignIn && !(passwordSignIn && last === "password") ? "email" : "password";
+    // "start" with nothing to choose from is the form itself.
+    const shown: Step = step === "start" && !listed ? emailStep : step;
+
     // A passkey is bound to the main address, so a portal domain offers every other method.
-    const passkey = usePasskeySignIn(config.passkeys && !onPortal, useCallback(async (token: Token) => {
+    const autofill = ready && signin && (shown === "email" || shown === "password");
+    const passkey = usePasskeySignIn(config.passkeys && !onPortal, autofill, useCallback(async (token: Token) => {
         rememberSignIn("passkey");
         toast.success("Welcome back!");
         await completeSession(token);
@@ -295,6 +306,13 @@ export default function LoginPage() {
             const res = await emailVerifyMutation.mutateAsync({ ...given, session, create });
             if (id) forgetEmailSignIn(id);
             if (res.created) invitationConsumed.current = !!inviteToken;
+            // The account exists, but its first session could not be opened.
+            if (res.created && !res.token) {
+                toast.success("Account created. Sign in to continue.");
+                changeMode("signin");
+                goTo("email", true);
+                return;
+            }
             await finish(res, "email", res.created);
         } catch (e) {
             const err = e as AppError;
@@ -331,10 +349,10 @@ export default function LoginPage() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // The link was opened in another tab: this one follows it in.
-    const watching = step === "code" && challenge?.kind === "email" ? challenge.id : undefined;
+    // The link was opened in another tab: this one follows it in, also while it offers to create the account.
+    const watching = (step === "code" || step === "no-account") && challenge?.kind === "email" ? challenge.id : undefined;
     useEffect(() => {
-        if (!watching) return;
+        if (!watching || watching === openedLink.current) return;
         return onEmailSignInFinished(watching, (href) => {
             if (href) window.location.assign(safeNext(href, "/app/emails"));
             else goTo("elsewhere");
@@ -480,20 +498,11 @@ export default function LoginPage() {
 
     /* ── Drawing ─────────────────────── */
 
-    const signin = mode === "signin";
-    const emailSignIn = config.email_sign_in === true;
-    const passwordSignIn = config.password_login !== false;
-    const providers = (["google", "apple", "oidc"] as const).filter((p) => config.providers.includes(p));
     const choices: Choice[] = [
         ...providers,
         ...(emailSignIn || passwordSignIn ? ["email" as const] : []),
         ...(signin && passkey.available ? ["passkey" as const] : []),
     ];
-    const last = signin ? lastUsed : null;
-    const listed = providers.length > 0 || !choices.includes("email");
-    const emailStep: Step = emailSignIn && !(passwordSignIn && last === "password") ? "email" : "password";
-    // "start" with nothing to choose from is the form itself.
-    const shown: Step = step === "start" && !listed ? emailStep : step;
 
     const toForm = (next: "email" | "password") => (address: string) => {
         setEmail(address);

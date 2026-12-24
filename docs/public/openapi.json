@@ -436,7 +436,17 @@
             }
           },
           "400": {
-            "description": "Invalid request body, a wrong or expired code, too many attempts, or an expired or already used session.",
+            "description": "Invalid request body, a wrong or expired code, too many attempts, or an already used session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The session token is invalid or has expired.",
             "content": {
               "application/json": {
                 "schema": {

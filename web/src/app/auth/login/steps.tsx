@@ -1,6 +1,6 @@
 // The screens of the sign-in page. Each draws one step; page.tsx holds the state and talks to the API.
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { RiAppleFill } from "@remixicon/react";
@@ -346,6 +346,7 @@ export function SignUpForm({
     onEmailLink?: (email: string) => void;
 }) {
     const brand = useBrand();
+    const termsError = useId();
     const { evaluate } = usePasswordStrength();
     const { register, handleSubmit, watch, setValue, setError, getValues, formState: { errors } } = useForm<z.infer<typeof signUpSchema>>({
         resolver: zodResolver(signUpSchema),
@@ -400,13 +401,15 @@ export function SignUpForm({
                             <Checkbox
                                 className="mt-[3px]"
                                 checked={watch("acceptTerms")}
+                                aria-invalid={!!errors.acceptTerms}
+                                aria-describedby={errors.acceptTerms ? termsError : undefined}
                                 onChange={(e) => setValue("acceptTerms", e.target.checked, { shouldValidate: !!errors.acceptTerms })}
                             />
                             <span>
                                 I agree to the {legal(brand.terms_url, "Terms of Service")} and {legal(brand.privacy_url, "Privacy Policy")}.
                             </span>
                         </label>
-                        <FieldError message={errors.acceptTerms?.message ?? error} />
+                        <FieldError id={termsError} message={errors.acceptTerms?.message ?? error} />
                     </div>
                 </div>
                 <div className="mt-4 space-y-3">
@@ -485,7 +488,6 @@ export function CodeStep({
                         disabled={pending}
                         error={error}
                     />
-                    <FieldError message={error} />
                     {canRemember && (
                         <>
                             <label className="mt-5 flex cursor-pointer items-start gap-2.5 text-[13.5px] leading-5">
@@ -587,10 +589,7 @@ export function TwoFactorStep({
             <Body>
                 <form noValidate onSubmit={(e) => { e.preventDefault(); if (recovery?.trim()) onSubmit(recovery.trim()); }}>
                     {recovery === null ? (
-                        <>
-                            <CodeField label="Authenticator code" value={code} onChange={setCode} onComplete={onSubmit} disabled={pending} error={error} />
-                            <FieldError message={error} />
-                        </>
+                        <CodeField label="Authenticator code" value={code} onChange={setCode} onComplete={onSubmit} disabled={pending} error={error} />
                     ) : (
                         <>
                             <AuthField

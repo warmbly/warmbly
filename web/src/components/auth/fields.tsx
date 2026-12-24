@@ -24,11 +24,12 @@ export function AuthHeading({ title, children }: { title: React.ReactNode; child
     );
 }
 
-export function FieldError({ message }: { message?: string }) {
+export function FieldError({ message, id }: { message?: string; id?: string }) {
     return (
         <AnimatePresence>
             {message && (
                 <motion.p
+                    id={id}
                     role="alert"
                     initial={{ opacity: 0, y: -4 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -59,14 +60,14 @@ export function AuthField({
                 <label htmlFor={id} className={AUTH_LABEL}>{label}</label>
                 {aside}
             </div>
-            <input id={id} aria-invalid={!!error} className={cn(AUTH_INPUT, className)} {...input} />
-            <FieldError message={error} />
+            <input id={id} aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined} className={cn(AUTH_INPUT, className)} {...input} />
+            <FieldError id={`${id}-error`} message={error} />
             {children}
         </div>
     );
 }
 
-/** Six boxes for a one-time code. `error` clears them so the next try starts clean. */
+/** Six boxes for a one-time code, with their error line. `error` clears them so the next try starts clean. */
 export function CodeField({
     label,
     value,
@@ -82,6 +83,7 @@ export function CodeField({
     disabled?: boolean;
     error?: string;
 }) {
+    const id = useId();
     const box = useRef<HTMLDivElement>(null);
     useEffect(() => {
         if (disabled || !error) return;
@@ -94,6 +96,8 @@ export function CodeField({
         <div ref={box}>
             <InputOTP
                 aria-label={label}
+                aria-invalid={!!error}
+                aria-describedby={error ? id : undefined}
                 maxLength={6}
                 value={value}
                 autoFocus
@@ -115,6 +119,7 @@ export function CodeField({
                     ))}
                 </InputOTPGroup>
             </InputOTP>
+            <FieldError id={id} message={error} />
         </div>
     );
 }

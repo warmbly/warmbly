@@ -18,6 +18,8 @@ const (
 	LoginFailureLimit = 50
 	LoginFailureTTL   = 1 * time.Hour
 
+	// EmailSignInAttempts is how many wrong codes one emailed sign-in takes.
+	EmailSignInAttempts = 5
 	// EmailSignInFailureLimit bounds wrong emailed codes per address across every
 	// session, because that code is the whole sign-in. The link is unaffected.
 	EmailSignInFailureLimit = 20

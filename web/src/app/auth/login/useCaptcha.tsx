@@ -77,6 +77,12 @@ export function useCaptcha({ required, ready, onFail }: { required: boolean; rea
             onUnmount={() => {
                 bound.current = null;
                 spare.current = "";
+                // The form is gone, so its request must not run on the next one's widget.
+                clearTimer();
+                if (waiting.current) {
+                    waiting.current = null;
+                    setLoading(false);
+                }
             }}
             onVerify={(token, from) => {
                 if (from) bound.current = from;
@@ -113,18 +119,27 @@ function CaptchaWidget({ onLoad, onUnmount, onVerify, onError, onExpire, onBefor
     // A step change unmounts this widget; a stale handle would execute one Cloudflare has already removed.
     const unmount = useRef(onUnmount);
     unmount.current = onUnmount;
-    useEffect(() => () => unmount.current(), []);
+    const alive = useRef(true);
+    useEffect(() => {
+        alive.current = true;
+        return () => {
+            alive.current = false;
+            unmount.current();
+        };
+    }, []);
+    // A removed widget can still answer.
+    const live = <A extends unknown[]>(fn: (...args: A) => void) => (...args: A) => { if (alive.current) fn(...args); };
 
     const mode = captchaMode(currentPortal());
     if (mode === "unavailable") return <CaptchaUnavailable />;
     if (mode === "frame") {
         return (
             <CaptchaFrame
-                onLoad={onLoad}
-                onVerify={onVerify}
-                onError={onError}
-                onExpire={onExpire}
-                onBeforeInteractive={onBeforeInteractive}
+                onLoad={live(onLoad)}
+                onVerify={live(onVerify)}
+                onError={live(onError)}
+                onExpire={live(onExpire)}
+                onBeforeInteractive={live(onBeforeInteractive)}
             />
         );
     }
@@ -137,12 +152,12 @@ function CaptchaWidget({ onLoad, onUnmount, onVerify, onError, onExpire, onBefor
             theme="light"
             size="flexible"
             className="w-full empty:hidden"
-            onLoad={(_widgetId, loaded) => onLoad(loaded)}
-            onVerify={onVerify}
-            onError={onError}
-            onTimeout={onError}
-            onExpire={onExpire}
-            onBeforeInteractive={() => onBeforeInteractive()}
+            onLoad={live((_widgetId: string, loaded: BoundTurnstileObject) => onLoad(loaded))}
+            onVerify={live(onVerify)}
+            onError={live(onError)}
+            onTimeout={live(onError)}
+            onExpire={live(onExpire)}
+            onBeforeInteractive={live(() => onBeforeInteractive())}
         />
     );
 }

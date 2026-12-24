@@ -10,7 +10,7 @@ const REPORT = process.env.QA_PORTAL_REPORT ?? "";
 const CLIENT = { email: "casey@client.example", password: "password123" };
 
 async function loginCode(email: string, since: number): Promise<string> {
-  const query = encodeURIComponent(`to:"${email}" subject:"Warmbly code"`);
+  const query = encodeURIComponent(`to:"${email}" subject:"is your"`);
   for (let i = 0; i < 40; i++) {
     const res = await fetch(`${env.mailpitURL}/api/v1/search?query=${query}&limit=5`);
     if (res.ok) {

@@ -190,7 +190,7 @@ func (s *authService) EmailSignInVerify(ctx context.Context, data *EmailSignInVe
 // own budget: a fresh session never buys fresh guesses.
 func (s *authService) checkEmailSignInCode(ctx context.Context, sessKey, address, code, codeHash string, ttl time.Duration) *errx.Error {
 	failKey := getEmailSignInFailureKey(address)
-	if ok, xerr := s.reserveCodeAttempt(ctx, sessKey, ttl); xerr != nil {
+	if ok, xerr := s.reserveAttempt(ctx, sessKey+":tries", EmailSignInAttempts, ttl); xerr != nil {
 		return xerr
 	} else if !ok {
 		return errx.ErrCodeLimit
