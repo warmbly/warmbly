@@ -462,7 +462,7 @@ var table = []Entry{
 	},
 	{
 		Key: "AUTH_LOGIN_CODE", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
-		Effect:     "always emails a code on every login, new_device only on an unrecognised device, off never. A transport that does not deliver demotes always to new_device.",
+		Effect:     "always emails a code on every login, new_device only on an unrecognised device, off never. An account with TOTP on is asked for that code instead. A transport that does not deliver demotes always to new_device.",
 		DocsAnchor: docsSignIn, WhenUnset: SourceDerived,
 		Resolve: func(rt *Runtime) string { return policy(rt).LoginCode },
 	},

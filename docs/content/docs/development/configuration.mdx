@@ -295,7 +295,7 @@ The forms and tracking services verify the backend's certificate whenever `BACKE
 
 | Variable | What it does | Default | Restart needed |
 |---|---|---|---|
-| `AUTH_LOGIN_CODE` | `always`, `new_device` or `off`. Whether a login also requires a code emailed to the account | `off` on self-host, `new_device` on cloud | yes |
+| `AUTH_LOGIN_CODE` | `always`, `new_device` or `off`. Whether a login also requires a code emailed to the account. An account with an authenticator on confirms with that instead | `off` on self-host, `new_device` on cloud | yes |
 | `REQUIRE_EMAIL_VERIFICATION` | Whether a signup must confirm an emailed code before the account exists | `false` on self-host | yes |
 | `DISABLE_REGISTRATION` | `false`, `invite_only` or `true`. See [registration modes](./accounts-and-access.mdx#registration-modes) | `invite_only` on self-host | yes |
 | `DISABLE_PASSWORD_LOGIN` | Turns off email and password entirely, for single sign-on only deployments | `false` | yes |
