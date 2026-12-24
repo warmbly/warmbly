@@ -38,6 +38,7 @@ const (
 	CodeCredentialsUnavailable     = "credentials_unavailable"
 	CodeDNSRecordConflict          = "dns_record_conflict"
 	CodeDNSRecordManaged           = "dns_record_managed"
+	CodeDNSRecordLimit             = "dns_record_limit"
 	CodeRenewalInProgress          = "renewal_in_progress"
 	CodeStateConflict              = "state_conflict"
 	// CodeNotRegisteredHere is a registrar operation on a domain registered elsewhere.

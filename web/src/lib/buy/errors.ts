@@ -8,6 +8,7 @@ import { REGISTRANT_FIELDS, type RegistrantField } from "./registrant";
 const COPY: Record<string, string> = {
     store_disabled: "Buying domains and mailboxes is not available on this workspace.",
     store_sales_paused: "Buying new mailboxes is paused for now. It will be available again soon.",
+    store_change_refused: "That change didn't go through. If it happens again, contact support.",
     store_unavailable: "The store is taking a moment. Try again shortly.",
     rate_limited: "Too many requests at once. Wait a moment and try again.",
     registrant_required: "Add the domain registrant's details to see the total.",
@@ -51,7 +52,9 @@ const COPY: Record<string, string> = {
     domain_registered_here: "This domain was bought through Warmbly. Transfer it out instead of removing it.",
     domain_in_use: "This domain still has mailboxes or subdomains. Cancel the mailboxes and remove the subdomains first.",
     dns_record_managed: "Warmbly keeps that record for mail delivery, so it cannot be changed.",
-    dns_record_conflict: "That record clashes with one mail needs. Remove or change the clashing record first.",
+    dns_record_conflict: "DNS records on this domain clash. Remove or change the clashing record first.",
+    dns_record_limit: "This domain has as many DNS records as it can hold. Delete the ones you no longer need, then try again.",
+    dns_root_cname: "The domain itself can't be a CNAME, because its mail records are there. To send visitors to your website, set its website forward instead.",
     dns_record_invalid: "That record is not valid. Check the name and the value.",
     dns_not_hosted: "Your DNS provider holds this domain's records. Change them there.",
     cloudflare_token_invalid: "Cloudflare did not accept that token. Create one from the Edit zone DNS template, then paste it again.",

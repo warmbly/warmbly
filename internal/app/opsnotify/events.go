@@ -27,7 +27,9 @@ const (
 	EventAdminAccess             = "admin.access_changed"
 	// EventStoreUnavailable is GraphKit refusing the instance's partner account (suspended, bad key, empty balance).
 	EventStoreUnavailable = "store.unavailable"
-	EventTest             = "test"
+	// EventStoreChangeRefused is GraphKit turning down a workspace's change for a reason the workspace cannot act on.
+	EventStoreChangeRefused = "store.change_refused"
+	EventTest               = "test"
 )
 
 // Severity drives the colour a chat transport renders.
@@ -81,6 +83,12 @@ var Catalog = []EventDef{
 		Label:       "Domain and mailbox store unavailable",
 		Description: "GraphKit refused this instance's partner account (suspended, key refused or balance too low), so no workspace can buy or renew.",
 		Severity:    SeverityUrgent, SelfHostRelevant: true,
+	},
+	{
+		Key: EventStoreChangeRefused, Group: "Operations",
+		Label:       "Domain or mailbox change refused",
+		Description: "GraphKit refused a change a workspace asked for, such as forwarding a domain, and trying again will not help.",
+		Severity:    SeverityWarning, SelfHostRelevant: true,
 	},
 	{
 		Key: EventSubscriptionIssue, Group: "Sales",

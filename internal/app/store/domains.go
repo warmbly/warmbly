@@ -504,6 +504,9 @@ func (s *Service) AddDNSRecord(ctx context.Context, orgID, id uuid.UUID, in DNSR
 	if xerr != nil {
 		return nil, xerr
 	}
+	if typ == "CNAME" && name == "@" {
+		return nil, rootCNAME()
+	}
 	content, xerr := checkContent(in.Content)
 	if xerr != nil {
 		return nil, xerr
@@ -555,6 +558,9 @@ func (s *Service) UpdateDNSRecord(ctx context.Context, orgID, id, rid uuid.UUID,
 		name, xerr := cleanRecordName(*in.Name, d.Name)
 		if xerr != nil {
 			return nil, xerr
+		}
+		if r.Type == "CNAME" && name == "@" {
+			return nil, rootCNAME()
 		}
 		patch.Name = &name
 	}
