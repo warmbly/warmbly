@@ -366,9 +366,15 @@ The recipients come from the message's full envelope, so **Send** waits a moment
 
 ### Choosing the sending mailbox
 
-**From** starts on the mailbox that holds the message, so a reply you do not touch goes out exactly as before. The exception is a [shared reply inbox](./mailboxes.mdx#a-shared-reply-inbox): when the message answers an email from another mailbox whose reply-to names this one, From starts on that sending mailbox, so the contact keeps hearing from the address they wrote to, and a note under From says so with a button to reply from the inbox itself. The message also shows which mailbox's email it answers, next to the sender's name. Click it to send from any other active mailbox in the workspace: the same searchable picker as [Compose](#composing), with each mailbox's budget for today, auth health and history with the recipient. There is no Auto here; a reply always names its mailbox. The signature preview follows the mailbox you pick. When the mailbox holding the message is no longer active, the composer says so and **Send** stays off until you pick one that is.
+**From** starts on the mailbox that holds the message, so a reply you do not touch goes out exactly as before. The exception is a [shared reply inbox](./mailboxes.mdx#a-shared-reply-inbox): when the message answers an email from another mailbox whose reply-to names this one, From starts on that sending mailbox, so the contact keeps hearing from the address they wrote to, and a note under From says so with a button to reply from the inbox itself. The message also shows which mailbox's email it answers, next to the sender's name. Click it to send from any other active mailbox in the workspace: the same searchable picker as [Compose](#composing), with each mailbox's budget for today, auth health and history with the recipient. There is no Auto here; a reply always names its mailbox. The [signature](#the-signature) follows the mailbox you pick. When the mailbox holding the message is no longer active, the composer says so and **Send** stays off until you pick one that is.
 
 A reply from a different mailbox keeps the conversation's subject and its In-Reply-To and References headers, so the recipient sees it in the same conversation. A provider thread belongs to the mailbox that holds it, so unless the mailbox you pick already has a message in this conversation, the first such reply starts a conversation of its own there (later replies from it continue that one), and the recipient's answer arrives in that mailbox, or in the address its reply-to names. A note under **From** says so, with **Switch back** to return to the original mailbox. A forward has no thread to keep, so it simply leaves from the mailbox you pick.
+
+### The signature
+
+Under a reply or a forward, **Signature** shows the sending mailbox's signature the way the recipient gets it, with its formatting, links and images. A tall signature scrolls in place, so your text and **Send** stay on screen. The signature is added below your text when you send, so there is no need to type one.
+
+**Edit** opens the mailbox's settings, where you [write the signature](./mailboxes.mdx). When the mailbox has none, or has one that is turned off, the composer says so and offers **Add** or **Turn on**. Your draft is saved when you follow the link.
 
 ### Forwarding
 

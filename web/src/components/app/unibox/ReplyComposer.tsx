@@ -42,6 +42,7 @@ import InsertBookingLink from "./InsertBookingLink";
 import ContactRecipientField from "./compose/ContactRecipientField";
 import ForwardedMessage from "./ForwardedMessage";
 import QuotedMessage from "./QuotedMessage";
+import SignaturePreview from "./SignaturePreview";
 import useCurrentOrganization from "@/lib/api/hooks/app/organizations/useCurrentOrganization";
 import MailboxPicker from "./compose/MailboxPicker";
 import useComposeCandidates from "@/lib/api/hooks/app/unibox/useComposeCandidates";
@@ -79,6 +80,7 @@ import {
     withText,
 } from "@/lib/email/composerBody";
 import { useComposerBody } from "@/lib/email/useComposerBody";
+import { signatureState } from "@/lib/email/signatureState";
 import { HtmlBody, HtmlModeToggle } from "./compose/HtmlBody";
 import type Template from "@/lib/api/models/app/templates/Template";
 import { bareEmail, nameFromAddr } from "@/lib/helper/emailAddress";
@@ -629,27 +631,8 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
         toast.success(`Inserted "${t.name}"`);
     };
 
-    // Three signature states the user might be in. Surfacing all
-    // three (not just the "on" case) so it's never a surprise when a
-    // signature shows up at send-time, AND never a surprise when it
-    // doesn't because sync is disabled in mailbox settings.
-    //
-    //   on   : signature_sync is true AND a signature is configured.
-    //          We'll append it on send, so we render the preview and
-    //          a confirming pill in the action bar.
-    //   off  : a signature exists but sync is off in settings. We
-    //          tell the user so they don't assume it'll be sent.
-    //   none : no signature configured for this mailbox.
-    type SignatureState =
-        | { kind: "on"; preview: string }
-        | { kind: "off"; preview: string }
-        | { kind: "none" };
-    const signatureState: SignatureState = React.useMemo(() => {
-        const plain = (mailbox?.signature_plain ?? "").trim();
-        if (!plain) return { kind: "none" };
-        if (mailbox?.signature_sync) return { kind: "on", preview: plain };
-        return { kind: "off", preview: plain };
-    }, [mailbox?.signature_plain, mailbox?.signature_sync]);
+    // Said in all three states, so neither an added nor a missing signature is a surprise.
+    const signature = signatureState(mailbox);
 
     const replyToName = replyTo.from ? nameFromAddr(replyTo.from) : "(unknown sender)";
     const replyToAddr = replyTo.from ? bareEmail(replyTo.from) : "";
@@ -981,47 +964,7 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
             </>
             )}
 
-            {/* Signature preview / status. Three branches so the user
-                always knows what will (or will not) appear at the
-                bottom of their reply on send. */}
-            {signatureState.kind === "on" && (
-                <div className="shrink-0 mx-4 mb-2 rounded-md border border-emerald-200/60 bg-emerald-50/40 overflow-hidden">
-                    <div className="px-3 py-1.5 flex items-center gap-1.5 border-b border-emerald-200/40 bg-emerald-50/60">
-                        <PenLineIcon className="w-3 h-3 text-emerald-700" />
-                        <span className="text-[10px] uppercase tracking-[0.14em] text-emerald-800 font-semibold">
-                            Signature appended on send
-                        </span>
-                        <span
-                            className="ml-auto inline-flex items-center gap-1 text-[10px] text-emerald-700/80"
-                            title="Manage this in mailbox settings"
-                        >
-                            <InfoIcon className="w-2.5 h-2.5" />
-                            from {mailbox?.email ?? "this mailbox"}
-                        </span>
-                    </div>
-                    <pre className="px-3 py-2 m-0 font-sans text-[11.5px] text-slate-700 whitespace-pre-wrap leading-relaxed max-h-28 overflow-y-auto">
-                        {signatureState.preview}
-                    </pre>
-                </div>
-            )}
-            {signatureState.kind === "off" && (
-                <div className="shrink-0 mx-4 mb-2 px-3 py-2 rounded-md border border-amber-200/60 bg-amber-50/50 flex items-start gap-2 text-[11.5px] text-amber-900">
-                    <InfoIcon className="w-3 h-3 mt-0.5 shrink-0 text-amber-700" />
-                    <span className="leading-snug">
-                        A signature is saved for this mailbox but signature
-                        sync is off, so it will <strong>not</strong> be
-                        appended on send. Turn sync on in mailbox settings
-                        to include it automatically.
-                    </span>
-                </div>
-            )}
-            {signatureState.kind === "none" && (
-                <div className="shrink-0 mx-4 mb-2 px-3 py-1.5 rounded-md border border-dashed border-slate-200 text-[11px] text-slate-400 flex items-center gap-1.5">
-                    <PenLineIcon className="w-3 h-3" />
-                    No signature on this mailbox. Type one inline or set
-                    one in mailbox settings.
-                </div>
-            )}
+            <SignaturePreview mailbox={mailbox} canEdit={!restricted} />
 
             {mode === "forward" && <ForwardedMessage email={replyTo} />}
             {isReply && (
@@ -1224,25 +1167,25 @@ export function ReplyComposer({ threadId, replyTo, mode, seed, autoFocus, onClos
                 <span
                     className={cn(
                         "ml-auto inline-flex items-center gap-1 h-5 px-1.5 rounded text-[10px] font-medium",
-                        signatureState.kind === "on" &&
+                        signature === "on" &&
                             "bg-emerald-50 text-emerald-700",
-                        signatureState.kind === "off" &&
+                        signature === "off" &&
                             "bg-amber-50 text-amber-800",
-                        signatureState.kind === "none" &&
+                        signature === "none" &&
                             "bg-slate-100 text-slate-500",
                     )}
                     title={
-                        signatureState.kind === "on"
+                        signature === "on"
                             ? "Your mailbox signature will be appended to this reply on send."
-                            : signatureState.kind === "off"
+                            : signature === "off"
                               ? "A signature exists but sync is off, so it will not be appended."
                               : "No signature configured for this mailbox."
                     }
                 >
                     <PenLineIcon className="w-2.5 h-2.5" />
-                    {signatureState.kind === "on" && "Signature on"}
-                    {signatureState.kind === "off" && "Signature off"}
-                    {signatureState.kind === "none" && "No signature"}
+                    {signature === "on" && "Signature on"}
+                    {signature === "off" && "Signature off"}
+                    {signature === "none" && "No signature"}
                 </span>
 
                 {html === null && (
