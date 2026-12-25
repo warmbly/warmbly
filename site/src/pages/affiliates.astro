@@ -33,8 +33,9 @@ const faq: [string, string][] = [
   ['How do you track a referral?', 'We carry the referral ID from your link through signup in the URL, without cookies. If someone comes back later, they’ll need your link again or a URL that still includes the referral ID.'],
   ['Does a free trial count?', 'You can refer someone who starts a free trial. You start earning when they make an eligible payment. Free trials and self-hosted installations alone earn no commission.'],
   ['What happens if a customer pays yearly?', `The yearly price already includes a discount. For example, a customer who pays ${usd(grow.yearly)} for a year of Grow earns you ${earnings(grow, 1, true).amount} on that payment. The same payment doesn’t earn another commission each month.`],
+  ['Can I refer myself?', 'No. You can’t earn commission on your own purchases, including through another account, email or payment card. The purchase itself still goes through. Your customers can have more than one account.'],
   ['What if a customer upgrades?', 'If a customer pays extra to switch to a higher workspace plan during the first year, you earn commission on the additional base plan amount after credits and discounts.'],
-  ['What if someone cancels or gets a refund?', 'Commissions stop when payments stop. A full refund reverses the commission on that payment. We review partial refunds and disputes individually.'],
+  ['What if someone cancels or gets a refund?', 'Commissions stop when payments stop. A full refund or a lost payment dispute reverses the commission on that payment. We hold the commission while a dispute is open and review partial refunds individually.'],
 ];
 const featureTitle = 'mt-6 text-[21px] tracking-[-0.02em] md:text-[23px]';
 const featureText = 'mt-2 max-w-xl text-[16px] leading-[1.55] text-slate-500 md:text-[17px]';

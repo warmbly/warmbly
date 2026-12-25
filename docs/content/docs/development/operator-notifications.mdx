@@ -62,6 +62,7 @@ A chat webhook URL is a bearer credential: anyone holding it can post to that ch
 | Enterprise inquiry submitted | Someone asks for enterprise pricing from the plan chooser |
 | Limit increase requested | A workspace asks for more capacity than its plan allows |
 | Payment failed | Stripe could not collect an invoice |
+| Affiliate commission declined or needs review | On an instance running the [partner program](./configuration.mdx#partner-program), a commission is declined because the payer is the affiliate or the payment is disputed, or a dispute closes without a full loss. The alert carries the reason and the Stripe invoice; event key `affiliate.commission_review` |
 | Workspace created | A new organization is created |
 | User registered | A new account finishes signing up |
 | Worker went offline | A worker stops heartbeating; the alert reports complete, partial, or failed recovery with moved and paused mailbox counts |
