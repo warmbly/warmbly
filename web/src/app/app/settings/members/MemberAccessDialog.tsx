@@ -332,7 +332,8 @@ export function AccessEditor({
                             <ResourcePicker
                                 icon={MegaphoneIcon}
                                 items={campaignItems}
-                                loading={campaigns.isPending}
+                                loading={campaigns.isPending || campaigns.isLoadingRest}
+                                incomplete={campaigns.isIncomplete || campaigns.isLoadingError}
                                 value={value.campaign_ids}
                                 onChange={(ids) => set({ campaign_ids: ids })}
                                 placeholder="Choose individual campaigns…"
@@ -345,7 +346,8 @@ export function AccessEditor({
                             <ResourcePicker
                                 icon={InboxIcon}
                                 items={mailboxItems}
-                                loading={emails.isPending}
+                                loading={emails.isPending || emails.isLoadingRest}
+                                incomplete={emails.isIncomplete || emails.isLoadingError}
                                 value={value.email_account_ids}
                                 onChange={(ids) => set({ email_account_ids: ids })}
                                 placeholder="Choose mailboxes…"
@@ -480,6 +482,7 @@ export function ResourcePicker({
     placeholder,
     empty,
     loading = false,
+    incomplete = false,
 }: {
     icon: React.ComponentType<{ className?: string }>;
     items: PickerItem[];
@@ -488,6 +491,8 @@ export function ResourcePicker({
     placeholder: string;
     empty: string;
     loading?: boolean;
+    /** A page of items failed, so an id missing from them may still exist. */
+    incomplete?: boolean;
 }) {
     const [open, setOpen] = React.useState(false);
     const [query, setQuery] = React.useState("");
@@ -528,7 +533,7 @@ export function ResourcePicker({
                             ) : (
                                 <Icon className="w-2.5 h-2.5 shrink-0 text-slate-400" />
                             )}
-                            <span className="truncate">{item?.label ?? (loading ? "Loading…" : "Removed")}</span>
+                            <span className="truncate">{item?.label ?? (loading ? "Loading…" : incomplete ? "Not loaded" : "Removed")}</span>
                             <button
                                 type="button"
                                 onClick={(e) => {
@@ -572,7 +577,7 @@ export function ResourcePicker({
                                 <div className="px-3 py-3 text-[11.5px] text-slate-400 text-center">Loading…</div>
                             ) : filtered.length === 0 ? (
                                 <div className="px-3 py-3 text-[11.5px] text-slate-400 text-center">
-                                    {items.length === 0 ? empty : "No matches."}
+                                    {items.length === 0 ? (incomplete ? "Not loaded." : empty) : "No matches."}
                                 </div>
                             ) : (
                                 filtered.map((item) => (
