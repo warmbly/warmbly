@@ -50,6 +50,12 @@ func TestEachSearchProviderReadsItsAnswer(t *testing.T) {
 				return
 			}
 			_, _ = w.Write([]byte(`{"success":true,"data":{"web":[{"title":"Acme","url":"https://acme.com/","description":"Plumbing"}]}}`))
+		case "/tinyfish/":
+			if r.Method != http.MethodGet || r.Header.Get("X-API-Key") != "k" || r.Header.Get("X-TF-Client-Name") != "warmbly" || r.URL.Query().Get("query") != "acme boise" || len(r.URL.Query()) != 1 {
+				http.Error(w, "auth", http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"query":"acme boise","results":[{"position":1,"site_name":"acme.com","title":"Acme","snippet":"Plumbing","url":"https://acme.com/"}],"total_results":1,"page":0}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -61,6 +67,7 @@ func TestEachSearchProviderReadsItsAnswer(t *testing.T) {
 		{Provider: "brave", URL: srv.URL + "/brave", Key: "k"},
 		{Provider: "tavily", URL: srv.URL + "/tavily", Key: "k"},
 		{Provider: "firecrawl", URL: srv.URL + "/firecrawl", Key: "k"},
+		{Provider: "tinyfish", URL: srv.URL + "/tinyfish", Key: "k"},
 	} {
 		c := NewSearchClient(b.Provider, b.URL, b.Key)
 		if c == nil {
@@ -155,5 +162,45 @@ func TestFirecrawlSearchConfigAndErrors(t *testing.T) {
 	}
 	if len(res) != 1 || res[0] != (SearchResult{Title: "Doc", URL: "https://acme.com/doc", Snippet: "Line one Line two"}) {
 		t.Fatalf("unexpected results: %+v", res)
+	}
+}
+
+func TestTinySearchConfigAndPage(t *testing.T) {
+	if c := NewSearchClient("tinyfish", "", ""); c != nil {
+		t.Fatalf("expected nil client without api key, got %#v", c)
+	}
+
+	env := map[string]string{
+		"SEARCH_PROVIDER":         "tinyfish",
+		"SEARCH_TINYFISH_API_KEY": "tf-test-key",
+	}
+	c, ok := SearchFromConfig(func(k, _ string, _ bool) string { return env[k] }).(*tinyfishClient)
+	if !ok || c.apiKey != "tf-test-key" || c.endpoint != "https://api.search.tinyfish.ai" {
+		t.Fatalf("unexpected tinyfish client from config: %#v", c)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/denied/":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"code":"INVALID_API_KEY","message":"Invalid or expired API key"}}`))
+		case "/page/":
+			_, _ = w.Write([]byte(`{"results":[{"title":"Skip","url":""},{"title":"A","url":"https://a.com/","snippet":"a"},{"title":"B","url":"https://b.com/","snippet":"b"},{"title":"C","url":"https://c.com/","snippet":"c"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	if _, err := NewSearchClient("tinyfish", srv.URL+"/denied", "tf-bad").Search(context.Background(), "acme", 3); err == nil || !strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "tf-bad") {
+		t.Fatalf("expected a 401 error without the key, got %v", err)
+	}
+	res, err := NewSearchClient("tinyfish", srv.URL+"/page", "k").Search(context.Background(), "acme", 2)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(res) != 2 || res[0].URL != "https://a.com/" || res[1].URL != "https://b.com/" {
+		t.Fatalf("expected the first two results with a URL, got %+v", res)
 	}
 }
