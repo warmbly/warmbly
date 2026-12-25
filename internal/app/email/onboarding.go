@@ -410,7 +410,8 @@ func validateSMTPIMAPInput(data *models.NewSMTPIMAPAccount) *errx.Error {
 		return errx.ErrInvalid
 	}
 	data.Email = strings.TrimSpace(data.Email)
-	if _, err := mail.ParseAddress(data.Email); err != nil {
+	// Stored and sent as typed, so a display name or comment is refused rather than kept.
+	if a, err := mail.ParseAddress(data.Email); err != nil || a.Address != data.Email {
 		return errx.ErrEmail
 	}
 	if !validNameLen(&data.Name) {
