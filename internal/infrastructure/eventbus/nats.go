@@ -19,6 +19,35 @@ import (
 // handed out again while its handler can still be running.
 var natsAckGrace = 5 * time.Second
 
+// natsMaxDeliver is how many times JetStream hands a message to a handler before it drops it.
+const natsMaxDeliver = 10
+
+// natsRedeliveryDelay is the wait before a failed delivery is handed out again: a second, doubling to a minute.
+func natsRedeliveryDelay(delivered uint64) time.Duration {
+	if delivered > 6 {
+		return time.Minute
+	}
+	return time.Second << (max(delivered, 1) - 1)
+}
+
+// natsRetry hands back a delivery whose handler failed, and logs the last one JetStream allows, which it then drops.
+func natsRetry(m jetstream.Msg, err error) {
+	delivered, seq := uint64(1), uint64(0)
+	if meta, merr := m.Metadata(); merr == nil {
+		delivered, seq = max(meta.NumDelivered, 1), meta.Sequence.Stream
+	}
+	delay := natsRedeliveryDelay(delivered)
+	if delivered >= natsMaxDeliver {
+		log.Error().Err(err).Str("subject", m.Subject()).Str("key", m.Headers().Get("Warmbly-Key")).
+			Uint64("stream_seq", seq).Uint64("deliveries", delivered).
+			Msg("eventbus nats: message dropped after its last delivery")
+		delay = 0
+	}
+	if nakErr := m.NakWithDelay(delay); nakErr != nil {
+		log.Warn().Err(nakErr).Msg("eventbus nats nak failed")
+	}
+}
+
 // NATSBus is the EventBus backed by NATS JetStream. JetStream (not core NATS)
 // is required because the rest of the system assumes durable, replayable
 // delivery: a worker that goes offline must resume from its last ack.
@@ -321,7 +350,7 @@ func (b *NATSBus) SubscribeKeyed(ctx context.Context, topics []string, group str
 		AckPolicy:      jetstream.AckExplicitPolicy,
 		DeliverPolicy:  jetstream.DeliverAllPolicy,
 		FilterSubjects: subjects,
-		MaxDeliver:     10,
+		MaxDeliver:     natsMaxDeliver,
 		AckWait:        ackWait,
 	})
 	if err != nil {
@@ -334,10 +363,7 @@ func (b *NATSBus) SubscribeKeyed(ctx context.Context, topics []string, group str
 		defer cancel()
 		if err := invokeHandler(hctx, handler, b.envelope(m)); err != nil {
 			log.Error().Err(err).Str("subject", m.Subject()).Msg("eventbus nats handler error")
-			// Nak with a short delay so transient errors don't hot-loop.
-			if nakErr := m.NakWithDelay(time.Second); nakErr != nil {
-				log.Warn().Err(nakErr).Msg("eventbus nats nak failed")
-			}
+			natsRetry(m, err)
 			return
 		}
 		if ackErr := m.Ack(); ackErr != nil {
