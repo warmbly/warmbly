@@ -24,7 +24,7 @@ const example = earnings(grow, 1, false);
 const purchases = [
   { icon: 'layers', item: 'Grow subscription', price: grow.monthly, eligible: true },
   { icon: 'mail', item: '10 mailboxes', price: MAILBOX_PRICE * 10, eligible: false },
-  { icon: 'linkedin', item: '1 LinkedIn account', price: socialPrice.standard, eligible: false },
+  { icon: 'linkedin', item: '1 extra LinkedIn account', price: socialPrice.standard, eligible: false },
 ];
 const spend = purchases.reduce((sum, item) => sum + item.price, 0);
 const faq: [string, string][] = [
@@ -85,7 +85,7 @@ const link = 'mt-4 inline-flex items-center gap-2 font-medium text-sky-700 hover
     <div>
       <SectionIntro lead="The commission." title="What counts when a team buys more than a plan?" />
       <p class="mt-6 max-w-xl text-[17px] leading-[1.6] text-slate-500 md:text-[19px]">
-        Say a customer on Grow buys ten mailboxes and connects a LinkedIn account. They spend {usd(spend)} that month before tax. You earn {commissionPercent}% of the {usd(grow.monthly)} subscription, or <strong class="font-medium text-slate-900">{example.amount}</strong>.
+        Say a customer on Grow buys ten mailboxes and adds a LinkedIn account beyond the one Grow includes. They spend {usd(spend)} that month before tax. You earn {commissionPercent}% of the {usd(grow.monthly)} subscription, or <strong class="font-medium text-slate-900">{example.amount}</strong>.
       </p>
       <p class="mt-4 max-w-xl text-[17px] leading-[1.6] text-slate-500 md:text-[19px]">
         If they keep Grow for a full year at that price, you earn {example.total}. They can add or remove mailboxes without changing your commission.

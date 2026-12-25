@@ -17,7 +17,7 @@ import { softwareApplicationJsonLd } from '../lib/product';
 import ProviderMarks from '../components/ProviderMarks.astro';
 import SocialMarks from '../components/SocialMarks.astro';
 import PlanBenefits from '../components/PlanBenefits.astro';
-import { MAILBOXES_PER_DOMAIN, MAILBOX_INCREASE, businessSocial, mailboxPrice, mailboxPriceRange, money, sellsMailboxes, sellsSocial, socialPrice } from '../lib/addons';
+import { MAILBOXES_PER_DOMAIN, MAILBOX_INCREASE, includedLinkedIn, mailboxPrice, mailboxPriceRange, money, sellsMailboxes, sellsSocial, socialPrice } from '../lib/addons';
 import { calc, CLIENTS_DEFAULT, CLIENTS_MAX, CLIENTS_MIN, DAYS_A_MONTH, type CalcPlan, type RegularPlan } from '../lib/agencyCalc';
 
 
@@ -76,7 +76,7 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
           Pay for the email you send.
         </h1>
         <p class="mt-6 max-w-2xl text-[17px] md:text-[19px] leading-[1.55] text-slate-500">
-          Start with a 14-day free trial, no card needed. Every paid plan includes unlimited mailboxes and warmup. {businessSocial}
+          Start with a 14-day free trial, no card needed. Every paid plan includes unlimited mailboxes and warmup. {includedLinkedIn}
         </p>
         <p class="mt-5 text-[13.5px] text-slate-500"><ProviderMarks size={12} class="mr-1" /><a href="#add-ons" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month in year one</a></p>
       </div>
@@ -372,8 +372,8 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
   <Rule />
   <section id="add-ons" class="container-page py-20 md:py-28 scroll-mt-24">
     <div class="grid gap-6 lg:grid-cols-[1.15fr_1fr] lg:items-end lg:gap-16">
-      <h2 class={h2}><span class="text-slate-400">Priced per unit.</span> Mailboxes and social accounts.</h2>
-      <p class={lead}>You can send from mailboxes you already have. Buy more or connect social accounts as you grow.</p>
+      <h2 class={h2}><span class="text-slate-400">Priced per unit.</span> Mailboxes and LinkedIn accounts.</h2>
+      <p class={lead}>You can send from mailboxes you already have. Buy more, or connect more LinkedIn accounts, as you grow.</p>
     </div>
     <div class="mt-12 md:mt-16 grid gap-6 lg:grid-cols-2">
       <div class="rounded-[6px] bg-white p-6 md:p-8 ring-1 ring-slate-200">
@@ -386,12 +386,12 @@ const link = 'group mt-4 inline-flex items-center gap-2 text-[16px] text-[color:
         <a href="/mailboxes/" class="group mt-5 inline-flex items-center gap-1.5 text-[15px] font-medium text-slate-900 hover:text-slate-600">How buying mailboxes works <Icon name="arrowRight" size={13} class="transition-transform group-hover:translate-x-0.5" /></a>
       </div>
       <div id="social-accounts" class="scroll-mt-24 rounded-[6px] bg-white p-6 md:p-8 ring-1 ring-slate-200">
-        <div class="flex items-center gap-2 text-[15px] font-medium text-slate-900">Social accounts<SocialMarks size={15} /></div>
+        <div class="flex items-center gap-2 text-[15px] font-medium text-slate-900">LinkedIn accounts<SocialMarks size={15} /></div>
         <div class="mt-4 flex items-baseline gap-2">
           <span class="text-[44px] font-medium tracking-[-0.04em] leading-none text-slate-900">${socialPrice.standard}</span>
-          <span class="text-[15px] text-slate-500">per month for each paid account</span>
+          <span class="text-[15px] text-slate-500">per month for each extra account</span>
         </div>
-        <p class="mt-4 text-[15px] leading-[1.6] text-slate-500"><strong class="font-medium text-slate-900">{businessSocial}</strong> Each additional account costs ${socialPrice.standard} a month. Agency pays ${socialPrice.agency} per account a month and Agency Pro pays ${socialPrice.agencyPro}. Every LinkedIn account includes lead search.</p>
+        <p class="mt-4 text-[15px] leading-[1.6] text-slate-500"><strong class="font-medium text-slate-900">{includedLinkedIn}</strong> Each additional account costs ${socialPrice.standard} a month. Agency pays ${socialPrice.agency} per account a month, Agency Pro pays ${socialPrice.agencyPro} and Enterprise pays ${socialPrice.enterprise}. Every LinkedIn account includes lead search.</p>
         <a href="/social/" class="group mt-5 inline-flex items-center gap-1.5 text-[15px] font-medium text-slate-900 hover:text-slate-600">How social outreach works <Icon name="arrowRight" size={13} class="transition-transform group-hover:translate-x-0.5" /></a>
       </div>
     </div>

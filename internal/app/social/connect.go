@@ -3,6 +3,7 @@ package social
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,7 +54,7 @@ func (s *Service) Quote(ctx context.Context, orgID uuid.UUID, accountID *uuid.UU
 }
 
 func (s *Service) connectionPrice(ctx context.Context, orgID uuid.UUID, accountID *uuid.UUID, linked bool) (*ConnectQuote, error) {
-	price, first, err := s.seatPricing(ctx, orgID)
+	price, included, err := s.seatPricing(ctx, orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +70,7 @@ func (s *Service) connectionPrice(ctx context.Context, orgID uuid.UUID, accountI
 	}
 	if price.IncludedAccounts > 0 {
 		q.checkAllowance = accountID == nil && price.MonthlyMicros > 0
-		if (accountID == nil && first == uuid.Nil) || (accountID != nil && first == *accountID) {
+		if (accountID == nil && len(included) < price.IncludedAccounts) || (accountID != nil && slices.Contains(included, *accountID)) {
 			q.Included, q.MonthlyMicros = true, 0
 			return q, nil
 		}
@@ -191,7 +192,7 @@ func (s *Service) CreateConnection(ctx context.Context, orgID uuid.UUID, who Req
 	if err := s.Repo.CreateSession(ctx, row, quote.checkAllowance); err != nil {
 		s.abandon(ctx, orgID, gs.ID)
 		if errors.Is(err, repository.ErrSocialSeatChanged) {
-			return nil, newErr(errx.Conflict, "social_state_conflict", "Another connection changed your included account. Finish or cancel any open sign-in, then check the price again.")
+			return nil, newErr(errx.Conflict, "social_state_conflict", "Another connection is using your plan's included accounts. Finish or cancel any open sign-in, then check the price again.")
 		}
 		return nil, err
 	}

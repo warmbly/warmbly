@@ -22,7 +22,7 @@ export const MAILBOXES_PER_DOMAIN = 5;
 export const DOMAIN_EXTENSIONS = ['.com', '.co', '.io', '.net', '.org', '.ai'];
 
 /** USD per connected social account per month, by plan. */
-export const socialPrice = { standard: 49, agency: 32, agencyPro: 19 };
+export const socialPrice = { standard: 49, agency: 32, agencyPro: 19, enterprise: 19 };
 
 export const socialChannels = [
   { id: 'linkedin', name: 'LinkedIn' },
@@ -34,13 +34,18 @@ export const socialChannels = [
 export type SocialChannelId = (typeof socialChannels)[number]['id'];
 
 const channelNames = socialChannels.map((c) => c.name);
-export const businessSocial = `Business includes one free social account on ${channelNames.slice(0, -1).join(', ')} or ${channelNames.at(-1)}.`;
-export const socialPricing = `${businessSocial} Additional accounts cost ${money(socialPrice.standard)} a month each. The monthly rate per account is ${money(socialPrice.standard)} on Starter and Grow, ${money(socialPrice.agency)} on Agency and ${money(socialPrice.agencyPro)} on Agency Pro.`;
+/** LinkedIn accounts each plan includes per workspace (plans.social_accounts_included). */
+export const linkedInIncluded = { grow: 1, business: 5 };
+export const linkedInAccounts = (n: number) => `${n} LinkedIn ${n === 1 ? 'account' : 'accounts'}`;
+export const includedLinkedIn = `Grow includes ${linkedInAccounts(linkedInIncluded.grow)} and Business includes ${linkedInIncluded.business}. An ${channelNames.slice(1, -1).join(', ')} or ${channelNames.at(-1)} account can take the place of a LinkedIn one.`;
+/** The same in the shortest form, for descriptions and comparison cells. */
+export const includedLinkedInShort = `Grow includes ${linkedInAccounts(linkedInIncluded.grow)} and Business ${linkedInIncluded.business}.`;
+export const socialPricing = `${includedLinkedIn} Each account beyond that costs ${money(socialPrice.standard)} a month. Starter pays ${money(socialPrice.standard)} per account a month, Agency ${money(socialPrice.agency)}, Agency Pro ${money(socialPrice.agencyPro)} and Enterprise ${money(socialPrice.enterprise)}.`;
 
 /** A plan-card line about social accounts, at the plan's price. */
 export const socialLine = (n: number) => `LinkedIn and social steps, ${money(n)} an account a month`;
 /** A plan-card or comparison line about social accounts, which carries the five channel logos. */
-export const sellsSocial = (line: string) => /LinkedIn and social/.test(line);
+export const sellsSocial = (line: string) => /LinkedIn (and social|accounts)/.test(line);
 /** "LinkedIn, Instagram, WhatsApp, Telegram and Facebook" */
 export const channelList = `${channelNames.slice(0, -1).join(', ')} and ${channelNames[channelNames.length - 1]}`;
 
@@ -108,7 +113,7 @@ export const mailboxesFaq: [string, string][] = [
 // ---------------------------------------------------------------------------
 
 export const socialSummary =
-  `Add social steps to your email campaigns, search LinkedIn for leads and answer messages in the unified inbox. ${businessSocial}`;
+  `Add social steps to your email campaigns, search LinkedIn for leads and answer messages in the unified inbox. ${includedLinkedIn}`;
 
 /** The actions a campaign step can run, on the channels that offer each one. */
 export const socialActions: [string, string][] = [

@@ -34,7 +34,7 @@ export default function useAccountActions(): AccountActions {
             const billing = a.billing;
             let kept = "";
             if (billing?.included) {
-                kept = " Business will cover your next oldest social account at renewal.";
+                kept = " If you pay for another account, your plan covers the oldest one from its next renewal.";
             } else if (billing?.mode === "store" && billing.monthly_micros && billing.paid_through) {
                 kept = ` The seat stays paid through ${fmtDay(billing.paid_through)} and is not renewed.`;
             }

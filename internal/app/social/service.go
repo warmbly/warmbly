@@ -191,6 +191,8 @@ const (
 	TierStandard  = "standard"
 	TierAgency    = "agency"
 	TierAgencyPro = "agency_pro"
+	// TierEnterprise pays the Agency Pro rate.
+	TierEnterprise = "enterprise"
 )
 
 // Price applies across channels. Only accounts beyond the allowance pay the monthly rate.
@@ -202,31 +204,34 @@ type Price struct {
 
 func (s *Service) seatPrice(ctx context.Context, orgID uuid.UUID) (*Price, error) {
 	r := s.Store.StoreRetail(ctx)
-	id, included, err := s.Repo.SeatPlan(ctx, orgID)
+	plan, err := s.Repo.SeatPlan(ctx, orgID)
 	if err != nil {
 		return nil, err
 	}
-	switch id {
+	if plan.Enterprise {
+		return &Price{MonthlyMicros: r.SocialSeatAgencyPro(), Tier: TierEnterprise}, nil
+	}
+	switch plan.PlanID {
 	case models.AgencyProPlanID:
 		return &Price{MonthlyMicros: r.SocialSeatAgencyPro(), Tier: TierAgencyPro}, nil
 	case models.AgencyPlanID:
 		return &Price{MonthlyMicros: r.SocialSeatAgency(), Tier: TierAgency}, nil
 	}
 	price := &Price{MonthlyMicros: r.SocialSeatMonthly(), Tier: TierStandard}
-	if included && s.Store.Metered() {
-		price.IncludedAccounts = 1
+	if s.Store.Metered() {
+		price.IncludedAccounts = plan.Included
 	}
 	return price, nil
 }
 
-// Pricing follows the oldest connected account even when a page or bill only shows newer ones.
-func (s *Service) seatPricing(ctx context.Context, orgID uuid.UUID) (*Price, uuid.UUID, error) {
+// seatPricing is the rate and the accounts the plan covers: the oldest connected, even when a page or bill only shows newer ones.
+func (s *Service) seatPricing(ctx context.Context, orgID uuid.UUID) (*Price, []uuid.UUID, error) {
 	price, err := s.seatPrice(ctx, orgID)
 	if err != nil || price.IncludedAccounts == 0 {
-		return price, uuid.Nil, err
+		return price, nil, err
 	}
-	first, _, err := s.Repo.FirstSeat(ctx, orgID)
-	return price, first, err
+	included, err := s.Repo.IncludedSeats(ctx, orgID)
+	return price, included, err
 }
 
 // buyBlocked is why the workspace cannot take a managed seat, "" when it can.
