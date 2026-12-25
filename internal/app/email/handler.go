@@ -36,7 +36,7 @@ func (s *emailService) Search(ctx context.Context, orgID, search, cursor, tag, l
 		limit = "50"
 	}
 
-	limitN, err := validate.Limit(limit)
+	limitN, err := validate.Limit(limit, config.PageLimitMax)
 	if err != nil {
 		return nil, err
 	}

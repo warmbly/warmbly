@@ -16,7 +16,7 @@ Auth: **Scope** `READ_CONTACTS` · **Org permission** `view_contacts`
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |
 | `cursor` | query | string | Opaque pagination cursor from the previous page's `pagination.next_cursor`. It carries the exact position of the next page under the ordering it was issued for, so rows that share a sort value are never skipped or repeated. A malformed cursor, or one replayed with a different `sort_by` or `reverse` than it was issued under, is a `400`. |
-| `limit` | query | string | Page size (numeric string). |
+| `limit` | query | string | Page size (numeric string), at least 1. |
 | `category` | query | string | Convenience filter for a single label ID. |
 
 ### Request body
