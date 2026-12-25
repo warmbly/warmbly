@@ -7,11 +7,11 @@
 #
 # Every RUN executes on $BUILDPLATFORM; the runtime stage only copies, so both
 # arches build on one runner without QEMU.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS appbuilder
+FROM --platform=$BUILDPLATFORM node:26.15.1-alpine AS appbuilder
 WORKDIR /app
 # No TTY in a build: CI=true makes pnpm reinstall instead of prompting.
 ENV CI=true
-RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
+RUN npm install -g corepack@0.36.0 && corepack enable && corepack prepare pnpm@11.9.0 --activate
 COPY portal/package.json portal/pnpm-lock.yaml portal/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY portal/ .

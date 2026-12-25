@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: 26.15.1
       - run: node --test .github/scripts/aws-origin-tls.test.cjs .github/scripts/origin-tls-client.test.cjs
       - run: shellcheck .github/scripts/aws-origin-tls-workflow.test.sh
       - run: bash .github/scripts/aws-origin-tls-workflow.test.sh
@@ -47,7 +47,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: 26.15.1
       - name: Check main and ordinary infrastructure configuration
         id: scope
         env:

@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "22"
+          node-version: 26.15.1
       - run: node --test .github/scripts/pages-*.test.mjs
 
   deploy:
@@ -52,7 +52,7 @@ jobs:
         run: test "$EXPECTED_SHA" = "$GITHUB_SHA"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "22"
+          node-version: 26.15.1
       - name: Select only the configured marketing project
         env:
           CLOUDFLARE_PAGES_PROJECTS: ${{ vars.CLOUDFLARE_PAGES_PROJECTS }}
@@ -81,7 +81,7 @@ jobs:
           version: "11.9.0"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "22"
+          node-version: 26.15.1
           cache: pnpm
           cache-dependency-path: site/pnpm-lock.yaml
       - name: Install marketing dependencies

@@ -570,7 +570,7 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: 26.15.1
       - name: Validate deployment targets
         id: targets
         env:
@@ -601,7 +601,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: 26.15.1
 
       - name: Load existing Pages production configuration
         id: pages-config
@@ -625,7 +625,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: 26.15.1
           cache: pnpm
           cache-dependency-path: ${{ matrix.directory }}/pnpm-lock.yaml
 
