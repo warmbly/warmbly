@@ -140,12 +140,11 @@ func (r *PartnerReferralRepository) MatchPartnerAccount(ctx context.Context, org
 	var sameEmail bool
 	var customers []string
 	err := r.db.QueryRow(ctx, `
-		WITH address AS (SELECT lower(trim($2)) AS email, regexp_replace(lower(trim($2)), '\+[^@]*@', '@') AS untagged),
-		partner AS (SELECT u.id FROM users u JOIN address a ON u.email IN (a.email, a.untagged))
-		SELECT EXISTS (
-			SELECT 1 FROM organizations o JOIN users u ON u.id = o.owner_user_id, address a
-			WHERE o.id = $1 AND regexp_replace(lower(u.email), '\+[^@]*@', '@') = a.untagged
-		),
+		WITH partner AS (
+			SELECT id FROM users
+			WHERE regexp_replace(lower(email), '\+[^@]*@', '@') = regexp_replace(lower(trim($2)), '\+[^@]*@', '@')
+		)
+		SELECT EXISTS (SELECT 1 FROM organizations WHERE id = $1 AND owner_user_id IN (SELECT id FROM partner)),
 		ARRAY(
 			SELECT s.stripe_customer_id::text FROM subscriptions s JOIN organizations o ON o.id = s.organization_id
 			WHERE o.owner_user_id IN (SELECT id FROM partner) AND s.stripe_customer_id LIKE 'cus\_%'
@@ -174,10 +173,14 @@ func (r *PartnerReferralRepository) DeclinePartnerPayment(ctx context.Context, p
 	return err
 }
 
+// FinishPartnerDecline fails when a dispute replaced the reason meanwhile, so the retry reports the current one.
 func (r *PartnerReferralRepository) FinishPartnerDecline(ctx context.Context, p models.PartnerPayment) error {
-	_, err := r.db.Exec(ctx, `
+	result, err := r.db.Exec(ctx, `
 		UPDATE organization_tolt_payments SET decline_by = NULL
 		WHERE organization_id = $1 AND invoice_id = $2 AND decline_reason = $3`, p.OrganizationID, p.InvoiceID, p.DeclineReason)
+	if err == nil && result.RowsAffected() == 0 {
+		return errors.New("partner decline reason changed")
+	}
 	return err
 }
 
@@ -187,14 +190,6 @@ func (r *PartnerReferralRepository) HoldPartnerPayment(ctx context.Context, invo
 		UPDATE organization_tolt_payments SET decline_reason = 'dispute', decline_by = now() + interval '1 day'
 		WHERE invoice_id = $1 AND NOT refunded AND decline_reason IS DISTINCT FROM 'dispute'`, invoiceID)
 	return err
-}
-
-func (r *PartnerReferralRepository) PartnerPaymentHeld(ctx context.Context, invoiceID string) (bool, error) {
-	var held bool
-	err := r.db.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM organization_tolt_payments
-		WHERE invoice_id = $1 AND NOT refunded AND decline_reason = 'dispute')`, invoiceID).Scan(&held)
-	return held, err
 }
 
 func (r *PartnerReferralRepository) ClaimPartnerErasures(ctx context.Context, limit int) ([]models.PartnerErasure, error) {

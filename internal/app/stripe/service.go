@@ -149,7 +149,6 @@ type PartnerAttribution interface {
 	RecordPayment(context.Context, models.PartnerPayment) error
 	RefundPayment(context.Context, uuid.UUID, string) error
 	HoldPayment(ctx context.Context, invoiceID string) error
-	ReviewPayment(ctx context.Context, invoiceID string) error
 }
 
 type stripeService struct {
@@ -1431,7 +1430,7 @@ func (s *stripeService) handleChargeDispute(ctx context.Context, event *stripe.E
 	if err := json.Unmarshal(event.Data.Raw, &d); err != nil {
 		return errx.New(errx.Internal, "failed to parse dispute")
 	}
-	if err := s.partnerDispute(ctx, &d, event.Type == "charge.dispute.closed"); err != nil {
+	if err := s.partnerDispute(ctx, d.ID); err != nil {
 		errs.CaptureException(err)
 		return errx.New(errx.Internal, "failed to apply partner dispute")
 	}

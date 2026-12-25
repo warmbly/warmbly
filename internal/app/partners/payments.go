@@ -82,7 +82,7 @@ func (s *Service) sendPayment(ctx context.Context, p models.PartnerPayment) erro
 		}
 		p.TransactionID = tx.ID
 		if !p.Refunded && p.DeclineReason == "" {
-			reason, err := s.selfReferral(ctx, p, tx.PartnerID)
+			reason, err := s.declineReason(ctx, p, tx.PartnerID)
 			if err != nil {
 				return err
 			}
@@ -113,14 +113,8 @@ func (s *Service) sendPayment(ctx context.Context, p models.PartnerPayment) erro
 			}
 		}
 	} else if p.DeclinePending {
-		done, err := s.declineCommission(ctx, p)
-		if err != nil {
+		if err := s.declineCommission(ctx, p); err != nil {
 			return err
-		}
-		if done {
-			if err := s.store.FinishPartnerDecline(ctx, p); err != nil {
-				return err
-			}
 		}
 	}
 	return s.store.MarkPartnerPaymentReported(ctx, p)
