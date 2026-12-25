@@ -265,6 +265,15 @@ func workspaceSenderSQL(arrayExpr, orgArg string) string {
 	)`, arrayExpr, bareAddrSQL("sender.addr"), orgArg)
 }
 
+// canonicalUUIDPattern matches only the spelling id::text produces, so a key names an unthreaded row exactly as before.
+const canonicalUUIDPattern = `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
+
+// conversationKeySQL matches the list's conversation key (the thread id, or the row's own id without one) through the thread and primary key indexes.
+func conversationKeySQL(table, keys string) string {
+	return fmt.Sprintf(`((%[1]s.thread_id <> '' AND %[1]s.thread_id = ANY(%[2]s)) OR (%[1]s.thread_id = '' AND %[1]s.id = ANY(ARRAY(
+			SELECT k::uuid FROM unnest(%[2]s::text[]) AS k WHERE k ~ '%[3]s'))))`, table, keys, canonicalUUIDPattern)
+}
+
 // CreateEntry stores a synced message. A mailbox's copy of a forward it sent
 // from Unibox is filed into the conversation it was forwarded from, and e
 // carries the thread it was stored under.
@@ -1386,7 +1395,7 @@ func (r *uniboxRepository) MessageMailboxes(ctx context.Context, orgID uuid.UUID
 	rows, err := r.db.Query(ctx, `
 		SELECT DISTINCT email_id FROM unibox_emails
 		WHERE email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
-		  AND (id = ANY($2::uuid[]) OR COALESCE(NULLIF(thread_id, ''), id::text) = ANY($3::text[]))
+		  AND (id = ANY($2::uuid[]) OR `+conversationKeySQL("unibox_emails", "$3::text[]")+`)
 	`, orgID, ids, threadIDs)
 	if err != nil {
 		return nil, err
@@ -1456,7 +1465,7 @@ func (r *uniboxRepository) MarkSeenByThreads(ctx context.Context, orgID uuid.UUI
 		return nil, nil
 	}
 	query := `UPDATE unibox_emails SET seen = $1, updated_at = NOW()
-		 WHERE COALESCE(NULLIF(thread_id, ''), id::text) = ANY($3) AND seen <> $1
+		 WHERE ` + conversationKeySQL("unibox_emails", "$3") + ` AND seen <> $1
 		   AND email_id IN (SELECT id FROM email_accounts WHERE organization_id = $2)
 		 RETURNING id`
 	if !seen {
@@ -1464,7 +1473,7 @@ func (r *uniboxRepository) MarkSeenByThreads(ctx context.Context, orgID uuid.UUI
 		 WHERE seen <> $1 AND id IN (
 			SELECT DISTINCT ON (COALESCE(NULLIF(thread_id, ''), id::text)) id
 			FROM unibox_emails
-			WHERE COALESCE(NULLIF(thread_id, ''), id::text) = ANY($3)
+			WHERE ` + conversationKeySQL("unibox_emails", "$3") + `
 			  AND folder <> 'drafts'
 			  AND email_id IN (SELECT id FROM email_accounts WHERE organization_id = $2)
 			ORDER BY COALESCE(NULLIF(thread_id, ''), id::text),
