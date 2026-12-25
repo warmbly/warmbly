@@ -144,6 +144,10 @@ type WMail struct {
 	// skipPending marks folders whose skipped-folder reconciliation hit the
 	// per-pass search cap, so the next pass continues it.
 	skipPending map[string]bool
+	// drafts is, per Drafts folder name, what decides whether a pass reconciles its rows.
+	drafts map[string]*imapDraftRows
+	// examined holds the CONDSTORE folders this session has selected, true where the SELECT answered NOMODSEQ.
+	examined map[string]bool
 	// unmapPending holds map entries for unpublished arrivals whose removal
 	// failed, keyed by map key; every pass retries them before it looks.
 	unmapPending map[string]uuid.UUID
