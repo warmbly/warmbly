@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -50,6 +53,12 @@ func TestEachSearchProviderReadsItsAnswer(t *testing.T) {
 				return
 			}
 			_, _ = w.Write([]byte(`{"success":true,"data":{"web":[{"title":"Acme","url":"https://acme.com/","description":"Plumbing"}]}}`))
+		case "/searchapi":
+			if r.URL.Query().Get("engine") != "google" || r.URL.Query().Get("q") != "acme boise" || r.Header.Get("Authorization") != "Bearer k" {
+				http.Error(w, "auth", http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"search_metadata":{},"organic_results":[{"title":"Acme","link":"https://acme.com/","domain":"acme.com","snippet":"Plumbing"}]}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -61,6 +70,7 @@ func TestEachSearchProviderReadsItsAnswer(t *testing.T) {
 		{Provider: "brave", URL: srv.URL + "/brave", Key: "k"},
 		{Provider: "tavily", URL: srv.URL + "/tavily", Key: "k"},
 		{Provider: "firecrawl", URL: srv.URL + "/firecrawl", Key: "k"},
+		{Provider: "searchapi", URL: srv.URL + "/searchapi", Key: "k"},
 	} {
 		c := NewSearchClient(b.Provider, b.URL, b.Key)
 		if c == nil {
@@ -155,5 +165,120 @@ func TestFirecrawlSearchConfigAndErrors(t *testing.T) {
 	}
 	if len(res) != 1 || res[0] != (SearchResult{Title: "Doc", URL: "https://acme.com/doc", Snippet: "Line one Line two"}) {
 		t.Fatalf("unexpected results: %+v", res)
+	}
+}
+
+func TestSearchApiConfig(t *testing.T) {
+	if c := NewSearchClient("searchapi", "", ""); c != nil {
+		t.Fatalf("expected nil client without api key, got %#v", c)
+	}
+	env := map[string]string{"SEARCH_PROVIDER": "searchapi", "SEARCH_SEARCHAPI_API_KEY": "k"}
+	c, ok := SearchFromConfig(func(k, _ string, _ bool) string { return env[k] }).(*searchapiClient)
+	if !ok || c.apiKey != "k" || c.endpoint != "https://www.searchapi.io/api/v1/search" {
+		t.Fatalf("unexpected searchapi client from config: %#v", c)
+	}
+}
+
+func TestSearchApiNamesTheSiteBehindARedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"search_metadata":{},"organic_results":[
+			{"title":"Acme","link":"https://www.google.com/goto?url=a","link_token":"t1","domain":"www.acme.com","snippet":"Plumbing"},
+			{"title":"No token","link":"https://www.google.com/goto?url=b","domain":"b.example"},
+			{"title":"No site","link":"https://www.google.com/goto?url=c","link_token":"t3"},
+			{"title":"No link","domain":"d.example"},
+			{"title":"Script","link":"javascript:alert(1)","domain":"e.example"},
+			{"title":"Direct","link":"https://f.example/goto?url=x","domain":"f.example"},
+			{"title":"Over the limit","link":"https://g.example/","domain":"g.example"}]}`))
+	}))
+	defer srv.Close()
+	res, err := NewSearchClient("searchapi", srv.URL, "k").Search(context.Background(), "acme", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []SearchResult{
+		{Title: "Acme (www.acme.com)", URL: "https://www.google.com/goto?url=a", Snippet: "Plumbing", Host: "www.acme.com"},
+		{Title: "No token (b.example)", URL: "https://www.google.com/goto?url=b", Host: "b.example"},
+		{Title: "No site", URL: "https://www.google.com/goto?url=c"},
+		{Title: "Direct", URL: "https://f.example/goto?url=x"},
+	}
+	if !slices.Equal(res, want) {
+		t.Fatalf("got %+v, want %+v", res, want)
+	}
+}
+
+func TestSearchApiKeepsTheQueryOfAConfiguredEndpoint(t *testing.T) {
+	var got url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query()
+		_, _ = w.Write([]byte(`{"search_metadata":{}}`))
+	}))
+	defer srv.Close()
+	for suffix, want := range map[string]url.Values{
+		"":                           {"engine": {"google"}, "q": {"acme & co"}},
+		"/search?engine=google":      {"engine": {"google"}, "q": {"acme & co"}},
+		"/search?gl=de&engine=other": {"gl": {"de"}, "engine": {"google"}, "q": {"acme & co"}},
+	} {
+		got = nil
+		if _, err := NewSearchClient("searchapi", srv.URL+suffix, "k").Search(context.Background(), "acme & co", 3); err != nil {
+			t.Fatal(err)
+		}
+		if !maps.EqualFunc(got, want, slices.Equal) {
+			t.Fatalf("endpoint %q sent %v, want %v", suffix, got, want)
+		}
+	}
+}
+
+func TestSearchApiTellsNoResultsFromFailures(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		err    string
+	}{
+		"nothing found":       {200, `{"search_metadata":{},"error":"Google didn't return any results."}`, ""},
+		"no organic results":  {200, `{"search_metadata":{}}`, ""},
+		"another error":       {200, `{"search_metadata":{},"error":"SECRET-PAYLOAD"}`, "answered with an error"},
+		"not a search answer": {200, `{}`, "without results or search metadata"},
+		"nothing usable":      {200, `{"search_metadata":{},"organic_results":[{"title":"SECRET-PAYLOAD"}]}`, "no usable result"},
+		"rejected key":        {401, `{"error":"SECRET-PAYLOAD"}`, "status 401"},
+		"not JSON":            {200, `<html>SECRET-PAYLOAD</html>`, "decode searchapi response"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			res, err := NewSearchClient("searchapi", srv.URL, "test-key").Search(context.Background(), "acme", 3)
+			if len(res) != 0 {
+				t.Fatalf("results = %+v", res)
+			}
+			if tc.err == "" {
+				if err != nil {
+					t.Fatalf("err = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Fatalf("err = %v, want %q", err, tc.err)
+			}
+			if strings.Contains(err.Error(), "SECRET-PAYLOAD") || strings.Contains(err.Error(), "test-key") {
+				t.Fatalf("the error leaks the answer or the key: %v", err)
+			}
+		})
+	}
+}
+
+func TestSearchApiRejectsAKeyAHeaderCannotCarry(t *testing.T) {
+	called := false
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	defer srv.Close()
+	for _, key := range []string{"bad\nkey", "bad key", "badkéy"} {
+		_, err := NewSearchClient("searchapi", srv.URL, key).Search(context.Background(), "acme", 3)
+		if err == nil || !strings.Contains(err.Error(), "API key contains") || strings.Contains(err.Error(), key) {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if called {
+		t.Fatal("a request was sent with a bad key")
 	}
 }

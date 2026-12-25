@@ -101,6 +101,17 @@ func TestSearchedHostsSkipDirectories(t *testing.T) {
 	}
 }
 
+func TestSearchedHostsReadThePublisherBehindARedirect(t *testing.T) {
+	got := searchedHosts([]generation.SearchResult{
+		{URL: "https://www.google.com/goto?url=a", Host: "www.yelp.com"},
+		{URL: "https://www.google.com/goto?url=b"},
+		{URL: "https://www.google.com/goto?url=c", Host: "www.acmeplumbing.com"},
+	})
+	if len(got) != 1 || got[0] != "www.acmeplumbing.com" {
+		t.Fatalf("hosts = %v", got)
+	}
+}
+
 func TestSearchedEmailsKeepTheBusinessDomain(t *testing.T) {
 	got := searchedEmails([]generation.SearchResult{
 		{URL: "https://dir.example/acme", Snippet: "Email office [at] acmeplumbing [dot] com or jobs@acmeplumbing.com"},

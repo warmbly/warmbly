@@ -24,22 +24,24 @@ type SearchResult struct {
 	Title   string `json:"title"`
 	URL     string `json:"url"`
 	Snippet string `json:"snippet"`
+	// Host is the publisher's host when URL is a search engine's redirect.
+	Host string `json:"-"`
 }
 
 // SearchClient is the pluggable web-search backend the search_web tool (M2)
 // calls. Kept an interface so the hosted product and self-hosters can swap
-// backends (Serper, SearXNG, DDGS, Jina, Brave, Tavily, Keenable, Firecrawl) without touching the tool.
+// backends (Serper, SearXNG, DDGS, Jina, Brave, Tavily, Keenable, Firecrawl, SearchApi) without touching the tool.
 type SearchClient interface {
 	Search(ctx context.Context, query string, limit int) ([]SearchResult, error)
 }
 
 // SearchProviders are the web-search backends NewSearchClient speaks.
-var SearchProviders = []string{"serper", "searxng", "ddgs", "jina", "brave", "tavily", "keenable", "firecrawl"}
+var SearchProviders = []string{"serper", "searxng", "ddgs", "jina", "brave", "tavily", "keenable", "firecrawl", "searchapi"}
 
 // NewSearchClient builds the configured search backend, or nil when search is
 // disabled (empty provider). apiURL overrides the backend endpoint (required for
-// the self-hosted searxng and ddgs); apiKey is the backend key (serper, brave
-// and tavily need one, jina search does too; keenable works without one, and
+// the self-hosted searxng and ddgs); apiKey is the backend key (serper, brave,
+// tavily and searchapi need one, jina search does too; keenable works without one, and
 // firecrawl does on a self-hosted server).
 func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 	provider = strings.ToLower(strings.TrimSpace(provider))
@@ -107,6 +109,14 @@ func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 		// A server's base URL and its full search endpoint both work.
 		endpoint = strings.TrimSuffix(endpoint, "/v2/search") + "/v2/search"
 		return &firecrawlClient{endpoint: endpoint, apiKey: apiKey, http: hc}
+	case "searchapi":
+		if endpoint == "" {
+			endpoint = "https://www.searchapi.io/api/v1/search"
+		}
+		if apiKey == "" {
+			return nil
+		}
+		return &searchapiClient{endpoint: endpoint, apiKey: apiKey, http: hc}
 	default:
 		return nil
 	}
@@ -580,6 +590,82 @@ func (c *firecrawlClient) Search(ctx context.Context, query string, limit int) (
 		}
 	}
 	return out, nil
+}
+
+// searchapiClient calls SearchApi's Google Search engine.
+type searchapiClient struct {
+	endpoint string
+	apiKey   string
+	http     *http.Client
+}
+
+func (c *searchapiClient) Search(ctx context.Context, query string, limit int) ([]SearchResult, error) {
+	limit = clampSearchLimit(limit)
+	if strings.ContainsFunc(c.apiKey, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return nil, errors.New("search: the searchapi API key contains a space, a control character or a non-ASCII character")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	// The configured endpoint may already carry a query string.
+	q := req.URL.Query()
+	q.Set("engine", "google")
+	q.Set("q", query)
+	req.URL.RawQuery = q.Encode()
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	var parsed struct {
+		Error    string    `json:"error"`
+		Metadata *struct{} `json:"search_metadata"`
+		Results  []struct {
+			Title     string `json:"title"`
+			Link      string `json:"link"`
+			LinkToken string `json:"link_token"`
+			Domain    string `json:"domain"`
+			Snippet   string `json:"snippet"`
+		} `json:"organic_results"`
+	}
+	if err := searchJSON(c.http, req, "searchapi", &parsed); err != nil {
+		return nil, err
+	}
+	if parsed.Error != "" {
+		// A search that matched nothing is reported in the error field too.
+		if strings.TrimSpace(parsed.Error) == "Google didn't return any results." {
+			return nil, nil
+		}
+		return nil, errors.New("search: searchapi answered with an error")
+	}
+	if len(parsed.Results) == 0 && parsed.Metadata == nil {
+		return nil, errors.New("search: searchapi answered without results or search metadata")
+	}
+	out := make([]SearchResult, 0, limit)
+	for _, r := range parsed.Results {
+		link := strings.TrimSpace(r.Link)
+		u, err := url.Parse(link)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			continue
+		}
+		res := SearchResult{Title: r.Title, URL: link, Snippet: r.Snippet}
+		// Google's redirect links hide the site, so the title and Host name it.
+		if site := strings.ToLower(strings.TrimSpace(r.Domain)); site != "" && (r.LinkToken != "" || isGoogleRedirect(u)) {
+			res.Title = strings.TrimSpace(r.Title + " (" + site + ")")
+			res.Host = site
+		}
+		out = append(out, res)
+		if len(out) >= limit {
+			break
+		}
+	}
+	if len(parsed.Results) > 0 && len(out) == 0 {
+		return nil, errors.New("search: searchapi answered with no usable result")
+	}
+	return out, nil
+}
+
+func isGoogleRedirect(u *url.URL) bool {
+	host := strings.ToLower(u.Hostname())
+	return u.Path == "/goto" && (host == "google.com" || strings.HasSuffix(host, ".google.com"))
 }
 
 // FormatSearchResults renders results as a compact numbered list for feeding
