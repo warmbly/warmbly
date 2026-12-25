@@ -81,9 +81,9 @@ type CategoryEnsurer interface {
 	EnsureCategory(ctx context.Context, orgID uuid.UUID, slug string) (uuid.UUID, error)
 }
 
-// PendingDrafts lists inbox-agent reply drafts; satisfied by repository.AIDraftRepository.
+// PendingDrafts reads a thread's pending inbox-agent reply draft; satisfied by repository.AIDraftRepository.
 type PendingDrafts interface {
-	ListPendingDrafts(ctx context.Context, orgID uuid.UUID, limit int) ([]models.AIThreadDraft, error)
+	PendingDraftForThread(ctx context.Context, orgID uuid.UUID, threadID string) (*models.AIThreadDraft, error)
 }
 
 // Deps are the Service's collaborators. Agent and Registry may be nil, which

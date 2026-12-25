@@ -688,6 +688,8 @@ type UniboxReplyRequest struct {
 	QuoteMessageID string `json:"quote_message_id"`
 	// Ordered parent IDs from the preview, excluding QuoteMessageID.
 	QuoteHistoryIDs []uuid.UUID `json:"quote_history_ids"`
+	// AttachmentIDs are files uploaded with POST /unibox/attachments.
+	AttachmentIDs []uuid.UUID `json:"attachment_ids"`
 }
 
 // UniboxReply schedules a reply or forward email from Unibox.
@@ -732,6 +734,13 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 			errx.Handle(c, xerr)
 			return
 		}
+	}
+
+	// Naming a file needs UNIBOX_ATTACHMENTS; the send service itself resolves
+	// files on every backend, so approving a draft that already holds them works.
+	if len(req.AttachmentIDs) > 0 && h.uniboxAttachmentLookup() == nil {
+		errx.Handle(c, emailsend.ErrAttachmentsUnavailable())
+		return
 	}
 
 	var forward *models.ForwardedMessage
@@ -816,19 +825,20 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 	}
 
 	sendReq := &emailsend.SendEmailRequest{
-		To:           req.To,
-		CC:           req.CC,
-		BCC:          req.BCC,
-		Subject:      req.Subject,
-		BodyHTML:     req.BodyHTML,
-		BodyPlain:    req.BodyPlain,
-		InReplyTo:    inReplyTo,
-		ThreadID:     req.ThreadID,
-		SendMode:     req.SendMode,
-		ScheduledAt:  req.ScheduledAt,
-		Forward:      forward,
-		Quote:        quote,
-		QuoteHistory: history,
+		To:            req.To,
+		CC:            req.CC,
+		BCC:           req.BCC,
+		Subject:       req.Subject,
+		BodyHTML:      req.BodyHTML,
+		BodyPlain:     req.BodyPlain,
+		InReplyTo:     inReplyTo,
+		ThreadID:      req.ThreadID,
+		SendMode:      req.SendMode,
+		ScheduledAt:   req.ScheduledAt,
+		Forward:       forward,
+		Quote:         quote,
+		QuoteHistory:  history,
+		AttachmentIDs: req.AttachmentIDs,
 	}
 	if sendReq.SendMode == "" {
 		sendReq.SendMode = "instant"
@@ -846,6 +856,9 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 	}
 	if forward != nil {
 		audit["forwarded_message_id"] = req.ForwardMessageID
+	}
+	if len(req.AttachmentIDs) > 0 {
+		audit["attachments"] = strconv.Itoa(len(req.AttachmentIDs))
 	}
 	h.auditOrg(c, models.AuditActionSend, models.AuditEntityUnibox, &accountID, nil, audit)
 

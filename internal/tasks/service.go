@@ -107,6 +107,9 @@ type TasksService interface {
 	// task fails cleanly.
 	SetPlacement(repo repository.PlacementRepository)
 	HandlePlacementTask(task *proto.ProcessTask) *errx.Error
+	// SetUniboxAttachments wires the store a unibox send resolves its files
+	// from. Without it a send that names files is refused, not sent bare.
+	SetUniboxAttachments(repo repository.UniboxAttachmentRepository)
 }
 
 // SentCopyReader reads a campaign send's synced Sent copy with its whole body, nil when there is none.
@@ -165,6 +168,8 @@ type tasksService struct {
 	// Optional/nil-safe.
 	orgRiskRepo    repository.OrgRiskRepository
 	attachmentRepo repository.AttachmentRepository
+	// uniboxAttachments resolves the files a unibox send names (SetUniboxAttachments).
+	uniboxAttachments repository.UniboxAttachmentRepository
 	// leadReview reads a lead's own copy of a step; nil sends every lead the step's copy.
 	leadReview      repository.CampaignReviewRepository
 	trackedLinkRepo repository.TrackedLinkRepository
@@ -304,6 +309,11 @@ func (s *tasksService) SetAISearch(sc generation.SearchClient) {
 
 func (s *tasksService) SetAITools(src AIToolSource) {
 	s.aiTools = src
+}
+
+// SetUniboxAttachments wires the unibox attachment store.
+func (s *tasksService) SetUniboxAttachments(repo repository.UniboxAttachmentRepository) {
+	s.uniboxAttachments = repo
 }
 
 // SetDomainAuthPolicy wires the sending-domain authentication gate.

@@ -132,6 +132,15 @@ func warnSSORedirectOrigin(provider, redirectURL string) {
 		provider, redirectURL, ssoRedirectURL("", provider))
 }
 
+// uniboxAttachmentsEnabled reports whether this backend accepts files on unibox
+// replies and agent drafts (UNIBOX_ATTACHMENTS=true). It stays off until every
+// backend runs a release that reads email_tasks.attachment_ids and counts
+// unibox_attachments in the storage quota; an earlier one would send such a
+// reply without its files and admit uploads past the quota.
+func uniboxAttachmentsEnabled() bool {
+	return strings.TrimSpace(os.Getenv("UNIBOX_ATTACHMENTS")) == "true"
+}
+
 // oauthPublicBaseURL is the base every mailbox-connect redirect_uri is built
 // from. It has to be the address the provider will send a browser back to,
 // which is API_PUBLIC_URL, the same value oidcRedirectURL derives from and the
