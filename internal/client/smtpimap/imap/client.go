@@ -135,6 +135,9 @@ type Client struct {
 	// reads INTERNALDATE instead from then on. It outlives a reconnect.
 	sinceRefused atomic.Bool
 
+	// sinceRangeRefused is set once the server refuses a dated SEARCH over a UID range; SearchSince asks for the whole window from then on. It outlives a reconnect.
+	sinceRangeRefused atomic.Bool
+
 	// changedSince is the changedSinceMode this server answers in a form we
 	// can read. It only ever steps down, and it outlives a reconnect.
 	changedSince atomic.Int32
@@ -638,21 +641,35 @@ type Fetched struct {
 }
 
 // SearchSince returns the UIDs in the selected mailbox whose internal date is
-// on or after since (IMAP SINCE has day granularity), ascending. It drives
-// the backfill: the caller walks the set newest first under its cap. On a
-// server that refuses the dated SEARCH the set comes from INTERNALDATE (see
-// searchSinceByDate), and may then still hold UIDs expunged since.
-func (c *Client) SearchSince(since time.Time) ([]imap.UID, *errx.MailError) {
+// on or after since (IMAP SINCE has day granularity), ascending, and under
+// below unless it is zero. It drives the backfill: the caller walks the set
+// newest first under its cap, down to that floor. A server that refuses the
+// ranged SEARCH is asked for the whole window; one that refuses the dated one
+// has the set read from INTERNALDATE (see searchSinceByDate), expunged UIDs included.
+func (c *Client) SearchSince(since time.Time, below uint32) ([]imap.UID, *errx.MailError) {
+	if below == 1 {
+		return nil, nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.resumeSync(); err != nil {
 		return nil, c.handleError(err)
 	}
-	if !c.sinceRefused.Load() {
+	under := func(uids []imap.UID) []imap.UID {
+		if below == 0 {
+			return uids
+		}
+		return slices.DeleteFunc(uids, func(uid imap.UID) bool { return uint32(uid) >= below })
+	}
+	for !c.sinceRefused.Load() {
+		floor := uint32(0)
+		if !c.sinceRangeRefused.Load() {
+			floor = below
+		}
 		sel := c.selection.Load()
-		uids, err := c.searchSince(since)
+		uids, err := c.searchSince(since, floor)
 		if err == nil {
-			return uids, nil
+			return under(uids), nil
 		}
 		// Only a refusal against a folder that stayed selected is about the
 		// date: a concurrent SELECT of a missing folder leaves none, and the
@@ -660,18 +677,35 @@ func (c *Client) SearchSince(since time.Time) ([]imap.UID, *errx.MailError) {
 		if sel == nil || c.selection.Load() != sel || !searchRefused(err) {
 			return nil, c.commandError("UID SEARCH SINCE", err)
 		}
+		if floor > 1 {
+			// The range may be what was refused, so the plain dated form is asked before the date is given up.
+			c.sinceRangeRefused.Store(true)
+			log.Warn().Str("host", c.host()).Str("reply", err.Error()).
+				Msg("imap: server refused a dated SEARCH over a UID range; the whole window is asked for")
+			continue
+		}
 		c.sinceRefused.Store(true)
 		log.Warn().Str("host", c.host()).Str("reply", err.Error()).
 			Msg("imap: server refused a dated SEARCH; the backfill window is read from INTERNALDATE")
 	}
-	return c.searchSinceByDate(since)
+	uids, err := c.searchSinceByDate(since)
+	if err != nil {
+		return uids, err
+	}
+	return under(uids), nil
 }
 
-func (c *Client) searchSince(since time.Time) ([]imap.UID, error) {
+func (c *Client) searchSince(since time.Time, below uint32) ([]imap.UID, error) {
 	c.lifecycle.RLock()
 	defer c.lifecycle.RUnlock()
 	defer c.begin()()
-	data, err := c.client.UIDSearch(&imap.SearchCriteria{Since: since}, nil).Wait()
+	criteria := &imap.SearchCriteria{Since: since}
+	if below > 1 {
+		var set imap.UIDSet
+		set.AddRange(1, imap.UID(below-1))
+		criteria.UID = []imap.UIDSet{set}
+	}
+	data, err := c.client.UIDSearch(criteria, nil).Wait()
 	if err != nil {
 		return nil, err
 	}

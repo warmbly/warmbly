@@ -93,9 +93,9 @@ type initialRecoveryConn struct {
 	bodies []string
 }
 
-func (c *initialRecoveryConn) SearchSince(since time.Time) ([]goimap.UID, *errx.MailError) {
+func (c *initialRecoveryConn) SearchSince(since time.Time, below uint32) ([]goimap.UID, *errx.MailError) {
 	c.since = append(c.since, since)
-	return c.fakeImapConn.SearchSince(since)
+	return c.fakeImapConn.SearchSince(since, below)
 }
 
 func (c *initialRecoveryConn) FetchBody(f *imap.Fetched) *errx.MailError {

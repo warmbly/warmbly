@@ -138,7 +138,7 @@ func (w *WMail) imapRecoverFolders(ctx context.Context, folders []models.Mailbox
 			w.imapImportCursor(box.Name, cur.UID, true, recovery)
 			continue
 		}
-		uids, err := client.SearchSince(recovery.Since)
+		uids, err := client.SearchSince(recovery.Since, cur.UID)
 		if err != nil {
 			return err
 		}
