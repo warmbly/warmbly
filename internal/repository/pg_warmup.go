@@ -933,8 +933,8 @@ func (r *warmupRepository) HealthMetricCounts(ctx context.Context, accountID uui
 			(SELECT COUNT(*) FROM warmup_spam_reports
 			  WHERE reported_account_id = $1 AND created_at >= $2 AND report_type IN ('user_complaint', 'spam', 'spam_folder')),
 			feedback.complaints, feedback.bounces,
-			(SELECT COUNT(*) FROM tasks
-			  WHERE email_account_id = $1 AND status = 'completed' AND completed_at >= $3),
+			(SELECT COUNT(*) FROM tasks t
+			  WHERE t.email_account_id = $1 AND t.status = 'completed' AND t.completed_at >= $3 AND ` + taskDispatchedEmail + `),
 			tampering.deletions, tampering.spam_flags,
 			placed.major, placed.major_spam, placed.other, placed.other_spam
 		FROM (` + placementEvidenceSQL("$1", "$4") + `) placed
