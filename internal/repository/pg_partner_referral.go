@@ -140,12 +140,11 @@ func (r *PartnerReferralRepository) MatchPartnerAccount(ctx context.Context, org
 	var sameEmail bool
 	var customers []string
 	err := r.db.QueryRow(ctx, `
-		WITH address AS (SELECT lower(trim($2)) AS email, regexp_replace(lower(trim($2)), '\+[^@]*@', '@') AS untagged),
-		partner AS (SELECT u.id FROM users u JOIN address a ON u.email IN (a.email, a.untagged))
-		SELECT EXISTS (
-			SELECT 1 FROM organizations o JOIN users u ON u.id = o.owner_user_id, address a
-			WHERE o.id = $1 AND regexp_replace(lower(u.email), '\+[^@]*@', '@') = a.untagged
-		),
+		WITH partner AS (
+			SELECT id FROM users
+			WHERE regexp_replace(lower(email), '\+[^@]*@', '@') = regexp_replace(lower(trim($2)), '\+[^@]*@', '@')
+		)
+		SELECT EXISTS (SELECT 1 FROM organizations WHERE id = $1 AND owner_user_id IN (SELECT id FROM partner)),
 		ARRAY(
 			SELECT s.stripe_customer_id::text FROM subscriptions s JOIN organizations o ON o.id = s.organization_id
 			WHERE o.owner_user_id IN (SELECT id FROM partner) AND s.stripe_customer_id LIKE 'cus\_%'

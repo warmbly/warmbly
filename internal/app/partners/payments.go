@@ -113,14 +113,8 @@ func (s *Service) sendPayment(ctx context.Context, p models.PartnerPayment) erro
 			}
 		}
 	} else if p.DeclinePending {
-		done, err := s.declineCommission(ctx, p)
-		if err != nil {
+		if err := s.declineCommission(ctx, p); err != nil {
 			return err
-		}
-		if done {
-			if err := s.store.FinishPartnerDecline(ctx, p); err != nil {
-				return err
-			}
 		}
 	}
 	return s.store.MarkPartnerPaymentReported(ctx, p)
