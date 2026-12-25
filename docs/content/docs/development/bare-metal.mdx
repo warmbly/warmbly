@@ -546,16 +546,22 @@ The point of workers is to spread sending across machine identities, so most ins
 
 **The join script**, which is what the admin panel's Add a machine flow produces, runs the node as a container on the remote host. It needs Docker and systemd only there. The backend serves it at `GET /join.sh`, and it is embedded in the binary, so there is no path to configure.
 
-**A native worker** is the same binary and env file as above, with the addresses changed. The backend renders a complete env file for a join token, so nothing has to be copied by hand:
+**A native worker** is the same binary and env file as above, with the addresses changed. The backend renders a complete env file for a join token, so nothing has to be copied by hand. On the remote host, with `/opt/warmbly/bin/worker` built for it, start `bash` and read the token without showing it:
 
 ```bash
-# On the remote host, with /opt/warmbly/bin/worker built for it:
-curl -fsS https://api.yourdomain.com/api/v1/fleet/join \
-  -H 'Content-Type: application/json' \
-  -d '{"token":"<join-token>","role":"worker","region":"eu-central"}' \
+read -rsp 'Join token: ' JOIN_TOKEN; echo
+```
+
+Then enrol. The token goes to `curl` on stdin, so it is not in the process list or shell history:
+
+```bash
+sudo install -m 0600 /dev/null /etc/warmbly/worker.env
+printf '{"token":"%s","role":"worker","region":"eu-central"}' "$JOIN_TOKEN" \
+  | curl -fsS https://api.yourdomain.com/api/v1/fleet/join \
+      -H 'Content-Type: application/json' --data-binary @- \
   | sed -n 's/.*"env_b64"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
   | base64 -d | sudo tee /etc/warmbly/worker.env >/dev/null
-sudo chmod 0600 /etc/warmbly/worker.env
+unset JOIN_TOKEN
 sudo cp deploy/systemd/warmbly-worker.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now warmbly-worker
 ```
@@ -575,7 +581,7 @@ tls {
 }
 ```
 
-Then set `NATS_URL=tls://<token>@nats.yourdomain.com:4222` in `warmbly.env` and `worker.env`; the token in the URL is what every service authenticates with. Redis gets `requirepass` and `REDIS=redis://:<password>@redis.yourdomain.com:6379`, ideally over a private network or a tunnel. Restrict both ports at the firewall to the worker's address as well. Use `BLOB_PROVIDER=s3` with a bucket both sides can reach: a worker reads the message body the backend wrote, so the filesystem provider only works when the two share storage and the permissions line up. The [self-hosting guide](./deployment-guide.mdx#adding-a-machine) has the same caveats in more detail.
+Then set `NATS_URL=tls://<token>@nats.yourdomain.com:4222` in `warmbly.env` and `worker.env`; the token in the URL is what every service authenticates with. Redis gets `requirepass` and `REDIS=redis://:<password>@redis.yourdomain.com:6379`, ideally over a private network or a tunnel. Restrict both ports at the firewall to the worker's address as well. Use `BLOB_PROVIDER=s3` for shared access to attachments and file-backed messages. The filesystem provider only works when the worker and backend share storage with compatible permissions. The [self-hosting guide](./deployment-guide.mdx#adding-a-machine) has the same caveats in more detail.
 
 Because the worker is not in a container, the join script's systemd service and update timer do not apply to it. Manage it with `systemctl` and the update steps below, and set its version by hand rather than through `warmblyctl fleet version`.
 
@@ -602,7 +608,7 @@ Three things, all three:
 
 ```bash
 sudo -u postgres pg_dump warmbly > backup.sql       # 1. the database
-sudo tar czf blobs.tgz -C /var/lib/warmbly blobs      # 2. uploads and stored message bodies
+sudo tar czf blobs.tgz -C /var/lib/warmbly blobs      # 2. uploads and file-backed originals
 sudo cp /etc/warmbly/*.env somewhere-safe/            # 3. the env files, above all the two encryption keys
 ```
 

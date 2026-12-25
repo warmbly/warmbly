@@ -53,8 +53,9 @@ type TLDPrice struct {
 
 // MailboxPrice is the partner's monthly price for a provider.
 type MailboxPrice struct {
-	Provider      string `json:"provider"`
-	MonthlyMicros int64  `json:"monthly_micros"`
+	Provider                     string `json:"provider"`
+	MonthlyMicros                int64  `json:"monthly_micros"`
+	AfterFirstYearIncreaseMicros int64  `json:"after_first_year_increase_micros"`
 	// Scheduled is the next announced price, applied from its effective date.
 	Scheduled *ScheduledPrice `json:"scheduled"`
 	// OrdersPaused is set while GraphKit takes no new mailboxes of this provider on live keys.
@@ -274,6 +275,8 @@ const (
 	ConnectionNameservers = "nameservers"
 	ConnectionCloudflare  = "cloudflare"
 	ConnectionManual      = "manual"
+	// ConnectionSubdomain is a subdomain with its own mailboxes, whose records live in its parent's zone.
+	ConnectionSubdomain = "subdomain"
 )
 
 // Connection statuses of a domain registered elsewhere.
@@ -296,6 +299,9 @@ type RegistrantVerification struct {
 	Status   string     `json:"status"`
 	Email    string     `json:"email"`
 	Deadline *time.Time `json:"deadline"`
+	// Automatic is true when GraphKit confirms the address itself (its own registrant inbox), so
+	// nothing is asked of the customer.
+	Automatic bool `json:"automatic"`
 }
 
 // TransferRequest is another registrar asking for the domain.
@@ -359,6 +365,9 @@ type Domain struct {
 	DNSHost             string        `json:"dns_host"`
 	DNSConflicts        []DNSConflict `json:"dns_conflicts"`
 	DNSConnectionID     *string       `json:"dns_connection_id"`
+	// ParentDomainID and ParentDomain name a subdomain's parent; nil for any other domain.
+	ParentDomainID *string `json:"parent_domain_id"`
+	ParentDomain   *string `json:"parent_domain"`
 	// DNSProvider is who serves an existing domain's DNS, from its nameservers; nil when unknown or registered here.
 	DNSProvider *DNSProvider `json:"dns_provider"`
 	// RecordsCheck is the last public-DNS check of a manual domain's records; nil for any other connection.
@@ -551,6 +560,9 @@ type Mailbox struct {
 	IsAdmin       bool    `json:"is_admin"`
 	PhotoURL      *string `json:"photo_url"`
 	MonthlyMicros int64   `json:"monthly_micros"`
+	// Both monthly prices include the corresponding first-anniversary surcharge.
+	MonthlySurchargeMicros    int64 `json:"monthly_surcharge_micros"`
+	NextPeriodSurchargeMicros int64 `json:"next_period_surcharge_micros"`
 	// NextPeriodMonthlyMicros is the price of the period starting at CurrentPeriodEnd; nil unless active or suspended.
 	NextPeriodMonthlyMicros *int64     `json:"next_period_monthly_micros"`
 	CurrentPeriodEnd        *time.Time `json:"current_period_end"`

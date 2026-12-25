@@ -45,6 +45,7 @@ const READER_LABEL: Record<string, string> = {
     jina: "Jina Reader",
     crawl4ai: "Crawl4AI",
     ddgs: "DDGS",
+    firecrawl: "Firecrawl",
     custom: "a reader service",
 };
 

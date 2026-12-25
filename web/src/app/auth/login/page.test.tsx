@@ -51,8 +51,7 @@ function mount(mode: "login" | "register" = "register") {
 
 async function submitSignup() {
     fireEvent.change(screen.getByPlaceholderText("name@company.com"), { target: { value: "invitee@acme.com" } });
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    fireEvent.change(await screen.findByPlaceholderText("Create a password"), { target: { value: "A strong signup password 908!" } });
+    fireEvent.change(screen.getByPlaceholderText("Create a password"), { target: { value: "A strong signup password 908!" } });
     fireEvent.change(screen.getByPlaceholderText("Confirm your password"), { target: { value: "A strong signup password 908!" } });
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.click(screen.getByRole("button", { name: "Create account" }));
@@ -76,7 +75,6 @@ describe("invited signup completion", () => {
         mount();
         await submitSignup();
         fireEvent.change(await screen.findByLabelText("Verification code"), { target: { value: "123456" } });
-        fireEvent.click(screen.getByRole("button", { name: "Verify" }));
         await waitFor(() => expect(mocks.confirm).toHaveBeenCalledWith({ session: "verification-session", code: "123456" }));
         await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: "/app/emails", search: {} }));
     });
@@ -92,8 +90,6 @@ describe("invited signup completion", () => {
 
     it("preserves the pending invitation return path for an existing account", async () => {
         mount("login");
-        fireEvent.change(screen.getByPlaceholderText("name@company.com"), { target: { value: "invitee@acme.com" } });
-        fireEvent.click(screen.getByRole("button", { name: "Continue" }));
         await submitLogin();
         await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: "/invite", search: { token: "pending-token" } }));
         expect(mocks.register).not.toHaveBeenCalled();
@@ -105,8 +101,6 @@ describe("invited signup completion", () => {
         mount();
         await submitSignup();
         fireEvent.change(await screen.findByLabelText("Verification code"), { target: { value: "123456" } });
-        fireEvent.click(screen.getByRole("button", { name: "Verify" }));
-        fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
         await submitLogin();
         await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: "/app/emails", search: {} }));
         expect(new URLSearchParams(window.location.search).has("invite")).toBe(false);

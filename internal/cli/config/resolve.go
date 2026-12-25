@@ -24,7 +24,7 @@ type Resolved struct {
 type ErrNoToken struct{ Host string }
 
 func (e *ErrNoToken) Error() string {
-	return fmt.Sprintf("not signed in to %s.\nRun `warmbly auth login` to sign in, or set WARMBLY_TOKEN to an API key (wmbly_...).", e.Host)
+	return fmt.Sprintf("not signed in to %s.\nRun `warmbly auth login` to sign in, or set WARMBLY_TOKEN to an API key (wmbly_...).\nAn AI agent asks for its person's email address first: `warmbly auth login --email <address>`.", e.Host)
 }
 
 // Resolve works out the active host and token. hostFlag is --host, empty when

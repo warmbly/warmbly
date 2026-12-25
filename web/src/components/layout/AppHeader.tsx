@@ -2,10 +2,12 @@
 //
 // Reads as one continuous line across the entire top of the shell:
 //
-//   [Warmbly logo]  >  [Org picker]  >  [Current section]      [⌘K  ⚡]
+//   [Warmbly logo]  >  [Org picker]  >  [Current section]   [agent  🔍  🔔  Remie]
 //
 // The logo sits over the sidebar column, the org picker + section live
-// in the open area, the right side has connection indicator + search.
+// in the open area. The right side holds only what is used from every page;
+// plan, balance and version are rows in the org picker, and come back up here
+// only while one of them needs someone.
 // All on the sky-colored chrome — text is white-ish, dividers are faint.
 //
 // This component is purely the row. Layout (where it sits) is decided by
@@ -145,36 +147,29 @@ export function AppHeader({ onMenu }: { onMenu?: () => void }) {
                 </nav>
             </div>
 
-            <div className="flex items-center gap-1 sm:gap-2 px-2 sm:px-4 shrink-0">
-                {/* Outside the sm-only group on purpose: once the dialog is
-                    dismissed this pill is the only way back to it, and a phone
-                    is exactly where someone dismisses it fastest. */}
+            <div className="flex items-center gap-0.5 sm:gap-1 px-2 sm:px-4 shrink-0">
+                {/* On a phone too: once the dialog is dismissed this pill is the only way back to it. */}
                 {!clientBrand && <BetaPill />}
-                <div className="hidden sm:flex items-center gap-2">
-                    {!clientBrand && <div className="hidden lg:contents"><PlanPill /></div>}
-                    {!clientBrand && <VersionPill />}
-                    {!restricted && !clientBrand && !managed && <div className="hidden lg:contents"><BalanceMeter /></div>}
-                    <div className="hidden lg:block h-4 w-px bg-slate-200/80" />
-                </div>
+                {!clientBrand && <div className="hidden sm:contents"><PlanPill /></div>}
+                {!clientBrand && <VersionPill />}
+                {!restricted && !clientBrand && !managed && <div className="hidden sm:contents"><BalanceMeter /></div>}
+                <ConnectionIndicator />
+                <OutboxIndicator />
+                <div className="hidden sm:block mx-1.5 empty:hidden"><PresenceAvatars /></div>
                 {/* Its prompt is pasted into a coding agent, so a phone has no use for it. */}
                 {!clientBrand && <div className="hidden md:contents"><AgentMenu /></div>}
-                <OutboxIndicator />
-                <PresenceAvatars />
-                <ConnectionIndicator />
+                <ShortcutTooltip label="Search" combo="mod+K" side="bottom">
+                    <button
+                        type="button"
+                        aria-label="Search"
+                        onClick={() => setCommandPaletteOpen(true)}
+                        className="flex size-8 items-center justify-center rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 transition-colors"
+                    >
+                        <Search className="w-4 h-4" />
+                    </button>
+                </ShortcutTooltip>
                 <NotificationBell />
                 <AssistantButton />
-                <button
-                    type="button"
-                    aria-label="Search"
-                    onClick={() => setCommandPaletteOpen(true)}
-                    className="flex items-center gap-2 px-2 h-7 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 transition-colors text-[12.5px]"
-                >
-                    <Search className="w-3.5 h-3.5" />
-                    <span className="hidden xl:inline">Search</span>
-                    <kbd className="hidden xl:inline-flex h-4 items-center px-1 rounded border border-slate-300/70 bg-white/60 font-mono text-[10px] text-slate-500 ml-0.5">
-                        ⌘K
-                    </kbd>
-                </button>
             </div>
         </div>
     );
@@ -216,7 +211,7 @@ function AssistantButton() {
             }}
             aria-label="Ask Remie"
             data-tour="remie"
-            className="group relative flex items-center justify-center size-7 rounded-md hover:bg-sky-50 transition-colors"
+            className="group relative flex items-center justify-center size-8 rounded-md hover:bg-slate-200/60 transition-colors"
         >
             <AgentMark
                 size={20}
@@ -225,7 +220,7 @@ function AssistantButton() {
             />
             {/* Working and waiting show on the mark itself; the dot is an unread reply. */}
             {unseen && !running && !pending && (
-                <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-sky-500 ring-2 ring-white" />
+                <span className="absolute top-1 right-1 size-1.5 rounded-full bg-sky-500 ring-2 ring-slate-100" />
             )}
         </button>
         </ShortcutTooltip>

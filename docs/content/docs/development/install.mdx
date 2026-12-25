@@ -154,10 +154,10 @@ The question the rest of the install cannot answer for you, and the reason the w
 
 A real path is the default, because it is the choice that makes backup and migration obvious: with the stack stopped, moving the instance to another host is `rsync` of that path plus the `.env`. Do not copy it while Postgres is running; a live data directory is not a consistent snapshot. To move an instance without stopping it, use [`warmblyctl backup`](./data-control.mdx#backups). Compose reads a volume source starting with `/` as a bind mount and anything else as a named volume, so this is one variable per store and no second compose file.
 
-Then, behind one prompt: an external Postgres or Redis (the bundled container is left out entirely when you bring your own), and where message bodies, attachments and avatars go.
+The wizard also lets you supply an external Postgres or Redis and choose where attachments, avatars and other files go. New installations store message text and HTML in Postgres automatically.
 
 <Callout type="warn" title="Filesystem blobs are local to one machine">
-A worker running on another host writes to its own disk. Once you scale workers out, blob storage has to be S3-compatible or bodies go missing. The wizard offers MinIO, R2, B2 and AWS.
+A worker running on another host cannot read the backend's local files. Use shared S3-compatible storage for files and blob-backed message bodies. The wizard offers MinIO, R2, B2 and AWS.
 </Callout>
 
 </Step>
@@ -305,9 +305,57 @@ Put your own compose changes in a `docker-compose.override.yml`, which compose m
 
 ## Updating
 
+Keep migration `000480` in place during a rollback. It adds `plans.social_accounts_included`, the number of [LinkedIn accounts a plan includes](../guides/social.mdx#pricing), and both the current and the previous backend renew accounts by it. A previous backend covers a workspace's first account when it is connected, on Grow as well as Business. It still quotes the paid rate for the others Business includes, and the next renewal of those is free. It also quotes $49 on workspaces marked `is_enterprise`, which pay the Agency Pro rate on an upgraded backend. Finish upgrading every backend before advertising the allowance. If you bill for social accounts on plans you created yourself, set the column on them; it defaults to `0`.
+
+Keep migration `000475` in place during a rollback. The current and immediately preceding backends use the same database rules for [the accounts a plan includes](../guides/social.mdx#pricing). The migration adds nullable payment and removal fields, functions and triggers without rewriting account history. Renewals already reserved keep their original price. If removal overlaps a renewal, the recorded removal time determines whether the prepaid month qualifies for a refund.
+
+On installations that bill for social accounts, let the previous backend finish any Store billing runs and payment retries before handing billing to the upgraded backend. Only the upgraded version checks and reserves an overdue account for removal before contacting GraphKit. Both versions skip renewals while that removal is pending. Allow in-flight removals to finish before a planned rollback.
+
+Finish upgrading all backends before advertising the benefit or starting a new included connection. A previous backend can still quote the paid rate, but the database refuses that charge for the first account. Retry on an upgraded backend for the free quote. Let open sign-ins finish or cancel them before a planned rollback. Confirm that completed managed accounts have a `billing.paid_through` date in the [social accounts API](../api/endpoints.mdx#social). Both releases can retry an interrupted sign-in while the provider still has its result. When rolling back, keep startup migrations off on the previous release with `DB_MIGRATIONS_ON_START=false`. Restore your usual setting on upgrade. Self-hosts with billing disabled need no new settings.
+
+Keep migration `000474` in place during an application rollback. It preserves [LinkedIn invitation pauses](../guides/social.mdx#when-linkedin-invites-pause) when older backends refresh accounts. Confirm the migration finished and `schema_migrations.dirty` is false, then set `DB_MIGRATIONS_ON_START=false` on the previous backend before starting it. Restore the usual startup setting when upgrading again. GraphKit enforces the pause during a rollback. Use an upgraded Warmbly backend to see and resume paused invitations.
+
+Keep migrations `000471` and `000472` in place during an application rollback. The current and previous releases honor [external reply pauses](../guides/campaigns.mdx#mark-a-lead-as-replied) for email and new social dispatches. Finish upgrading all backends before recording replies or exporting workspaces with them. Allow upgraded workers to process pending social cancellations before rolling back. Older workers cannot request these cancellations, and a provider may act on a request it has already received.
+
+During rollback, a reply pause stays in place when an older backend handles **Resume**, including requests from HubSpot and Pipedrive. Use an upgraded backend for campaign-specific resume, reply history, undo and format 4 archives.
+
 An install from before the portal service keeps working when it is updated: only client connect links and shared reports are refused until it has the portal. Run the installer again to add it, as described in [upgrading a self-hosted instance](./configuration.mdx#upgrading-a-self-hosted-instance); the admin panel's update pulls the new release but does not add services to the compose file.
 
 Upgrade the backend first and confirm its database migrations complete before upgrading consumers. Consumers wait up to two minutes for the clean migration version required by their embedded code before starting database-dependent work. If the backend is still old or a migration failed, the consumer exits with an actionable schema-readiness error and can retry through the container restart policy. It does not run migrations or ignore missing tables.
+
+The current and previous backend releases can run together during an upgrade or rollback. Upgrade all backend replicas before offering warmup days on direct connections. Both the start and finish of Google or Microsoft sign-in must reach an upgraded backend for the selected days to carry over. Allow ten minutes for outstanding sign-ins to finish before a planned rollback. If either step reached an older backend, check the mailbox’s warmup days afterward. It may follow the sending plan until you edit it.
+
+Upgrade all backend replicas before using [warmup sending days on imports](../guides/mailbox-import.mdx#settings-for-every-mailbox). Each replica runs imports. The previous release preserves saved schedules and preferences but can finish an outstanding import without applying its day choices. Let those imports finish, including pending sign-ins, before a planned rollback.
+
+After an emergency rollback, review affected rows before import history expires. This read-only query shows the requested settings for one workspace. Replace the placeholder with its UUID. A nonempty mapped cell takes precedence. An updated mailbox without a mapped value keeps its schedule unless the batch override is true. Compare with the mailbox's current settings and any later edits before correcting days in **Mailboxes**.
+
+```sql
+SELECT r.import_id, r.line, r.email_account_id, r.status,
+       r.fields ->> (i.settings ->> 'warmup_days_header') AS mapped_days,
+       i.settings ->> 'warmup_days' AS batch_days,
+       i.settings ->> 'update_existing_warmup_days' AS batch_override
+FROM mailbox_imports i JOIN mailbox_import_rows r ON r.import_id = i.id
+WHERE i.organization_id = '<workspace-uuid>'
+  AND i.settings ?| ARRAY['warmup_days', 'warmup_days_header']
+  AND i.settings ->> 'warmup' IS DISTINCT FROM 'false'
+  AND r.status IN ('connected', 'updated')
+ORDER BY i.created_at, r.line;
+```
+
+Migration `000464` adds nullable billing fields and guards pending mailbox resumes at the database, without a backfill. Each metered backend with the store connected uses one direct connection to listen for paid resumes. Mailbox actions use at most four more direct connections per process. If all slots are busy, try the action again in a moment. The current and previous backend releases can run together. An older worker leaves early bills and paid mailbox resumes reserved for an upgraded worker. Allow those operations and any deferred social charges to finish before a planned rollback. Keep the migration in place. If every upgraded backend stops, the outstanding work waits until one returns. A mailbox that reaches its cancellation deadline during that time can end even if a card payment cleared. Check pending resumes before rolling back and restore an upgraded backend promptly if any remain.
+
+Migrations `000462` and `000463` build indexes concurrently on `tasks` and `warmup_tasks` for the hourly warmup safety check. Allow extra time and disk space on instances with a long send history. Writes can continue during indexing. The previous release can run with both indexes in place during a rollback.
+
+An interrupted concurrent build can leave an invalid index with the expected name. Before upgrading consumers, confirm that this query returns two rows with `indisvalid` set to true. If either index is missing or invalid, stop the rollout and investigate the migration logs. Do not force the migration version.
+
+```sql
+SELECT indexrelid::regclass, indisvalid
+FROM pg_index
+WHERE indexrelid IN (
+  to_regclass('idx_tasks_warmup_executor_started'),
+  to_regclass('idx_warmup_tasks_dispatch_started')
+);
+```
 
 ### Unibox forwarding upgrade order
 
@@ -319,7 +367,9 @@ The mailbox lookup optimization adds concurrent indexes for normalized send Mess
 
 For durable mailbox arrivals, upgrade the backend, let its migrations complete, then upgrade and start the consumer before upgrading workers. The backend admits each new provider map and its organization-encrypted arrival payload in one database transaction; the consumer delivers pending stages after restart. Workers continue using internal HTTP endpoints and do not need database access. Preserve the instance's organization keys and body storage with the database, as described in [data control](./data-control.mdx#mailbox-sync-recovery-data).
 
-An old worker with a new backend still writes legacy map-only records. A new worker with an old backend falls back only when the durable internal endpoint is absent (HTTP 404 or 405). Neither mixed-version path has the new durable-admission guarantee. A backend failure or an acknowledgement without the durable marker is not treated as success. When a conflicting map has no retained pending payload, the backend fails closed instead of claiming a durable admission; this includes a retry after the pending row has already been delivered and removed. Ordinary map lookup still deduplicates that message.
+The backend applies migration `000435` automatically on startup by default. On upgrades, the elected backend [copies existing inbox bodies](./data-control.mdx#copy-existing-inbox-messages) without removing files. New writes [switch to Postgres automatically](./configuration.mdx#switch-message-bodies-to-postgres) on the next compatible stable upgrade. Keep the blob store for files and previous messages. To restart v0.9.26 or v0.9.27 against a clean database at migration `000435` before activation, set `DB_MIGRATIONS_ON_START=false` on that backend.
+
+A worker from before durable arrivals still writes map-only records. In blob mode, a new worker can use that legacy path only when the durable internal endpoint is absent (HTTP 404 or 405). Neither path has the durable-admission guarantee. The v0.9.26 backend already supports durable blob arrivals. Workers configured for Postgres require a durable acknowledgement for either store. A backend failure or an acknowledgement without the durable marker leaves the arrival pending. When a conflicting map has no retained pending payload, the backend cannot confirm admission. Ordinary map lookup still deduplicates that message.
 
 Existing completed imports and maps are preserved. Pre-upgrade maps contain no replay payload, so an old lost arrival cannot be reconstructed from the map alone. Bounded provider recovery covers supported recent history, not an unlimited historical repair. [Mailbox sync](../guides/mailboxes.mdx#what-gets-synced) explains the provider limits.
 
@@ -331,7 +381,7 @@ The dashboard discovers a separate realtime origin from the backend's existing p
 
 The version pill in the admin panel, then **Update and restart**. On an install created this way the updater runs in image mode: it writes the new tag into `.env`, pulls, and recreates the containers whose image changed. Nothing is built. See [updates](./updates.mdx).
 
-By hand, from the install directory:
+By hand, set `WARMBLY_TAG` in `.env` to the release you want, then run this from the install directory. A release tag such as `v0.9.38` is pinned, so without that change the command pulls the version you already have. Only an install on the moving `prod` tag can skip that step:
 
 ```bash
 docker compose -p warmbly pull && docker compose -p warmbly up -d

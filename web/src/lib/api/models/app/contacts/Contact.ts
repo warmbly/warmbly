@@ -9,7 +9,8 @@ import type { MailHost } from "../emails/MailboxImport";
 // "failed" = the mailbox could not send a step after every retry;
 // "paused" = the lead's flow is held (an out-of-office auto-reply, or a member
 // pausing it) and resumes where it stopped;
-// "undeliverable" = address verification refused it, so the campaign skips it.
+// "undeliverable" = address verification refused it, so the campaign skips it;
+// "skipped" = the campaign does not email this lead's inbox provider.
 export type LeadStatus =
     | "pending"
     | "active"
@@ -19,7 +20,8 @@ export type LeadStatus =
     | "failed"
     | "unsubscribed"
     | "paused"
-    | "undeliverable";
+    | "undeliverable"
+    | "skipped";
 
 // One contact's flow parked inside one campaign. source is "out_of_office"
 // when an auto-reply parked it, "manual" when a member did, "crm" when the
@@ -99,9 +101,29 @@ export type LeadEngagement =
     | "not_replied"
     | "bounced";
 
+export const replyChannels = {
+    phone: "Phone",
+    sms: "SMS",
+    linkedin: "LinkedIn",
+    whatsapp: "WhatsApp",
+    email: "Email",
+    in_person: "In person",
+    other: "Other",
+} as const;
+
+export interface ExternalReply {
+    id: string;
+    source: keyof typeof replyChannels;
+    note?: string;
+    stop_scope: "campaign" | "all_active" | "none";
+    recorded_by: string;
+    recorded_at: Date;
+}
+
 // ContactCampaignProgress is set only on contacts returned by a single-campaign
 // (Leads view) search; it summarises how far the lead is through the campaign.
 export interface ContactCampaignProgress {
+    external_reply?: ExternalReply;
     status: LeadStatus;
     sent: number;
     // Human opens; automated fetches (Apple MPP prefetch, UA-less clients)

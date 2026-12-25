@@ -134,6 +134,7 @@ var commands = []command{
 	{"org export", "Write a whole workspace to a portable archive file", composeExec + "org export --org you@example.com --out /tmp/workspace.warmbly.zip"},
 	{"org import", "Apply an archive to a workspace on this instance", composeExec + "org import --org you@example.com --file /tmp/workspace.warmbly.zip"},
 	{"org attachments-preflight", "Read one page of private attachment type results from a local archive, offline", "warmblyctl org attachments-preflight --file ./workspace.warmbly.zip --limit 25"},
+	{"org repair-suppressions", "Count suppression entries stored with a name around the address, and correct them; a dry run without --apply", composeExec + "org repair-suppressions --all"},
 	{"fleet join-token", "Issue the token a machine needs to join the fleet. Shown once", composeExec + "fleet join-token"},
 	{"fleet list", "Every worker and consumer: role, version, liveness and usage", composeExec + "fleet list"},
 	{"fleet version", "Show or set the version every node should be running", composeExec + "fleet version v1.4.2"},
@@ -252,6 +253,27 @@ func lookupCommand(name string) command {
 		}
 	}
 	return command{name: name, summary: "warmblyctl " + name}
+}
+
+// Go's flag parser stops at the first positional, so take a leading path or tag out first.
+func parseWithPositional(fs *flag.FlagSet, args []string, name string) (string, error) {
+	var value string
+	leading := len(args) > 0 && !strings.HasPrefix(args[0], "-")
+	if leading {
+		value, args = args[0], args[1:]
+	}
+	if err := fs.Parse(args); err != nil {
+		return "", err
+	}
+	if !leading && fs.NArg() == 1 {
+		value = fs.Arg(0)
+	} else if fs.NArg() != 0 {
+		return "", fmt.Errorf("expected exactly one %s", name)
+	}
+	if value == "" {
+		return "", fmt.Errorf("a %s is required", name)
+	}
+	return value, nil
 }
 
 // noExtraArgs rejects stray positional arguments so a typo like

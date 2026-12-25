@@ -501,15 +501,16 @@ function TestsSection({ onOpen }: { onOpen: (id: string) => void }) {
         },
         {
             id: "delivered",
-            header: "Delivered",
+            header: "Observed",
             align: "right",
             cell: (t) => (
                 <span className="whitespace-nowrap tabular-nums">
-                    {t.summary?.delivered ?? 0}
-                    <span className="text-muted-foreground"> / {t.summary?.total ?? 0}</span>
+                    {t.managed_incomplete || (t.panel === "managed" && t.status === "running") ? "—" : (
+                        <>{t.summary?.observed_receipts ?? "—"}<span className="text-muted-foreground"> / {t.summary?.total ?? 0}</span></>
+                    )}
                 </span>
             ),
-            csv: (t) => t.summary?.delivered ?? 0,
+            csv: (t) => t.managed_incomplete || (t.panel === "managed" && t.status === "running") ? "" : (t.summary?.observed_receipts ?? ""),
         },
     ];
 

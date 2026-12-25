@@ -134,9 +134,9 @@ warmbly completion fish > ~/.config/fish/completions/warmbly.fish
 warmbly auth login
 ```
 
-It asks two questions: which instance (the hosted service, or a hostname of your own), and how (a browser approval, or pasting a key you already have).
+It asks two questions: which instance (the hosted service, or a hostname of your own), and how (a browser approval, pasting a key you already have, or [an emailed code](#from-an-ai-agent), which also opens an account if you have none).
 
-The browser path shows an eight character code, opens `app.warmbly.com/cli`, and waits. You approve there, choosing which workspace the CLI is signing in to. The client name and machine name on that screen are whatever the terminal reported, so check that the code matches the one your terminal printed. Because approving creates a lasting credential, the screen asks you to confirm it is you (password or second factor) if you have not done so in the last few minutes, the same as creating an API key. The approval creates **one API key named for your machine** (its hostname up to the first dot), which appears under Settings > API keys and is revocable there or with `warmbly auth logout`. The terminal never handles your password, and the browser never handles the key.
+The browser path shows an eight character code, opens `app.warmbly.com/cli`, and waits. You approve there, choosing which workspace the CLI is signing in to. The client name and machine name on that screen are whatever the terminal reported, so check that the code matches the one your terminal printed. Because approving creates a lasting credential, the screen asks you to confirm it is you (password or second factor) if you have not done so in the last few minutes, the same as creating an API key. The approval creates **one API key named for your machine** (its hostname up to the first dot), which appears under Resources > API Keys and is revocable there or with `warmbly auth logout`. The terminal never handles your password, and the browser never handles the key.
 
 ```
   Your code: K4TM-9RQD
@@ -155,9 +155,51 @@ echo "$WARMBLY_KEY" | warmbly auth login --with-token
 warmbly auth login --scopes read-only
 ```
 
+### From an AI agent
+
+An agent can sign you up, or sign itself in to an account you have, without you opening a terminal. Tell it:
+
+```
+Read https://warmbly.com/auth.md and set me up on Warmbly.
+```
+
+It asks for your email address and runs one command:
+
+```bash
+warmbly auth login --email jane@example.com
+```
+
+That emails you a 6-digit code and gives the agent an approval link. Use whichever fits:
+
+- **No account yet?** Read the code to the agent. It finishes with `warmbly auth login --code 123456`, which opens an account for your address and signs the agent in to its new workspace. By sharing the code you agree to the Terms of Service.
+- **Already have an account?** Open the link, check what the agent asks for and authorize it. The agent finishes with `warmbly auth login --wait`. A code never signs an agent in to an existing account, so reading it out does nothing there.
+
+Both last ten minutes. Without a terminal to ask at, the first command prints both options and returns, and keeps the sign-in at 0600 until the second command finishes it. At a terminal the same command prompts for the code. Add `--json` for output a program can read.
+
+The agent asks for the access it needs. By default that is everything except starting campaigns, sending or replying, sharing or emailing reports, buying domains, mailboxes or social seats, using your GraphKit tools, managing members and creating keys. An agent that needs those too adds `--scopes full`, or names the [scopes](#scopes), and the approval page shows you what it asked for:
+
+```bash
+warmbly auth login --email jane@example.com --scopes full
+```
+
+Only approving the link grants them. A key from the emailed code leaves them out, whatever was asked for. When a code could give none of the scopes named, no code is sent and the command prints the approval link alone. Someone else could have made the app that is asking, so authorize only what you trust and started yourself.
+
+To widen a key later, for example after opening an account with a code, the agent runs:
+
+```bash
+warmbly auth refresh --scopes full --no-wait
+warmbly auth login --wait
+```
+
+The first prints a link for you to approve. The second collects the new key and revokes the one it replaces.
+
+A new account has no password. Sign in to the dashboard with the same address and an emailed code, and set a password or a passkey under **Settings > Security** if you want one.
+
+Where the instance does not offer [email sign-in](../development/accounts-and-access.mdx#email-sign-in), or the address has had too many codes, `--email` gives the approval link alone.
+
 ### Scopes
 
-The CLI asks for full access by default. The key it gets never carries more than your role in the chosen workspace allows: the approval screen lists the scopes the key will actually have for that workspace, and anything the CLI asked for beyond your role is left out. If your role allows none of them, the approval is refused with `cli_auth_scopes_role`. Narrow the request with `--scopes`:
+The CLI asks for full access by default, or for the smaller set [above](#from-an-ai-agent) with `--email`. The key it gets never carries more than your role in the chosen workspace allows: the approval screen lists the scopes the key will actually have for that workspace, and anything the CLI asked for beyond your role is left out. If your role allows none of them, the approval is refused with `cli_auth_scopes_role`. Narrow the request with `--scopes`:
 
 ```bash
 warmbly auth login --scopes read-only
@@ -218,6 +260,8 @@ warmbly campaign list --template '{{range .data}}{{.name}}{{"\n"}}{{end}}'
 
 `--all` walks the cursor on any list command and merges every page into one response.
 
+`warmbly status` reads every page of mailboxes and campaigns the same way, so its counts cover the whole workspace. When a list could not be read to the end, the section says its figures are partial, and `--json` keeps `has_more` set on that list; `pagination.total` there is the number of rows read.
+
 ## Sending real mail
 
 Anything that puts mail on the wire asks first, and refuses rather than sending when there is no terminal to ask on:
@@ -240,7 +284,7 @@ Run `warmbly <command> --help` for the flags, and `warmbly <command> <subcommand
 | `browse` | open the dashboard, or one record, in a browser |
 | `campaign` | list, view, create, edit, steps, senders, segments, preflight, test, start, stop, logs, plan, pause-lead / resume-lead / lead-hold, lead-cc / set-lead-cc / lead-cc-suggestions |
 | `contact` | list, view, create, edit, delete, lookup, timeline, notes, import, export, verify |
-| `mailbox` | list, view, edit, health checks, sync state, send-as addresses, sending behaviour, warmup, hold, send |
+| `mailbox` | list, `connect` (a link that connects mailboxes with no Warmbly sign-in), view, edit, health checks, sync state, send-as addresses, sending behaviour, warmup, hold, send |
 | `inbox` | list, view, threads, read, reply, compose, drafts, scheduled sends, snoozes |
 | `store` | [buy domains and mailboxes](#buying-domains-and-mailboxes): search, status, quote, buy, orders and `order watch`, domains (renew, auto-renew, forwarding, transfer-out, DNS, connect), purchased mailboxes, the registrant |
 | `suppression` | the addresses and domains that get no campaign mail |
@@ -250,7 +294,7 @@ Run `warmbly <command> --help` for the flags, and `warmbly <command> <subcommand
 | `form` | lead capture forms, submissions and stats |
 | `deal`, `pipeline`, `task` | the CRM |
 | `analytics` | dashboard, deliverability, warmup, per-mailbox and per-campaign numbers |
-| `placement` | [inbox placement tests](../guides/placement-tests.mdx): overview, test, list, view, cancel, seed inboxes, a campaign's scheduled test, [batches](../guides/placement-tests.mdx#testing-a-fleet-with-batches) across many mailboxes (`batch-preview`, `batch-start`, `batches`, `batch`, `batch-senders`, `batch-cancel`) and fleet `coverage` |
+| `placement` | [Inbox placement tests](../guides/placement-tests.mdx), seed inboxes, campaign monitors, [batches](../guides/placement-tests.mdx#testing-a-fleet-with-batches) and fleet `coverage`. Run `warmbly placement overview --mailbox MAILBOX_ID` to check availability. Use `warmbly placement test --mailbox MAILBOX_ID --panel managed --provider google_workspace --gap-minutes 10 --subject "Agenda for Thursday" --text "Would Thursday morning work for a discussion of the agenda?"` to send four reviewed copies to Google Workspace participants. Omit `--provider` to send eight emails across Google Workspace and Microsoft 365. |
 | `audit` | the workspace's audit trail |
 | `advisor` | recommendations, and applying or dismissing them |
 | `webhook` | endpoints, deliveries, redelivery, event types |
@@ -271,14 +315,19 @@ Run `warmbly <command> --help` for the flags, and `warmbly <command> <subcommand
 
 ### Examples
 
+For linked steps, partial settings edits and the **Waiting on me** filter, the CLI requires an API that supports those operations. If an older server rejects one during an upgrade, retry after the upgrade completes.
+
 ```bash
 # Create a campaign, add a step, check it, start it
 warmbly campaign create --name "Q3 outbound" --daily-limit 40
+# Each step links to the previous one in a linear sequence.
 warmbly campaign add-step CAMPAIGN_ID --subject "Quick question" --wait-after 0
+# Use --link=false only for a separate branch you will connect in the editor.
 warmbly campaign preflight CAMPAIGN_ID
 warmbly campaign start CAMPAIGN_ID
 
 # Mailbox health across the workspace
+warmbly mailbox connect --provider gmail --max 1   # a link for the mailbox's owner; `url` in the JSON when piped
 warmbly mailbox list
 warmbly mailbox check MAILBOX_ID
 warmbly mailbox edit MAILBOX_ID --daily-limit 40
@@ -298,7 +347,12 @@ warmbly campaign set-lead-cc CAMPAIGN_ID CONTACT_ID --cc COLLEAGUE_ID
 
 # The inbox
 warmbly inbox list --unseen --limit 20
+warmbly inbox list --waiting-on-me
 warmbly inbox thread --email-id EMAIL_ID
+warmbly inbox set-labels --input '{"thread_id":"THREAD_ID","category_ids":["LABEL_ID"]}'
+
+# Change one workspace option. Other fields keep their saved values.
+warmbly settings edit --input '{"settings":{"inbox_tagging":{"hold_on_not_now":true}}}'
 
 # Contacts in and out
 warmbly contact create --email jane@example.com --first-name Jane --company Acme

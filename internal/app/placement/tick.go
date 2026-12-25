@@ -48,7 +48,8 @@ func (s *service) Tick(ctx context.Context) error {
 	// An instance reports failed and cancelled copies itself; this only
 	// catches one that went away. The longest test the settings allow (100
 	// seeds, twice, 600 seconds apart) sends in about 33 hours.
-	if err := s.Repo.ExpireProbes(ctx, timeout, timeout, now.Add(-48*time.Hour)); err != nil {
+	managedBefore := now.Add(-models.ManagedCollectionMinutes * time.Minute)
+	if err := s.Repo.ExpireProbes(ctx, timeout, timeout, now.Add(-48*time.Hour), managedBefore); err != nil {
 		errs.CaptureException(err)
 	}
 
@@ -168,7 +169,12 @@ func (s *service) onFinished(ctx context.Context, f repository.PlacementFinished
 	lines := make([]string, 0, len(tests))
 	for _, t := range tests {
 		v := s.view(t, results[t.ID], false)
-		if len(tests) > 1 {
+		if v.ManagedIncomplete {
+			lines = append(lines, "The managed test ended without enough confirmed sends for a provider report.")
+		} else if t.Panel == models.PlacementPanelManaged {
+			c := v.Summary
+			lines = append(lines, fmt.Sprintf("Of %d managed copies, %d reached the primary inbox, %d reached a tab, %d went to spam, %d had other or unknown folders and %d were unobserved.", c.Total, c.Inbox, c.Promotions+c.Other, c.Spam, c.Archived+c.Custom+c.Unknown, c.Missing))
+		} else if len(tests) > 1 {
 			label := "Without tracking"
 			if t.Tracked() {
 				label = "With tracking"
@@ -201,9 +207,9 @@ func (s *service) onFinished(ctx context.Context, f repository.PlacementFinished
 // summaryLine reads a test in one sentence.
 func summaryLine(c models.PlacementCounts) string {
 	if c.Delivered == 0 {
-		return "No copy reached a seed inbox."
+		return "No copy received an inbox, tab or spam classification during the observation window."
 	}
-	return fmt.Sprintf("%d of %d copies reached the inbox, %d a Gmail tab, %d spam and %d never arrived.",
+	return fmt.Sprintf("%d of %d copies reached the inbox, %d a Gmail tab, %d spam and %d were unobserved.",
 		c.Inbox, c.Delivered, c.Promotions+c.Other, c.Spam, c.Missing)
 }
 

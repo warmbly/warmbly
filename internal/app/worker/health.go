@@ -316,16 +316,20 @@ func (g workerHealthGauges) AssignedCount() int {
 	return len(g.s.mailManager.Emails)
 }
 
-// IdleConnCount returns the number of mailboxes the manager is holding,
-// which is the closest proxy we have to "open IMAP IDLE conns": each
-// SMTP/IMAP mailbox in the manager runs a long-lived sync worker that
-// drives an IDLE loop while connected. Tracking the precise idle state
-// would require plumbing through every wmail client; the manager-count
-// is good enough as a placement signal and avoids that coupling. The
-// scaffolding can be tightened in a follow-up if we ever need finer
-// detail.
+// IdleConnCount counts the mailboxes whose IMAP watcher holds INBOX in IDLE now.
 func (g workerHealthGauges) IdleConnCount() int {
-	return g.AssignedCount()
+	if g.s == nil || g.s.mailManager == nil {
+		return 0
+	}
+	g.s.mailManager.RLock()
+	defer g.s.mailManager.RUnlock()
+	n := 0
+	for _, m := range g.s.mailManager.Emails {
+		if m != nil && m.ImapIdleHeld() {
+			n++
+		}
+	}
+	return n
 }
 
 // RunHealth is the worker-side loop that builds and emits a sample on

@@ -14,9 +14,12 @@ import {
   isSameDay,
   isToday,
   isBefore,
+  isAfter,
   startOfDay,
 } from "date-fns";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { PopoverLayer } from "@/components/ui/popover-layer";
+import { useAnchoredFloating } from "@/hooks/useAnchoredFloating";
 
 export default function Calendar({
   date,
@@ -24,6 +27,7 @@ export default function Calendar({
   close,
   onSubmit,
   minDate,
+  maxDate,
 }: {
   date: null | Date,
   active: boolean,
@@ -31,17 +35,39 @@ export default function Calendar({
   onSubmit: (d: Date | null) => void,
   /** Days before this date render disabled (compared at day granularity). */
   minDate?: Date,
+  maxDate?: Date,
 }) {
-  const [currentMonth, setCurrentMonth] = React.useState(date || new Date());
-
-  // Zero-size anchor rendered at the calendar's natural DOM position (inside
-  // the caller's `relative` trigger wrapper). We measure its parent — the
-  // trigger box — to position the portaled panel, instead of relying on
-  // `absolute top-full`, which clips inside overflow-hidden/scroll ancestors
-  // (modals, scroll areas, cards) and never flips up when there's no room.
-  const anchorRef = React.useRef<HTMLSpanElement>(null);
+  const layer = React.useContext(PopoverLayer);
+  const [month, setCurrentMonth] = React.useState<Date | null>(null);
+  if (!active && month) setCurrentMonth(null);
+  const today = startOfDay(new Date());
+  const first = minDate && startOfDay(minDate);
+  const last = maxDate && startOfDay(maxDate);
+  const isDisabled = (day: Date) => !!((first && isBefore(day, first)) || (last && isAfter(day, last)));
+  const initialDay = first && isBefore(today, first) ? first : last && isAfter(today, last) ? last : today;
+  const currentMonth = month ?? (date && !isDisabled(date) ? date : initialDay);
+  const { setReference, setFloating, floatingStyle } = useAnchoredFloating(active, {
+    gap: 8,
+    maxHeight: true,
+    follow: true,
+  });
+  const anchorRef = React.useCallback((el: HTMLSpanElement | null) => {
+    setReference(el?.parentElement ?? null);
+  }, [setReference]);
   const panelRef = React.useRef<HTMLDivElement>(null);
-  const [pos, setPos] = React.useState<{ top: number; left: number } | null>(null);
+  const attachPanel = React.useCallback((el: HTMLDivElement | null) => {
+    panelRef.current = el;
+    setFloating(el);
+  }, [setFloating]);
+
+  React.useLayoutEffect(() => {
+    if (!active || floatingStyle.visibility !== "visible") return;
+    const panel = panelRef.current;
+    const day = panel?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]:enabled')
+      ?? panel?.querySelector<HTMLButtonElement>('button[aria-current="date"]:enabled')
+      ?? panel?.querySelector<HTMLButtonElement>('button[aria-pressed]:enabled');
+    (day ?? panel)?.focus({ preventScroll: true });
+  }, [active, floatingStyle.visibility]);
 
   const handleDateSelect = (d: Date) => {
     onSubmit(d);
@@ -58,59 +84,7 @@ export default function Calendar({
     return eachDayOfInterval({ start: calendarStart, end: calendarEnd });
   };
 
-  // Position the portaled panel fixed at the trigger rect, flipping above the
-  // trigger when there isn't room below in the viewport.
-  React.useLayoutEffect(() => {
-    if (!active) {
-      setPos(null);
-      return;
-    }
-    const compute = () => {
-      const trigger = anchorRef.current?.parentElement;
-      const panel = panelRef.current;
-      if (!trigger) return;
-      const r = trigger.getBoundingClientRect();
-      const sideOffset = 8;
-      const ch = panel?.offsetHeight ?? 0;
-      const cw = panel?.offsetWidth ?? 264;
-      let top = r.bottom + sideOffset;
-      if (ch && top + ch > window.innerHeight - 8) {
-        const above = r.top - ch - sideOffset;
-        if (above >= 8) top = above;
-      }
-      let left = r.left;
-      if (cw && left + cw > window.innerWidth - 8) left = window.innerWidth - 8 - cw;
-      if (left < 8) left = 8;
-      setPos({ top, left });
-    };
-    compute();
-    window.addEventListener("resize", compute);
-    window.addEventListener("scroll", compute, true);
-    return () => {
-      window.removeEventListener("resize", compute);
-      window.removeEventListener("scroll", compute, true);
-    };
-  }, [active, currentMonth]);
-
-  // The panel is portaled to <body>, outside the caller's wrapper ref. The
-  // callers dismiss on a document "mousedown" that checks ref.contains(target),
-  // so a mousedown inside the (portaled) panel would otherwise close the
-  // calendar on month-nav. Stop mousedown/touchstart at the panel via a NATIVE
-  // listener (reliable regardless of React's event delegation) — "click" is not
-  // stopped, so date selection and month navigation still fire.
-  React.useEffect(() => {
-    const el = panelRef.current;
-    if (!active || !el) return;
-    const stop = (e: Event) => e.stopPropagation();
-    el.addEventListener("mousedown", stop);
-    el.addEventListener("touchstart", stop);
-    return () => {
-      el.removeEventListener("mousedown", stop);
-      el.removeEventListener("touchstart", stop);
-    };
-  }, [active, pos]);
-
-  const calendarDays = generateCalendarDays();
+  const calendarDays = active ? generateCalendarDays() : [];
   return (
     <>
       <span ref={anchorRef} className="hidden" aria-hidden="true" />
@@ -119,39 +93,40 @@ export default function Calendar({
           <AnimatePresence>
             {active && (
               <motion.div
-                ref={panelRef}
-                initial={{ opacity: 0, y: -6, scale: 0.97 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -6, scale: 0.97 }}
-                transition={{ type: "spring", duration: 0.18, bounce: 0.15 }}
-                style={{
-                  position: "fixed",
-                  top: pos?.top ?? -9999,
-                  left: pos?.left ?? -9999,
-                  visibility: pos ? "visible" : "hidden",
-                  zIndex: 100,
-                }}
+                ref={attachPanel}
+                role="dialog"
+                aria-label="Choose date"
+                tabIndex={-1}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.12 }}
+                style={{ ...floatingStyle, zIndex: layer }}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
                 data-floating="true"
-                className="w-[264px] bg-white border border-slate-200 rounded-lg shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18),0_2px_8px_-4px_rgba(15,23,42,0.10)] overflow-hidden"
+                className="w-[264px] max-w-[calc(100vw-16px)] bg-white border border-slate-200 rounded-lg shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18),0_2px_8px_-4px_rgba(15,23,42,0.10)] overflow-y-auto overscroll-contain"
               >
                 {/* month header */}
                 <div className="flex items-center justify-between px-3 h-11 border-b border-slate-200/70">
                   <button
                     type="button"
                     aria-label="Previous month"
+                    disabled={!!first && !isAfter(startOfMonth(currentMonth), first)}
                     onClick={() => setCurrentMonth(subMonths(currentMonth, 1))}
-                    className="size-7 rounded-md inline-flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                    className="size-7 rounded-md inline-flex items-center justify-center text-slate-500 enabled:hover:text-slate-900 enabled:hover:bg-slate-100 disabled:text-slate-300 transition-colors"
                   >
                     <ChevronLeftIcon className="w-4 h-4" />
                   </button>
-                  <span className="text-[12.5px] font-medium text-slate-900 tabular-nums">
+                  <span aria-live="polite" className="text-[12.5px] font-medium text-slate-900 tabular-nums">
                     {format(currentMonth, "MMMM yyyy")}
                   </span>
                   <button
                     type="button"
                     aria-label="Next month"
+                    disabled={!!last && !isBefore(endOfMonth(currentMonth), last)}
                     onClick={() => setCurrentMonth(addMonths(currentMonth, 1))}
-                    className="size-7 rounded-md inline-flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                    className="size-7 rounded-md inline-flex items-center justify-center text-slate-500 enabled:hover:text-slate-900 enabled:hover:bg-slate-100 disabled:text-slate-300 transition-colors"
                   >
                     <ChevronRightIcon className="w-4 h-4" />
                   </button>
@@ -176,19 +151,19 @@ export default function Calendar({
                       const isSelected = date && isSameDay(day, date);
                       const isCurrentDay = isToday(day);
                       const isCurrentMonth = isSameMonth(day, currentMonth);
-                      const isDisabled = !!minDate && isBefore(day, startOfDay(minDate));
+                      const disabled = isDisabled(day);
 
                       return (
                         <button
                           key={day.toString()}
                           type="button"
-                          disabled={isDisabled}
-                          onClick={() => {
-                            handleDateSelect(day);
-                            if (!isCurrentMonth) setCurrentMonth(day);
-                          }}
+                          aria-label={format(day, "MMMM d, yyyy")}
+                          aria-pressed={!!isSelected}
+                          aria-current={isCurrentDay ? "date" : undefined}
+                          disabled={disabled}
+                          onClick={() => handleDateSelect(day)}
                           className={`aspect-square w-full inline-flex items-center justify-center text-[12px] rounded-md transition-colors ${
-                            isDisabled
+                            disabled
                               ? "text-slate-300 cursor-not-allowed"
                               : isSelected
                                 ? "bg-sky-600 text-white font-medium"
@@ -220,11 +195,9 @@ export default function Calendar({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setCurrentMonth(new Date());
-                      handleDateSelect(new Date());
-                    }}
-                    className="text-[11.5px] font-medium text-sky-600 hover:text-sky-700 transition-colors"
+                    disabled={isDisabled(today)}
+                    onClick={() => handleDateSelect(new Date())}
+                    className="text-[11.5px] font-medium text-sky-600 hover:text-sky-700 disabled:text-slate-300 transition-colors"
                   >
                     Today
                   </button>

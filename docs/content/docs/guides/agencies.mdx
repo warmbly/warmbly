@@ -5,6 +5,8 @@ description: "Run outreach for many clients from one account: a workspace per cl
 
 An agency groups the workspaces you run for clients. Each client keeps its own workspace, with its own mailboxes, contacts, campaigns and inbox, and the agency adds four things on top: your staff reach every client without being invited one by one, every client sends from one shared monthly pool, every client can draw on one shared AI balance, and the whole agency is billed once. There is no per-client fee and no limit on the number of clients.
 
+On [iPhone and iPad](./mobile.mdx#open-a-client-workspace), open **Agency** under **More** or **Settings** to find a client, manage staff, view as a client or check usage. Agency billing is read-only in the app.
+
 ## Set up an agency
 
 <Steps>
@@ -76,6 +78,8 @@ A client workspace's plan comes from the agency. Its **Settings > Billing** page
 
 The view only narrows what you are shown. Every request still runs with your own access, so a role can never show you more than you already have in that workspace, and what you change there is changed for real. It lasts for that browser tab: **Exit client view** returns you to your own view of the workspace, and the back button returns you to the agency view (to **Branding** when you came from there). Opening another workspace ends it too.
 
+In the [iOS app](./mobile.mdx#open-a-client-workspace), **View as client** is in a client's row on **Agency** and **Agency > Clients**, on the client's own page and on **Agency > Branding**. Confirm to open the preview. A dark bar at the top names the client. Its **Role** menu switches the role or goes **Back to agency** (or **Back to agency branding**), and **Exit** returns you to your own view. You stay signed in as yourself, actions in the preview still change the real workspace, and the preview never adds to your access. Billing stays read-only.
+
 A client can also take its workspace back. The workspace's owner opens **Settings > Danger zone** in that workspace and selects **Leave agency**, which has the same effect as **Remove from agency**. That includes an agency owner who also owns the workspace (every workspace opened with **New workspace**).
 
 A workspace belongs to at most one agency. The link to an agency, and the agency's record of the sends and AI the workspace took from it, do not travel in a [workspace export](./workspace-export-import.mdx): an imported workspace starts outside any agency.
@@ -124,7 +128,7 @@ Like the daily limit it replaces, the pool is checked as campaigns send, so a bu
 | Agency Pro | $599 | $479 | 500,000 | Unlimited |
 | Agency Scale | Custom | Custom | 1,000,000+ | Unlimited |
 
-Every client workspace gets the agency plan's features. Both plans include the CRM, the API and [webhooks](./webhooks.mdx) in every client workspace. Agency includes your logo, accent colour and [portal domain](./white-label.mdx#your-own-domain) on client pages, with a small "Powered by Warmbly" line. Agency Pro can remove that line, and adds sending kept apart from other customers. Agency includes $10 of [shared AI](#the-shared-ai-balance) a month and Agency Pro $30. [Purchased mailboxes](./buy-mailboxes.mdx) are $2.80 a month each on Agency and $2.50 on Agency Pro, against $3 on other plans, and [social accounts](./social.mdx#pricing) are $32 and $19 against $49, in the agency workspace and in every client workspace.
+Every client workspace gets the agency plan's features. Both plans include the CRM, the API and [webhooks](./webhooks.mdx) in every client workspace. Agency includes your logo, accent colour and [portal domain](./white-label.mdx#your-own-domain) on client pages, with a small "Powered by Warmbly" line. Agency Pro can remove that line, and adds sending kept apart from other customers. Agency includes $10 of [shared AI](#the-shared-ai-balance) a month and Agency Pro $30. [Purchased mailboxes](./buy-mailboxes.mdx) cost $2.80/month on Agency and $2.50/month on Agency Pro for the first year. Each mailbox then costs $2 more per month, bringing the rates to $4.80 and $4.50. [Social accounts](./social.mdx#pricing) cost $32 and $19 per month respectively. These rates apply in the agency workspace and every client workspace.
 
 ### Sending kept apart on Agency Pro
 
@@ -291,7 +295,7 @@ The top of the page has the send pool meter with its projection to the end of th
 
 - mailboxes that are disconnected or failing to sign in
 - mailboxes quarantined or blocked from warmup
-- a bounce rate of 5% or more over the last 7 days, once a client has sent at least 20 emails in that time
+- a bounce rate of 5% or more over the last 7 days, once a client has sent at least 20 emails in that time. This rate and the one on the client row count an address that failed or a provider refusing the sender, not a full mailbox or a temporary failure, the same as a campaign's [auto-pause](./campaigns.mdx#auto-pause-guardrails)
 - campaigns paused by a sending limit, and campaigns paused until the plan is active
 - a client at 90% or more of its monthly cap
 - the agency's pool when 10% or less is left, or when it is projected to run out before the period ends

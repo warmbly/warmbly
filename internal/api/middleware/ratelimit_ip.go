@@ -48,6 +48,11 @@ const (
 	appAttestIPWindow       = 15 * time.Minute
 	appAttestIPDefaultLimit = 300
 
+	// An agent sign-in sends an email with no captcha in front of it, so one
+	// source gets few of them. Past it, the CLI falls back to the browser approval.
+	agentSignInIPWindow       = time.Hour
+	agentSignInIPDefaultLimit = 20
+
 	// The remaining public routes (unsubscribe, invitation preview, fleet
 	// enrolment, the analytics proxy) carry their authorization in a
 	// high-entropy token rather than a session, so this budget is not what
@@ -68,6 +73,11 @@ func (h *Handler) PublicIPRateLimitMiddleware() gin.HandlerFunc {
 	// relays a request upstream whatever the method.
 	return h.ipRateLimiter("public_ip:", publicIPDefaultLimit, "PUBLIC_IP_RATE_LIMIT", publicIPWindow,
 		"Too many requests from this address. Try again shortly.", true)
+}
+
+func (h *Handler) PartnerClickRateLimitMiddleware() gin.HandlerFunc {
+	return h.ipRateLimiter("partner_click_ip:", publicIPDefaultLimit, "PUBLIC_IP_RATE_LIMIT", publicIPWindow,
+		"Too many partner clicks from this address. Try again shortly.", true)
 }
 
 // CLIAuthIPRateLimitMiddleware throttles the public CLI sign-in handshake per
@@ -91,6 +101,12 @@ func (h *Handler) PasskeyChallengeIPRateLimitMiddleware() gin.HandlerFunc {
 func (h *Handler) AppAttestIPRateLimitMiddleware() gin.HandlerFunc {
 	return h.ipRateLimiter("app_attest_ip:", appAttestIPDefaultLimit, "APP_ATTEST_IP_RATE_LIMIT", appAttestIPWindow,
 		"Too many app verification requests from this address. Try again later.", false)
+}
+
+// AgentSignInIPRateLimitMiddleware bounds the agent sign-ins one source IP may start.
+func (h *Handler) AgentSignInIPRateLimitMiddleware() gin.HandlerFunc {
+	return h.ipRateLimiter("agent_sign_in_ip:", agentSignInIPDefaultLimit, "AGENT_SIGN_IN_IP_RATE_LIMIT", agentSignInIPWindow,
+		"Too many agent sign-ins from this address. Use the browser approval instead, or try again later.", false)
 }
 
 // AuthIPRateLimitMiddleware throttles the public /auth group per source IP,

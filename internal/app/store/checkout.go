@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -146,7 +147,16 @@ func (snap quoteSnapshot) photoIDs() []uuid.UUID {
 
 func (snap quoteSnapshot) view(id uuid.UUID, pay Payment) *Quote {
 	return &Quote{ID: id, ExpiresAt: snap.ExpiresAt, Lines: snap.Lines, DueNowMicros: snap.DueNowMicros,
-		RecurringMonthlyMicros: snap.RecurringMicros, YearlyDomainRenewalMicros: snap.RenewalMicros, Payment: pay}
+		AfterFirstYearIncreaseMicros: snap.AfterFirstYearIncreaseMicros,
+		RecurringMonthlyMicros:       snap.RecurringMicros, YearlyDomainRenewalMicros: snap.RenewalMicros, Payment: pay}
+}
+
+// Older snapshots predate the separate renewal amount.
+func (snap quoteSnapshot) mailboxIncrease() int64 {
+	if snap.AfterFirstYearIncreaseMicros > 0 {
+		return snap.AfterFirstYearIncreaseMicros
+	}
+	return models.StoreMailboxIncreaseMicros
 }
 
 // payment is how the workspace would pay due now; addMonthly is what the purchase adds to its monthly mailboxes.
@@ -154,18 +164,31 @@ func (s *Service) payment(ctx context.Context, orgID uuid.UUID, due, addMonthly 
 	if !s.metered() {
 		return Payment{}
 	}
-	bal, card := s.balanceAndCard(ctx, orgID)
-	cfg := s.reloadSettings(ctx, orgID)
-	p := plan(due, bal, card != nil, s.cardFloor(ctx, cfg))
-	if p.CardChargeMicros > 0 && card != nil {
-		// The reload the debit would set off rides on this card charge, so the card is charged once.
+	src, _ := s.paymentSource(ctx, orgID)
+	p := s.chargePlan(ctx, orgID, src, due, chargeOptions{})
+	if cfg := src.settings; cfg != nil {
+		ar := s.reloadPlan(ctx, orgID, cfg, p.Card != nil, addMonthly)
+		p.AutoReload = &ar
+	}
+	return p
+}
+
+func (s *Service) chargePlan(ctx context.Context, orgID uuid.UUID, src paymentSource, due int64, opts chargeOptions) Payment {
+	cfg, card := src.settings, src.Card
+	floor := opts.reservedCardFloor
+	if floor > 0 {
+		cfg = nil
+	} else {
+		floor = s.cardFloor(ctx, cfg, opts.mailboxRenewal)
+	}
+	p := plan(due, src.BalanceMicros, card != nil, floor)
+	// A managed renewal pays the current bill without collecting next month's funds.
+	if p.CardChargeMicros > 0 && card != nil && cfg != nil && !(opts.bundle && cfg.AutoReloadForMailboxes) {
 		extra := s.reloadHeadroom(ctx, orgID, cfg, p.CardChargeMicros-due)
 		p.CardChargeMicros += extra
 		p.BalanceAfterMicros += extra
 	}
 	p.Card = card
-	ar := s.reloadPlan(ctx, orgID, cfg, card != nil, addMonthly)
-	p.AutoReload = &ar
 	return p
 }
 
@@ -224,6 +247,9 @@ func (s *Service) quote(ctx context.Context, orgID uuid.UUID, items []graphkit.Q
 		return quoteSnapshot{}, uuid.Nil, err
 	}
 	snap := retailQuote(s.retail(ctx), monthly, q, items)
+	if s.metered() && snap.RecurringMicros > 0 {
+		snap.AfterFirstYearIncreaseMicros = models.StoreMailboxIncreaseMicros
+	}
 	snap.Photos, snap.Signatures = photos, sigs
 	raw, _ := json.Marshal(snap)
 	if err := s.Repo.CreateQuote(ctx, &models.StoreQuote{ID: id, OrganizationID: orgID, GraphKitQuoteID: q.ID, Snapshot: raw, ExpiresAt: q.ExpiresAt}); err != nil {
@@ -414,7 +440,7 @@ func (s *Service) charge(ctx context.Context, row *models.StoreOrder, snap quote
 		// The request that started this order may still be charging it.
 		return errx.NewWithIdentifier(errx.Conflict, CodeChargeInProgress, "This order is already being placed. Try again in a minute.")
 	}
-	if err := s.collect(ctx, orgID, owed, row.ChargeKey, describe(snap.Lines, row.CreatedAt), false); err != nil {
+	if err := s.collect(ctx, orgID, owed, row.ChargeKey, describe(snap.Lines, row.CreatedAt), chargeOptions{}); err != nil {
 		// A card payment still going through keeps the order, so the retry resumes the same charge.
 		if created && owed == snap.DueNowMicros && errCode(err) != CodePaymentProcessing {
 			_ = s.Repo.DeleteUnchargedOrder(bg, orgID, row.ID)
@@ -454,6 +480,13 @@ func (s *Service) abandonCharge(ctx context.Context, row *models.StoreOrder, sna
 	_ = s.Repo.MarkOrderFailed(ctx, row.OrganizationID, row.ID, CodeInsufficientBalance, back, true)
 }
 
+type chargeOptions struct {
+	offSession        bool
+	bundle            bool
+	mailboxRenewal    bool
+	reservedCardFloor int64
+}
+
 // collect is the one path every store charge takes before its debit: what
 // the balance covers stays there, and the saved card is charged for the rest
 // in the same pass, whatever the workspace's automatic reload says. The card
@@ -462,18 +495,28 @@ func (s *Service) abandonCharge(ctx context.Context, row *models.StoreOrder, sna
 // the same card charge, and never charges the card twice. offSession is a
 // renewal nobody is present for. An agency's client is charged on its own
 // balance (with what the agency lets it draw) and its own card.
-func (s *Service) collect(ctx context.Context, orgID uuid.UUID, due int64, key, description string, offSession bool) error {
+func (s *Service) collect(ctx context.Context, orgID uuid.UUID, due int64, key, description string, opts chargeOptions) error {
 	if !s.metered() || due <= 0 {
 		return nil
 	}
-	pay := s.payment(ctx, orgID, due, 0)
-	if pay.CardChargeMicros == 0 {
+	src, err := s.paymentSource(ctx, orgID)
+	if src.BalanceMicros >= due {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
+	pay := s.chargePlan(ctx, orgID, src, due, opts)
 	if s.Cards == nil || pay.NeedsPaymentMethod {
 		return &PaymentMethodError{ShortMicros: pay.CardChargeMicros}
 	}
-	res, err := s.Cards.ChargeStore(ctx, orgID, micro(pay.CardChargeMicros), "store:card:"+key, description, offSession)
+	if strings.HasPrefix(key, resumeChargePrefix) && due > pay.CardChargeMicros {
+		// Hold only the part the invoice cannot cover while the bank processes the charge.
+		if _, err := s.Credits.ChargeAmount(ctx, orgID, micro(due-pay.CardChargeMicros), description, key+":funds"); err != nil {
+			return err
+		}
+	}
+	res, err := s.Cards.ChargeStore(ctx, orgID, micro(pay.CardChargeMicros), "store:card:"+key, description, opts.offSession)
 	var declined *balance.DeclinedError
 	switch {
 	case errors.As(err, &declined):
@@ -628,6 +671,8 @@ func (s *Service) applyOrder(ctx context.Context, row *models.StoreOrder, o *gra
 	var snap quoteSnapshot
 	_ = json.Unmarshal(row.Quote, &snap)
 	var firstErr, refundErr error
+	var inUse []string
+	var hasMailboxes bool
 	keep := func(err error) {
 		if err != nil && firstErr == nil {
 			firstErr = err
@@ -645,6 +690,9 @@ func (s *Service) applyOrder(ctx context.Context, row *models.StoreOrder, o *gra
 				}
 			}
 		case graphkit.ItemMailboxes:
+			if len(it.MailboxIDs) > 0 && it.Status != "failed" && it.RefundedMicros == 0 {
+				hasMailboxes = true
+			}
 			for _, id := range it.MailboxIDs {
 				m, err := s.api().GetMailbox(ctx, id)
 				if err != nil {
@@ -658,6 +706,11 @@ func (s *Service) applyOrder(ctx context.Context, row *models.StoreOrder, o *gra
 					s.adoptOrderPhoto(ctx, box, snap)
 					s.adoptOrderSignature(ctx, box, snap)
 				}
+			}
+			// Matched by domain, so the reason lands on every failed mailbox of the line, listed or not.
+			if it.Status == "failed" && it.ErrorCode == graphkit.CodeDomainInUse {
+				inUse = append(inUse, it.Domain)
+				keep(s.Repo.SetOrderMailboxesFailure(ctx, orgID, row.ID, it.Domain, models.StoreFailureDomainInUse))
 			}
 		}
 		if it.RefundedMicros > 0 {
@@ -683,26 +736,47 @@ func (s *Service) applyOrder(ctx context.Context, row *models.StoreOrder, o *gra
 	before, err := s.Repo.UpdateOrderState(ctx, orgID, row.ID, status, stepsJSON(o.Steps), completed)
 	keep(err)
 	if err == nil && before == models.StoreOrderProcessing && status != models.StoreOrderProcessing {
-		s.notifyOrderDone(ctx, row, status)
+		var renewal string
+		if hasMailboxes && s.metered() && snap.MailboxMonthly > 0 {
+			renewal = fmt.Sprintf(" Each mailbox costs %s/month for the first year, then %s/month (+%s per month).",
+				usd(snap.MailboxMonthly), usd(snap.MailboxMonthly+snap.mailboxIncrease()), usd(snap.mailboxIncrease()))
+		}
+		s.notifyOrderDone(ctx, row, status, inUse, renewal)
 	}
 	s.publish(ctx, orgID, pubsub.StoreEvent{BaseEvent: pubsub.BaseEvent{EventType: pubsub.EventStoreOrderUpdated}, ID: row.ID.String(), Status: status})
 	return firstErr
 }
 
 // notifyOrderDone tells the workspace an order finished; live mailbox setup can take days, so nobody is watching.
-func (s *Service) notifyOrderDone(ctx context.Context, row *models.StoreOrder, status string) {
+// inUse are the domains whose Google mailboxes Google refused for an existing Google Workspace subscription.
+func (s *Service) notifyOrderDone(ctx context.Context, row *models.StoreOrder, status string, inUse []string, renewal string) {
 	link := "/app/emails/buy/orders/" + row.ID.String()
 	switch status {
 	case models.StoreOrderCompleted:
 		s.notifyMailboxes(ctx, row.OrganizationID, models.NotifBillingAlert, "Your new domains and mailboxes are ready",
-			"Everything in your order is set up. Purchased mailboxes connect to Warmbly on their own and start warming up.", link, "store_order_"+row.ID.String())
+			"Everything in your order is set up. Purchased mailboxes connect to Warmbly on their own and start warming up."+renewal, link, "store_order_"+row.ID.String())
 	case models.StoreOrderPartiallyFailed:
 		s.notifyMailboxes(ctx, row.OrganizationID, models.NotifBillingAlert, "Part of your order could not be set up",
-			"Some items in your order could not be set up and were refunded to your balance. The rest is ready.", link, "store_order_"+row.ID.String())
+			"Some items in your order could not be set up and were refunded to your balance. The rest is ready."+renewal+domainInUseNote(inUse), link, "store_order_"+row.ID.String())
 	case models.StoreOrderFailed:
 		s.notifyMailboxes(ctx, row.OrganizationID, models.NotifBillingAlert, "Your order could not be set up",
-			"We could not set up your order, and it was refunded to your balance.", link, "store_order_"+row.ID.String())
+			"We could not set up your order, and it was refunded to your balance."+domainInUseNote(inUse), link, "store_order_"+row.ID.String())
 	}
+}
+
+// domainInUseNote says which domains Google refused for an existing Google Workspace subscription and what to do, "" for none.
+func domainInUseNote(domains []string) string {
+	slices.Sort(domains)
+	domains = slices.Compact(domains)
+	switch len(domains) {
+	case 0:
+		return ""
+	case 1:
+		return " Google refused " + domains[0] + " because it already has a Google Workspace subscription. Remove the domain from that Workspace" +
+			" and order again once Google releases it, or order on a subdomain like mail." + domains[0] + "."
+	}
+	return " Google refused " + strings.Join(domains[:len(domains)-1], ", ") + " and " + domains[len(domains)-1] +
+		" because they already have a Google Workspace subscription. Remove them from their Workspace and order again once Google releases them, or order on a subdomain instead."
 }
 
 // refundItem gives back the retail line behind an item GraphKit refunded, once.
@@ -752,9 +826,37 @@ func (s *Service) orderView(ctx context.Context, row *models.StoreOrder) (*Order
 	}
 	unplanned := len(boxes) > 0 && s.unplanned(ctx, row.OrganizationID)
 	for i := range boxes {
-		out.Mailboxes = append(out.Mailboxes, mailboxView(&boxes[i], unplanned))
+		out.Mailboxes = append(out.Mailboxes, s.mailboxView(&boxes[i], unplanned))
+	}
+	if s.metered() && row.Status != models.StoreOrderFailed {
+		out.setMailboxRates(row.Quote)
 	}
 	return out, nil
+}
+
+// The quote has the original rates and count even before the mailbox rows arrive.
+func (o *Order) setMailboxRates(raw json.RawMessage) {
+	var snap quoteSnapshot
+	if json.Unmarshal(raw, &snap) != nil || snap.MailboxMonthly <= 0 || snap.RecurringMicros <= 0 {
+		return
+	}
+	if o.Status == models.StoreOrderPartiallyFailed {
+		for _, m := range o.Mailboxes {
+			if m.Status != graphkit.MailboxFailed {
+				o.MailboxCount++
+			}
+		}
+	} else {
+		for _, line := range snap.Lines {
+			if line.Type == graphkit.ItemMailboxes {
+				o.MailboxCount += line.Count
+			}
+		}
+	}
+	if o.MailboxCount > 0 {
+		o.RecurringMonthlyMicros = int64(o.MailboxCount) * snap.MailboxMonthly
+		o.AfterFirstYearIncreaseMicros = snap.mailboxIncrease()
+	}
 }
 
 // GetOrder is one of the workspace's orders.

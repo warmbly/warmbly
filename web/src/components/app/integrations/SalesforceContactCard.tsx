@@ -66,11 +66,11 @@ export default function SalesforceContactCard({
         );
     }
     const panel = q.data;
-    if (!panel || panel.connections.length === 0) return null;
+    if (!panel?.connections?.length) return null;
 
     return (
         <Frame variant={variant} refreshing={q.isFetching}>
-            {panel.records.length === 0 ? (
+            {!panel.records?.length ? (
                 <NotInSalesforce contactId={contactId} panel={panel} variant={variant} />
             ) : (
                 <div className={variant === "full" ? "space-y-2" : "space-y-3"}>

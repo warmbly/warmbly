@@ -65,6 +65,8 @@ export interface LeadSupply {
     waiting_on_condition: number;
     held: number;
     waiting_on_sender: number;
+    /** Leads past today's limit for their email provider. Absent from an older backend. */
+    waiting_on_provider_limit?: number;
     new_leads_started_today: number;
     max_new_leads_per_day: number;
     next_due_at?: Date;

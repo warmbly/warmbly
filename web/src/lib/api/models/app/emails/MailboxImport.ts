@@ -61,6 +61,7 @@ export type ImportField =
     | "warmup_max"
     | "warmup_increase"
     | "warmup_reply_rate"
+    | "warmup_days"
     | "reply_to"
     | "signature"
     | "tags"
@@ -83,6 +84,8 @@ export interface MailboxImportSettings {
     warmup_max?: number;
     warmup_increase?: number;
     warmup_reply_rate?: number;
+    warmup_days?: number;
+    update_existing_warmup_days?: boolean;
     reply_to?: string;
     signature?: string;
     timezone?: string;

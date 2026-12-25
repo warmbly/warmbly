@@ -19,6 +19,6 @@ export default function useStopCampaign() {
                 updateEntity<Campaign>(id, (row) => ({ ...row, status: "paused", idle_since: null })),
             ),
         onError: (_err, _id, snapshot) => restoreQueries(queryClient, snapshot),
-        onSettled: () => settle(queryClient, campaignMutationKey, [["campaigns"]]),
+        onSettled: () => settle(queryClient, campaignMutationKey, [["campaigns"], ["social", "capacity"]]),
     })
 }

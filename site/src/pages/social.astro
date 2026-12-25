@@ -11,7 +11,7 @@ import AccountsScene from '../components/scenes/social/AccountsScene.astro';
 import LeadSearchScene from '../components/scenes/social/LeadSearchScene.astro';
 import ConversationScene from '../components/scenes/social/ConversationScene.astro';
 import LimitsScene from '../components/scenes/social/LimitsScene.astro';
-import { consentBases, socialActions, socialBranches, socialChannels, socialFaq, socialPrice } from '../lib/addons';
+import { consentBases, includedLinkedIn, includedLinkedInShort, socialActions, socialBranches, socialChannels, socialFaq, socialPrice } from '../lib/addons';
 
 // Behaviour and prices from docs/content/docs/guides/social.mdx, through lib/addons.ts.
 
@@ -29,9 +29,9 @@ const signIn: { t: string; d: string }[] = [
 ];
 
 const prices = [
-  { v: `$${socialPrice.standard}`, k: 'per account a month, on any channel' },
+  { v: `$${socialPrice.standard}`, k: 'per month on Starter, or per extra account on Grow and Business' },
   { v: `$${socialPrice.agency}`, k: 'per account on the Agency plan' },
-  { v: `$${socialPrice.agencyPro}`, k: 'per account on Agency Pro' },
+  { v: `$${socialPrice.agencyPro}`, k: 'per account on Agency Pro and Enterprise' },
 ];
 
 const eyebrow = 'text-[34px] md:text-[44px] font-light tracking-[-0.04em] leading-none text-slate-400';
@@ -42,7 +42,7 @@ const link = 'group mt-5 inline-flex items-center gap-2 text-[17px] md:text-[18p
 ---
 <Layout
   title="LinkedIn Outreach and Cold Email in One Campaign | Warmbly"
-  description="Run LinkedIn, Instagram, WhatsApp, Telegram and Facebook steps in the same campaigns as your cold email, with every reply in one inbox. $49 per account."
+  description={`Run LinkedIn, Instagram, WhatsApp, Telegram and Facebook steps in the same campaigns as your cold email, with every reply in one inbox. ${includedLinkedInShort}`}
   markdown="/social.md"
   breadcrumbs={[{ name: 'LinkedIn and social', href: '/social/' }]}
 >
@@ -194,8 +194,8 @@ const link = 'group mt-5 inline-flex items-center gap-2 text-[17px] md:text-[18p
   <Rule />
   <section class="container-page py-20 md:py-28">
     <div class="grid gap-6 lg:grid-cols-[1.1fr_1fr] lg:items-end lg:gap-16">
-      <SectionIntro lead="Price." title="One price per account, whatever the channel." />
-      <p class="max-w-xl text-[16px] md:text-[18px] leading-[1.6] text-slate-500">Social accounts are an add-on to any plan. The first month is paid when you connect, and later months are collected with your purchased mailboxes in one charge. Removing an account stops its next charge.</p>
+      <SectionIntro lead="Price." title="One rate across all five channels." />
+      <p class="max-w-xl text-[16px] md:text-[18px] leading-[1.6] text-slate-500">{includedLinkedIn} For paid accounts, you pay the first month when you connect. Later months are billed with your purchased mailboxes. Removing an account stops its next charge.</p>
     </div>
     <div class="mt-12 grid grid-cols-1 gap-px border-y border-slate-200 bg-slate-200 sm:grid-cols-3">
       {prices.map((p, i) => (

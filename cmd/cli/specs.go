@@ -142,11 +142,12 @@ ask before they do it.`,
 				}, Empty: "This campaign has no steps yet."},
 			},
 			{
-				Name: "add-step", Short: "Add a sequence step",
+				Name: "add-step", Short: "Append a step to a linear sequence",
 				Method: http.MethodPost, Path: "/campaigns/{id}/steps", Body: bodyRequired,
 				Args:    []argSpec{{Name: "id", Help: "The campaign's id"}},
 				Example: "  $ warmbly campaign add-step CAMPAIGN_ID --subject \"Quick question\" --body-html \"<p>Hi {{.FirstName}}</p>\"",
 				Flag: []flagSpec{
+					{Name: "link", Help: "Connect the previous step. Use --link=false to add a separate branch", Kind: flagBool, Query: true, DefaultOn: true},
 					{Name: "subject", Help: "Subject line"},
 					{Name: "body-html", Help: "HTML body"},
 					{Name: "body-plain", Help: "Plain text body"},
@@ -636,15 +637,16 @@ func mailboxSpec() resource {
 		Group:   groupWork,
 		Long: `Work with the mailboxes this workspace sends from.
 
-Connecting a new mailbox needs a browser (OAuth consent or a credential form),
-so that stays in the dashboard: ` + "`warmbly browse mailboxes`" + ` opens it.
-Everything after connection is here.`,
+Connecting a mailbox takes its owner and a browser (OAuth consent or a
+credential form). ` + "`warmbly mailbox connect`" + ` makes a link for that which needs no
+Warmbly sign-in, and ` + "`warmbly browse mailboxes`" + ` opens the dashboard instead.`,
+		Commands: mailboxCommands,
 		Endpoints: []endpoint{
 			{
 				Name: "list", Aliases: []string{"ls"}, Short: "List connected mailboxes",
 				Method: http.MethodGet, Path: "/emails", Paginate: true,
 				Flag:  withPaging(flagSpec{Name: "query", Short: "q", Help: "Search addresses", Query: true, Key: "q"}),
-				Table: output.Table{Root: "data", Columns: mailboxColumns, Empty: "No mailboxes connected. Connect one with `warmbly browse mailboxes`."},
+				Table: output.Table{Root: "data", Columns: mailboxColumns, Empty: "No mailboxes connected. Get a link to connect one with `warmbly mailbox connect`."},
 			},
 			{
 				Name: "view", Aliases: []string{"get", "show"}, Short: "Show one mailbox",
@@ -903,7 +905,8 @@ Replying and composing put real mail on the wire, so both ask before they do.`,
 					flagSpec{Name: "from", Help: "Filter by sender", Query: true},
 					flagSpec{Name: "subject", Help: "Filter by subject", Query: true},
 					flagSpec{Name: "unseen", Help: "Only unread messages", Kind: flagBool, Query: true},
-					flagSpec{Name: "awaiting-reply", Help: "Only threads waiting on a reply", Kind: flagBool, Query: true, Key: "awaiting_reply"},
+					flagSpec{Name: "awaiting-reply", Help: "Threads waiting for the recipient to reply", Kind: flagBool, Query: true, Key: "awaiting_reply"},
+					flagSpec{Name: "waiting-on-me", Help: "Only threads where the last message came from outside the workspace", Kind: flagBool, Query: true, Key: "waiting_on_me"},
 					flagSpec{Name: "automated", Help: "true for only mail nobody wrote (alerts, bounces, auto-replies), false to leave it out", Query: true},
 					flagSpec{Name: "campaign", Help: "Only conversations from this campaign's sends (campaign id)", Query: true, Key: "campaign_id"},
 					flagSpec{Name: "contact", Help: "Only conversations with this contact (contact id)", Query: true, Key: "contact_id"},
@@ -1030,6 +1033,7 @@ which is the unified view.`,
 			{
 				Name: "set-labels", Short: "Replace a thread's labels",
 				Method: http.MethodPut, Path: "/unibox/thread/labels", Body: bodyRequired,
+				Example: `  $ warmbly inbox set-labels --input '{"thread_id":"THREAD_ID","category_ids":[]}'`,
 				Success: "Labels updated.",
 			},
 		},
@@ -1611,7 +1615,8 @@ Every copy is a real send from that mailbox, counted against its daily limit,
 so starting a test asks before it does it. A batch runs the same test from many
 mailboxes, a few at a time.`,
 		Endpoints: []endpoint{
-			{Name: "overview", Short: "The seed panels you can test on and this month's allowance", Method: http.MethodGet, Path: "/placement/overview"},
+			{Name: "overview", Short: "Available placement panels and this month's allowance", Method: http.MethodGet, Path: "/placement/overview",
+				Flag: []flagSpec{{Name: "mailbox", Help: "Check managed test availability for this sending mailbox", Query: true, Key: "sender_account_id"}}},
 			{
 				Name: "list", Aliases: []string{"ls"}, Short: "List placement tests",
 				Method: http.MethodGet, Path: "/placement/tests", Paginate: true,
@@ -1619,7 +1624,7 @@ mailboxes, a few at a time.`,
 				Table: testTable,
 			},
 			{
-				Name: "view", Aliases: []string{"get", "show"}, Short: "Show one test with where every copy landed",
+				Name: "view", Aliases: []string{"get", "show"}, Short: "Show one placement test and its results",
 				Method: http.MethodGet, Path: "/placement/tests/{id}",
 				Args: []argSpec{{Name: "id", Help: "The test's id"}},
 			},
@@ -1637,10 +1642,11 @@ mailboxes, a few at a time.`,
 					{Name: "text", Help: "Plain-text body of an ad-hoc template", Key: "body_plain"},
 					{Name: "html", Help: "HTML body of an ad-hoc template", Key: "body_html"},
 					{Name: "tracking", Help: "campaign, on, off or compare (sends twice, with and without)", Key: "tracking"},
-					{Name: "panel", Help: "instance, workspace or cloud", Key: "panel"},
+					{Name: "panel", Help: "instance, workspace, cloud or managed (four real sends per selected provider using the reviewed --subject and --text)", Key: "panel"},
 					{Name: "seed", Help: "Only this seed inbox's id, with --panel workspace (repeatable)", Kind: flagStrings, Key: "seed_ids"},
-					{Name: "provider", Help: "Only seeds at this provider, e.g. gmail or outlook (repeatable)", Kind: flagStrings, Key: "families"},
-					{Name: "pace", Help: "spaced (about a minute apart) or quick (a few seconds apart)", Key: "pace"},
+					{Name: "provider", Help: "Recipient provider (repeatable). Managed tests support google_workspace and microsoft365, default both", Kind: flagStrings, Key: "families"},
+					{Name: "pace", Help: "spaced (10 minutes plus 20–60 seconds for managed tests) or quick (a few seconds apart)", Key: "pace"},
+					{Name: "gap-minutes", Help: "Minutes between spaced managed copies before the 20–60 second delay (5 to 60, default 10)", Kind: flagInt, Key: "gap_minutes"},
 					{Name: "max-usd", Help: "Pay up to this many dollars when this month's free tests are used up", Kind: flagFloat, Key: "max_usd"},
 					{Name: "max-credits", Help: "Older form of --max-usd, counted in credits", Kind: flagInt, Key: "max_credits"},
 				},
@@ -2267,8 +2273,11 @@ func settingsSpec() resource {
 			},
 			{
 				Name: "edit", Aliases: []string{"update"}, Short: "Change the outreach settings",
-				Method: http.MethodPatch, Path: "/outreach/settings", Body: bodyRequired,
+				Method: http.MethodPatch, Path: "/outreach/settings/merge", Body: bodyRequired,
 				Long: `Change the workspace's outreach settings.
+
+Wrap the fields to change in {"settings":{...}}. Omitted fields keep their saved
+values. An array replaces that list in full.
 
 These apply across every campaign, so they are the right place for a policy
 decision (auto-suppress on bounce, honour unsubscribes globally) and the wrong
@@ -2687,11 +2696,11 @@ An empty URL ("") turns forwarding off.`,
 						Long: `Connect a domain the workspace already owns at another registrar, so
 mailboxes can be bought on it. --method cloudflare has Warmbly write the
 records in a connected Cloudflare account (--cloudflare-account-id);
---method nameservers moves its DNS here; --method manual lists records to
-add at its current DNS provider.`,
+--method nameservers moves its DNS here. Adding records by hand at another
+DNS provider is no longer offered.`,
 						Method: http.MethodPost, Path: "/store/domains/connect", Idempotent: true,
 						Args:    []argSpec{{Name: "domain", Help: "The domain name, such as acme.com", Field: "domain"}},
-						Flag:    []flagSpec{{Name: "method", Help: "cloudflare, nameservers or manual"}, {Name: "cloudflare-account-id", Help: "For cloudflare: the Cloudflare account to use"}},
+						Flag:    []flagSpec{{Name: "method", Help: "cloudflare or nameservers"}, {Name: "cloudflare-account-id", Help: "For cloudflare: the Cloudflare account to use"}},
 						Example: "  $ warmbly store domains connect acme.com --method nameservers",
 						Table:   output.Table{Columns: domainColumns},
 					},

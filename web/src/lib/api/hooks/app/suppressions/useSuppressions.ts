@@ -14,7 +14,7 @@ export const suppressionsListQuery = (q: string, limit = DEFAULT_PAGINATION_LIMI
         string | null
     >({
         queryKey: [...SUPPRESSIONS_KEY, "list", q, limit],
-        queryFn: ({ pageParam }) => listSuppressions(q, pageParam, limit),
+        queryFn: ({ pageParam, signal }) => listSuppressions(q, pageParam, limit, signal),
         initialPageParam: null,
         getNextPageParam: (last) => (last.pagination.has_more ? last.pagination.next_cursor : undefined),
         staleTime: 30_000,

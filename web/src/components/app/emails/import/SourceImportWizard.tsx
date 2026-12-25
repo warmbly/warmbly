@@ -14,7 +14,7 @@ import { isAllowanceError } from "@/hooks/useMailboxOAuth";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import buildError from "@/lib/helper/buildError";
 import { cn } from "@/lib/utils";
-import { plural } from "./importFields";
+import { importAction, plural } from "./importFields";
 import { Banner, SectionLabel, StatCard } from "./parts";
 import PickTable, { type PickItem } from "./PickTable";
 import RunStep from "./RunStep";
@@ -124,8 +124,6 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
     const [nudged, setNudged] = React.useState(false);
     const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
     const [onExisting, setOnExisting] = React.useState<OnExisting>("update");
-    const batch = useImportSettings();
-    const { settings } = batch;
     const [domainPicks, setDomainPicks] = React.useState<DomainPicks>(emptyPicks);
     const [dnsLeft, setDnsLeft] = React.useState(0);
     const [importId, setImportId] = React.useState<string | null>(null);
@@ -136,18 +134,20 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
         setSelected(new Set());
     }, [sourceKey]);
 
-    const dirty =
-        !importId && (selected.size > 0 || batch.edited || picksTouched(domainPicks) || !!sourceDirty);
-    React.useEffect(() => {
-        onDirtyChange?.(dirty);
-    }, [dirty, onDirtyChange]);
-
     // Only what is still listed counts; a refetch can drop a picked row.
     const picked = React.useMemo(() => (items ?? []).filter((i) => selected.has(i.id)), [items, selected]);
     const pickedNew = picked.filter((i) => !i.connected).length;
     const pickedUpgrade = picked.filter((i) => i.connected && i.upgrade).length;
     const pickedExisting = picked.length - pickedNew;
-    const importCount = onExisting === "skip" ? pickedNew : picked.length;
+    const updateCount = onExisting === "update" ? pickedExisting : 0;
+    const batch = useImportSettings({ updateExisting: updateCount > 0 });
+    const { settings } = batch;
+
+    const dirty =
+        !importId && (selected.size > 0 || batch.edited || picksTouched(domainPicks) || !!sourceDirty);
+    React.useEffect(() => {
+        onDirtyChange?.(dirty);
+    }, [dirty, onDirtyChange]);
 
     // The picked mailboxes' domains, each with its tracking suggestion and any redirect it has.
     const pickedDomains = React.useMemo(
@@ -189,7 +189,7 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
         if (key === "settings") {
             if (batch.loading) return "Loading your warmup preferences.";
             if (batch.issue) return batch.issue;
-            if (importCount === 0) return "Every picked mailbox is already connected. Choose Update, or pick others.";
+            if (!pickedNew && !updateCount) return "Every picked mailbox is already connected. Choose Update, or pick others.";
             if (allowanceFull && onExisting === "skip") return "Your mailbox allowance is full. Request more first.";
             return domainChoiceIssue(domainInfos, domainPicks);
         }
@@ -418,7 +418,7 @@ export default function SourceImportWizard(props: SourceImportWizardProps) {
                         current === "settings" ? (
                             <PrimaryButton blocked={!!issue} pending={submitting} onClick={() => void run()}>
                                 {submitting ? <Loader2Icon className="w-3 h-3 animate-spin" /> : <UploadIcon className="w-3 h-3" />}
-                                Import {plural(importCount, "mailbox", "mailboxes")}
+                                {importAction(pickedNew, updateCount)}
                             </PrimaryButton>
                         ) : (
                             <PrimaryButton blocked={!!issue} onClick={next}>

@@ -26,7 +26,7 @@ const (
 	KeyDomainInstance
 	// KeyDomainOrgDEK is the per-organization data encryption key.
 	KeyDomainOrgDEK
-	// KeyDomainMailbox is a mailbox credential: org DEK when prefixed mailcred.OrgPrefix, else the instance key.
+	// KeyDomainMailbox is a mailbox credential in any mailcred format; its table names the mailbox in email_account_id.
 	KeyDomainMailbox
 )
 
@@ -87,8 +87,14 @@ type Table struct {
 
 	// PartnerRefs are columns that legitimately name another workspace's row: a
 	// warmup partner, a placement seed or a third-party app. The import's
-	// ownership check skips them.
+	// ownership check skips them, and where this instance has no such row the
+	// reference is cleared or its row skipped, as the foreign key would on delete.
 	PartnerRefs []string
+
+	// SkipWithout are columns naming a row the import may have skipped over a
+	// partner reference; a row without its target is skipped too. Unlike
+	// PartnerRefs, a target that exists must belong to this workspace.
+	SkipWithout []string
 
 	// Secrets are columns holding ciphertext that must be re-keyed.
 	Secrets []SecretColumn
@@ -147,6 +153,9 @@ func (t *Table) OwnerScope() string {
 	return t.Scope
 }
 
+const mailboxBodiesTable = "mailbox_message_bodies"
+const suppressionLiftsTable = "suppression_lifts"
+
 // Scope fragments. Written as subqueries rather than joins so every scope is a
 // plain WHERE clause and the reader can stay a single generic SELECT.
 const (
@@ -181,6 +190,7 @@ var Tables = []Table{
 	{
 		Name: "organization_roles", Group: models.OrgDataGroupCore,
 		Scope: scopeOrg,
+		Note:  "Matched to destination roles by name, since every workspace starts with its own Admin, Manager and Viewer.",
 	},
 	{
 		Name: "mailbox_import_mappings", Group: models.OrgDataGroupCore,
@@ -224,6 +234,11 @@ var Tables = []Table{
 		ResetOnImport:           []string{"agency_connection_id"},
 		ResetColumnsOnOverwrite: []string{"agency_connection_id"},
 		Note:                    "Inbox vendor accounts (InboxKit, Zapmail, ...) the workspace imports from. Above email_accounts, whose vendor_connection_id names them. A connection made from an agency's account holds no key, so it travels without one.",
+	},
+	{
+		Name: "graphkit_auto_add_exclusions", Group: models.OrgDataGroupCore,
+		Scope: `connection_id IN (SELECT id FROM mailbox_vendor_connections WHERE organization_id = $1)`,
+		Note:  "GraphKit mailboxes explicitly disconnected from this workspace stay out of automatic imports.",
 	},
 	{
 		Name: "mailbox_domain_grants", Group: models.OrgDataGroupCore,
@@ -287,6 +302,7 @@ var Tables = []Table{
 			"transport_generation", "activated_at",
 			"worker_id", "auth_checked_at", "auth_failing_since", "cold_ramp_started_at",
 			"send_lifecycle", "send_lifecycle_since", "send_lifecycle_reason", "seed_scope",
+			"advisor_cold_cap", "advisor_cold_since", "advisor_cold_reason",
 			"avatar_checked_at", "tracking_domain_verified", "tracking_domain_verified_at",
 			"send_claimed_at", "previous_worker_id", "worker_released_at",
 			"signin_switch_state", "signin_switch_at", "signin_switch_message", "signin_switch_automatic",
@@ -381,7 +397,9 @@ var Tables = []Table{
 	{
 		Name: "oauth_access_grants", Group: models.OrgDataGroupCore,
 		PartnerRefs:   []string{"application_id"},
-		Scope:         scopeOrg,
+		Scope:         scopeOrg + " AND application_id NOT IN ('" + models.GraphKitOAuthApplicationID.String() + "', '" + models.GraphKitMailboxApplicationID.String() + "', '" + models.GraphKitWorkspaceApplicationID.String() + "')",
+		Owner:         scopeOrg,
+		Note:          "GraphKit pins authorization to the issuing instance. Reconnect it on the destination.",
 		ResetOnImport: []string{"last_used_at", "refresh_rotated_at", "refresh_replay_sealed"},
 	},
 	{
@@ -389,7 +407,9 @@ var Tables = []Table{
 		// oauth_application_id, so the app has to exist first.
 		Name: "webhook_endpoints", Group: models.OrgDataGroupCore,
 		PartnerRefs:   []string{"oauth_application_id"},
-		Scope:         scopeOrg,
+		Scope:         scopeOrg + " AND oauth_grant_id IS NULL",
+		Owner:         scopeOrg,
+		Note:          "GraphKit registers a new callback when the destination is connected.",
 		ResetOnImport: []string{"last_success_at", "last_failure_at", "last_failure_reason", "consecutive_failures", "first_failure_at", "auto_disabled_at", "disabled_reason"},
 		// The signing secret is sealed under the instance key, so it has to be
 		// re-sealed on the way across or the destination hands the receiver
@@ -538,6 +558,11 @@ var Tables = []Table{
 		Note:  "Suppression must travel, or the destination re-mails people who already opted out.",
 	},
 	{
+		Name: suppressionLiftsTable, Group: models.OrgDataGroupContacts,
+		Scope: scopeOrg,
+		Note:  "Address repairs respect removals made before the move.",
+	},
+	{
 		Name: "campaign_folders", Group: models.OrgDataGroupCampaigns,
 		Scope: `campaign_id IN ` + orgCampaigns,
 	},
@@ -627,6 +652,10 @@ var Tables = []Table{
 	{
 		Name: "campaign_leads", Group: models.OrgDataGroupCampaigns,
 		Scope: `campaign_id IN ` + orgCampaigns,
+	},
+	{
+		Name: "campaign_external_replies", Group: models.OrgDataGroupCampaigns,
+		Scope: scopeOrg,
 	},
 	{
 		// A campaign's scheduled placement test. Its run history names this
@@ -823,7 +852,7 @@ var Tables = []Table{
 	},
 	{
 		Name: "ai_thread_drafts", Group: models.OrgDataGroupAI,
-		Scope: scopeOrg,
+		Scope: scopeOrg, ResetOnImport: []string{"automatic_reply"},
 	},
 	{
 		Name: "compose_drafts", Group: models.OrgDataGroupAI,
@@ -889,6 +918,18 @@ var Tables = []Table{
 	{
 		Name: "unibox_sender_verifications", Group: models.OrgDataGroupInbox,
 		Scope: `unibox_email_id IN (SELECT id FROM unibox_emails WHERE email_id IN ` + orgMailboxes + `)`,
+	},
+	{
+		Name: mailboxBodiesTable, Group: models.OrgDataGroupInbox,
+		Scope: scopeOrg + ` AND unfiled_since IS NULL AND email_id IN ` + orgMailboxes + `
+			AND EXISTS (SELECT 1 FROM unibox_emails u WHERE u.email_id=mailbox_message_bodies.email_id AND u.id=mailbox_message_bodies.id)
+			AND NOT EXISTS (SELECT 1 FROM unibox_pending_emails p WHERE p.email_account_id=mailbox_message_bodies.email_id AND p.id=mailbox_message_bodies.id)
+			AND NOT EXISTS (SELECT 1 FROM sync_arrival_outbox o WHERE o.email_id=mailbox_message_bodies.email_id AND o.id=mailbox_message_bodies.id AND o.stage=0)`,
+		Owner:           scopeOrg + ` AND email_id IN ` + orgMailboxes,
+		Secrets:         []SecretColumn{{Column: "payload", Domain: KeyDomainOrgDEK}},
+		ExcludeOnExport: []string{"sent_digest", "unfiled_since"},
+		ResetOnImport:   []string{"sent_digest", "unfiled_since"},
+		Note:            "Only visible mailbox copies travel, sealed for the archive. Warmup and pending deliveries stay local.",
 	},
 	{
 		Name: "unibox_thread_labels", Group: models.OrgDataGroupInbox,
@@ -966,6 +1007,8 @@ var Tables = []Table{
 			{Column: "body_plain", Domain: KeyDomainOrgDEK, Guard: "encrypted"},
 			{Column: "forwarded_html", Domain: KeyDomainOrgDEK, Guard: "encrypted"},
 			{Column: "forwarded_plain", Domain: KeyDomainOrgDEK, Guard: "encrypted"},
+			{Column: "quoted_html", Domain: KeyDomainOrgDEK, Guard: "encrypted"},
+			{Column: "quoted_plain", Domain: KeyDomainOrgDEK, Guard: "encrypted"},
 		},
 	},
 	{
@@ -1065,13 +1108,19 @@ var Tables = []Table{
 	},
 	{
 		Name: "placement_results", Group: models.OrgDataGroupEvents,
-		PartnerRefs:   []string{"seed_account_id"},
-		Scope:         `test_id IN ` + orgPlacements,
+		PartnerRefs: []string{"seed_account_id"},
+		Scope: `test_id IN (SELECT pt.id FROM placement_tests pt WHERE pt.organization_id=$1 AND
+			(pt.panel<>'managed' OR (pt.status='completed' AND NOT EXISTS (
+				SELECT 1 FROM placement_results pr WHERE pr.test_id=pt.id AND pr.folder IN ('pending','cancelled','failed')))))`,
+		Owner:         `test_id IN ` + orgPlacements,
 		ResetOnImport: []string{"seed_account_id", "remote_seed_id", "task_id", "remote_synced_at"},
 	},
 	{
 		Name: "webhook_deliveries", Group: models.OrgDataGroupEvents,
-		Scope: scopeOrg,
+		Scope:       scopeOrg + " AND endpoint_id IN (SELECT id FROM webhook_endpoints WHERE organization_id = $1 AND oauth_grant_id IS NULL)",
+		Owner:       scopeOrg,
+		SkipWithout: []string{"endpoint_id"},
+		Note:        "Delivery history travels only with its endpoint.",
 	},
 	{
 		Name: "webhook_event_drops", Group: models.OrgDataGroupEvents,
@@ -1169,6 +1218,12 @@ var Tables = []Table{
 // with the reason. Kept as data so the docs page and the coverage test both
 // read from one list instead of restating it.
 var ExcludedTables = map[string]string{
+	"agent_autonomy":                   "Agent grants bind to credentials on this instance.",
+	"agent_operations":                 "Operation keys and budget reservations are instance-local.",
+	"unibox_archive_queue":             "Pending archive events and actions drain on the source instance. Workspace imports must never replay them.",
+	"unibox_thread_updates":            "Pending reply label cleanup and draft refreshes run on the source instance before export.",
+	"graphkit_workspace_connections":   "Workspace access and synchronization belong to this issuer. Reconnect GraphKit on the destination.",
+	"outbound_message_bodies":          "Encrypted executor payloads belong to a live reservation on the source worker. Only full-instance backups retain them.",
 	"store_accounts":                   "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
 	"store_quotes":                     "Bought through this instance's GraphKit partner account and billed from this instance's ledger; the purchase cannot move with an archive. The connected mailboxes travel, and a domain leaves through transfer-out.",
 	"store_graphkit_connection":        "The instance's own GraphKit connection, not workspace data; its secrets are sealed under this instance's key.",
@@ -1188,7 +1243,10 @@ var ExcludedTables = map[string]string{
 	"social_actions":                   "Social actions queued at this instance's GraphKit partner account for campaign steps; the action ids mean nothing at another instance.",
 	"social_contact_state":             "Invitation, connection, reply and Open Profile state between campaign contacts and social accounts connected through this instance's GraphKit partner account; it rebuilds when the destination connects the accounts.",
 	"linkedin_imports":                 "Progress of background LinkedIn imports on this instance. The contacts they created travel with the contacts group.",
-	"organization_partner_referrals":   "The partner-program click and the Dub customer it became belong to this instance's Dub workspace, and commissions keep following the Stripe customer here. The destination has no partner program for it.",
+	"organization_partner_referrals":   "Legacy partner attribution stays with the original instance.",
+	"organization_dub_clicks":          "Legacy click review belongs to the source instance's Dub program.",
+	"organization_tolt_referrals":      "The Tolt customer belongs to this instance's partner program.",
+	"organization_tolt_payments":       "Partner commissions stay with the original Stripe invoices.",
 	"partner_organizations":            "The link to the reseller that manages and bills the workspace names a partner, its keys and its billing on the source instance. An imported workspace is an ordinary one; the reseller links a workspace again through its own API.",
 	"partner_mailboxes":                "Which mailboxes a reseller attached, what it enabled each for and the days it is billed for name a partner and its billing on the source instance. The mailboxes themselves travel; an imported workspace is unmanaged, so nothing holds them.",
 	"partner_connect_links":            "A reseller's single-use connect links name the partner and return to its hosts on the source instance, and open ones are live capabilities. The mailboxes they connected travel.",
@@ -1200,9 +1258,12 @@ var ExcludedTables = map[string]string{
 	"website_domains":                  "A website's proof is a TXT value bound to the source workspace, so it proves nothing for the destination. The destination shows its own TXT value on each sending-domain redirect that points at the website, and serves redirects and forms there once it is published.",
 	"warmup_conversation_mailboxes":    "Instance-local content reuse reservations against the shared warmup conversation library. Destination mailboxes build their own content history; full instance backups retain these reservations.",
 	"email_account_transport_recovery": "Source-instance sync and provider-confirmed-send recovery clocks cannot authorize destination recovery. Full instance database backups retain them.",
+	"mailbox_grant_recovery":           "Refreshed mailbox tokens waiting, sealed under this instance's keys, to be written to the mailbox. The mailbox's stored credentials are what travels; full instance backups retain the queue.",
 	"mailbox_push_channels":            "A Gmail watch or Graph subscription is registered by this instance's workers for this instance's notification endpoint. The destination opens its own channels once its workers load the mailboxes.",
+	"mailbox_body_backfill":            "Pending copies from this instance's blob provider. The destination discovers its own local originals.",
 	"sync_arrival_outbox":              "Encrypted, org-key-owned arrival delivery queue bound to this instance's provider handles and body storage. Pending maps are excluded too so destination sync retries them; no queue secrets or blob references travel. Full instance backups retain queue, org keys and bodies together.",
 	"send_result_effects":              "Source-instance reconciliation delivery queue. Pending webhook and notification effects must drain on the source; imports must not replay customer notifications. Full instance backups retain the durable outbox.",
+	"managed_placement_assignments":    "Private network routing and receiving limits belong to this instance. A placement history grants no permission to contact another workspace.",
 	"warmup_received":                  "Raw receiving-mailbox observations and provider thread handles are source-instance evidence, not portable send authority. Aggregated warmup placement history travels; imported threads cannot continue without new verified observations.",
 	"diagnostic_auth_verifications":    "Bounded DKIM observations and grants bind source-instance workers, provider messages and cross-workspace diagnostic parents. They cannot authorize imported mail; destination verification starts unknown. Full instance database backups retain them.",
 	"warmup_pending_filings":           "Provider filing awaiting acknowledgement on this instance. The destination resyncs mailbox messages.",
@@ -1269,7 +1330,7 @@ var ExcludedTables = map[string]string{
 	"client_connect_link_uses":         "Which mailboxes each client connect link connected. They follow client_connect_links, which does not travel; the mailboxes themselves do.",
 }
 
-// TableByName indexes Tables for lookup during import.
+// TableByName indexes the transfer registry.
 var TableByName = func() map[string]*Table {
 	m := make(map[string]*Table, len(Tables))
 	for i := range Tables {

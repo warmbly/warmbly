@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -29,9 +30,10 @@ type payload struct {
 	VendorMailboxID    string     `json:"vendor_mailbox_id,omitempty"`
 	VendorProvider     string     `json:"vendor_provider,omitempty"`
 	// VendorBrokered rows connect through tokens the vendor mints; a release without it reads them as credential rows.
-	VendorBrokered bool                         `json:"vendor_brokered,omitempty"`
-	Settings       models.MailboxImportSettings `json:"settings"`
-	TagNames       []string                     `json:"tag_names,omitempty"`
+	VendorBrokered  bool                         `json:"vendor_brokered,omitempty"`
+	AutoAddRevision *time.Time                   `json:"graphkit_auto_add_revision,omitempty"`
+	Settings        models.MailboxImportSettings `json:"settings"`
+	TagNames        []string                     `json:"tag_names,omitempty"`
 	// TrackingDomain and RedirectURL are the domain-level choices made in the review step.
 	TrackingDomain string `json:"tracking_domain,omitempty"`
 	RedirectURL    string `json:"redirect_url,omitempty"`
@@ -129,14 +131,19 @@ func buildRows(bc buildContext, body [][]string, firstLine int) []builtRow {
 		}
 		r := buildRow(bc, get, firstLine+i)
 		r.fields = rowFields(bc, rec)
+		// With duplicate headers, keep the cell that supplied the schedule.
+		if col, ok := cols[models.ImportFieldWarmupDays]; ok {
+			r.fields[bc.headers[col]] = get(models.ImportFieldWarmupDays)
+		}
 		if r.email != "" && r.status != models.ImportPreviewInvalid {
 			key := strings.ToLower(r.email)
 			if seen[key] {
 				r.status, r.cause, r.problem = models.ImportPreviewDuplicate, causeDuplicateRow, "Listed earlier in the file."
 			} else {
 				seen[key] = true
-				if _, ok := bc.existing[key]; ok && r.status != models.ImportPreviewNeedsSignin {
-					r.status = models.ImportPreviewExisting
+				if _, ok := bc.existing[key]; ok {
+					// The runner updates or skips a match even when a new mailbox would need sign-in.
+					r.status, r.cause = models.ImportPreviewExisting, ""
 				}
 			}
 		}
@@ -400,6 +407,22 @@ func rowSettings(get func(models.MailboxImportField) string) (models.MailboxImpo
 			return s, nil, p
 		}
 	}
+	if raw := get(models.ImportFieldWarmupDays); raw != "" {
+		days, err := strconv.Atoi(raw)
+		switch strings.ToLower(raw) {
+		case "follow sending plan":
+			days = 0
+		case "every day", "everyday":
+			days = models.WarmupEveryDay
+		case "weekdays":
+			days = 31
+		default:
+			if err != nil || days < 0 || days > models.WarmupEveryDay {
+				return s, nil, "Warmup sending days must be Every day, Weekdays, Follow sending plan or a number from 0 to 127."
+			}
+		}
+		s.WarmupDays = &days
+	}
 	if raw := get(models.ImportFieldWarmup); raw != "" {
 		switch strings.ToLower(raw) {
 		case "true", "yes", "y", "1", "on", "enabled":
@@ -439,6 +462,7 @@ func rowSettings(get func(models.MailboxImportField) string) (models.MailboxImpo
 // into the row, since the previous release's runner lets a row's value win.
 func storedRowSettings(batch, row models.MailboxImportSettings) models.MailboxImportSettings {
 	if batchWarmupOff(batch) {
+		row.WarmupDays = nil
 		row.Warmup = batch.Warmup
 		row.WarmupStart, row.WarmupMax, row.WarmupIncrease, row.WarmupReplyRate = nil, nil, nil, nil
 	}
@@ -454,6 +478,7 @@ func batchWarmupOff(batch models.MailboxImportSettings) bool {
 func mergeSettings(batch, row models.MailboxImportSettings) models.MailboxImportSettings {
 	out := batch
 	if batchWarmupOff(batch) {
+		row.WarmupDays, out.WarmupDays = nil, nil
 		row.Warmup, row.WarmupStart, row.WarmupMax, row.WarmupIncrease, row.WarmupReplyRate = nil, nil, nil, nil, nil
 	}
 	if row.DailyLimit != nil {
@@ -476,6 +501,9 @@ func mergeSettings(batch, row models.MailboxImportSettings) models.MailboxImport
 	}
 	if row.WarmupReplyRate != nil {
 		out.WarmupReplyRate = row.WarmupReplyRate
+	}
+	if row.WarmupDays != nil {
+		out.WarmupDays = row.WarmupDays
 	}
 	if row.ReplyTo != nil {
 		out.ReplyTo = row.ReplyTo

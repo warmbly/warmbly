@@ -67,6 +67,7 @@ import buildError from "@/lib/helper/buildError";
 import FilterBar from "./filters/FilterBar";
 import useContactBrowseState, { contactBrowseName } from "./filters/useContactBrowseState";
 import { hasNarrowingFilters, isCompleteCustomFilter, scopeSearch } from "./filters/helpers";
+import { normalizeCustomKey } from "./importShared";
 import ContactEdit from "./ContactEdit";
 import type { ContactSlideTab } from "./contact-edit/tabs";
 import type MiniCampaign from "@/lib/api/models/app/campaigns/MiniCampaign";
@@ -75,6 +76,7 @@ import type { ContactCampaignProgress, LeadEngagement, LeadStatus } from "@/lib/
 import type { CampaignLeadCounts } from "@/lib/api/models/app/contacts/SearchContactsResult";
 import ContactsEditBulk from "./ContactsEditBulk";
 import PauseLeadDialog from "./PauseLeadDialog";
+import ExternalReplyButton from "./ExternalReplyButton";
 import { useResumeLead } from "@/lib/api/hooks/app/campaigns/useLeadHold";
 import { CC_RESUME_CONFIRM } from "@/lib/leadHold";
 import { selectionOf } from "@/lib/api/models/app/contacts/ContactSelection";
@@ -254,6 +256,7 @@ export default function ContactsTable({
     const view = useContactView(viewName);
 
     const browseName = contactBrowseName(current_campaign?.id, segment?.id);
+    const filterBarKey = `${view.scope.userId}:${view.scope.orgId}:${browseName}`;
     const category = !segment && !current_campaign ? params.get("category") ?? undefined : undefined;
     const [searchProps, setSearchProps] = useContactBrowseState({
         campaignId: current_campaign?.id, segmentId: segment?.id, category,
@@ -303,17 +306,31 @@ export default function ContactsTable({
         setSearchProps((s) => ({ ...s, sort_by: "created_at", reverse: false }));
     }
 
-    function saveAsSegment(draft: SearchContacts) {
-        const { conditions, dropped } = filtersToSegment(draft, current_campaign?.id);
-        if (dropped.length > 0) toast(`Not carried over: ${dropped.join(", ")}. Add a condition for it in the editor.`);
-        setSegmentPreset({ conditions });
-    }
-    // Half-filled custom-field pills stay in the bar but never reach the server.
+    // The table, bulk actions and segment draft all use the same complete rules.
     const searchOptions = React.useMemo(
-        () => ({ ...searchProps, custom_field_filters: searchProps.custom_field_filters.filter(isCompleteCustomFilter) }),
+        () => ({
+            ...searchProps,
+            custom_field_filters: searchProps.custom_field_filters
+                .filter(isCompleteCustomFilter)
+                .map((f) => ({ ...f, name: normalizeCustomKey(f.name) })),
+        }),
         [searchProps],
     );
     const contactsData = useSearchContacts({ options: searchOptions });
+    // A remembered Skipped filter is dropped when the backend is a release that does not know it.
+    const statusRefused = searchProps.lead_status === "skipped" && (contactsData.error as AppError | null)?.code === "invalid_lead_status";
+    React.useEffect(() => {
+        if (statusRefused) setSearchProps((s) => ({ ...s, lead_status: undefined }));
+    }, [statusRefused, setSearchProps]);
+
+    function saveAsSegment() {
+        const { conditions, dropped } = filtersToSegment(searchOptions, current_campaign?.id);
+        if (searchOptions.custom_field_filters.some((f) => f.type === "equal" || f.type === "not_equal")) {
+            toast("Segment text filters ignore case. Check the match count before saving.");
+        }
+        if (dropped.length > 0) toast(`Not carried over: ${dropped.join(", ")}. Add a condition for it in the editor.`);
+        setSegmentPreset({ conditions });
+    }
 
     // The stat strip's subscription facet is the same filter the bar exposes,
     // so it goes to the server: the total, the pages and "select all matching"
@@ -496,7 +513,10 @@ export default function ContactsTable({
     }
 
     const contacts = contactsData.contacts;
-    const total = contactsData.data?.pages[0]?.pagination.total ?? 0;
+    const matchCount = contactsData.data?.pages[0]?.pagination.total ?? undefined;
+    const total = matchCount ?? 0;
+    const waiting = contactsData.fetchStatus === "paused";
+    const filterResults = { total: matchCount, waiting, loading: contactsData.isFetching, error: contactsData.isError };
     const rows = React.useMemo(() => contacts ?? [], [contacts]);
 
     // Optional-data columns (phone, company, custom fields) that no contact in
@@ -708,6 +728,7 @@ export default function ContactsTable({
     const canReenrol = heldOut > 0 && campaignWrite.allowed;
     const tableNode = (
         <ContactsTableBody
+            campaign={current_campaign}
             embedded={embedded}
             isLoading={contactsData.isPending}
             isError={contactsData.isError}
@@ -878,7 +899,7 @@ export default function ContactsTable({
     if (embedded) {
         return (
             <>
-                <SectionBar label="Leads" count={total}>
+                <SectionBar label="Leads" count={matchCount}>
                     <SearchInput
                         value={searchProps.query}
                         onChange={(v) => setSearchProps((s) => ({ ...s, query: v }))}
@@ -950,18 +971,19 @@ export default function ContactsTable({
                     reenrolling={reenrolling}
                 />
                 <FilterBar
+                    key={filterBarKey}
                     browseName={browseName}
                     filters={searchProps}
                     setFilters={setSearchProps}
                     activeCampaign={current_campaign}
                     resetToken={filterResetToken}
-                    total={total}
-                    loading={contactsData.isFetching}
+                    {...filterResults}
+                    skippedStatus={contactsData.data?.pages[0]?.lead_counts?.skipped !== undefined}
                     onSaveAsSegment={saveAsSegment}
                 />
                 <LeadProgressStrip
-                    contacts={contacts ?? []}
-                    total={total}
+                    contacts={contacts}
+                    total={matchCount}
                     hasMore={!!contactsData.hasNextPage}
                     serverCounts={contactsData.data?.pages[0]?.lead_counts}
                     leadStatus={searchProps.lead_status}
@@ -997,6 +1019,7 @@ export default function ContactsTable({
                     onExclude={excludeFromSegment}
                     excluding={segmentMembers.isPending}
                     campaign={current_campaign}
+                    canMarkReply={campaignWrite.allowed}
                     onRemoveFromCampaign={() =>
                         confirm?.show(
                             `Remove ${selectionCount.toLocaleString()} lead${selectionCount === 1 ? "" : "s"} from this campaign? The contacts stay in your workspace.`,
@@ -1076,7 +1099,7 @@ export default function ContactsTable({
                 eyebrow={segment ? "Members" : "Contacts"}
                 subtitle={
                     contactsData.isPending
-                        ? "Loading…"
+                        ? waiting ? "Offline" : "Loading…"
                         : contactsData.isError
                             ? "Failed to load"
                             : segment
@@ -1174,26 +1197,26 @@ export default function ContactsTable({
             {!segment && <StatStrip cols={4}>
                 <Stat
                     label="All"
-                    value={counts.total}
+                    value={contacts ? counts.total : "…"}
                     sub={counts.exact ? "total contacts" : "on this page"}
                     onClick={() => setSubFilter("all")}
                 />
                 <Stat
                     label="Subscribed"
-                    value={counts.subscribed}
+                    value={contacts ? counts.subscribed : "…"}
                     sub="receiving mail"
                     accent={counts.subscribed > 0}
                     onClick={() => setSubFilter("subscribed")}
                 />
                 <Stat
                     label="Unsubscribed"
-                    value={counts.unsubscribed}
+                    value={contacts ? counts.unsubscribed : "…"}
                     sub="suppressed"
                     onClick={() => setSubFilter("unsubscribed")}
                 />
                 <Stat
                     label="In campaigns"
-                    value={counts.inCampaign}
+                    value={contacts ? counts.inCampaign : "…"}
                     sub="active touchpoints"
                     last
                 />
@@ -1201,7 +1224,7 @@ export default function ContactsTable({
 
             <SectionBar
                 label={segment ? "Segment members" : subFilter === "all" ? "All contacts" : `${subFilter[0].toUpperCase()}${subFilter.slice(1)}`}
-                count={total}
+                count={matchCount}
             >
                 <SearchInput
                     value={searchProps.query}
@@ -1213,13 +1236,13 @@ export default function ContactsTable({
             </SectionBar>
 
             <FilterBar
+                key={filterBarKey}
                 browseName={browseName}
                 filters={searchProps}
                 setFilters={setSearchProps}
                 hideSegments={!!segment}
                 resetToken={filterResetToken}
-                total={total}
-                loading={contactsData.isFetching}
+                {...filterResults}
                 onSaveAsSegment={saveAsSegment}
             />
 
@@ -1308,6 +1331,7 @@ export default function ContactsTable({
 }
 
 function ContactsTableBody({
+    campaign,
     embedded,
     isLoading,
     isError,
@@ -1339,6 +1363,7 @@ function ContactsTableBody({
     loadedCount,
     totalCount,
 }: {
+    campaign?: MiniCampaign;
     embedded?: boolean;
     isLoading: boolean;
     isError: boolean;
@@ -1517,7 +1542,7 @@ function ContactsTableBody({
                         {columns.map((col) => (
                             <Th key={col.id} col={col} sort={sort} onSort={onSort} />
                         ))}
-                        <th className="px-3 py-2 w-[76px]"></th>
+                        <th aria-label="Actions" className={campaign ? "w-16 sm:w-[112px]" : "w-[76px]"}></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -1545,7 +1570,8 @@ function ContactsTableBody({
                             (!!lead &&
                                 (lead.status === "failed" ||
                                     lead.status === "completed" ||
-                                    lead.status === "undeliverable"));
+                                    lead.status === "undeliverable" ||
+                                    lead.status === "skipped"));
                         const isActiveLead = embedded && lead?.status === "active";
                         return (
                             <tr
@@ -1576,11 +1602,21 @@ function ContactsTableBody({
                                         className={`px-3 overflow-hidden ${columnClass(col)} ${col.cellClassName ?? ""}`}
                                     >
                                         {col.cell({ c, lead, processed: !!processed, embedded: !!embedded })}
+                                        {campaign && col.id === "name" && lead?.external_reply && (
+                                            <div className="my-1 w-fit max-w-full" onClick={(event) => event.stopPropagation()}>
+                                                <ExternalReplyButton campaign={campaign} ids={[c.id]} name={name}
+                                                    reply={lead.external_reply} readOnly={!onPauseLead} />
+                                            </div>
+                                        )}
                                     </td>
                                 ))}
-                                <td className="px-3" onClick={(e) => e.stopPropagation()}>
-                                    {/* Touch-safe: always visible on mobile, hover-reveal on desktop. */}
-                                    <div className="flex items-center gap-0.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
+                                <td className="px-1" onClick={(e) => e.stopPropagation()}>
+                                    <div className={`items-center justify-end gap-0.5 md:[&>button]:opacity-0 md:group-hover:[&>button]:opacity-100 md:focus-within:[&>button]:opacity-100 ${campaign ? "grid grid-cols-2 sm:flex" : "flex"}`}>
+                                        {campaign && onPauseLead && !lead?.external_reply && (
+                                            <div className="flex justify-center">
+                                                <ExternalReplyButton campaign={campaign} ids={[c.id]} name={name} compact />
+                                            </div>
+                                        )}
                                         {lead?.hold ? (
                                             onResumeLead &&
                                             canLiftHold(lead.hold.source) && (
@@ -1687,8 +1723,8 @@ function LeadProgressStrip({
     onLeadStatus,
     onEngagement,
 }: {
-    contacts: { campaign_lead?: ContactCampaignProgress | null }[];
-    total: number;
+    contacts?: { campaign_lead?: ContactCampaignProgress | null }[];
+    total?: number;
     hasMore: boolean;
     serverCounts?: CampaignLeadCounts;
     leadStatus?: LeadStatus;
@@ -1708,6 +1744,7 @@ function LeadProgressStrip({
                 unsubscribed: serverCounts.unsubscribed,
                 paused: serverCounts.paused ?? 0,
                 undeliverable: serverCounts.undeliverable ?? 0,
+                skipped: serverCounts.skipped ?? 0,
             } satisfies Record<LeadStatus, number>;
         }
         const c: Record<LeadStatus, number> = {
@@ -1720,18 +1757,20 @@ function LeadProgressStrip({
             unsubscribed: 0,
             paused: 0,
             undeliverable: 0,
+            skipped: 0,
         };
-        for (const ct of contacts) c[ct.campaign_lead?.status ?? "pending"]++;
+        for (const ct of contacts ?? []) c[ct.campaign_lead?.status ?? "pending"]++;
         return c;
     }, [contacts, serverCounts]);
 
-    const loaded = contacts.length;
+    const loaded = contacts?.length ?? 0;
     // Stay mounted while a chip filter is active, or an empty scope would
     // take the only control that clears it off the screen.
     if (loaded === 0 && !leadStatus && !engagement && !(serverCounts && serverCounts.total > 0)) return null;
     // The bar's segments are shares of whatever the counts cover.
     const barTotal = serverCounts ? Math.max(serverCounts.total, 1) : loaded;
     const status = (key: LeadStatus) => ({
+        n: contacts ? counts[key] : undefined,
         active: leadStatus === key,
         onClick: () => onLeadStatus(key),
     });
@@ -1762,6 +1801,7 @@ function LeadProgressStrip({
         { key: "paused", color: "bg-violet-400" },
         { key: "unsubscribed", color: "bg-slate-200" },
         { key: "undeliverable", color: "bg-amber-500" },
+        { key: "skipped", color: "bg-slate-200" },
     ];
 
     return (
@@ -1780,21 +1820,24 @@ function LeadProgressStrip({
                 </div>
             </div>
             <div className="flex items-center gap-2 text-[11px] flex-wrap">
-                <StripChip dot="bg-sky-500" label="Processing" n={counts.active} loader={counts.active > 0} {...status("active")} />
-                <StripChip dot="bg-indigo-500" label="Done" n={counts.completed} {...status("completed")} />
-                <StripChip dot="bg-emerald-500" label="Replied" n={counts.replied} {...status("replied")} />
-                <StripChip dot="bg-slate-300" label="Queued" n={counts.pending} {...status("pending")} />
-                <StripChip dot="bg-rose-400" label="Bounced" n={counts.bounced} {...status("bounced")} />
+                <StripChip dot="bg-sky-500" label="Processing" loader={counts.active > 0} {...status("active")} />
+                <StripChip dot="bg-indigo-500" label="Done" {...status("completed")} />
+                <StripChip dot="bg-emerald-500" label="Replied" {...status("replied")} />
+                <StripChip dot="bg-slate-300" label="Queued" {...status("pending")} />
+                <StripChip dot="bg-rose-400" label="Bounced" {...status("bounced")} />
                 {(counts.failed > 0 || leadStatus === "failed") && (
-                    <StripChip dot="bg-rose-500" label="Failed" n={counts.failed} {...status("failed")} />
+                    <StripChip dot="bg-rose-500" label="Failed" {...status("failed")} />
                 )}
                 {(counts.paused > 0 || leadStatus === "paused") && (
-                    <StripChip dot="bg-violet-400" label="Paused" n={counts.paused} {...status("paused")} />
+                    <StripChip dot="bg-violet-400" label="Paused" {...status("paused")} />
                 )}
                 {(counts.undeliverable > 0 || leadStatus === "undeliverable") && (
-                    <StripChip dot="bg-amber-500" label="Undeliverable" n={counts.undeliverable} {...status("undeliverable")} />
+                    <StripChip dot="bg-amber-500" label="Undeliverable" {...status("undeliverable")} />
                 )}
-                <StripChip dot="bg-slate-300" label="Unsub" n={counts.unsubscribed} {...status("unsubscribed")} />
+                {(counts.skipped > 0 || leadStatus === "skipped") && (
+                    <StripChip dot="bg-slate-300" label="Skipped" {...status("skipped")} />
+                )}
+                <StripChip dot="bg-slate-300" label="Unsub" {...status("unsubscribed")} />
                 <span className="h-4 w-px bg-slate-200 mx-0.5" aria-hidden />
                 <StripChip Icon={MailOpenIcon} label="Opened" n={eng?.opened} {...engaged("opened")} />
                 <StripChip Icon={MailOpenIcon} label="Not opened" n={eng?.notOpened} {...engaged("not_opened")} />
@@ -1813,9 +1856,9 @@ function LeadProgressStrip({
                         Live
                     </span>
                 )}
-                <span>
-                    {hasMore ? `${loaded} of ${total} loaded` : `${total} lead${total === 1 ? "" : "s"}`}
-                </span>
+                {total !== undefined && (
+                    <span>{hasMore ? `${loaded} of ${total} loaded` : `${total} lead${total === 1 ? "" : "s"}`}</span>
+                )}
             </div>
         </div>
     );
@@ -1956,6 +1999,7 @@ function SelectionBar({
     onExclude,
     excluding,
     campaign,
+    canMarkReply,
     onRemoveFromCampaign,
     removing,
 }: {
@@ -1980,6 +2024,7 @@ function SelectionBar({
     onExclude: () => void;
     excluding: boolean;
     campaign?: MiniCampaign;
+    canMarkReply?: boolean;
     onRemoveFromCampaign?: () => void;
     removing?: boolean;
 }) {
@@ -1989,7 +2034,7 @@ function SelectionBar({
         // wrapper that grows with the table, so an absolutely positioned bar
         // parked itself at the bottom of the whole list: selecting rows
         // appeared to do nothing until you scrolled past every lead.
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center max-w-[calc(100vw-16px)] flex-wrap justify-center md:max-w-none md:flex-nowrap gap-1.5 rounded-md border border-slate-200 bg-white shadow-[0_6px_20px_-4px_rgba(15,23,42,0.12),0_2px_4px_rgba(15,23,42,0.04)] px-2 py-1.5">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center max-w-[calc(100vw-16px)] flex-wrap justify-center w-max gap-1.5 rounded-md border border-slate-200 bg-white shadow-[0_6px_20px_-4px_rgba(15,23,42,0.12),0_2px_4px_rgba(15,23,42,0.04)] px-2 py-1.5">
             <div className="inline-flex items-center gap-1.5 px-2 h-7 rounded bg-sky-50 text-sky-700 text-[12px] font-medium">
                 <CheckIcon className="w-3 h-3" />
                 <span>{count.toLocaleString()} selected</span>
@@ -2058,6 +2103,14 @@ function SelectionBar({
             >
                 Edit
             </button>
+            {campaign && canMarkReply && (
+                selection.all || count > 500 ? (
+                    <span className="text-[11px] text-slate-500">Select up to 500 individual leads to mark replies</span>
+                ) : (
+                    <ExternalReplyButton campaign={campaign} ids={selection.contacts}
+                        name={count === 1 ? "1 selected lead" : `${count} selected leads`} onDone={onClear} />
+                )
+            )}
             <AddToSegmentMenu selection={selection} count={count} onDone={onClear} />
             {segment && (
                 <button

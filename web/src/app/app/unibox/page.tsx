@@ -38,6 +38,7 @@ import { uniboxListMaxWidth, uniboxThreadReserve } from "@/lib/uniboxLayout";
 import { useResizablePane } from "@/hooks/useResizablePane";
 import { useMediaQuery, LG_QUERY } from "@/hooks/useMediaQuery";
 import useUniboxOverview from "@/lib/api/hooks/app/unibox/useUniboxOverview";
+import useCampaigns from "@/lib/api/hooks/app/campaigns/useCampaigns";
 import { cn } from "@/lib/utils";
 import type { UniboxSearchParams } from "@/lib/api/models/app/unibox/UniboxSearch";
 import { useUniboxRailSync } from "@/hooks/useUniboxRailSync";
@@ -371,8 +372,15 @@ export default function UniboxPage() {
     [scope, viewCategoriesData],
   );
   const scopeBase = React.useMemo(() => paramsForScope("newest"), [paramsForScope]);
+  const canViewCampaigns = usePermission("VIEW_CAMPAIGNS");
+  const showCampaigns = canAccess && access.hasInbox && canViewCampaigns && scope.kind !== "social" && scope.kind !== "scheduled";
+  const { campaigns } = useCampaigns({ query: "", folder: "", enabled: showCampaigns });
+  const campaignNames = React.useMemo(
+    () => showCampaigns ? new Map(campaigns.map((c) => [c.id, c.name])) : undefined,
+    [campaigns, showCampaigns],
+  );
   const { params, baseParams, setParams, search, setSearch, keepSearch } =
-    useInboxBrowseState(scopeKey(scope), scopeBase);
+    useInboxBrowseState(scopeKey(scope), scopeBase, canViewCampaigns);
 
   // ── Scope label for header chip ────────────────────────────────
   const overviewData = overview.data;
@@ -494,6 +502,7 @@ export default function UniboxPage() {
                 <ConversationList
                   scopeKey={scopeKey(scope)}
                   scopeLabel={scopeLabel}
+                  campaignNames={campaignNames}
                   params={params}
                   baseParams={baseParams}
                   setParams={setParams}

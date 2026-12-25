@@ -48,7 +48,8 @@ import type ContactCampaignState from "@/lib/api/models/app/contacts/ContactCamp
 import type MiniCampaign from "@/lib/api/models/app/campaigns/MiniCampaign";
 import { holdSummary } from "@/lib/api/models/app/contacts/Contact";
 import { CC_RESUME_CONFIRM, leadCanBePaused } from "@/lib/leadHold";
-import { usePermission } from "@/hooks/usePermission";
+import { useWriteGuard } from "@/hooks/usePermission";
+import ExternalReplyButton from "@/components/app/contacts/ExternalReplyButton";
 import { PauseLeadButton, ResumeLeadButton } from "@/components/app/contacts/LeadHoldButtons";
 import LeadStatusPill from "@/components/app/contacts/LeadStatusPill";
 import useContact from "@/lib/api/hooks/app/contacts/useContact";
@@ -124,6 +125,7 @@ export default function ContactContextPanel({
     const detailQ = useContact(contactId ?? "", !!contactId);
     const detail = detailQ.data;
     const dealsQ = useContactDeals(contactId ?? "");
+    const deals = Array.isArray(dealsQ.data) ? dealsQ.data : [];
     const tasksQ = useCRMTasks({ contact_id: contactId, limit: 50 }, !!contactId);
     const notesQ = useContactNotes(contactId ?? "");
     const dealDefault = usePipelinesDefault();
@@ -283,7 +285,7 @@ export default function ContactContextPanel({
                         {/* Deals */}
                         <DealsSection
                             contactId={contact.id}
-                            deals={dealsQ.data ?? []}
+                            deals={deals}
                             loading={dealsQ.isPending}
                             defaultName={contact.company || name}
                             campaignId={campaigns[0]?.id}
@@ -301,7 +303,7 @@ export default function ContactContextPanel({
                             defaultTitle={`Follow up with ${name}`}
                             contactName={name}
                             company={contact.company}
-                            dealId={(dealsQ.data ?? []).find((d) => d.status === "open")?.id}
+                            dealId={deals.find((d) => d.status === "open")?.id}
                             external={isExternal}
                         />
 
@@ -343,7 +345,7 @@ function CampaignsSection({
     fallback: MiniCampaign[];
 }) {
     const statesQ = useContactCampaignStates(contactId);
-    const canWrite = usePermission("MANAGE_CAMPAIGNS");
+    const canWrite = useWriteGuard("MANAGE_CAMPAIGNS").allowed;
     const states = statesQ.data?.data;
 
     // The contact's own campaign list stands in until the per-campaign state loads.
@@ -408,6 +410,12 @@ function CampaignsSection({
                                     />
                                 ) : null}
                             </div>
+                            {(canWrite || s.external_reply) && (
+                                <div className="mt-2">
+                                    <ExternalReplyButton campaign={{ id: s.campaign_id, name: s.campaign_name }}
+                                        ids={[contactId]} name={contactName} reply={s.external_reply} readOnly={!canWrite} />
+                                </div>
+                            )}
                         </div>
                     );
                 })}

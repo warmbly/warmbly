@@ -28,9 +28,15 @@ type UniboxService interface {
 	) (*models.EmailMessage, *errx.Error)
 	// Peek is GetByID without marking the message read.
 	Peek(ctx context.Context, orgID, id uuid.UUID) (*models.EmailMessage, *errx.Error)
+	PeekContactEmail(ctx context.Context, orgID uuid.UUID, lookup models.ContactEmailLookup) (*models.EmailMessage, *errx.Error)
 	// ForwardSource is the message a forward carries, read without marking it
 	// seen. NotFound when the id names no message in the organization.
 	ForwardSource(ctx context.Context, orgID, id uuid.UUID) (*models.ForwardedMessage, *errx.Error)
+	// ReplyQuoteSource is ForwardSource plus whether the whole body is stored, for a reply's quote.
+	ReplyQuoteSource(ctx context.Context, orgID, id uuid.UUID) (*models.ForwardedMessage, bool, *errx.Error)
+	ReplyHistory(ctx context.Context, orgID uuid.UUID, source *models.ForwardedMessage) *models.ReplyHistory
+	// CampaignSentCopy is a campaign send's synced Sent copy with its whole body, for a follow-up's quote.
+	CampaignSentCopy(ctx context.Context, orgID, contactID, taskID uuid.UUID) (*models.ForwardedMessage, error)
 	GetByThread(
 		ctx context.Context,
 		orgID, emailID uuid.UUID,
@@ -99,6 +105,7 @@ type UniboxService interface {
 	// before bodies were indexed. Runs until the archive is caught up, then
 	// returns; blocking, so callers run it in a goroutine.
 	StartBodyTextBackfill(ctx context.Context)
+	StartMailboxBodyBackfill(ctx context.Context)
 
 	// WireProviderRelay attaches the worker bus, after which a read/unread
 	// change or a filing made here is carried out to the mailbox provider too.
@@ -111,6 +118,7 @@ type uniboxService struct {
 	tasksClient      tasksched.Scheduler
 	cache            *cache.Cache
 	blob             storage.Store
+	bodies           *repository.MessageBodyRepository
 	// publisher relays read/unread changes and filings out to the mailbox
 	// providers. Optional: without it the unibox still works and only
 	// Warmbly's own copy changes.
@@ -133,6 +141,7 @@ func NewService(
 	uniboxRepository repository.UniboxRepository,
 	taskRepo repository.TaskRepository,
 	tasksClient tasksched.Scheduler,
+	bodies *repository.MessageBodyRepository,
 ) UniboxService {
 	s := &uniboxService{
 		uniboxRepository: uniboxRepository,
@@ -140,6 +149,7 @@ func NewService(
 		tasksClient:      tasksClient,
 		cache:            cache,
 		blob:             blob,
+		bodies:           bodies,
 	}
 	s.overview = newOverviewCache(s.computeOverview)
 	return s

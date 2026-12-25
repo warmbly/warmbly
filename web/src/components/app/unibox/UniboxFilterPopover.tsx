@@ -11,6 +11,7 @@
 import React from "react";
 import { ListFilterIcon, SearchIcon, XIcon } from "lucide-react";
 import { DatePicker } from "@/components/ui/DatePicker";
+import CampaignPicker from "@/components/app/campaigns/CampaignPicker";
 import { TextInput } from "@/components/ui/field";
 import { CheckSquare } from "@/components/ui/check-square";
 import {
@@ -73,7 +74,8 @@ function fromIso(s: string): Date | undefined {
   return s ? new Date(`${s}T00:00:00`) : undefined;
 }
 function shortDate(d: Date): string {
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year });
 }
 
 // ── What the user added on top of the scope ────────────────────────
@@ -92,6 +94,7 @@ export interface UserFilters {
   categoryIds?: string[];
   accountIds?: string[];
   tagId?: string;
+  campaignId?: string;
   oldest: boolean;
 }
 
@@ -105,6 +108,7 @@ export function userFilters(
   if (!sameDay(params.since, base.since)) out.since = params.since;
   if (!sameDay(params.until, base.until)) out.until = params.until;
   if ((params.from ?? "") !== (base.from ?? "")) out.from = params.from;
+  if (params.campaignId !== base.campaignId) out.campaignId = params.campaignId;
   if (!sameIds(params.categoryIds, base.categoryIds)) out.categoryIds = params.categoryIds;
   if (!sameIds(params.accountIds, base.accountIds) || params.tagId !== base.tagId) {
     out.accountIds = params.accountIds;
@@ -122,6 +126,7 @@ export function countUserFilters(
   if (u.unseen !== undefined) n++;
   if (u.since || u.until) n++;
   if (u.from) n++;
+  if (u.campaignId) n++;
   if (u.categoryIds && u.categoryIds.length > 0) n++;
   if (u.tagId || (u.accountIds && u.accountIds.length > 0)) n++;
   return n;
@@ -132,17 +137,19 @@ export function countUserFilters(
 export function UniboxFilterButton({
   params,
   base,
+  campaignNames,
   setParams,
   open,
   onOpenChange,
 }: {
   params: UniboxSearchParams;
   base: UniboxSearchParams;
+  campaignNames?: ReadonlyMap<string, string>;
   setParams: Setter;
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
-  const active = countUserFilters(params, base);
+  const active = countUserFilters(params, base) + Number(params.sortBy === "oldest");
   return (
     <PopoverMenu align="end" open={open} onOpenChange={onOpenChange}>
       <PopoverMenuTrigger asChild>
@@ -165,8 +172,8 @@ export function UniboxFilterButton({
           )}
         </button>
       </PopoverMenuTrigger>
-      <PopoverMenuContent minWidth={300} className="p-0 w-[300px]">
-        <FilterPanel params={params} base={base} setParams={setParams} />
+      <PopoverMenuContent role="dialog" aria-label="Filters" minWidth={300} className="p-0 w-[340px]">
+        <FilterPanel params={params} base={base} campaignNames={campaignNames} setParams={setParams} active={active} />
       </PopoverMenuContent>
     </PopoverMenu>
   );
@@ -175,11 +182,15 @@ export function UniboxFilterButton({
 function FilterPanel({
   params,
   base,
+  campaignNames,
   setParams,
+  active,
 }: {
   params: UniboxSearchParams;
   base: UniboxSearchParams;
+  campaignNames?: ReadonlyMap<string, string>;
   setParams: Setter;
+  active: number;
 }) {
   const accounts = useAppStore((s) => s.emails);
   const { user } = useUserProfile();
@@ -188,7 +199,6 @@ function FilterPanel({
     [user.categories],
   );
   const tags = user.tags ?? [];
-  const active = countUserFilters(params, base);
 
   // What the scope owns is not offered here.
   const canReadState = base.unseen === undefined;
@@ -238,7 +248,7 @@ function FilterPanel({
 
   const clear = () => {
     setCustomOpen(false);
-    setParams((s) => ({ ...base, sortBy: s.sortBy }));
+    setParams({ ...base, sortBy: "newest" });
   };
 
   return (
@@ -289,15 +299,19 @@ function FilterPanel({
                 <div className="flex items-center gap-1.5">
                   <DatePicker
                     value={toIso(params.since)}
+                    maxDate={params.until}
                     onChange={(v) => setParams((s) => ({ ...s, since: fromIso(v), datePreset: "custom" }))}
                     placeholder="From"
+                    display="MMM d"
                     className="flex-1 min-w-0"
                   />
                   <span className="text-slate-300">to</span>
                   <DatePicker
                     value={toIso(params.until)}
+                    minDate={params.since}
                     onChange={(v) => setParams((s) => ({ ...s, until: fromIso(v), datePreset: "custom" }))}
                     placeholder="Until"
+                    display="MMM d"
                     className="flex-1 min-w-0"
                   />
                 </div>
@@ -314,6 +328,18 @@ function FilterPanel({
             className="w-full"
           />
         </Row>
+
+        {campaignNames && !base.campaignId && (
+          <Row label="Campaign">
+            <CampaignPicker
+              campaignId={params.campaignId ?? null}
+              campaignName={campaignNames.get(params.campaignId ?? "") ?? ""}
+              noneLabel="All campaigns"
+              className="w-full justify-between"
+              onChange={(id) => setParams((s) => ({ ...s, campaignId: id ?? undefined }))}
+            />
+          </Row>
+        )}
 
         {canLabels && categories.length > 0 && (
           <Row label="Labels" top>
@@ -372,11 +398,13 @@ function FilterPanel({
 export function UniboxFilterChips({
   params,
   base,
+  campaignNames,
   setParams,
   onOpen,
 }: {
   params: UniboxSearchParams;
   base: UniboxSearchParams;
+  campaignNames?: ReadonlyMap<string, string>;
   setParams: Setter;
   onOpen: () => void;
 }) {
@@ -386,6 +414,13 @@ export function UniboxFilterChips({
 
   const chips: { key: string; label: string; remove: () => void }[] = [];
 
+  if (u.oldest) {
+    chips.push({
+      key: "sort",
+      label: "Oldest first",
+      remove: () => setParams((s) => ({ ...s, sortBy: "newest" })),
+    });
+  }
   if (u.unseen !== undefined) {
     chips.push({
       key: "unseen",
@@ -418,6 +453,14 @@ export function UniboxFilterChips({
       key: "from",
       label: `From ${u.from}`,
       remove: () => setParams((s) => ({ ...s, from: base.from })),
+    });
+  }
+  if (u.campaignId) {
+    const name = campaignNames?.get(u.campaignId);
+    chips.push({
+      key: "campaign",
+      label: name ? `Campaign · ${name}` : "Selected campaign",
+      remove: () => setParams((s) => ({ ...s, campaignId: base.campaignId })),
     });
   }
   if (u.categoryIds && u.categoryIds.length > 0) {
@@ -458,8 +501,8 @@ export function UniboxFilterChips({
           <button
             type="button"
             onClick={onOpen}
-            className="truncate max-w-[180px] hover:text-sky-900"
-            title="Edit filters"
+            className="min-w-0 truncate hover:text-sky-900"
+            title={`Edit filters · ${c.label}`}
           >
             {c.label}
           </button>
@@ -467,7 +510,7 @@ export function UniboxFilterChips({
             type="button"
             onClick={c.remove}
             aria-label={`Remove filter ${c.label}`}
-            className="ml-0.5 size-5 rounded inline-flex items-center justify-center text-sky-500 hover:text-sky-900 hover:bg-sky-100 transition-colors"
+            className="ml-0.5 size-5 shrink-0 rounded inline-flex items-center justify-center text-sky-500 hover:text-sky-900 hover:bg-sky-100 transition-colors"
           >
             <XIcon className="w-3 h-3" />
           </button>
@@ -476,7 +519,7 @@ export function UniboxFilterChips({
       {chips.length > 1 && (
         <button
           type="button"
-          onClick={() => setParams((s) => ({ ...base, sortBy: s.sortBy }))}
+          onClick={() => setParams({ ...base, sortBy: "newest" })}
           className="h-6 px-1.5 rounded text-[11.5px] text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors"
         >
           Clear
@@ -498,8 +541,8 @@ function Row({
   children: React.ReactNode;
 }) {
   return (
-    <div className={cn("flex gap-3", top ? "items-start" : "items-center")}>
-      <span className={cn("w-14 shrink-0 text-[11.5px] text-slate-400", top && "pt-1")}>
+    <div className={cn("flex gap-3 max-[360px]:flex-col max-[360px]:gap-1 max-[360px]:items-stretch", top ? "items-start" : "items-center")}>
+      <span className={cn("w-[60px] shrink-0 text-[11.5px] text-slate-500", top && "pt-1")}>
         {label}
       </span>
       <div className="flex-1 min-w-0">{children}</div>
@@ -517,7 +560,7 @@ function Segmented<T extends string | boolean | undefined>({
   options: { id: T; label: string }[];
 }) {
   return (
-    <div className="inline-flex w-full items-stretch rounded-md bg-slate-100 p-0.5">
+    <div className="inline-flex w-full flex-wrap items-stretch rounded-md bg-slate-100 p-0.5">
       {options.map((o) => {
         const on = value === o.id;
         return (
@@ -527,7 +570,7 @@ function Segmented<T extends string | boolean | undefined>({
             onClick={() => onChange(o.id)}
             aria-pressed={on}
             className={cn(
-              "flex-1 h-6 px-2 rounded text-[11.5px] font-medium transition-colors truncate",
+              "flex-auto h-6 px-1 rounded text-[11.5px] font-medium transition-colors whitespace-nowrap",
               on
                 ? "bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]"
                 : "text-slate-500 hover:text-slate-800",

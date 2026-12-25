@@ -17,7 +17,7 @@ These endpoints are public (no session required). Login and registration are two
 
 `POST /auth/login`
 
-Sends a login code to the account email and returns a signed session token to carry into the confirm step.
+Checks the password, then sends a login code to the account email and returns a signed session token to carry into the confirm step. When no emailed code is needed (the deployment does not ask for one, or the browser is remembered) the response carries the pair in `token`. An account with 2FA enabled is not sent a code: the response is a `two_fa_required` challenge for [`/auth/2fa/verify`](#verify-2fa-login).
 
 Auth: public (not available to API keys).
 
@@ -43,7 +43,33 @@ Auth: public (not available to API keys).
 
 ```json
 {
+  "code_required": true,
   "session": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+}
+```
+
+With no code to send, the sign-in is complete:
+
+```json
+{
+  "code_required": false,
+  "token": {
+    "access_token": "eyJhbGc...",
+    "access_token_expires_at": "2026-06-12T13:00:00Z",
+    "refresh_token": "eyJhbGc...",
+    "refresh_token_expires_at": "2026-07-12T12:00:00Z"
+  }
+}
+```
+
+With 2FA enabled, the authenticator's code comes next:
+
+```json
+{
+  "code_required": false,
+  "two_fa_required": true,
+  "pending_token": "eyJhbGc...",
+  "expires_in": 300
 }
 ```
 
@@ -121,6 +147,94 @@ When 2FA is enabled, a challenge instead of a session:
   "expires_in": 300
 }
 ```
+
+### Sign in by email
+
+`POST /auth/email/start` emails a link and a 6-digit code to an address. `POST /auth/email/verify` takes either one and signs the address's owner in. `GET /auth/config` reports whether a deployment offers it in `email_sign_in`; where it does not, both answer [`email_sign_in_disabled`](../error-codes.mdx#email-sign-in-refusals).
+
+Auth: public (not available to API keys).
+
+`POST /auth/email/start` takes:
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `email` | string | yes | The address to sign in with. The answer is the same whether or not it has an account. |
+| `turnstile` | string | yes, unless `app_attest` is sent | Cloudflare Turnstile token. |
+| `app_attest` | object | no | The native app's [App Attest proof](#app-attest-native-apps), sent instead of `turnstile`. The email then carries the code without a link. |
+| `invite` | string | no | An invitation token, used only if an account is created. |
+| `acquisition` | object | no | Where the signup came from, used only if an account is created. |
+
+```json
+{
+  "id": "7d1c0a52-0d2f-4a35-9d6e-3f0c1f2b8a11",
+  "session": "eyJhbGciOiJIUzI1NiIs...",
+  "expires_at": "2026-06-12T12:10:00Z"
+}
+```
+
+Keep `session` on the device that asked. The link opens `<APP_URL>/auth/email#id=...&secret=...`, where `id` matches the attempt, and its `secret` is worth nothing without that `session`.
+
+`POST /auth/email/verify` takes:
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `session` | string | yes | The token returned by the start. |
+| `code` | string | one of the two | The 6-digit code from the email. |
+| `secret` | string | one of the two | The secret from the link's fragment. |
+| `create` | boolean | no | Create an account when the address has none. Without it the answer is `no_account`, and the same code or secret can be sent again with `create: true`. |
+
+The response has the shape of a completed [`/auth/login`](#start-login), a `token` pair or a `two_fa_required` challenge, plus `created`, which is `true` when an account was opened. The attempt lasts ten minutes and signs in once, so a repeat after success is refused rather than signed in twice.
+
+### Sign in from an agent
+
+`POST /auth/agent/start` emails a 6-digit code to the person an AI agent is working for and opens the [CLI's browser approval](../cli.mdx#signing-in). `POST /auth/agent/verify` takes the code, opens an account for an address that has none, and returns its API key. It needs [email sign-in](#sign-in-by-email) to be on.
+
+Auth: public (not available to API keys). There is no captcha, so starts are limited: 20 an hour from one IP address, 5 a day to one email address, and an hourly cap across the instance.
+
+`POST /auth/agent/start` takes:
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `email` | string | yes | The person's address. The answer is the same whether or not it has an account. |
+| `client_name` | string | no | What the key is called, shown on the approval page. Defaults to `AI agent`. |
+| `hostname` | string | no | The machine the agent runs on, up to the first dot. |
+| `scopes` | integer | no | The [scope bitmask](../permissions.mdx) to ask for. The approval link asks for all of them. A key from the emailed code holds only the ones [an agent may start with](../authentication.mdx), which is also the default. |
+
+```json
+{
+  "session": "eyJhbGciOiJIUzI1NiIs...",
+  "expires_at": "2026-06-12T12:10:00Z",
+  "device_code": "Zk3v...",
+  "user_code": "K4TM-9RQD",
+  "verification_uri": "https://app.warmbly.com/cli",
+  "verification_uri_complete": "https://app.warmbly.com/cli?code=K4TM-9RQD",
+  "expires_in": 600,
+  "interval": 3
+}
+```
+
+Keep `session` and `device_code` private. `POST /auth/agent/verify` takes:
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `session` | string | yes | From the start. |
+| `device_code` | string | yes | From the start. |
+| `code` | string | yes | The 6-digit code the person read out. |
+
+```json
+{
+  "status": "approved",
+  "token": "wmbly_...",
+  "api_key_id": "2b0c...",
+  "scope_names": ["READ_EMAILS", "READ_CAMPAIGNS"],
+  "user_email": "jane@example.com",
+  "organization_id": "60ce...",
+  "organization_name": "jane's Organization",
+  "created": true
+}
+```
+
+The key is returned once. An address that already has an account answers [`agent_approval_required`](../error-codes.mdx#agent-sign-in-refusals): its owner opens `verification_uri_complete`, and `POST /auth/cli/poll` with the `device_code` returns the key after they approve. Polling works for a new person too, since they can create an account from that page.
 
 ### Start registration
 
@@ -350,7 +464,7 @@ The iOS app proves it is a genuine copy of the app with Apple App Attest, and th
 
 The server verifies the attestation's certificate chain against Apple's App Attest root, the nonce, the app id, a counter of 0, the environment (a development-signed build is refused unless the instance allows them) and the key id, then stores the key. A key id is registered once; a second registration of the same id is refused with `app_attest_failed`.
 
-A captcha-gated call (`POST /auth/login`, `/auth/register`, `/auth/reset-password`, `/auth/reset-password/confirm`) then carries an `app_attest` object in place of `turnstile`:
+A captcha-gated call (`POST /auth/login`, `/auth/email/start`, `/auth/register`, `/auth/reset-password`, `/auth/reset-password/confirm`) then carries an `app_attest` object in place of `turnstile`:
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
@@ -378,7 +492,7 @@ warmbly-app-attest/v1
 <challenge>
 ```
 
-`<action>` names the call: `login`, `register`, `reset_password` or `reset_password_confirm`. A proof made for one call does not verify on another. Each challenge is spent by the first call that presents it, and the assertion's counter must be higher than the last one the key presented. Each registered key also has its own budget of 30 protected calls per hour; past it the call answers `400` with the message `Too many attempts, please try again later.`, the same answer as the other sign-in attempt budgets.
+`<action>` names the call: `login`, `email_sign_in`, `register`, `reset_password` or `reset_password_confirm`. A proof made for one call does not verify on another. Each challenge is spent by the first call that presents it, and the assertion's counter must be higher than the last one the key presented. Each registered key also has its own budget of 30 protected calls per hour; past it the call answers `400` with the message `Too many attempts, please try again later.`, the same answer as the other sign-in attempt budgets.
 
 A proof that does not verify answers [`app_attest_failed`](../error-codes.mdx#app-attest-refusals). A key id this server has never registered answers `app_attest_key_unknown`: register the key again with a fresh challenge, then retry the call. When the deployment runs no captcha, neither `turnstile` nor `app_attest` is checked.
 
@@ -540,6 +654,12 @@ Auth: Session only (not available to API keys).
   "last_name": "Rivera"
 }
 ```
+
+### Update send preferences
+
+`PUT /auth/me/send-preferences`
+
+This session-only endpoint returns the updated preferences. Send `undo_send_seconds` (an integer from 5 to 120) and optionally `draft_on_empty_reply` (boolean, initially `false`). Omit the latter to keep the current shortcut behaviour. When enabled, **Ctrl+J** or **⌘J** in an empty reply starts an AI draft for review.
 
 ### Complete onboarding
 
@@ -1316,7 +1436,7 @@ Auth: Session only (not available to API keys).
 
 `PATCH /organization/current`
 
-Updates the current organization (name, slug, timezone, presence privacy toggles). A presence privacy change re-gates connected sockets live.
+Updates workspace identity, timezone, AI preferences and presence privacy. A presence privacy change re-gates connected sockets live.
 
 Auth: Session only (not available to API keys). **Org permission** `manage_settings`.
 
@@ -1328,6 +1448,9 @@ Auth: Session only (not available to API keys). **Org permission** `manage_setti
 | `slug` | string | no | New workspace slug. |
 | `presence_show_online` | boolean | no | When false the realtime service tracks no member (nobody appears online). |
 | `presence_show_activity` | boolean | no | When false online is still shown but viewing/editing detail is stripped. |
+| `ai_language` | string | no | Default language for AI writing. Use a supported mail language code such as `fr`. An empty string restores automatic selection. |
+| `inbox_agent_enabled` | boolean | no | Turn on suggested replies for human review. Defaults to `false`. |
+| `inbox_agent_all_replies` | boolean | no | Include replies in other conversations a workspace mailbox started. Requires the agent to be enabled to draft. Defaults to `false`. |
 | `timezone` | string | no | Workspace timezone, an IANA name. New campaigns default to it and mailboxes with no timezone of their own read their hours in it. Send an empty string to clear it, after which those fall back to UTC. |
 
 ```json
@@ -1358,7 +1481,7 @@ Auth: Session only (not available to API keys). Requires a selected organization
     "max_campaigns": 50,
     "max_team_members": 10,
     "max_email_accounts": 25,
-    "max_contacts": 25000,
+    "max_contacts": 1000000,
     "daily_campaign_limit": 500
   },
   "counts": {
@@ -2402,6 +2525,8 @@ The workspace balance in US dollars: the plan's monthly allowance plus money the
   "charge_in_progress": false,
   "auto_reload": {
     "enabled": true,
+    "store_managed": false,
+    "minimum_usd": 10,
     "threshold_usd": 5,
     "amount_usd": 25,
     "monthly_limit_usd": 250,
@@ -2427,7 +2552,9 @@ The workspace balance in US dollars: the plan's monthly allowance plus money the
 
 `burn` is what the balance pays for a day, for a "lasts about N days" estimate: a month of [bought mailboxes](../../guides/buy-mailboxes.mdx) over 30 days, each auto-renewing domain charged in the next 60 days over the days until its charge, and the average daily AI spend over the last 30 days. `billing_day` is the day of the month the mailboxes are billed, `null` before the first one.
 
-`payment_method` is `null` with no saved card. `retry_at` and `retry_reason` are set while a declined automatic reload waits for its next try (1, 6 and 18 hours after the attempts before it). `failure_code` and `failed_at` record why automatic reload last turned itself off: `card_declined`, `authentication_required`, `no_payment_method`, `payment_failed`, or `unavailable` when Stripe could not be reached after 8 tries. A reload waiting for its next try is canceled when automatic reload is turned off or the balance is back above `threshold_usd`.
+`auto_reload.store_managed` means the trigger follows mailbox renewals and compares `purchased_usd` with `threshold_usd`. Manual settings compare `balance_usd` instead. `auto_reload.minimum_usd` is the smallest automatic top-up allowed when the monthly budget runs low. Existing manual amounts below $10 keep the old $5 floor until edited.
+
+`payment_method` is `null` with no saved card. `retry_at` and `retry_reason` are set while a declined automatic reload waits for its next try (1, 6 and 18 hours after the attempts before it). `failure_code` and `failed_at` record why automatic reload last turned itself off: `card_declined`, `authentication_required`, `no_payment_method`, `payment_failed`, or `unavailable` when Stripe could not be reached after 8 tries. A retry is canceled if automatic reload is turned off, the applicable balance reaches `threshold_usd` or the charge would exceed the monthly limit.
 
 #### Add money on the saved card
 
@@ -2477,10 +2604,10 @@ No body. Returns `{"client_secret": "seti_..._secret_...", "publishable_key": "p
 |-------|------|----------|-------------|
 | `enabled` | boolean | yes | Turns automatic reload on or off. Turning it on needs a saved card and an active paid plan. |
 | `threshold_usd` | number | yes | Reload when the balance falls below this, `0.01` to `1000`. |
-| `amount_usd` | number | yes | What each reload adds, `5` to `5000`, more than `threshold_usd`. Each reload charges it plus the 3% processing fee. |
+| `amount_usd` | number | yes | Minimum to add, `10` to `5000`. It can equal or be below `threshold_usd`. A larger shortfall is covered in whole cents, within the monthly limit. The card pays a separate 3% processing fee. |
 | `monthly_limit_usd` | number | yes | The most reloaded in a calendar month (added to the balance, the fee not counted), at least `amount_usd` and at most `50000`. |
 
-Answers with the body of `GET /subscription/balance`. Refusals: `422` `recharge_too_small` (the amount is not above the threshold), `422` `monthly_limit_too_small` (the limit is below one reload or above the maximum), `409` `payment_method_required`.
+Answers with the body of `GET /subscription/balance`. Saving takes over from the store. A $15 trigger and $10 minimum leave $15 unchanged and bring $14 to $24. Refusals include `422` `recharge_too_small` (below $10), `422` `monthly_limit_too_small` (the limit is below one reload or above the maximum) and `409` `payment_method_required`.
 
 #### List invoices
 

@@ -71,8 +71,22 @@ func (s *authService) LoginStart(ctx context.Context, data *AuthData, ipaddr, us
 }
 
 // continuePasswordLogin is everything after a password is accepted: the
-// emailed code unless excused, then completeLogin with its ban and 2FA gates.
+// authenticator's code when one is on, else the emailed code unless excused,
+// then completeLogin with its ban and 2FA gates.
 func (s *authService) continuePasswordLogin(ctx context.Context, uid uuid.UUID, email, deviceToken string, verdict authrisk.Verdict, ipaddr, userAgent string) (*models.AuthSession, *errx.Error) {
+	// The authenticator is the stronger check, so it is asked for alone. Read once:
+	// the challenge issued here is the only way this sign-in completes.
+	if s.hasAuthenticator(ctx, uid) {
+		if xerr := s.refuseSuspended(ctx, uid); xerr != nil {
+			return nil, xerr
+		}
+		result, xerr := s.challengeAuthenticator(ctx, uid, token.AuthProviderEmail, nil)
+		if xerr != nil {
+			return nil, xerr
+		}
+		return completedPasswordLogin(result), nil
+	}
+
 	// The emailed code is a step in the login, not a second factor: NIST
 	// SP 800-63B and OWASP ASVS both decline to count email as one. When it is
 	// off, or the device is already known, the login completes here and never
@@ -82,13 +96,7 @@ func (s *authService) continuePasswordLogin(ctx context.Context, uid uuid.UUID, 
 		if ferr != nil {
 			return nil, ferr
 		}
-		return &models.AuthSession{
-			CodeRequired:  false,
-			Token:         result.Token,
-			TwoFARequired: result.TwoFARequired,
-			PendingToken:  result.PendingToken,
-			ExpiresIn:     result.ExpiresIn,
-		}, nil
+		return completedPasswordLogin(result), nil
 	}
 
 	if err := s.canSendEmail(ctx, emailFlowLogin, email); err != nil {
@@ -111,7 +119,7 @@ func (s *authService) continuePasswordLogin(ctx context.Context, uid uuid.UUID, 
 		return nil, errx.InternalError()
 	}
 
-	text, xerr := templates.GenerateLoginCodeHTML(code)
+	text, xerr := templates.GenerateLoginCodeHTML(code, AuthSessionTTL)
 	if xerr != nil {
 		errs.CaptureException(xerr)
 		return nil, errx.InternalError()
@@ -119,7 +127,7 @@ func (s *authService) continuePasswordLogin(ctx context.Context, uid uuid.UUID, 
 
 	// The transport reports the send failure itself; capturing it again here
 	// filed the same rejection as a second issue under a second file.
-	if xerr := s.sendAuthEmail(ctx, email, "Your Login Code", text); xerr != nil {
+	if xerr := s.sendCodeEmail(ctx, email, code, text); xerr != nil {
 		return nil, errx.ErrMailUndeliverable
 	}
 
@@ -148,7 +156,42 @@ func (s *authService) continuePasswordLogin(ctx context.Context, uid uuid.UUID, 
 	return &models.AuthSession{
 		Session:      sessionToken,
 		CodeRequired: true,
+		DevCode:      s.devOnly(code),
 	}, nil
+}
+
+// completedPasswordLogin answers a password with no emailed code to follow.
+func completedPasswordLogin(result *models.LoginResult) *models.AuthSession {
+	return &models.AuthSession{
+		Token:         result.Token,
+		TwoFARequired: result.TwoFARequired,
+		PendingToken:  result.PendingToken,
+		ExpiresIn:     result.ExpiresIn,
+	}
+}
+
+// hasAuthenticator reports whether TOTP is on. A read failure answers false,
+// which leaves the emailed-code policy in charge; completeLogin reads it again
+// and refuses the sign-in if it still cannot tell.
+func (s *authService) hasAuthenticator(ctx context.Context, userID uuid.UUID) bool {
+	if s.twofa == nil {
+		return false
+	}
+	enabled, err := s.twofa.IsEnabled(ctx, userID)
+	if err != nil {
+		errs.CaptureExceptionContext(ctx, err, errs.Tag("area", "login_code_totp"))
+		return false
+	}
+	return enabled
+}
+
+// challengeAuthenticator parks a sign-in until POST /auth/2fa/verify.
+func (s *authService) challengeAuthenticator(ctx context.Context, userID uuid.UUID, provider string, link *models.UserIdentity) (*models.LoginResult, *errx.Error) {
+	pendTok, expiresIn, xerr := s.twofa.CreatePendingChallenge(ctx, userID, provider, link)
+	if xerr != nil {
+		return nil, xerr
+	}
+	return &models.LoginResult{TwoFARequired: true, PendingToken: pendTok, ExpiresIn: expiresIn}, nil
 }
 
 // loginCodeRequired applies AUTH_LOGIN_CODE. A transport that cannot deliver
@@ -298,11 +341,7 @@ func (s *authService) completeLogin(ctx context.Context, userID uuid.UUID, ipadd
 			return nil, errx.InternalError()
 		}
 		if enabled {
-			pendTok, expiresIn, perr := s.twofa.CreatePendingChallenge(ctx, userID, provider, link)
-			if perr != nil {
-				return nil, perr
-			}
-			return &models.LoginResult{TwoFARequired: true, PendingToken: pendTok, ExpiresIn: expiresIn}, nil
+			return s.challengeAuthenticator(ctx, userID, provider, link)
 		}
 	}
 

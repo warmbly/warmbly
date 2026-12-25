@@ -24,6 +24,17 @@ store lives, what is kept and for how long, how it is backed up. The script is
 
 ## Working In This Repo
 
+### Required UI review before opening or merging a PR
+
+Run [warmbly-ui-review](.agents/skills/warmbly-ui-review/SKILL.md) before
+opening **any** PR (including a draft) and again before merging or enabling
+auto-merge. Read the file directly if your agent does not discover skills.
+Review the full diff against the target branch, including backend changes that
+affect a screen. Record the reviewed revision, outcomes, checks and limitations
+in the PR description and the pre-merge report. If no UI can be affected, say
+why. A changed head or base requires a fresh review. Fix blocking findings
+and recheck before proceeding.
+
 ### Warmup content and deliverability
 
 - Warmup mail reads as ordinary correspondence and never describes itself. The one exception is the opt-in per-mailbox filter tag (`email_accounts.warmup_filter_tag`, off by default), appended after linting to warmup a mailbox receives so its owner can filter it elsewhere; never turn it on by default or extend it to other mail. `generation.ValidateWarmupWording` refuses any outgoing turn that calls itself simulated, diagnostic, hypothetical, fictional, automated, generated, a test message or a warmup; generation, review and the hand-written library all have to pass it. No fixed phrases, shared subject prefixes or repeated footers.
@@ -156,7 +167,7 @@ When you add one, work through:
 - **Scope.** The `WHERE` fragment selecting that table's rows for one organization, with `$1` as the org id. Use a subquery against a parent when the table has no `organization_id` of its own.
 - **Order.** `Tables` is applied top to bottom on import, so a table must sit below everything it references.
 - **Group.** Which `models.OrgDataGroup` it belongs to. If a NOT NULL foreign key crosses a group boundary, add the dependency to `Requires` in `models.OrgDataGroupCatalog` — otherwise a user who deselects the target group gets an import that aborts on a constraint. Nullable crossings need nothing; the importer blanks them.
-- **Secrets.** Any column holding ciphertext needs a `SecretColumn` with the right `KeyDomain`. Warmbly has three and they are not interchangeable: `KeyDomainInstance` is `CREDENTIALS_ENCRYPTION_KEY`, `KeyDomainOrgDEK` is the per-organization DEK, and `KeyDomainMailbox` is mailbox credentials, which hold either (a `dek1:` prefix marks the org DEK, chosen by `MAILBOX_CREDENTIALS_SEALING`; see `internal/app/mailcred`). Getting this wrong produces mailboxes that authenticate against nothing.
+- **Secrets.** Any column holding ciphertext needs a `SecretColumn` with the right `KeyDomain`. Warmbly has three and they are not interchangeable: `KeyDomainInstance` is `CREDENTIALS_ENCRYPTION_KEY`, `KeyDomainOrgDEK` is the per-organization DEK, and `KeyDomainMailbox` is mailbox credentials, which hold either (a `dek1:` prefix marks the org DEK, except `dek1:i.`, a bound value under the instance key; chosen by `MAILBOX_CREDENTIALS_SEALING` and `MAILBOX_CREDENTIALS_BINDING`; see `internal/app/mailcred`, and never open or seal one without its `mailcred.Slot`). Getting this wrong produces mailboxes that authenticate against nothing.
 - **Instance-local columns.** Anything naming a worker, a queue handle, a Stripe object, or a sync checkpoint belongs in `ResetOnImport`, or the whole table in `ImportSkip` when it only means something on the instance that wrote it.
 - **Blobs.** A column holding an object-storage key needs a `BlobColumn` so the bytes travel with the rows.
 
@@ -298,6 +309,7 @@ Every instance that has not updated yet runs the code an attacker can read here.
 - `crypt.CheckPassword` (`internal/pkg/crypt/validation.go`) is the only gate on a new or changed password, and it refuses anything on the embedded NCSC breached list (`internal/pkg/crypt/passwords/breached.txt`). Every path that accepts a password must call it: registration, reset, change, invitation acceptance, and any future one
 - every auth-sensitive entry point is behind CAPTCHA (`internal/pkg/captcha/turnstile.go`): login, registration, password reset. The login and registration code-confirmation steps take no second captcha: their signed, single-use session from the start step already proves it passed
 - the native app proves itself with App Attest instead (`internal/app/appattest`, verifier in `internal/pkg/appattest`): a key attested against Apple's root once per install, then an assertion over a single-use challenge bound to the action on each of those calls, with an advancing counter and a per-key budget. `verifyHuman` in `internal/app/auth/service.go` is the one gate for both; a new captcha-gated path calls it, never `captcha.Verify` alone. The app never renders Turnstile
+- agent sign-in (`POST /auth/agent/start` and `/verify`, `internal/app/auth/agent_sign_in.go`) is the one entry point with no captcha, because an agent cannot solve one. Limits per source IP, per address and per instance stand in for it, and the service's own counters refuse when the cache cannot count. Its code only ever opens a new account under the registration policy: an address with an account is connected by its owner approving in the browser, never by a code. The key the code returns carries `models.AgentSignInScopes` at most, which leaves out what starts campaigns, sends or replies, shares or emails reports, buys from the store or social, acts in GraphKit, manages members or mints keys. The same request may ask for more, and only a signed-in member grants it, by approving the link: the page shows what was asked for, needs a fresh authentication and caps it to the member's role. Do not widen any of these or copy the exemption to another route
 - TOTP verification records the step it consumed (`user_totp_settings.last_used_step`) and refuses a replay of it. Any new second factor needs equivalent single-use enforcement
 - **admin routes require a session that verified a second factor.** `middleware.AdminMiddleware` refuses `!session.MFAVerified` with `admin_mfa_required`, and `RequireAdminPermission` then checks the admin bit. Every admin route sits behind both; never add one outside them. The instance-wide Warmbly Cloud link is gated the same way, because it belongs to the instance, not to a workspace
 - an operation that changes who can get in, or moves money or ownership, requires a fresh authentication (`middleware.RequireFreshAuth`, `POST /v1/auth/reauth`). API-key and OAuth callers pass through, because they present a credential on every call and have no session to refresh
@@ -305,7 +317,7 @@ Every instance that has not updated yet runs the code an attacker can read here.
 
 ### Sessions and tokens
 
-- **every token carries a purpose** and is verified against the one purpose its consumer accepts (`internal/app/token/config.go`: `access`, `refresh`, `ws`, `portal_access`, `portal_refresh`, `portal_ws`, `login`, `registration`, `reset`, `2fa`, `sso_link`). A session bound to an agency portal (`sessions.portal_agency_id`) carries the three portal purposes and only them, so a release that cannot hold it to its agency refuses its tokens. A token minted for one flow must never verify in another, and one with no purpose verifies for none. A new token type gets a new purpose constant, not a reused one
+- **every token carries a purpose** and is verified against the one purpose its consumer accepts (`internal/app/token/config.go`: `access`, `refresh`, `ws`, `portal_access`, `portal_refresh`, `portal_ws`, `login`, `registration`, `reset`, `2fa`, `sso_link`, `email_sign_in`, `agent_sign_in`). A session bound to an agency portal (`sessions.portal_agency_id`) carries the three portal purposes and only them, so a release that cannot hold it to its agency refuses its tokens. A token minted for one flow must never verify in another, and one with no purpose verifies for none. A new token type gets a new purpose constant, not a reused one
 - `VerifyToken` pins the algorithm to HS256 and requires an expiry. Do not relax either, and do not add a verification path that skips `token.VerifyToken`
 - `AUTH_SECRET` has a hard floor of `config.MinAuthSecretLength` (32 bytes) and the backend refuses to boot below it. The realtime service applies the same floor to `JWT_SECRET`, which is the same value. Neither check may become a warning
 - banning a user, changing a password and revoking a session all terminate the sessions they invalidate, and through `RevokeOtherSessions` close the user's realtime sockets. A new "lock this account" path must revoke too, or it locks nothing

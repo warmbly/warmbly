@@ -58,22 +58,27 @@ type OrgTransferRepository interface {
 
 	// ---- export ----
 
-	// StreamScoped calls fn once per row with that row as a JSON object. The
-	// slice is only valid for the duration of the call.
-	StreamScoped(ctx context.Context, table, scope string, orgID uuid.UUID, fn func(row []byte) error) error
+	WithExportSnapshot(ctx context.Context, orgID uuid.UUID, export func(ExportStream) error) error
 	OrganizationRow(ctx context.Context, orgID uuid.UUID) ([]byte, error)
 	ArchiveMembers(ctx context.Context, orgID uuid.UUID) ([]models.OrgArchiveUser, error)
 
 	// ---- import ----
 
-	// CountExisting reports how many of the supplied primary-key values are
-	// already present, for the preflight report.
-	CountExisting(ctx context.Context, table string, pk []string, rows []json.RawMessage) (int64, error)
+	// CountExisting estimates matching rows for the import preview.
+	CountExisting(ctx context.Context, orgID uuid.UUID, table string, pk []string, rows []json.RawMessage) (int64, error)
 	// CountForeignRows counts rows whose primary key is already held by a row
 	// outside owner, or whose reference resolves to a row outside its
 	// target's owner. Every owner is a WHERE fragment with $1 the organization
 	// id. tx may be nil outside an import.
 	CountForeignRows(ctx context.Context, tx pgx.Tx, table, owner string, pk []string, refs []TenantReference, orgID uuid.UUID, rows []json.RawMessage) (int64, error)
+	// MissingTargets returns the values rows hold in a single-column reference that no row of its target has.
+	MissingTargets(ctx context.Context, tx pgx.Tx, table string, fk ForeignKey, rows []json.RawMessage) (map[string]bool, error)
+	// OrganizationRoleIDs maps the workspace's role names to their ids.
+	OrganizationRoleIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (map[string]uuid.UUID, error)
+	// OrganizationMemberIDs is the set of people in the workspace, or only those whose membership tx did not write.
+	OrganizationMemberIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, writtenElsewhere bool) (map[uuid.UUID]bool, error)
+	// RecomputeRoleHolders rebuilds the stored permissions of everyone holding one of roleIDs, except the people in keep.
+	RecomputeRoleHolders(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, roleIDs []uuid.UUID, keep map[uuid.UUID]bool) error
 	// InsertBatch writes rows into table, honouring the conflict strategy. An
 	// overwrite only updates an existing row that owner selects for orgID.
 	InsertBatch(ctx context.Context, tx pgx.Tx, table string, cols []string, rows []json.RawMessage, conflict models.OrgImportConflict, pk []string, owner string, orgID uuid.UUID, resetOnOverwrite []string, invalidations []ImportInvalidation) (int64, error)
@@ -108,7 +113,7 @@ type OrgTransferRepository interface {
 	GetExportJob(ctx context.Context, orgID, id uuid.UUID) (*models.OrgExportJob, error)
 	ListExportJobs(ctx context.Context, orgID uuid.UUID, limit int) ([]models.OrgExportJob, error)
 	UpdateExportProgress(ctx context.Context, id uuid.UUID, percent int, stage string) error
-	CompleteExportJob(ctx context.Context, id uuid.UUID, key string, size int64, sha string, counts map[string]int64, expiresAt time.Time) error
+	CompleteExportJob(ctx context.Context, id uuid.UUID, key string, size int64, sha string, counts map[string]int64, format int, expiresAt time.Time) error
 	FailExportJob(ctx context.Context, id uuid.UUID, reason string) error
 	DeleteExportJob(ctx context.Context, orgID, id uuid.UUID) (string, error)
 	ListExpiredExports(ctx context.Context, now time.Time, limit int) ([]models.OrgExportJob, error)
@@ -151,6 +156,8 @@ type ForeignKey struct {
 	Columns    []string
 	RefTable   string
 	RefColumns []string
+	// SetNullOnDelete is the key's own answer to a target that is gone: clear the column, not the row.
+	SetNullOnDelete bool
 }
 
 // TenantReference is a foreign key whose target rows belong to an
@@ -332,7 +339,7 @@ func (r *orgTransferRepository) ForeignKeyRefs(ctx context.Context, table string
 
 func (r *orgTransferRepository) ForeignKeys(ctx context.Context, table string) ([]ForeignKey, error) {
 	rows, err := r.DB.Query(ctx, `
-		SELECT rc.relname,
+		SELECT rc.relname, con.confdeltype = 'n',
 		       ARRAY(SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY k(num, ord)
 		               JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.num
 		              ORDER BY k.ord),
@@ -356,7 +363,7 @@ func (r *orgTransferRepository) ForeignKeys(ctx context.Context, table string) (
 	var out []ForeignKey
 	for rows.Next() {
 		var fk ForeignKey
-		if err := rows.Scan(&fk.RefTable, &fk.Columns, &fk.RefColumns); err != nil {
+		if err := rows.Scan(&fk.RefTable, &fk.SetNullOnDelete, &fk.Columns, &fk.RefColumns); err != nil {
 			return nil, err
 		}
 		out = append(out, fk)
@@ -366,21 +373,26 @@ func (r *orgTransferRepository) ForeignKeys(ctx context.Context, table string) (
 
 // ---------- export ----------
 
-// StreamScoped reads a table with to_jsonb so every column type is rendered by
-// Postgres itself. It runs inside a transaction with the statement timeout
-// lifted: the pool sets a 60s default, and a full inbox export legitimately
-// runs longer than that.
-func (r *orgTransferRepository) StreamScoped(ctx context.Context, table, scope string, orgID uuid.UUID, fn func(row []byte) error) error {
-	tx, err := r.DB.Begin(ctx)
+// ExportStream passes one JSON row at a time to fn within the current snapshot.
+type ExportStream func(table, scope string, fn func(row []byte) error) error
+
+func (r *orgTransferRepository) WithExportSnapshot(ctx context.Context, orgID uuid.UUID, export func(ExportStream) error) error {
+	tx, err := r.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// A full inbox export may outlast the pool's statement timeout.
 	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = 0`); err != nil {
 		return fmt.Errorf("lift statement timeout: %w", err)
 	}
+	return export(func(table, scope string, fn func([]byte) error) error {
+		return streamScoped(ctx, tx, table, scope, orgID, fn)
+	})
+}
 
+func streamScoped(ctx context.Context, tx pgx.Tx, table, scope string, orgID uuid.UUID, fn func([]byte) error) error {
 	q := `SELECT to_jsonb(` + quoteIdent(table) + `) FROM public.` + quoteIdent(table) + ` WHERE ` + scope
 	rows, err := tx.Query(ctx, q, orgID)
 	if err != nil {
@@ -440,13 +452,34 @@ func (r *orgTransferRepository) ArchiveMembers(ctx context.Context, orgID uuid.U
 
 // ---------- import ----------
 
-func (r *orgTransferRepository) CountExisting(ctx context.Context, table string, pk []string, rows []json.RawMessage) (int64, error) {
+// Independent inbox syncs can record the same event or suppression under different IDs.
+func importConflictKey(table string, pk []string) []string {
+	switch table {
+	case "contact_verification_evidence":
+		return []string{"contact_id", "kind", "ref"}
+	case "suppressed_recipients":
+		return []string{"organization_id", "email"}
+	}
+	return pk
+}
+
+func (r *orgTransferRepository) CountExisting(ctx context.Context, orgID uuid.UUID, table string, pk []string, rows []json.RawMessage) (int64, error) {
 	if len(pk) == 0 || len(rows) == 0 {
 		return 0, nil
 	}
 	payload, err := json.Marshal(rows)
 	if err != nil {
 		return 0, err
+	}
+	args := []any{payload}
+	match := matchClause(importConflictKey(table, pk))
+	switch table {
+	case "contact_verification_evidence":
+		match += ` AND e.contact_id IN (SELECT id FROM contacts WHERE organization_id=$2)`
+		args = append(args, orgID)
+	case "suppressed_recipients":
+		match = `e.organization_id=$2 AND e.email=c.email`
+		args = append(args, orgID)
 	}
 	// Compare the candidate keys against the live table by projecting both
 	// sides through the table's own row type, so a uuid in the archive matches
@@ -456,10 +489,10 @@ func (r *orgTransferRepository) CountExisting(ctx context.Context, table string,
 		  FROM jsonb_populate_recordset(NULL::public.` + quoteIdent(table) + `, $1::jsonb) AS c
 		 WHERE EXISTS (
 		       SELECT 1 FROM public.` + quoteIdent(table) + ` AS e
-		        WHERE ` + matchClause(pk) + `
+		        WHERE ` + match + `
 		 )`
 	var n int64
-	if err := r.DB.QueryRow(ctx, q, payload).Scan(&n); err != nil {
+	if err := r.DB.QueryRow(ctx, q, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count existing %s: %w", table, err)
 	}
 	return n, nil
@@ -512,6 +545,98 @@ func (r *orgTransferRepository) CountForeignRows(
 		return 0, fmt.Errorf("check ownership of %s: %w", table, err)
 	}
 	return n, nil
+}
+
+func (r *orgTransferRepository) MissingTargets(ctx context.Context, tx pgx.Tx, table string, fk ForeignKey, rows []json.RawMessage) (map[string]bool, error) {
+	if len(rows) == 0 || len(fk.Columns) != 1 || len(fk.RefColumns) != 1 {
+		return nil, nil
+	}
+	payload, err := json.Marshal(rows)
+	if err != nil {
+		return nil, err
+	}
+	column := quoteIdent(fk.Columns[0])
+	found, err := tx.Query(ctx, `SELECT DISTINCT archive_row.`+column+`::text
+	        FROM jsonb_populate_recordset(NULL::public.`+quoteIdent(table)+`, $1::jsonb) AS archive_row
+	       WHERE archive_row.`+column+` IS NOT NULL
+	         AND NOT EXISTS (SELECT 1 FROM public.`+quoteIdent(fk.RefTable)+` AS target
+	              WHERE target.`+quoteIdent(fk.RefColumns[0])+` = archive_row.`+column+`)`, payload)
+	if err != nil {
+		return nil, fmt.Errorf("check references of %s: %w", table, err)
+	}
+	defer found.Close()
+	out := map[string]bool{}
+	for found.Next() {
+		var value string
+		if err := found.Scan(&value); err != nil {
+			return nil, err
+		}
+		out[value] = true
+	}
+	return out, found.Err()
+}
+
+func (r *orgTransferRepository) OrganizationRoleIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) (map[string]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `SELECT name, id FROM organization_roles WHERE organization_id = $1`, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("read destination roles: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]uuid.UUID{}
+	for rows.Next() {
+		var name string
+		var id uuid.UUID
+		if err := rows.Scan(&name, &id); err != nil {
+			return nil, err
+		}
+		out[name] = id
+	}
+	return out, rows.Err()
+}
+
+func (r *orgTransferRepository) OrganizationMemberIDs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, writtenElsewhere bool) (map[uuid.UUID]bool, error) {
+	rows, err := tx.Query(ctx, `SELECT user_id FROM organization_members
+		WHERE organization_id = $1 AND (NOT $2::boolean OR xmin <> pg_current_xact_id()::xid)`, orgID, writtenElsewhere)
+	if err != nil {
+		return nil, fmt.Errorf("read destination members: %w", err)
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]bool{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+func (r *orgTransferRepository) RecomputeRoleHolders(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, roleIDs []uuid.UUID, keep map[uuid.UUID]bool) error {
+	if len(roleIDs) == 0 {
+		return nil
+	}
+	// A role being edited right now either finishes first and is read below, or waits and then sees these holders.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM organization_roles WHERE organization_id = $1 AND id = ANY($2) ORDER BY id FOR SHARE`, orgID, roleIDs); err != nil {
+		return fmt.Errorf("lock imported roles: %w", err)
+	}
+	rows, err := tx.Query(ctx, `SELECT DISTINCT user_id FROM organization_member_roles WHERE organization_id = $1 AND role_id = ANY($2)`, orgID, roleIDs)
+	if err != nil {
+		return fmt.Errorf("read imported role holders: %w", err)
+	}
+	holders, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return fmt.Errorf("read imported role holders: %w", err)
+	}
+	for _, userID := range holders {
+		if keep[userID] {
+			continue
+		}
+		if err := recomputeMemberPermissions(ctx, tx, orgID, userID); err != nil {
+			return fmt.Errorf("apply imported roles: %w", err)
+		}
+	}
+	return nil
 }
 
 // pairClause builds `l.a = r.x AND ...`; a NULL on either side matches nothing.
@@ -601,6 +726,18 @@ func importSendOverwriteGuard(table string, indexed bool) string {
 func importSendColumnValue(table, column string, indexed bool) string {
 	value := "EXCLUDED." + quoteIdent(column)
 	switch table {
+	case "suppression_lifts":
+		if column == "lifted_at" {
+			return "GREATEST(dest.lifted_at, EXCLUDED.lifted_at)"
+		}
+	case "suppressed_recipients":
+		switch column {
+		case "kind":
+			return "dest.kind"
+		case "expires_at":
+			// A permanent suppression on either side stays permanent.
+			return `CASE WHEN dest.expires_at IS NULL OR EXCLUDED.expires_at IS NULL THEN NULL ELSE GREATEST(dest.expires_at,EXCLUDED.expires_at) END`
+		}
 	case "email_accounts":
 		switch column {
 		case "send_recovery_hold", "send_recovery_task_id", "send_recovery_reason", "send_recovery_probes", "send_recovery_probe_at":
@@ -657,16 +794,25 @@ func (r *orgTransferRepository) InsertBatch(
 	q := `INSERT INTO public.` + quoteIdent(table) + ` AS dest (` + quoted + `)
 	      SELECT ` + quoted + `
 	        FROM jsonb_populate_recordset(NULL::public.` + quoteIdent(table) + `, $1::jsonb) AS incoming`
-	if guard := importSendOverwriteGuard(table, indexed); guard != "" && table != "tasks" && table != "send_recovery_resolutions" {
+	if table == "mailbox_message_bodies" {
+		// Lock the matching destination row through commit, including on conflict.
+		q += ` WHERE EXISTS (SELECT 1 FROM unibox_emails u JOIN email_accounts a ON a.id=u.email_id
+			WHERE u.id=incoming.id AND u.email_id=incoming.email_id AND a.organization_id=incoming.organization_id
+			FOR SHARE OF u)`
+	} else if guard := importSendOverwriteGuard(table, indexed); guard != "" && table != "tasks" && table != "send_recovery_resolutions" {
 		// New child keys cannot inject archive payload or execution evidence into a retained local task.
 		q += ` WHERE NOT (` + strings.ReplaceAll(guard, "dest.", "incoming.") + `)`
 	}
 
 	switch {
-	case conflict == models.OrgImportConflictOverwrite && len(pk) > 0:
+	case (conflict == models.OrgImportConflictOverwrite || table == "suppression_lifts") && len(pk) > 0:
 		sets := make([]string, 0, len(cols))
+		conflictKey := importConflictKey(table, pk)
 		key := make(map[string]bool, len(pk))
 		for _, c := range pk {
+			key[c] = true
+		}
+		for _, c := range conflictKey {
 			key[c] = true
 		}
 		for _, c := range cols {
@@ -682,7 +828,7 @@ func (r *orgTransferRepository) InsertBatch(
 			// Every column is part of the key, so there is nothing to update.
 			q += ` ON CONFLICT DO NOTHING`
 		} else {
-			q += ` ON CONFLICT (` + quoteIdents(pk) + `) DO UPDATE SET ` + strings.Join(sets, ", ")
+			q += ` ON CONFLICT (` + quoteIdents(conflictKey) + `) DO UPDATE SET ` + strings.Join(sets, ", ")
 			var conditions []string
 			if owner != "" {
 				// The owner sits in its own FROM, since here an unqualified column is ambiguous with EXCLUDED.
@@ -1036,9 +1182,9 @@ func (r *orgTransferRepository) CreateExportJob(ctx context.Context, j *models.O
 	return r.DB.QueryRow(ctx, `
 		INSERT INTO org_export_jobs (organization_id, requested_by, groups, include_secrets, format_version)
 		VALUES ($1, $2, $3, $4, $5)
-		RETURNING id, status, created_at, updated_at
-	`, j.OrganizationID, j.RequestedBy, fromGroups(j.Groups), j.IncludeSecrets, models.OrgTransferFormatVersion,
-	).Scan(&j.ID, &j.Status, &j.CreatedAt, &j.UpdatedAt)
+		RETURNING id, status, created_at, updated_at, format_version
+	`, j.OrganizationID, j.RequestedBy, fromGroups(j.Groups), j.IncludeSecrets, models.OrgTransferFormatVersionBase,
+	).Scan(&j.ID, &j.Status, &j.CreatedAt, &j.UpdatedAt, &j.FormatVersion)
 }
 
 func (r *orgTransferRepository) GetExportJob(ctx context.Context, orgID, id uuid.UUID) (*models.OrgExportJob, error) {
@@ -1079,7 +1225,7 @@ func (r *orgTransferRepository) UpdateExportProgress(ctx context.Context, id uui
 	return err
 }
 
-func (r *orgTransferRepository) CompleteExportJob(ctx context.Context, id uuid.UUID, key string, size int64, sha string, counts map[string]int64, expiresAt time.Time) error {
+func (r *orgTransferRepository) CompleteExportJob(ctx context.Context, id uuid.UUID, key string, size int64, sha string, counts map[string]int64, format int, expiresAt time.Time) error {
 	raw, err := json.Marshal(counts)
 	if err != nil {
 		return err
@@ -1088,9 +1234,9 @@ func (r *orgTransferRepository) CompleteExportJob(ctx context.Context, id uuid.U
 		UPDATE org_export_jobs
 		   SET status = 'completed', progress_percent = 100, progress_stage = 'done',
 		       archive_key = $2, archive_bytes = $3, archive_sha256 = $4,
-		       row_counts = $5, expires_at = $6, completed_at = NOW(), updated_at = NOW()
+		       row_counts = $5, format_version = $6, expires_at = $7, completed_at = NOW(), updated_at = NOW()
 		 WHERE id = $1
-	`, id, key, size, sha, raw, expiresAt)
+	`, id, key, size, sha, raw, format, expiresAt)
 	return err
 }
 

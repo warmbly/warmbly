@@ -1,6 +1,7 @@
 package advanced
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,6 @@ import (
 	"maps"
 	"math/rand"
 	"net/mail"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -22,7 +22,6 @@ import (
 	"github.com/warmbly/warmbly/internal/pkg/freemail"
 	"github.com/warmbly/warmbly/internal/pkg/tmplvars"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
-	"github.com/warmbly/warmbly/internal/utils/validate"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -36,6 +35,7 @@ import (
 	"github.com/warmbly/warmbly/internal/pkg/displayname"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 	"github.com/warmbly/warmbly/internal/pkg/mailhtml"
+	"github.com/warmbly/warmbly/internal/pkg/suppressvalue"
 	"github.com/warmbly/warmbly/internal/pkg/warmlint"
 	"github.com/warmbly/warmbly/internal/repository"
 	"github.com/warmbly/warmbly/internal/tasks/proto"
@@ -46,7 +46,7 @@ type Service interface {
 	// ProcessSocialReply runs an inbound social message through the reply path.
 	ProcessSocialReply(ctx context.Context, in models.SocialReply) *errx.Error
 	GetOrganizationSettings(ctx context.Context, organizationID uuid.UUID) (*models.AdvancedOutreachSettings, *errx.Error)
-	UpdateOrganizationSettings(ctx context.Context, organizationID, updatedBy uuid.UUID, settings *models.AdvancedOutreachSettings) *errx.Error
+	UpdateOrganizationSettings(ctx context.Context, organizationID, updatedBy uuid.UUID, patch map[string]any) *errx.Error
 
 	GetCampaignSettings(ctx context.Context, campaignID uuid.UUID) (*models.CampaignAdvancedSettings, *errx.Error)
 	// EffectiveSettings is the org settings with the campaign's overrides
@@ -101,6 +101,7 @@ type Service interface {
 
 	ProcessIncomingReply(ctx context.Context, emailAccountID uuid.UUID, msg *models.EmailMessageStoreData) *errx.Error
 	GetABWinnerAnalysis(ctx context.Context, organizationID, campaignID uuid.UUID) (*models.ABWinnerAnalysis, *errx.Error)
+	OptimizeCampaign(ctx context.Context, orgID, campaignID uuid.UUID, stepID *uuid.UUID, apply bool) ([]models.ABStepDecision, *errx.Error)
 	// PromoteStepWinners applies auto_promote_winner to every running step split; returns how many it promoted.
 	PromoteStepWinners(ctx context.Context) (int, *errx.Error)
 
@@ -304,25 +305,31 @@ func (s *service) GetOrganizationSettings(ctx context.Context, organizationID uu
 	return settings, nil
 }
 
-func (s *service) UpdateOrganizationSettings(ctx context.Context, organizationID, updatedBy uuid.UUID, settings *models.AdvancedOutreachSettings) *errx.Error {
-	if settings == nil {
+func (s *service) UpdateOrganizationSettings(ctx context.Context, organizationID, updatedBy uuid.UUID, patch map[string]any) *errx.Error {
+	if patch == nil {
 		return errx.New(errx.BadRequest, "settings are required")
 	}
-	settings.Normalize()
-	if err := settings.Validate(); err != nil {
-		return errx.NewWithIdentifier(errx.BadRequest, "invalid_setting", err.Error())
+	for key, block := range patch {
+		if _, ok := block.(map[string]any); !ok && key != "custom" {
+			return errx.New(errx.BadRequest, "Each settings block must be a JSON object.")
+		}
 	}
-	var saved []models.InboxTagQuestion
-	if current, err := s.repo.GetOutreachSettings(ctx, organizationID); err == nil && current != nil {
-		saved = current.InboxTagging.Questions
-	}
-	if err := inboxtag.ValidateQuestions(settings.InboxTagging.Questions, saved); err != nil {
-		return errx.NewWithIdentifier(errx.BadRequest, "invalid_setting", err.Error())
-	}
-	if err := s.repo.UpsertOutreachSettings(ctx, organizationID, updatedBy, settings); err != nil {
-		return toErrx(err)
-	}
-	return nil
+	err := s.repo.EditOutreachSettings(ctx, organizationID, updatedBy, func(current *models.AdvancedOutreachSettings) error {
+		settings, err := mergeSettingsMap(current, patch)
+		if err != nil {
+			return err
+		}
+		settings.Normalize()
+		if err := settings.Validate(); err != nil {
+			return errx.NewWithIdentifier(errx.BadRequest, "invalid_setting", err.Error())
+		}
+		if err := inboxtag.ValidateQuestions(settings.InboxTagging.Questions, current.InboxTagging.Questions); err != nil {
+			return errx.NewWithIdentifier(errx.BadRequest, "invalid_setting", err.Error())
+		}
+		*current = *settings
+		return nil
+	})
+	return toErrx(err)
 }
 
 func (s *service) GetCampaignSettings(ctx context.Context, campaignID uuid.UUID) (*models.CampaignAdvancedSettings, *errx.Error) {
@@ -486,52 +493,68 @@ func mergeSettings(base, override *models.AdvancedOutreachSettings) (*models.Adv
 		return &copy, nil
 	}
 
-	baseRaw, err := json.Marshal(base)
-	if err != nil {
-		return nil, err
-	}
 	overrideRaw, err := json.Marshal(override)
 	if err != nil {
 		return nil, err
 	}
 
-	var baseMap map[string]interface{}
 	var overrideMap map[string]interface{}
-	if err := json.Unmarshal(baseRaw, &baseMap); err != nil {
+	overrideDecoder := json.NewDecoder(bytes.NewReader(overrideRaw))
+	overrideDecoder.UseNumber()
+	if err := overrideDecoder.Decode(&overrideMap); err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(overrideRaw, &overrideMap); err != nil {
+	return mergeSettingsMap(base, overrideMap)
+}
+
+func mergeSettingsMap(base *models.AdvancedOutreachSettings, overrideMap map[string]any) (*models.AdvancedOutreachSettings, error) {
+	baseRaw, err := json.Marshal(base)
+	if err != nil {
 		return nil, err
 	}
-	mergedMap := mergeMap(baseMap, overrideMap)
-	outRaw, err := json.Marshal(mergedMap)
+	var baseMap map[string]any
+	baseDecoder := json.NewDecoder(bytes.NewReader(baseRaw))
+	baseDecoder.UseNumber()
+	if err := baseDecoder.Decode(&baseMap); err != nil {
+		return nil, err
+	}
+	if err := mergeSettingsFields(baseMap, overrideMap, ""); err != nil {
+		return nil, err
+	}
+	outRaw, err := json.Marshal(baseMap)
 	if err != nil {
 		return nil, err
 	}
 	var out models.AdvancedOutreachSettings
-	if err := json.Unmarshal(outRaw, &out); err != nil {
+	if err := errx.DecodeStrictJSON(bytes.NewReader(outRaw), &out, "The settings object contains an unknown field. Check the names returned by GET /outreach/settings."); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-func mergeMap(base, override map[string]interface{}) map[string]interface{} {
-	out := make(map[string]interface{}, len(base))
-	for k, v := range base {
-		out[k] = v
-	}
-	for k, ov := range override {
-		if ovm, ok := ov.(map[string]interface{}); ok {
-			if bv, exists := out[k]; exists {
-				if bvm, ok := bv.(map[string]interface{}); ok {
-					out[k] = mergeMap(bvm, ovm)
-					continue
-				}
+func mergeSettingsFields(dst, changes map[string]any, prefix string) *errx.Error {
+	for key, value := range changes {
+		// JSON null otherwise decodes to false, zero or "" for scalar settings.
+		// Lists can be nil in older responses, and custom holds arbitrary JSON.
+		if !strings.HasPrefix(prefix, "custom.") && key != strings.ToLower(key) {
+			return errx.New(errx.BadRequest, "Use the exact setting names returned by GET /outreach/settings.")
+		}
+		if value == nil && !strings.HasPrefix(prefix, "custom.") {
+			switch dst[key].(type) {
+			case bool, json.Number, string:
+				return errx.New(errx.BadRequest, "The setting "+prefix+key+" cannot be null.")
 			}
 		}
-		out[k] = ov
+		current, object := dst[key].(map[string]any)
+		if patch, ok := value.(map[string]any); ok && object {
+			if err := mergeSettingsFields(current, patch, prefix+key+"."); err != nil {
+				return err
+			}
+			continue
+		}
+		dst[key] = value
 	}
-	return out
+	return nil
 }
 
 func (s *service) ShouldSuppressRecipient(ctx context.Context, organizationID uuid.UUID, recipient string) (bool, string, *errx.Error) {
@@ -804,21 +827,11 @@ func (s *service) unsubscribeLeadCopies(ctx context.Context, orgID, campaignID, 
 }
 
 func (s *service) Resubscribe(ctx context.Context, organizationID, contactID uuid.UUID) *errx.Error {
-	contact, cerr := s.contactRepo.GetByID(ctx, contactID)
-	if cerr != nil || contact == nil || contact.Email == "" {
+	err := s.repo.ResubscribeContact(ctx, organizationID, contactID)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return errx.New(errx.BadRequest, "invalid unsubscribe link")
 	}
-	// The contact must belong to the organization in the token.
-	if owned, oerr := s.contactRepo.GetByEmailAndOrganization(ctx, organizationID, contact.Email); oerr != nil || owned == nil {
-		return errx.New(errx.BadRequest, "invalid unsubscribe link")
-	}
-	if _, err := s.repo.DeleteSuppressionByEmail(ctx, organizationID, contact.Email, models.DeliverabilityEventUnsubscribe); err != nil {
-		return toErrx(err)
-	}
-	if err := s.contactRepo.SetSubscribedByEmail(ctx, organizationID, contact.Email, true); err != nil {
-		return toErrx(err)
-	}
-	return nil
+	return toErrx(err)
 }
 
 func (s *service) ListSuppressions(ctx context.Context, organizationID uuid.UUID, q string, beforeAt *time.Time, beforeID *uuid.UUID, limit int) ([]models.SuppressedRecipient, *errx.Error) {
@@ -829,11 +842,9 @@ func (s *service) ListSuppressions(ctx context.Context, organizationID uuid.UUID
 	return out, nil
 }
 
-// suppressionDomain matches a bare host ("acme.com", "mail.acme.co.uk").
-var suppressionDomain = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
-
 // AddSuppressions adds each value as an address, or as a domain when it has
-// no local part ("acme.com" or "@acme.com"). Unparseable values are reported
+// no local part ("acme.com" or "@acme.com"). A display name is dropped, so
+// what is stored is what the send gates compare. Other values are reported
 // back rather than failing the whole batch, because the batch is usually a
 // pasted list with a stray header or blank line in it.
 func (s *service) AddSuppressions(ctx context.Context, organizationID, actorID uuid.UUID, req *models.AddSuppressionsRequest) (*models.AddSuppressionsResult, *errx.Error) {
@@ -852,20 +863,15 @@ func (s *service) AddSuppressions(ctx context.Context, organizationID, actorID u
 	entries := make([]models.SuppressedRecipient, 0, len(req.Entries))
 	for _, e := range req.Entries {
 		raw := strings.TrimSpace(e.Value)
-		value := strings.ToLower(strings.TrimPrefix(raw, "@"))
-		if value == "" || seen[value] {
+		if strings.TrimPrefix(raw, "@") == "" {
 			continue
 		}
-		kind := models.SuppressionKindEmail
-		if strings.Contains(value, "@") {
-			if !validate.Email(value) {
-				res.Skipped = append(res.Skipped, raw)
-				continue
-			}
-		} else if suppressionDomain.MatchString(value) {
-			kind = models.SuppressionKindDomain
-		} else {
+		value, kind, ok := suppressvalue.Parse(raw)
+		if !ok {
 			res.Skipped = append(res.Skipped, raw)
+			continue
+		}
+		if seen[value] {
 			continue
 		}
 		seen[value] = true
@@ -890,18 +896,12 @@ func (s *service) AddSuppressions(ctx context.Context, organizationID, actorID u
 	}
 	// One transaction: a pasted list lands whole or not at all, so a failure
 	// part-way never leaves the caller guessing which half got in.
-	if err := s.repo.UpsertSuppressedRecipients(ctx, entries); err != nil {
+	added, err := s.repo.AddTeamSuppressions(ctx, entries)
+	if err != nil {
 		return nil, toErrx(err)
 	}
-	for _, e := range entries {
-		if e.Kind != models.SuppressionKindEmail {
-			continue
-		}
-		if err := s.contactRepo.SetSubscribedByEmail(ctx, organizationID, e.Email, false); err != nil {
-			log.Warn().Err(err).Msg("suppression: could not clear the contact's subscription flag")
-		}
-	}
-	res.Added = len(entries)
+	res.Added = added
+	res.Unchanged = len(entries) - added
 	return res, nil
 }
 
@@ -913,16 +913,12 @@ func (s *service) RemoveSuppression(ctx context.Context, organizationID, id uuid
 	if entry == nil {
 		return nil, errx.New(errx.NotFound, "suppression entry not found")
 	}
-	if _, err := s.repo.DeleteSuppressedRecipient(ctx, organizationID, id); err != nil {
+	deleted, err := s.repo.DeleteSuppressedRecipient(ctx, organizationID, id, entry.UpdatedAt)
+	if err != nil {
 		return nil, toErrx(err)
 	}
-	// Lifting an address's suppression restores the contact too; otherwise
-	// the send gate still refuses it on the subscription flag and the list
-	// says one thing while the contact says another.
-	if entry.Kind == models.SuppressionKindEmail {
-		if err := s.contactRepo.SetSubscribedByEmail(ctx, organizationID, entry.Email, true); err != nil {
-			log.Warn().Err(err).Msg("suppression: could not restore the contact's subscription flag")
-		}
+	if !deleted {
+		return nil, errx.New(errx.Conflict, "suppression entry changed, refresh the list before removing it")
 	}
 	return entry, nil
 }
@@ -1161,36 +1157,6 @@ func (s *service) stopCompanyLeads(ctx context.Context, account *models.Email, e
 			return nil
 		}
 	}
-}
-
-// maxThreadParents bounds how many ancestors of one reply are looked up.
-const maxThreadParents = 20
-
-// threadParentIDs is every Message-ID an inbound message answers: its
-// In-Reply-To, then its References from the newest back.
-func threadParentIDs(msg *models.EmailMessageStoreData) []string {
-	if msg == nil {
-		return nil
-	}
-	var refs []string
-	for _, v := range replyclassify.FlagHeaders(msg.Flags)["References"] {
-		refs = append(refs, strings.Fields(strings.ReplaceAll(v, ",", " "))...)
-	}
-	slices.Reverse(refs)
-	seen := map[string]bool{}
-	var out []string
-	for _, mid := range append(append([]string{}, msg.InReplyTo...), refs...) {
-		id := cleanMessageID(mid)
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		out = append(out, id)
-		if len(out) == maxThreadParents {
-			break
-		}
-	}
-	return out
 }
 
 // buildReplyHeaders synthesizes the header map the reply classifier's Layer 1
@@ -1516,7 +1482,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 
 	// First, try exact message threading via In-Reply-To, then References, so
 	// a colleague answering the lead's own reply still finds our send.
-	parents := threadParentIDs(msg)
+	parents := mailhdr.ThreadParentIDs(msg.InReplyTo, msg.Flags)
 	for _, candidate := range parents {
 		task, err := s.taskRepo.GetTaskByMessageID(ctx, candidate)
 		if err != nil || task == nil || task.TaskType != "campaign" {
@@ -1777,35 +1743,6 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 			if s.realtime != nil && account.OrganizationID != nil {
 				s.realtime.PublishEmailReplied(ctx, account.OrganizationID.String(), account.UserID, cID.String(), ctID.String(), sender, sID.String())
 			}
-
-			// Inbox agent (M10): best-effort, paid + opt-in checked inside. Drafts a
-			// suggested reply for this human reply, awaiting human approval in the
-			// unibox. Self-detaches, so it never blocks reply ingest.
-			if s.inboxAgent != nil && account.OrganizationID != nil {
-				ownerID, _ := uuid.Parse(account.UserID)
-				// An answer from a shared reply inbox leaves from the mailbox
-				// the contact wrote to, as the composer's does.
-				draftFrom := emailAccountID
-				if viaReplyTo && senderAccountID != nil {
-					draftFrom = *senderAccountID
-				}
-				s.inboxAgent.DraftForReply(ctx, models.InboxAgentReply{
-					OrganizationID:  *account.OrganizationID,
-					EmailAccountID:  draftFrom,
-					OwnerUserID:     ownerID,
-					SourceMessageID: msg.ID,
-					ThreadID:        msg.ThreadID,
-					Counterpart:     sender,
-					Subject:         msg.Subject,
-					Snippet:         msg.Snippet,
-					BodyText:        msg.BodyText,
-					InReplyTo:       msg.MessageID,
-					ContactID:       ctID,
-					CampaignID:      cID,
-					IntentClass:     replyResult.Class,
-					Confidence:      replyResult.Confidence,
-				})
-			}
 		}
 
 		// INSTANT reply trigger: if the contact's CURRENT step has a reply_* intent
@@ -1820,10 +1757,7 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		s.fireInstantActions(ctx, cID, ctID, sID, "reply")
 	}
 
-	// Everything above is detection, and a reply is a reply whatever the
-	// workspace automates on it. The switch governs only what follows:
-	// intents, holds, pauses, opt-outs, CRM tasks and the fan-out.
-	if !settings.ReplyIntent.Enabled {
+	if !settings.ReplyIntent.Enabled && s.inboxAgent == nil {
 		return nil
 	}
 
@@ -1846,17 +1780,39 @@ func (s *service) ProcessIncomingReply(ctx context.Context, emailAccountID uuid.
 		replyClaimToken = claimToken
 	}
 
-	// The recorded intent is the classifier's verdict, so a webhook, the
-	// timeline and a CRM task agree with the campaign's reply counts; the
-	// workspace's keyword lists decide only a reply nothing else decided.
-	intent, confidence, decided := verdictIntent(verdict)
-	if !decided {
-		intent, confidence = classifyReply(text, settings.ReplyIntent)
-	}
 	if !replyClaimCompleted {
 		if err := s.campaignProgressRepo.CompleteIncomingReply(ctx, emailAccountID, msg.ID, replyClaimToken); err != nil {
 			return toErrx(err)
 		}
+	}
+
+	// Drafting shares the durable reply claim and runs independently of reply automations.
+	if s.inboxAgent != nil && !replyclassify.IsAutomated(verdict.Class) {
+		ownerID, _ := uuid.Parse(account.UserID)
+		draft := models.InboxAgentReply{
+			OrganizationID: *account.OrganizationID, EmailAccountID: emailAccountID,
+			OwnerUserID: ownerID, SourceMailboxID: emailAccountID, SourceMessageID: msg.ID, ThreadID: msg.ThreadID,
+			Counterpart: sender, Subject: msg.Subject, Snippet: msg.Snippet, BodyText: msg.BodyText,
+			InReplyTo: msg.MessageID, IntentClass: verdict.Class, Confidence: verdict.Confidence,
+		}
+		if contactID != nil {
+			draft.ContactID = *contactID
+		}
+		if campaignID != nil && contactID != nil && sequenceID != nil {
+			draft.CampaignID = *campaignID
+			if viaReplyTo && senderAccountID != nil {
+				draft.EmailAccountID = *senderAccountID
+			}
+		}
+		s.inboxAgent.DraftForReply(ctx, draft)
+	}
+
+	if !settings.ReplyIntent.Enabled {
+		return nil
+	}
+	intent, confidence, decided := verdictIntent(verdict)
+	if !decided {
+		intent, confidence = classifyReply(text, settings.ReplyIntent)
 	}
 
 	var held *time.Time
@@ -2166,58 +2122,65 @@ func (s *service) holdOtherCampaigns(ctx context.Context, contactID, answered uu
 	return len(held) > 0, nil
 }
 
-// verifyEventOwnership refuses a deliverability event whose campaign, contact
-// or task belongs to another organization. Anything absent is fine; anything
-// present has to resolve inside the caller's workspace.
-func (s *service) verifyEventOwnership(ctx context.Context, organizationID uuid.UUID, req *models.IngestDeliverabilityEventRequest) *errx.Error {
+// Return the verified task when sender authorization required a mailbox lookup.
+func (s *service) verifyEventOwnership(ctx context.Context, organizationID uuid.UUID, req *models.IngestDeliverabilityEventRequest) (*repository.Task, *errx.Error) {
 	foreign := errx.New(errx.NotFound, "campaign, contact or task not found")
 
 	if req.CampaignID != nil {
 		campaign, err := s.campaignRepo.GetByID(ctx, *req.CampaignID)
 		if err != nil || campaign == nil || campaign.OrganizationID == nil || *campaign.OrganizationID != organizationID {
-			return foreign
+			return nil, foreign
 		}
 	}
 
 	if req.ContactID != nil {
 		owned, xerr := s.contactRepo.GetByIDsAndOrganization(ctx, organizationID, []uuid.UUID{*req.ContactID})
 		if xerr != nil || len(owned) == 0 {
-			return foreign
+			return nil, foreign
 		}
 	}
 
-	if req.TaskID != nil {
-		ct, err := s.taskRepo.GetCampaignTask(ctx, *req.TaskID)
-		switch {
-		case err == nil && ct != nil && ct.CampaignID != nil:
-			// The task names its own campaign, so the pair has to agree: a real
-			// task id combined with a different campaign id describes a step
-			// that does not exist.
-			if req.CampaignID != nil && *ct.CampaignID != *req.CampaignID {
-				return foreign
+	if req.TaskID == nil {
+		return nil, nil
+	}
+	ct, err := s.taskRepo.GetCampaignTask(ctx, *req.TaskID)
+	if err != nil {
+		return nil, toErrx(err)
+	}
+	if ct != nil && ct.CampaignID != nil {
+		if req.CampaignID != nil && *ct.CampaignID != *req.CampaignID {
+			return nil, foreign
+		}
+		if req.CampaignID == nil {
+			campaign, err := s.campaignRepo.GetByID(ctx, *ct.CampaignID)
+			if err != nil || campaign == nil || campaign.OrganizationID == nil || *campaign.OrganizationID != organizationID {
+				return nil, foreign
 			}
-			taskCampaign, cErr := s.campaignRepo.GetByID(ctx, *ct.CampaignID)
-			if cErr != nil || taskCampaign == nil || taskCampaign.OrganizationID == nil || *taskCampaign.OrganizationID != organizationID {
-				return foreign
-			}
-		default:
-			// Not every task belongs to a campaign: a test send and an inbound
-			// bounce resolved by message id both reach here with a task that has
-			// no campaign row. Those still have to belong to the caller, so
-			// fall back to the mailbox that owns the task rather than refusing
-			// and silently dropping real bounce processing.
-			task, tErr := s.taskRepo.GetTask(ctx, *req.TaskID)
-			if tErr != nil || task == nil {
-				return foreign
-			}
-			account, aErr := s.emailRepo.GetByID(ctx, task.EmailAccountID)
-			if aErr != nil || account == nil || account.OrganizationID == nil || *account.OrganizationID != organizationID {
-				return foreign
-			}
+		}
+		if req.AllowedMailboxes == nil {
+			return nil, nil
 		}
 	}
 
-	return nil
+	// Non-campaign tasks and mailbox-limited callers need the original sender.
+	task, err := s.taskRepo.GetTask(ctx, *req.TaskID)
+	if err != nil || task == nil || task.EmailAccountID == uuid.Nil {
+		return nil, foreign
+	}
+	account, accountErr := s.emailRepo.GetByID(ctx, task.EmailAccountID)
+	if accountErr != nil || account == nil || account.OrganizationID == nil || *account.OrganizationID != organizationID {
+		return nil, foreign
+	}
+	if req.AllowedMailboxes != nil {
+		if !slices.Contains(req.AllowedMailboxes, task.EmailAccountID) {
+			return nil, errx.New(errx.Forbidden, "email account is not allowed for this API key")
+		}
+		// A campaign can rotate senders until the send is complete.
+		if task.TaskType == "campaign" && task.Status != "completed" {
+			return nil, errx.New(errx.Conflict, "campaign task must be completed before recording sender feedback")
+		}
+	}
+	return task, nil
 }
 
 func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID uuid.UUID, req *models.IngestDeliverabilityEventRequest) *errx.Error {
@@ -2246,7 +2209,8 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 	// each has to be resolved inside the caller's workspace before this event is
 	// allowed to move progress counters, A/B assignment, the auto-pause breaker
 	// or warmup health.
-	if xerr := s.verifyEventOwnership(ctx, organizationID, req); xerr != nil {
+	task, xerr := s.verifyEventOwnership(ctx, organizationID, req)
+	if xerr != nil {
 		return xerr
 	}
 
@@ -2421,8 +2385,10 @@ func (s *service) IngestDeliverabilityEvent(ctx context.Context, organizationID 
 	chargesSender := eventType == models.DeliverabilityEventComplaint ||
 		eventType == models.DeliverabilityEventBounce && cause != string(dsn.CauseMailboxFull) && cause != string(dsn.CauseTransient)
 	if s.warmupService != nil && req.TaskID != nil && chargesSender {
-		task, tErr := s.taskRepo.GetTask(ctx, *req.TaskID)
-		if tErr == nil && task != nil {
+		if task == nil {
+			task, err = s.taskRepo.GetTask(ctx, *req.TaskID)
+		}
+		if err == nil && task != nil {
 			if _, err := s.warmupService.ApplySpamReport(ctx, task.EmailAccountID, task.EmailAccountID, req.IdempotencyKey, string(eventType)); err != nil {
 				return err
 			}
@@ -2515,8 +2481,8 @@ func (s *service) evaluateCampaignBreaker(ctx context.Context, orgID, campaignID
 	sent, bounced, complained := 0, 0, 0
 	if rolling, err := s.campaignProgressRepo.GetCampaignRollingRates(ctx, campaignID, time.Now().Add(-campaignBreakerWindow)); err == nil && rolling != nil && rolling.Sent >= campaignBreakerMinSample {
 		sent, bounced, complained = rolling.Sent, rolling.Bounced, rolling.Complained
-	} else if progress, pErr := s.campaignProgressRepo.GetCampaignProgress(ctx, campaignID); pErr == nil && progress != nil {
-		sent, bounced, complained = progress.EmailsSent, progress.EmailsBounced, progress.EmailsComplained
+	} else if all, aErr := s.campaignProgressRepo.GetCampaignRollingRates(ctx, campaignID, time.Time{}); aErr == nil && all != nil {
+		sent, bounced, complained = all.Sent, all.Bounced, all.Complained
 	}
 
 	// Not enough delivered volume yet to judge — never pause on a tiny sample.
@@ -2703,6 +2669,9 @@ func (s *service) ReplayDeadLetter(ctx context.Context, organizationID, deadLett
 	}
 	if dlq.TaskType != "campaign" || task.TaskType != "campaign" {
 		return errx.New(errx.Conflict, "send dead letters require authoritative outcome evidence and cannot be replayed")
+	}
+	if dlq.Status == "replayed" {
+		return errx.New(errx.Conflict, "dead letter was already replayed")
 	}
 	_, handled, rerr := s.replayCampaignPass(ctx, task)
 	if rerr != nil {

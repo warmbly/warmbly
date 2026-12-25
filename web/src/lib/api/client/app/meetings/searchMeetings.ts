@@ -8,6 +8,7 @@ export default async function searchMeetings(
     filters: MeetingsSearch,
     cursor?: string | null,
     limit = 50,
+    signal?: AbortSignal,
 ): Promise<MeetingsPage> {
     const qs = new URLSearchParams();
     if (filters.timeframe) qs.set("timeframe", filters.timeframe);
@@ -21,5 +22,6 @@ export default async function searchMeetings(
         method: "GET",
         url: `/meetings${suffix}`,
         authorization: true,
+        signal,
     });
 }

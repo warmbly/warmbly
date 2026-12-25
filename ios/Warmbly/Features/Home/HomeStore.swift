@@ -21,30 +21,92 @@ struct HomeWindow {
     var clickRate: Double? { sent > 0 ? Double(clicks) / Double(sent) * 100 : nil }
 }
 
+/// What Home may read, resolved from the session for each load.
+struct HomeAccess: Equatable {
+    /// Workspace analytics (`/analytics/*`, View analytics).
+    var analytics: Bool
+    /// `GET /emails` takes View campaigns beside Manage mailboxes.
+    var mailboxList: Bool
+    /// Manage mailboxes: the allowance (and its connected count) and the way to connect one.
+    var manageMailboxes: Bool
+    var crm: Bool
+    var advisor: Bool
+}
+
 /// Home pulse: the week's dashboard, a two-week daily trend for the deltas,
 /// the mailbox fleet, and what is due today. Sections degrade when a
-/// permission is missing.
+/// permission is missing, and say so when a read fails rather than showing zero.
+///
+/// Connected and health totals are workspace-wide; warming and flagged rows cover the first page only, and say so.
 @MainActor
 @Observable
 final class HomeStore {
     private(set) var dashboard: DashboardAnalytics?
     private(set) var days: [TrendDay] = []
+    /// The first page of mailboxes, newest first.
     private(set) var accounts: [EmailAccount] = []
+    /// Health for the loaded mailboxes only.
     private(set) var statuses: [String: AccountAnalytics] = [:]
+    /// The server's total for `GET /emails`.
     private(set) var accountTotal: Int?
+    /// More mailboxes exist than the first page holds.
+    private(set) var accountsPartial = false
+    /// Every loaded mailbox's health was read.
+    private(set) var statusesComplete = false
+    /// Connected mailboxes from the allowance, for a member who manages mailboxes but may not list them.
+    private(set) var allowanceUsed: Int?
     private(set) var tasks: [CRMTask] = []
     private(set) var meetings: [CRMMeeting] = []
     private(set) var hasLoaded = false
+    /// Open Advisor recommendations at high or critical severity.
+    private(set) var advisorUrgent = 0
+    /// Section reads that failed on the last load; the figures they feed are shown as unknown.
+    private(set) var mailboxError: String?
+    private(set) var analyticsError: String?
+    private(set) var crmError: String?
+    /// The member and workspace the figures were read for.
+    private(set) var owner: WorkspaceOwner?
 
-    var warmingCount: Int { accounts.filter(\.isWarmingActive).count }
-    var issueCount: Int {
-        accounts.filter { statuses[$0.id]?.health?.hasIssue == true }.count
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var access: HomeAccess?
+
+    private static let pageSize = 200
+
+    // MARK: Mailbox figures
+
+    /// Connected mailboxes in the workspace, or nil when no read covered it.
+    var mailboxTotal: Int? {
+        if let accountTotal { return accountTotal }
+        guard access?.mailboxList == true else { return allowanceUsed }
+        // Without a server total the loaded rows are the count only when they are the whole list.
+        return hasLoaded && mailboxError == nil && !accountsPartial ? accounts.count : nil
     }
 
-    /// The last seven days and the seven before them.
-    var thisWeek: HomeWindow { HomeWindow(days.suffix(7)) }
-    var lastWeek: HomeWindow { HomeWindow(days.prefix(max(0, days.count - 7))) }
-    var hasTrend: Bool { days.contains { $0.sent > 0 || $0.replies > 0 } }
+    /// The mailbox list read in full or in part; false while unknown (failed or not allowed).
+    var mailboxesRead: Bool { access?.mailboxList == true && hasLoaded && (mailboxError == nil || !accounts.isEmpty) }
+
+    /// Warming among the loaded rows; a floor while `accountsPartial`.
+    var warmingCount: Int { accounts.filter(\.isWarmingActive).count }
+
+    /// Health split from the dashboard summary, or from loaded rows when they are the whole fleet; nil is unknown, never healthy.
+    var healthCounts: (healthy: Int, watch: Int, failing: Int)? {
+        if let health = dashboard?.accountHealth, health.totalAccounts != nil {
+            return (health.healthyAccounts ?? 0, health.warningAccounts ?? 0, health.errorAccounts ?? 0)
+        }
+        guard access?.analytics == true, mailboxError == nil, !accountsPartial, statusesComplete else { return nil }
+        let all = accounts.compactMap { statuses[$0.id]?.health?.status }
+        return (all.count { $0 != "warning" && $0 != "error" }, all.count { $0 == "warning" }, all.count { $0 == "error" })
+    }
+
+    /// Mailboxes needing attention across the workspace, or nil when unknown.
+    var issueCount: Int? { healthCounts.map { $0.watch + $0.failing } }
+
+    /// Flagged mailboxes among the loaded rows, with health, worst first.
+    var flaggedAccounts: [EmailAccount] {
+        accounts
+            .filter { statuses[$0.id]?.health?.hasIssue == true }
+            .sorted { (statuses[$0.id]?.health?.score ?? 100) < (statuses[$1.id]?.health?.score ?? 100) }
+    }
 
     /// Mailboxes with problems first, so the short list shows what matters.
     var accountsByUrgency: [EmailAccount] {
@@ -56,52 +118,213 @@ final class HomeStore {
         }
     }
 
-    func load(_ api: APIClient, analytics: Bool, emails: Bool, crm: Bool) async {
-        async let dashboardTask: DashboardAnalytics? = analytics
-            ? try? api.get("analytics/dashboard", query: ["period": "7d"])
-            : nil
-        async let monthTask: DashboardAnalytics? = analytics
-            ? try? api.get("analytics/dashboard", query: ["period": "30d"])
-            : nil
-        async let accountsTask: ListResponse<EmailAccount>? = emails
-            ? try? api.get("emails", query: ["limit": "200"])
-            : nil
-        async let statusTask: ListResponse<AccountAnalytics>? = analytics
-            ? try? api.get("analytics/accounts")
-            : nil
-        async let tasksTask: CRMPage<CRMTask>? = crm
-            ? try? api.post("crm/tasks/search", body: CRMTaskSearchBody(sortBy: "due_date"), query: ["limit": "100"])
-            : nil
-        async let meetingsTask: CRMPage<CRMMeeting>? = crm
-            ? try? api.get("meetings", query: ["limit": "30", "timeframe": "upcoming"])
-            : nil
+    /// The last seven days and the seven before them.
+    var thisWeek: HomeWindow { HomeWindow(days.suffix(7)) }
+    var lastWeek: HomeWindow { HomeWindow(days.prefix(max(0, days.count - 7))) }
+    var hasTrend: Bool { days.contains { $0.sent > 0 || $0.replies > 0 } }
 
-        let (dash, month, accountPage, statusPage, taskPage, meetingPage) = await (
-            dashboardTask, monthTask, accountsTask, statusTask, tasksTask, meetingsTask
-        )
-        let endOfToday = Calendar.current.startOfDay(for: .now).addingTimeInterval(86400)
+    // MARK: Loading
+
+    /// Forgets everything read for another member, workspace or set of permissions.
+    func reset() {
+        generation += 1
+        dashboard = nil
+        days = []
+        accounts = []
+        statuses = [:]
+        accountTotal = nil
+        accountsPartial = false
+        statusesComplete = false
+        allowanceUsed = nil
+        tasks = []
+        meetings = []
+        advisorUrgent = 0
+        mailboxError = nil
+        analyticsError = nil
+        crmError = nil
+        hasLoaded = false
+        access = nil
+    }
+
+    /// Reads each permitted section for its starting workspace; stale loads are discarded and disallowed sections cleared.
+    func load(_ api: APIClient, access: HomeAccess, owner: WorkspaceOwner?) async {
+        if owner != self.owner {
+            reset()
+            self.owner = owner
+        } else if let previous = self.access, previous != access {
+            reset()
+        }
+        guard let owner else { return }
+        generation += 1
+        let gen = generation
+
+        async let advisorTask: Result<WorkspaceValue, Error>? = access.advisor
+            ? Self.attempt(owner) { try await api.get("advisor/summary") } : nil
+        async let dashboardTask: Result<DashboardAnalytics, Error>? = access.analytics
+            ? Self.attempt(owner) { try await api.get("analytics/dashboard", query: ["period": "7d"]) } : nil
+        async let monthTask: Result<DashboardAnalytics, Error>? = access.analytics
+            ? Self.attempt(owner) { try await api.get("analytics/dashboard", query: ["period": "30d"]) } : nil
+        async let fleetTask: HomeFleetRead? = access.mailboxList
+            ? Self.readFleet(api, owner: owner, statuses: access.analytics) : nil
+        async let allowanceTask: Result<MailboxAllowance, Error>? = access.manageMailboxes && !access.mailboxList
+            ? Self.attempt(owner) { try await api.get("emails/allowance") } : nil
+        async let tasksTask: Result<CRMPage<CRMTask>, Error>? = access.crm
+            ? Self.attempt(owner) {
+                try await api.post("crm/tasks/search", body: CRMTaskSearchBody(sortBy: "due_date"), query: ["limit": "100"])
+            } : nil
+        async let meetingsTask: Result<CRMPage<CRMMeeting>, Error>? = access.crm
+            ? Self.attempt(owner) { try await api.get("meetings", query: ["limit": "30", "timeframe": "upcoming"]) } : nil
+
+        let (dash, month, fleet, allowance) = await (dashboardTask, monthTask, fleetTask, allowanceTask)
+        let (taskPage, meetingPage, advisorResult) = await (tasksTask, meetingsTask, advisorTask)
+        guard gen == generation, owner == self.owner else { return }
+
+        // Local days: the next midnight by the calendar, so a DST change never shifts it by an hour.
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: .now)
+        let endOfToday = calendar.date(byAdding: .day, value: 1, to: startOfToday) ?? startOfToday.addingTimeInterval(86400)
         withAnimation(.snappy) {
-            dashboard = dash
-            days = Self.lastFourteenDays(month?.dailyTrend ?? dash?.dailyTrend ?? [])
-            if let accountPage {
-                accounts = accountPage.data
-                accountTotal = (accountPage.pagination?.total).map(Int.init) ?? accountPage.data.count
+            self.access = access
+            // Analytics: the week, the fortnight trend and the workspace health summary.
+            if access.analytics {
+                switch dash {
+                case let .success(value)?:
+                    dashboard = value
+                    analyticsError = nil
+                case let .failure(error)?:
+                    if !Self.isCancellation(error) { analyticsError = error.localizedDescription }
+                case nil:
+                    break
+                }
+                if case let .success(value)? = month {
+                    days = Self.lastFourteenDays(value.dailyTrend ?? [])
+                } else if let dashboard {
+                    days = Self.lastFourteenDays(dashboard.dailyTrend ?? [])
+                }
+            } else {
+                dashboard = nil
+                days = []
+                analyticsError = nil
             }
-            if let statusPage {
-                statuses = Dictionary(statusPage.data.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+
+            // Mailboxes: the first page with its health, or the allowance's count without the list.
+            if access.mailboxList, let fleet {
+                switch fleet.page {
+                case let .success(page):
+                    accounts = page.data
+                    accountTotal = page.pagination?.total.map(Int.init)
+                    accountsPartial = page.pagination?.nextCursor != nil || page.pagination?.hasMore == true
+                    statuses = fleet.statuses
+                    statusesComplete = access.analytics && fleet.statusesComplete
+                    mailboxError = nil
+                case let .failure(error):
+                    if !Self.isCancellation(error) {
+                        mailboxError = (error as? APIError)?.httpStatusForMailbox == 403
+                            ? "Your role here can't list mailboxes."
+                            : error.localizedDescription
+                    }
+                }
+                allowanceUsed = nil
+            } else {
+                accounts = []
+                statuses = [:]
+                accountTotal = nil
+                accountsPartial = false
+                statusesComplete = false
+                if access.manageMailboxes, let allowance {
+                    switch allowance {
+                    case let .success(value):
+                        allowanceUsed = value.used
+                        mailboxError = nil
+                    case let .failure(error):
+                        if !Self.isCancellation(error) { mailboxError = error.localizedDescription }
+                    }
+                } else if !access.manageMailboxes {
+                    allowanceUsed = nil
+                    mailboxError = nil
+                }
             }
-            if let taskPage {
-                tasks = taskPage.items
-                    .filter { !$0.isDone && ($0.dueDate ?? .distantFuture) < endOfToday }
-                    .sorted { ($0.dueDate ?? .distantFuture) < ($1.dueDate ?? .distantFuture) }
+
+            // Today: tasks due by the end of the local day, and today's meetings.
+            if access.crm {
+                var failed: Error?
+                switch taskPage {
+                case let .success(page)?:
+                    tasks = page.items
+                        .filter { !$0.isDone && ($0.dueDate ?? .distantFuture) < endOfToday }
+                        .sorted { ($0.dueDate ?? .distantFuture) < ($1.dueDate ?? .distantFuture) }
+                case let .failure(error)?:
+                    failed = error
+                case nil:
+                    break
+                }
+                switch meetingPage {
+                case let .success(page)?:
+                    meetings = page.items
+                        .filter { $0.isToday && $0.status != "canceled" }
+                        .sorted { ($0.scheduledFor ?? .distantFuture) < ($1.scheduledFor ?? .distantFuture) }
+                case let .failure(error)?:
+                    failed = failed ?? error
+                case nil:
+                    break
+                }
+                if let failed {
+                    if !Self.isCancellation(failed) { crmError = failed.localizedDescription }
+                } else {
+                    crmError = nil
+                }
+            } else {
+                tasks = []
+                meetings = []
+                crmError = nil
             }
-            if let meetingPage {
-                meetings = meetingPage.items
-                    .filter { $0.isToday && $0.status != "canceled" }
-                    .sorted { ($0.scheduledFor ?? .distantFuture) < ($1.scheduledFor ?? .distantFuture) }
+
+            if access.advisor {
+                if case let .success(value)? = advisorResult {
+                    let summary = value.record
+                    advisorUrgent = summary.int("critical") + summary.int("high")
+                }
+            } else {
+                advisorUrgent = 0
             }
             hasLoaded = true
         }
+    }
+
+    /// The first mailbox page with health for exactly those rows (one `email_ids` call, max 200 ids).
+    private static func readFleet(_ api: APIClient, owner: WorkspaceOwner, statuses wantsStatuses: Bool) async -> HomeFleetRead {
+        let page = await attempt(owner) {
+            try await api.get("emails", query: ["limit": "\(pageSize)"]) as ListResponse<EmailAccount>
+        }
+        guard wantsStatuses, case let .success(list) = page, !list.data.isEmpty else {
+            return HomeFleetRead(page: page, statuses: [:], statusesComplete: true)
+        }
+        let ids = list.data.prefix(pageSize).map(\.id)
+        let result = await attempt(owner) {
+            try await api.get(
+                "analytics/accounts",
+                query: ["email_ids": ids.joined(separator: ","), "limit": "\(ids.count)"]
+            ) as ListResponse<AccountAnalytics>
+        }
+        guard case let .success(statusPage) = result else {
+            return HomeFleetRead(page: page, statuses: [:], statusesComplete: false)
+        }
+        let map = Dictionary(statusPage.data.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        return HomeFleetRead(page: page, statuses: map, statusesComplete: true)
+    }
+
+    private static func attempt<T: Sendable>(_ owner: WorkspaceOwner, _ operation: () async throws -> T) async -> Result<T, Error> {
+        do {
+            return .success(try await WorkspaceContext.$owner.withValue(owner) { try await operation() })
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let scope = error as? RequestScopeError, scope != .serverChanged { return true }
+        return (error as? URLError)?.code == .cancelled
     }
 
     /// The trend only lists days with data; fill a continuous fortnight.
@@ -119,6 +342,13 @@ final class HomeStore {
         }
         return TrendDay.lastDays(14, values: values)
     }
+}
+
+/// The mailbox half of a Home load: the first page and the health read for it.
+struct HomeFleetRead: Sendable {
+    var page: Result<ListResponse<EmailAccount>, Error>
+    var statuses: [String: AccountAnalytics]
+    var statusesComplete: Bool
 }
 
 // MARK: - Pieces

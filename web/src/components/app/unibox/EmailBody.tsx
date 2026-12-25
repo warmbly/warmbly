@@ -17,7 +17,7 @@
 // pixel cannot learn when, where or in what client a message was read.
 
 import React from "react";
-import { ImageOffIcon, MoreHorizontalIcon } from "lucide-react";
+import { ImageOffIcon, MoreHorizontalIcon, MoveHorizontalIcon, ZoomInIcon } from "lucide-react";
 import { hasRemoteContent, plainToDisplayHtml } from "@/lib/email/body";
 import { isSafeLinkHref } from "@/lib/safeUrl";
 import { useAppStore } from "@/stores";
@@ -26,9 +26,10 @@ import { cn } from "@/lib/utils";
 interface EmailBodyProps {
     html?: string | null;
     plain?: string | null;
-    // Hold back remote content until the reader loads it. Set for mail other
-    // people wrote; previews of the user's own drafts leave it off.
+    // Synced messages require consent, including sent copies. Local previews can opt out.
     blockRemote?: boolean;
+    // Keep tracking pixels, click redirects and unsubscribe links inert in a sent copy.
+    readOnly?: boolean;
     // App styles for markers a preview adds to its own copy, after the defaults.
     extraCss?: string;
 }
@@ -114,8 +115,15 @@ const DOCUMENT_CSS = `
     border-left: 2px solid #e2e8f0;
     color: #475569;
   }
-  pre { white-space: pre-wrap; }
+  pre { white-space: pre-wrap !important; overflow-wrap: anywhere !important; }
+  html[data-wrap] body, html[data-wrap] body * {
+    text-wrap: wrap !important;
+    overflow-wrap: anywhere !important;
+  }
 `;
+
+// Keep ordinary newsletters fitted, but never shrink a message below half size by default.
+const MIN_AUTO_SCALE = 0.5;
 
 // The dark theme reads unstyled mail in the app's own colours. Anything that
 // sets a colour or background of its own was designed on white, so it keeps
@@ -149,16 +157,16 @@ function shell(csp: string, dark: boolean, extraCss = ""): string {
 const LINK_ATTRS = ["href", "xlink:href", "action", "formaction"];
 
 // Drops every link target whose scheme a link may not open (javascript:, data:, ...).
-function neutralizeLinks(doc: Document) {
+function neutralizeLinks(doc: Document, readOnly: boolean) {
     doc.querySelectorAll("*").forEach((el) => {
         for (const name of LINK_ATTRS) {
             const value = el.getAttribute(name);
-            if (value !== null && !isSafeLinkHref(value)) el.removeAttribute(name);
+            if (value !== null && (readOnly || !isSafeLinkHref(value))) el.removeAttribute(name);
         }
     });
 }
 
-function buildDocument(body: string, csp: string, dark: boolean, extraCss = ""): string {
+function buildDocument(body: string, csp: string, dark: boolean, extraCss: string, readOnly: boolean): string {
     // Our shell goes FIRST in the parsed document's real head, so the
     // message's own stylesheet comes after it and wins on everything but the
     // containment rules, and nothing in the markup (a commented-out <head>,
@@ -169,14 +177,26 @@ function buildDocument(body: string, csp: string, dark: boolean, extraCss = ""):
         "text/html",
     );
     doc.head.insertAdjacentHTML("afterbegin", shell(csp, dark, extraCss));
-    neutralizeLinks(doc);
+    neutralizeLinks(doc, readOnly);
+    if (csp === CSP_BLOCKED) {
+        // Show the description without a broken-image icon while waiting for consent.
+        doc.querySelectorAll("picture source[srcset], img[srcset]").forEach((el) => {
+            if (/(?:^|[\s,])(?:https?:)?\/\//i.test(el.getAttribute("srcset") ?? "")) el.removeAttribute("srcset");
+        });
+        doc.querySelectorAll("img").forEach((img) => {
+            const src = img.getAttribute("src")?.trim();
+            if (!img.srcset && (!src || /^(?:https?:)?\/\//i.test(src))) img.replaceWith(doc.createTextNode(img.alt));
+        });
+    }
     return `${doc.doctype ? "<!doctype html>" : ""}${doc.documentElement.outerHTML}`;
 }
 
-export default function EmailBody({ html, plain, blockRemote = false, extraCss = "" }: EmailBodyProps) {
+export default function EmailBody({ html, plain, blockRemote = false, readOnly = false, extraCss = "" }: EmailBodyProps) {
     const frameRef = React.useRef<HTMLIFrameElement>(null);
     const viewportRef = React.useRef<HTMLDivElement>(null);
     const [showQuoted, setShowQuoted] = React.useState(false);
+    const [{ fit, height, actual }, setLayout] = React.useState({ fit: 1, height: 80, actual: false });
+    const sizeChoice = React.useRef<{ body: string; actual: boolean } | null>(null);
 
     // The message body, before the shell. Split from srcDoc so toggling the
     // quote does not re-run the plain-text conversion.
@@ -196,13 +216,13 @@ export default function EmailBody({ html, plain, blockRemote = false, extraCss =
     const quotes = React.useMemo(() => prepareQuotes(body), [body]);
     const hasQuote = quotes.hasQuote;
     const remote = React.useMemo(() => blockRemote && hasRemoteContent(body), [blockRemote, body]);
-    const csp = blockRemote && !remoteLoaded ? CSP_BLOCKED : CSP_LOADED;
+    const csp = readOnly || (blockRemote && !remoteLoaded) ? CSP_BLOCKED : CSP_LOADED;
     const darkTheme = useAppStore((s) => s.resolvedTheme === "dark");
     const designed = React.useMemo(() => isDesignedEmail(body), [body]);
     const darkDocument = darkTheme && !designed;
     const srcDoc = React.useMemo(
-        () => (body ? buildDocument(showQuoted ? quotes.expanded : quotes.collapsed, csp, darkDocument, extraCss) : ""),
-        [body, quotes, showQuoted, csp, darkDocument, extraCss],
+        () => (body ? buildDocument(showQuoted ? quotes.expanded : quotes.collapsed, csp, darkDocument, extraCss, readOnly) : ""),
+        [body, quotes, showQuoted, csp, darkDocument, extraCss, readOnly],
     );
 
     // Measure at the available width first; scale only layouts that cannot reflow.
@@ -215,14 +235,26 @@ export default function EmailBody({ html, plain, blockRemote = false, extraCss =
         frame.style.width = `${available}px`;
         // Document scrollHeight includes the viewport, so remove its previous floor.
         frame.style.height = "0px";
-        const width = Math.max(available, doc.body.scrollWidth, doc.documentElement.scrollWidth);
+        const contentWidth = () => Math.max(available, doc.body.scrollWidth, doc.documentElement.scrollWidth);
+        doc.documentElement.style.removeProperty("max-width");
+        doc.documentElement.removeAttribute("data-wrap");
+        let width = contentWidth();
+        if (width > available) {
+            // A single nowrap diagnostic header can otherwise shrink the entire delivery report.
+            doc.documentElement.setAttribute("data-wrap", "");
+            width = contentWidth();
+        }
+        const fit = available / width;
+        const choice = sizeChoice.current;
+        const actual = fit < 1 && (choice?.body === body ? choice.actual : fit < MIN_AUTO_SCALE);
         if (width > available) frame.style.width = `${width}px`;
+        // Keep paragraphs wrapped to the pane even when a fixed table needs sideways scrolling.
+        if (actual) doc.documentElement.style.setProperty("max-width", `${available}px`, "important");
         const height = Math.ceil(Math.max(doc.body.scrollHeight, doc.documentElement.scrollHeight));
-        const scale = available / width;
         frame.style.height = `${height}px`;
-        frame.style.transform = scale < 1 ? `scale(${scale})` : "";
-        viewport.style.height = `${Math.ceil(height * scale)}px`;
-    }, []);
+        setLayout((prev) => prev.fit === fit && prev.height === height && prev.actual === actual
+            ? prev : { fit, height, actual });
+    }, [body]);
 
     const observerRef = React.useRef<ResizeObserver | null>(null);
     const animationRef = React.useRef<number | null>(null);
@@ -283,13 +315,14 @@ export default function EmailBody({ html, plain, blockRemote = false, extraCss =
         );
     }
 
+    const wide = fit < 1;
     return (
         <>
-            {remote && !remoteLoaded && (
+            {remote && !readOnly && !remoteLoaded && (
                 <div className="mb-2 flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11.5px] text-slate-500">
                     <ImageOffIcon className="w-3.5 h-3.5 shrink-0 text-slate-400" />
                     <span className="flex-1 min-w-0">
-                        Remote images are hidden, so the sender can't see when you read this.
+                        Remote images are hidden for your privacy.
                     </span>
                     <button
                         type="button"
@@ -300,8 +333,31 @@ export default function EmailBody({ html, plain, blockRemote = false, extraCss =
                     </button>
                 </div>
             )}
+            {wide && (
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 rounded-md bg-slate-50 pl-2.5 pr-1 text-[12px] text-slate-600">
+                    <span>{actual ? "Scroll sideways to read more" : "Fitted to width"}</span>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            sizeChoice.current = { body, actual: !actual };
+                            measure();
+                        }}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded px-2 font-medium text-sky-700 hover:bg-sky-50 focus-visible:outline-2 focus-visible:outline-sky-600"
+                    >
+                        {actual ? <MoveHorizontalIcon className="size-3.5" /> : <ZoomInIcon className="size-3.5" />}
+                        {actual ? "Fit to width" : "Actual size"}
+                    </button>
+                </div>
+            )}
             <div className={cn("min-w-0", darkTheme && designed && "theme-light rounded-md bg-white p-3")}>
-                <div ref={viewportRef} className="relative w-full overflow-hidden" style={{ height: "80px" }}>
+                <div
+                    ref={viewportRef}
+                    className={cn("relative w-full", actual ? "overflow-x-auto overflow-y-hidden focus-visible:outline-2 focus-visible:outline-sky-600" : "overflow-clip")}
+                    style={{ height: actual ? "auto" : Math.ceil(height * fit) }}
+                    role={actual ? "region" : undefined}
+                    aria-label={actual ? "Scrollable message" : undefined}
+                    tabIndex={actual ? 0 : undefined}
+                >
                     <iframe
                         key={srcDoc}
                         ref={frameRef}
@@ -309,11 +365,11 @@ export default function EmailBody({ html, plain, blockRemote = false, extraCss =
                         src="/mail-preview.html"
                         onLoad={onLoad}
                         // No allow-scripts: message markup can never run code.
-                        sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                        sandbox={readOnly ? "allow-same-origin" : "allow-same-origin allow-popups allow-popups-to-escape-sandbox"}
                         referrerPolicy="no-referrer"
                         scrolling="no"
-                        className="w-full border-0 block origin-top-left"
-                        style={{ height: "80px" }}
+                        className="block h-20 w-full origin-top-left border-0"
+                        style={{ transform: wide && !actual ? `scale(${fit})` : "" }}
                     />
                 </div>
             </div>

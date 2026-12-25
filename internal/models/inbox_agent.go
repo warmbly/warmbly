@@ -6,7 +6,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Inbox-agent draft statuses. A draft is inert until a human acts on it.
+// A pending draft without an automatic rule always requires review.
 const (
 	// AIDraftPending is a fresh draft awaiting human review in the unibox.
 	AIDraftPending = "pending"
@@ -16,10 +16,7 @@ const (
 	AIDraftDiscarded = "discarded"
 )
 
-// AIThreadDraft is a suggested reply the inbox agent drafted for an inbound
-// human reply, persisted awaiting a human Approve-and-send / Edit / Discard.
-// The agent never sends: approving is the only path that transmits, and it
-// reuses the normal unibox send.
+// Only a server-selected, owner-approved reply rule can queue an automatic reply.
 type AIThreadDraft struct {
 	ID             uuid.UUID `json:"id"`
 	OrganizationID uuid.UUID `json:"organization_id"`
@@ -34,14 +31,15 @@ type AIThreadDraft struct {
 	ToAddr          string     `json:"to_addr"`
 	Subject         string     `json:"subject"`
 	// InReplyTo is the RFC Message-Id of the inbound reply, referenced on send.
-	InReplyTo   string    `json:"in_reply_to"`
-	Body        string    `json:"body"`
-	IntentClass string    `json:"intent_class"`
-	Confidence  float64   `json:"confidence"`
-	Model       string    `json:"model"`
-	Status      string    `json:"status"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	InReplyTo      string    `json:"in_reply_to"`
+	Body           string    `json:"body"`
+	IntentClass    string    `json:"intent_class"`
+	AutomaticReply string    `json:"automatic_reply,omitempty"`
+	Confidence     float64   `json:"confidence"`
+	Model          string    `json:"model"`
+	Status         string    `json:"status"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // InboxAgentReply is the inbound-reply context handed to the inbox agent to
@@ -53,6 +51,8 @@ type InboxAgentReply struct {
 	EmailAccountID uuid.UUID
 	// OwnerUserID is the mailbox owner; the approved send goes out as them.
 	OwnerUserID uuid.UUID
+	// A shared reply inbox may differ from the account that will send the draft.
+	SourceMailboxID uuid.UUID
 	// SourceMessageID is the stored inbound message (dedupe + threading).
 	SourceMessageID uuid.UUID
 	ThreadID        string

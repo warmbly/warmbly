@@ -23,11 +23,14 @@ const (
 	EventWarmupDispatchAfterStop = "warmup.dispatch_after_stop"
 	EventOrgRisk                 = "org_risk.escalated"
 	EventSubscriptionIssue       = "subscription.payment_failed"
+	EventAffiliateCommission     = "affiliate.commission_review"
 	EventAdminSignIn             = "admin.signed_in"
 	EventAdminAccess             = "admin.access_changed"
 	// EventStoreUnavailable is GraphKit refusing the instance's partner account (suspended, bad key, empty balance).
 	EventStoreUnavailable = "store.unavailable"
-	EventTest             = "test"
+	// EventStoreChangeRefused is GraphKit turning down a workspace's change for a reason the workspace cannot act on.
+	EventStoreChangeRefused = "store.change_refused"
+	EventTest               = "test"
 )
 
 // Severity drives the colour a chat transport renders.
@@ -83,9 +86,21 @@ var Catalog = []EventDef{
 		Severity:    SeverityUrgent, SelfHostRelevant: true,
 	},
 	{
+		Key: EventStoreChangeRefused, Group: "Operations",
+		Label:       "Domain or mailbox change refused",
+		Description: "GraphKit refused a change a workspace asked for, such as forwarding a domain, and trying again will not help.",
+		Severity:    SeverityWarning, SelfHostRelevant: true,
+	},
+	{
 		Key: EventSubscriptionIssue, Group: "Sales",
 		Label:       "Subscription billing issue",
 		Description: "A subscription invoice could not be finalized or paid, so sending may be at risk.",
+		Severity:    SeverityWarning,
+	},
+	{
+		Key: EventAffiliateCommission, Group: "Sales",
+		Label:       "Affiliate commission declined",
+		Description: "A commission was declined because the payer looks like the affiliate or the payment is disputed.",
 		Severity:    SeverityWarning,
 	},
 	{

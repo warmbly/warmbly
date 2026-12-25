@@ -18,4 +18,6 @@ export default interface Session {
     /** The password was an issued initial one: post `pending_token` and a new
      *  password to /auth/login/initial-password before anything else. */
     password_change_required?: boolean;
+    /** The emailed code, only from a local development backend (AUTH_SHOW_CODES). */
+    dev_code?: string;
 }

@@ -53,7 +53,14 @@ func bindOAuthMember(c *gin.Context, inv *aitools.Invocation) {
 	}
 	inv.ActsForMember = true
 	inv.ViaOAuth = middleware.GetAuthType(c) == middleware.AuthTypeOAuth
+	if grant := middleware.GetOAuthGrantID(c); grant != nil {
+		inv.Agent = "oauth:" + grant.String()
+	}
 	inv.OrgPerms, _ = middleware.GetMemberPermissions(c)
+	// GraphKit manages its own callback through the grant-scoped REST routes.
+	if app := middleware.GetOAuthApplicationID(c); app != nil && models.GraphKitCallbackApp(*app) {
+		inv.APIPerms &^= models.APIPermWebhooks
+	}
 }
 
 // bindCallerKey names the workspace API key on the invocation so a key edit can be held to that key.
@@ -63,6 +70,7 @@ func bindCallerKey(c *gin.Context, inv *aitools.Invocation) {
 	}
 	if id := middleware.GetAPIKeyID(c); id != nil {
 		inv.CallerKeyID = *id
+		inv.Agent = "key:" + id.String()
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,6 +17,7 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/observability/errs"
 	"github.com/warmbly/warmbly/internal/pkg/mailhtml"
+	"github.com/warmbly/warmbly/internal/pkg/warmlint"
 	"github.com/warmbly/warmbly/internal/repository"
 	"github.com/warmbly/warmbly/internal/tasks/proto"
 )
@@ -87,7 +89,25 @@ func (s *tasksService) HandlePlacementTask(task *proto.ProcessTask) *errx.Error 
 		return fail("Sending is suspended for this workspace")
 	}
 
-	msg, reason := s.renderPlacementProbe(ctx, taskID, &test, account, probe.Result.SeedAddress)
+	recipient := probe.Result.SeedAddress
+	managed := test.Panel == models.PlacementPanelManaged
+	if managed {
+		if !config.ManagedPlacementEnabled() || !strings.EqualFold(account.SendFrom(), test.SenderEmail) {
+			return fail("Managed placement is unavailable for this sender")
+		}
+		recipient, err = s.placementRepo.ManagedDestination(ctx, *test.OrganizationID, taskID)
+		if err != nil {
+			if !errors.Is(err, repository.ErrManagedPanelUnavailable) {
+				errs.CaptureException(err)
+				return errx.InternalError()
+			}
+			return fail("The recipient is no longer available")
+		}
+		sender := *account
+		sender.ReplyTo = ""
+		account = &sender
+	}
+	msg, reason := s.renderPlacementProbe(ctx, taskID, &test, account, recipient)
 	if reason != "" {
 		return fail(reason)
 	}
@@ -115,7 +135,9 @@ func (s *tasksService) HandlePlacementTask(task *proto.ProcessTask) *errx.Error 
 			// The bus may have taken it: leave the probe to the worker's answer
 			// or to the classify window.
 			_ = s.taskRepo.UpdateTaskStatusWithLock(ctx, taskID, "completed")
-			_ = s.placementRepo.MarkProbeSent(ctx, probe.Result.ID, msg.MessageID, time.Now())
+			if !managed {
+				_ = s.placementRepo.MarkProbeSent(ctx, probe.Result.ID, msg.MessageID, time.Now())
+			}
 			return nil
 		case errors.Is(err, ErrWorkerOffline), errors.Is(err, ErrWorkerUnconfirmed):
 			return fail("The sending mailbox's worker is offline")
@@ -126,8 +148,11 @@ func (s *tasksService) HandlePlacementTask(task *proto.ProcessTask) *errx.Error 
 	if err := s.taskRepo.UpdateTaskStatusWithLock(ctx, taskID, "completed"); err != nil {
 		errs.CaptureException(err)
 	}
-	if err := s.placementRepo.MarkProbeSent(ctx, probe.Result.ID, msg.MessageID, time.Now()); err != nil {
-		errs.CaptureException(err)
+	// A managed submission needs the provider's confirmation before it can count.
+	if !managed {
+		if err := s.placementRepo.MarkProbeSent(ctx, probe.Result.ID, msg.MessageID, time.Now()); err != nil {
+			errs.CaptureException(err)
+		}
 	}
 	log.Debug().Str("task_id", taskID.String()).Str("test_id", test.ID.String()).Msg("placement probe sent")
 	return nil
@@ -155,6 +180,12 @@ type placementBase struct {
 // test's half carries. The second result is why the probe cannot be sent,
 // empty when it can.
 func (s *tasksService) renderPlacementProbe(ctx context.Context, taskID uuid.UUID, test *models.PlacementTest, account *models.Email, recipient string) (EmailMessage, string) {
+	if test.Panel == models.PlacementPanelManaged {
+		if test.BodyHTML != "" || test.ContactID != nil || test.Tracked() || warmlint.ManagedCopyIssue(test.Subject, test.BodyPlain) != "" {
+			return EmailMessage{}, "This message cannot be sent to the managed network"
+		}
+		return EmailMessage{From: account.Email, To: []string{recipient}, Subject: test.Subject, BodyPlain: test.BodyPlain, MessageID: generateMessageID(account.SendFrom())}, ""
+	}
 	var sealer *cipher.Cipher
 	if s.cipherService != nil {
 		c, err := s.cipherService.Cipher(ctx, *test.OrganizationID)
@@ -294,9 +325,12 @@ func (s *tasksService) renderCopyBase(ctx context.Context, orgID uuid.UUID, camp
 		unsubscribeURL = s.mintUnsubscribeLink(ctx, resolveOptOutOrigin(account, campaign), orgID, campaign.ID, uuid.Nil)
 	}
 	extra := templateContext(account, unsubscribeURL)
-	subject := expandSpintax(RenderTemplateWith(rawSubject, contact, extra))
-	bodyHTML := expandSpintax(RenderHTMLTemplateWith(rawHTML, contact, extra))
-	bodyPlain := expandSpintax(RenderTemplateWith(rawPlain, contact, extra))
+	var issues []string
+	extra.problems = &issues
+	subject, bodyHTML, bodyPlain := renderLeadCopy(campaign.ID, sequenceID, contact, extra, rawSubject, rawHTML, rawPlain)
+	if len(issues) > 0 {
+		return placementBase{Refusal: "The campaign copy could not be rendered for this contact"}
+	}
 	if bodyPlain == "" && bodyHTML != "" {
 		bodyPlain = ExtractPlainTextFromHTML(bodyHTML)
 	}

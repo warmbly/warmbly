@@ -283,6 +283,7 @@ EMAIL_ADDRESS=noreply@example.com
 # ── Auth ──────────────────────────────────────────────────────────
 DEPLOYMENT_MODE=self_hosted
 # AUTH_LOGIN_CODE=off                # always | new_device | off
+# AUTH_EMAIL_SIGN_IN=false           # true once mail delivers, to sign in with an emailed link
 # DISABLE_REGISTRATION=invite_only   # true | false | invite_only
 # TRUSTED_PROXIES=10.0.0.0/8         # required when a reverse proxy is in front
 
@@ -585,7 +586,8 @@ The full treatment lives on [accounts and access](./accounts-and-access.mdx): th
 
 | Setting | Self-host default | What it does |
 |---------|-------------------|--------------|
-| `AUTH_LOGIN_CODE` | `off` | `always`, `new_device` or `off`. Whether a login also requires a code emailed to the account |
+| `AUTH_LOGIN_CODE` | `off` | `always`, `new_device` or `off`. Whether a login also requires a code emailed to the account. An account with an authenticator on confirms with that instead |
+| `AUTH_EMAIL_SIGN_IN` | `false` | Whether an emailed link or code signs someone in without a password. Needs a mail transport that delivers. See [email sign-in](./accounts-and-access.mdx#email-sign-in) |
 | `REQUIRE_EMAIL_VERIFICATION` | `false` | Whether a signup must confirm an emailed code before the account exists |
 | `DISABLE_REGISTRATION` | `invite_only` | `true`, `false` or `invite_only`. Who may create an account from the sign-up form. Single sign-on provisioning follows the same setting, plus `SSO_AUTO_PROVISION` |
 | `DISABLE_PASSWORD_LOGIN` | `false` | Turns off email and password entirely, for SSO-only deployments |
@@ -693,7 +695,7 @@ AI_BASE_URL=             # required for custom (any OpenAI-compatible endpoint)
 | `anthropic` | api.anthropic.com | Anthropic connector |
 | `custom` | your `AI_BASE_URL` | vLLM, LocalAI, LM Studio |
 
-`AI_MODEL_TRIAL` and `AI_MODEL_PAID` optionally split models by plan. Web search for the assistant and the lead finder is `SEARCH_PROVIDER=serper`, `brave`, `tavily` or `jina` (plus `SEARCH_API_KEY`), `=keenable` (the key is optional), or `=searxng` or `=ddgs` (plus `SEARCH_API_URL`); list several, comma-separated, to fall back in order. `WEB_READER` adds reader services for sites that turn the lead finder away. See [configuration](./configuration.mdx#ai-and-search).
+Each provider, including `anthropic`, accepts `AI_MODEL`. Set `AI_MODEL_TRIAL` or `AI_MODEL_PAID` to override it for one tier. The provider preset applies when both the tier override and `AI_MODEL` are empty. Web search for the assistant and the lead finder is `SEARCH_PROVIDER=serper`, `brave`, `tavily`, `jina` or `firecrawl` (plus `SEARCH_API_KEY`), `=keenable` (the key is optional), or `=searxng` or `=ddgs` (plus `SEARCH_API_URL`); list several, comma-separated, to fall back in order. `WEB_READER` adds reader services for sites that turn the lead finder away. See [configuration](./configuration.mdx#ai-and-search).
 
 ## Workers
 
@@ -733,7 +735,9 @@ The join script handles this for you: it records the node id the control plane a
 
 ### Adding a machine
 
-Every Warmbly process that runs on a machine you own is a node. Adding one is two commands: issue a join token, then run one command on the machine.
+Every Warmbly process that runs on a machine you own is a node. Issue a join token, then run one command on the machine.
+
+Administrators with **Manage workers** can also open **Fleet > Add worker** and choose a role. Copy and run the shell command first, then use **Copy** beside **Join token** and paste it at the hidden prompt. Save the token before leaving the page if you plan to use it again.
 
 ```bash
 # On the instance
@@ -742,14 +746,41 @@ warmblyctl fleet join-token
 # On the new machine (needs Docker, systemd and root)
 curl -fsSL https://api.example.com/join.sh | sh -s -- \
   --url https://api.example.com \
-  --token <join-token> \
   --role worker \
   --region eu-central
 ```
 
+The script asks for the token on the terminal and does not show what you type, so the token stays out of shell history and the process list. It works through the `curl | sh` pipe, and through `curl | sudo sh`.
+
 `--role` is `worker` (sends and syncs mail) or `consumer` (processes events). `--region` is optional and only affects worker placement: a mailbox scores better on a worker near where its provider expects sign-ins.
 
 Nothing connects back to the machine, before or after. It needs no inbound port, no SSH key and no cloud account; the only credential involved is the join token, which the machine uses once and never stores. A token joins any number of machines for seven days by default (`--ttl` sets up to 30 days); after that, or once you issue another, it joins nothing. Re-running the same command on the same machine re-joins it under the same identity, keeping its history and its mailboxes.
+
+#### Joining without a terminal
+
+Automation such as Ansible or cloud-init has no terminal to be asked on. Put the token in a file only its owner can access and name it with `--token-file`:
+
+```bash
+curl -fsSL https://api.example.com/join.sh | sh -s -- \
+  --url https://api.example.com \
+  --role worker \
+  --token-file /root/warmbly-join-token
+```
+
+The token is the file's first line. The script refuses a file that the group or other users can access (`chmod 600` fixes it) and does not delete it, so remove it once the machine has joined. Create it with your tool's own secret handling, for example an Ansible `copy` task with `mode: "0600"` and `no_log: true`.
+
+If the script is already on disk, `--token-file -` reads the token from stdin and no file is needed:
+
+```bash
+your-secret-tool read warmbly-join-token | sh ./join.sh \
+  --url https://api.example.com --role worker --token-file -
+```
+
+That form does not work with `curl | sh`, where stdin is the script itself. With no terminal and no token file, the script stops with an error and does not wait.
+
+`--token <join-token>` still works, so existing automation keeps running, but it prints a note: a token on the command line is visible to every user of the machine while the script runs, and is saved in shell history. Move to `--token-file` when you next touch it. A backend older than this option serves a `join.sh` that only knows `--token`.
+
+#### What the script does
 
 The script enrols the node, writes the config the control plane hands back to `/etc/warmbly/node.env`, installs a systemd service and an update timer, and starts it. Add `--dry-run` to see what it would write without changing anything.
 
@@ -765,7 +796,7 @@ Nothing else in the config needs a credential either. An instance running `KMS_P
 
 `/etc/warmbly/node.local.env`, next to the generated file, is created once and never rewritten, and the container reads it second. Anything you add there survives a re-join and wins over the generated value.
 
-`BLOB_PROVIDER=filesystem` does not survive a fleet. A worker reads the message body the backend wrote, so the two need the same storage with permissions that let both reach it, and a node on another machine has neither. The join script creates and mounts `BLOB_FS_ROOT` so the node starts, and warns you, but sends will fail when the worker cannot read the body. Use `BLOB_PROVIDER=s3` with a bucket both sides can reach before running nodes off-host.
+Before running workers off-host, set `BLOB_PROVIDER=s3` with a bucket the control plane can reach. Workers need shared access to attachments, file-backed messages and sends still in flight, even when new bodies use Postgres. The join script warns if you use `filesystem` and mounts `BLOB_FS_ROOT` locally. That directory only works if it points to the same files with the right permissions on every machine.
 
 <Mermaid
   chart={`
@@ -844,7 +875,30 @@ By hand it is the same two steps:
 make upgrade                 # git pull --ff-only, then make up; migrations apply on backend boot
 ```
 
-Upgrading is safe with data in place: migrations are forward-only and apply on backend boot.
+Migrations are forward-only and apply on backend boot.
+
+For the Unibox reply workflow upgrade, update scripts and saved tool calls first. Clearing labels requires an explicit `"category_ids":[]` on `PUT /unibox/thread/labels`. The previous release also accepts that form. Missing or null arrays now return `400`.
+
+Apply the additive migration and roll out the API and consumer before updating the dashboard and CLI. While any previous API instances are serving traffic, send the complete `settings` object to `PATCH /outreach/settings`. The new clients use dedicated paths for partial settings edits, linked campaign steps and the **Waiting on me** filter. If an older instance refuses a path, retry after the rollout. Keep the expanded schema in place if you roll back to the previous release. It preserves saved preferences and draft decisions until the upgrade resumes.
+
+Only upgraded API and consumer instances queue new `thread.archived` events, reply label cleanup and draft refreshes. The updated backend processes these queues in Postgres. Unstarted work survives a rollback and resumes when an updated backend is running again. Wait until older servers have drained before relying on archive triggers and the new protection for labels applied by automations. Older writers leave no record distinguishing those labels from automatic classifications.
+
+An archive action that started before shutdown may already have reached its destination. Warmbly saves a known outcome without repeating the action. If the outcome is unknown, the run shows an interruption error. Check run history and the destination before retrying.
+
+Label changes commit before the backend publishes the live refresh. Pending refreshes retry until the event bus accepts them. A browser that missed the update while disconnected can reload the conversation to see the saved state.
+
+On a self-host, first confirm that the upgrade migration finished and `schema_migrations.dirty` is false. To roll back the application, leave the schema and queues intact and set `DB_MIGRATIONS_ON_START=false` on the previous backend before starting it. Its embedded migrator predates the new schema. Restore the normal startup migration setting when upgrading again.
+
+### Premium pool billing across versions
+
+On Stripe installations, roll out the backend before the dashboard. The new dashboard requests `catalog=2` and hides the picker if the backend only offers fixed sizes. The updated backend hides the picker for older dashboards that do not request this catalog. Existing fixed sizes keep their rates. No migration or new Stripe price ID is needed. Self-hosts with billing disabled have no extra steps.
+
+Before accepting Unlimited purchases, drain all older admission jobs. Keep both of these operations on the updated backend throughout the rollback window, including during a rollback of other services.
+
+- Run every Premium pool admission sweep on the updated backend, including scheduled sweeps and those triggered by size changes. Versions that predate Unlimited apply the fixed-size share cap and release mailboxes above it.
+- Route plan and add-on changes to a backend that can reprice Unlimited when a workspace changes plans. Pausing billing changes alone still leaves scheduled sweeps running.
+
+If you cannot keep both operations on the updated backend, defer Unlimited sales until the rollback window closes. Preserve the numeric sizes on subscriptions and in Stripe item metadata, the Stripe items and the mailbox admission timestamps. Leave the Premium pool enabled. Disabling it releases every admitted mailbox.
 
 ### Warmup day selection across versions
 
@@ -881,7 +935,7 @@ docker compose -p warmbly exec -T postgres pg_dump -U warmbly warmbly_dev > back
 ```
 
 1. **Postgres**, with the command above
-2. **The `blobs` volume**, which holds uploads and stored message bodies on the filesystem provider
+2. **The `blobs` volume**, which holds uploads and file-backed originals on the filesystem provider
 3. **Your `.env`**, above all the two encryption keys
 
 <Callout type="warn" title="A database backup without the keys is unreadable">

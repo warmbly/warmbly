@@ -13,6 +13,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/graphkit"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // hookAPI is the fake GraphKit with chosen answers put in front of it; a nil hook, or one
@@ -102,7 +103,8 @@ func (h *harness) reserveRun(t *testing.T, key string, rows ...*models.StoreMail
 	for _, m := range rows {
 		list = append(list, *m)
 	}
-	if ran, err := h.repo.ReserveRun(context.Background(), h.org, list, key, *acct.NextBillAnchor, anchorAfter(acct.BillDay, *acct.NextBillAnchor)); err != nil || !ran {
+	run := repository.StoreBillingRun{Anchor: *acct.NextBillAnchor, Next: anchorAfter(acct.BillDay, *acct.NextBillAnchor)}
+	if ran, err := h.repo.ReserveRun(context.Background(), h.org, list, key, run); err != nil || ran.Pending == 0 {
 		t.Fatalf("reserve the run: %v, %v", ran, err)
 	}
 }
@@ -693,23 +695,7 @@ func TestExpiredQuoteRetriedTwiceOrdersOnce(t *testing.T) {
 
 // reloadIfLow is the balance's own automatic reload, set off by every debit that leaves the balance under its threshold.
 func (m *memCards) reloadIfLow(org uuid.UUID) {
-	cfg := m.settings(org)
-	if !cfg.AutoReloadEnabled {
-		return
-	}
-	m.credits.mu.Lock()
-	whole := m.credits.balance[org] + m.credits.monthly[org]
-	m.credits.mu.Unlock()
-	if whole >= cfg.AutoReloadThreshold {
-		return
-	}
-	m.mu.Lock()
-	m.keys = append(m.keys, "auto_reload")
-	m.topUps = append(m.topUps, cfg.AutoReloadAmount)
-	m.mu.Unlock()
-	m.credits.mu.Lock()
-	m.credits.balance[org] += cfg.AutoReloadAmount
-	m.credits.mu.Unlock()
+	_ = m.reloadBalance(org, false)
 }
 
 // The store's top-up before the bundle and the balance's own reload after the bundle's debit never both charge the card.

@@ -69,7 +69,7 @@ A member restricted to [selected resources](./team-roles.mdx#access-scope) recei
 
 ## Connection status
 
-A dot in the header reports the live connection: green **Live** when it is healthy, amber **Slow connection** or red **Poor connection** when heartbeats are taking longer than they should, amber **Reconnecting...** while it retries, and red **Disconnected** when it is down. The reading comes from the measured round trip to the realtime service, so amber means your connection genuinely is slow rather than merely busy.
+Live updates are the normal state, so the header says nothing while the connection is healthy. When it is not, a dot with a label appears after a couple of seconds: amber **Slow connection** or red **Poor connection** when heartbeats are taking longer than they should, amber **Reconnecting** while it retries, and red **Disconnected** when it is down. The reading comes from the measured round trip to the realtime service, so amber means your connection genuinely is slow rather than merely busy.
 
 Stored data still catches up while it is down. Warmbly refreshes counts and lists on a slower cycle, and on reconnect it refetches everything that could have drifted. The events themselves are never replayed, so live-only signals such as presence and cursors resume from wherever things stand rather than backfilling what you missed. On a self-hosted install a permanently disconnected dot usually means the realtime service is not running; see [troubleshooting](../development/troubleshooting.mdx).
 
@@ -94,6 +94,16 @@ Chat respects record permissions, enforced by the realtime service like the rest
 The [automation builder](./automations.mdx) and [sequence](./sequences.mdx) editor are shared canvases. You see teammates' cursors and what each person has selected, outlined in their cursor color with their name, so "the step I have selected" is visible rather than described. Cursor chat works here too.
 
 Both lay themselves out from the flow's structure, so everyone sees the same picture without arranging anything.
+
+</Fold>
+
+<Fold>
+
+## On iPhone and iPad
+
+In the [iOS app](./mobile.mdx), tap the teammate avatars at the top of a page to open **Teammates**. It lists who is online and, when the workspace shares activity, what each person is working on. Where your own access allows it, **Open** takes you to the record a teammate has open, or **Go there** to the page around it when their exact record isn't shared. The app asks first and opens nothing if they moved on meanwhile.
+
+On a shared page or builder canvas, tap **Point** and drag to show teammates a spot, or tap **Chat** to type a short line beside your pointer. Nothing is shared until you choose **Send**. Spots are approximate on screens of different sizes, and some cues drawn in the app may not appear in the web dashboard. Pointers, chat lines and selection hints are passing signals. They never change saved work, and an edit appears for others only after the server saves it. Members viewing as a client and members with limited access see only what their access allows.
 
 </Fold>
 

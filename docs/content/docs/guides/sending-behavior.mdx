@@ -112,7 +112,8 @@ Sending behavior can only ever **lower** volume or **delay** a send. It can neve
 - The day's rolled target is applied as a minimum against the mailbox's daily cap and the campaign's daily limit. If the mailbox and campaign are capped at `50` and the day rolls `31`, the day is at most `31`. Setting a ceiling of `30` clips any higher roll to `30`; raise the ceiling if you want the whole configured range available. More capacity does not guarantee more sends: leads, windows, warmup graduation and other safety controls still apply.
 - The delay range replaces the mailbox's fixed minimum gap while behavior is on.
 - A campaign's own sending windows still apply. A send has to satisfy both calendars: the campaign's window in the campaign timezone, and the mailbox's workday in the mailbox timezone.
-- Warmup follows the same hours and break within its own sending window. Its selected days apply independently; **Follow sending plan** inherits the campaign working days. Warmup is **not** charged against the cold daily or hourly ceilings; it has its own ramp.
+- Warmup follows the same hours and break within its own sending window. Its selected days apply independently. **Follow sending plan** inherits the campaign working days.
+- Warmup has its own ramp and uses none of the daily or hourly cold email allowance. For example, if the hourly limit is `7` and the mailbox has sent `3` campaign emails and `4` warmup emails, it can still send up to `4` more campaign emails that hour. The minimum gap between sends, mailbox-wide limits and provider restrictions still apply.
 - Smart send for your own replies follows the workday but is never charged against the cold budgets.
 
 <Callout type="warn" title="The hourly ceiling is doing real work">
@@ -161,6 +162,25 @@ Send-time optimization can move a send later, never earlier. Every other constra
 </Callout>
 
 Because it delays sends, a campaign with tight delivery hours and a small mailbox pool sends fewer emails per day than one without. Widen the hours if throughput matters more than placement.
+
+</Fold>
+
+<Fold>
+
+## On iPhone and iPad
+
+Open **Mailboxes**, choose a sender and open **Sending**, then **Send like a person**. Set the **Sending days**, **Workday** and **Lunch break**, and the **Volume** ranges. Each number can be typed exactly or stepped:
+
+| Setting | Range |
+| --- | --- |
+| **At least, daily** and **At most, daily** | 1 to 500 a day |
+| **At least, hourly** and **At most, hourly** | 1 to 200 an hour |
+| **Shortest delay** and **Longest delay** | 30 to 86,400 seconds |
+| **Shortest break** and **Longest break** | 0 to 240 minutes |
+
+While this is on, it draws a fresh delay for every send instead of the mailbox's minimum gap, and the lower of its daily range and the mailbox's daily cap applies. **Reset to defaults** restores the starting ranges before you save.
+
+Recipient delivery hours are a workspace or campaign setting. Open **Workspace tools > Sending rules**, or a campaign's **Advanced settings**, and edit **Sending hours**. Editing needs permission to manage settings.
 
 </Fold>
 

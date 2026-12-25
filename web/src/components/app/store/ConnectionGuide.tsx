@@ -13,7 +13,7 @@ import {
 } from "@/lib/api/hooks/app/store/useStore";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import type { DnsConflict, StoreDomain } from "@/lib/api/models/app/store/Store";
-import { cloudflareReturnPath, fullRecordName, manualRecords, timeLeft } from "@/lib/buy/connection";
+import { cloudflareReturnPath, fullRecordName, manualRecords, parentOf, timeLeft, zoneRecordName } from "@/lib/buy/connection";
 import { connectErrorMessage } from "@/lib/buy/errors";
 import { cn } from "@/lib/utils";
 import CloudflareConnect from "./CloudflareConnect";
@@ -50,7 +50,8 @@ const TONES: Record<Tone, string> = {
 
 /** Records added by hand that public DNS does not show yet, from the last check. */
 function missingRecords(d: StoreDomain): number {
-    const rc = d.connection?.method === "manual" ? d.connection.records_check : null;
+    const m = d.connection?.method;
+    const rc = m === "manual" || m === "subdomain" ? d.connection?.records_check : null;
     return rc?.status === "missing" ? rc.missing : 0;
 }
 
@@ -63,6 +64,7 @@ function headline(d: StoreDomain): { text: string; tone: Tone } {
             const missing = missingRecords(d);
             if (missing > 0 && c.method === "manual" && c.dns_provider?.connect === "cloudflare") return { text: "Connect Cloudflare to finish", tone: "amber" };
             if (missing > 0) return { text: `Connected, ${missing} ${missing === 1 ? "record" : "records"} still to add`, tone: "amber" };
+            if (c.method === "subdomain") return { text: `Subdomain of ${parentOf(d) ?? "its domain"}`, tone: "emerald" };
             return { text: c.method === "cloudflare" ? "Connected through Cloudflare" : "Connected", tone: "emerald" };
         }
         case "moved":
@@ -85,11 +87,13 @@ export default function ConnectionGuide({ domain: d, canEdit, connectCloudflare 
     const head = headline(d);
     const left = c.status === "pending" ? timeLeft(c.expires_at, now) : null;
     const checked = ago(c.checked_at, now);
-    const showSteps = c.status === "pending" || c.status === "moved" || (c.method === "manual" && missingRecords(d) > 0);
+    const parent = parentOf(d);
+    const byHandRecords = c.method === "manual" || (c.method === "subdomain" && !!c.records_check);
+    const showSteps = c.status === "pending" || c.status === "moved" || (byHandRecords && missingRecords(d) > 0);
     const conflicts = d.dns_conflicts ?? [];
     // A hand-added domain whose DNS is in Cloudflare: connecting the account comes first, the records only on request.
     const cloudflareFirst = canEdit && c.method === "manual" && c.status !== "expired" && c.dns_provider?.connect === "cloudflare";
-    const manualSteps = showSteps && c.method === "manual" && (!cloudflareFirst || byHand);
+    const manualSteps = showSteps && byHandRecords && (!cloudflareFirst || byHand);
 
     return (
         <div className="space-y-3">
@@ -125,7 +129,11 @@ export default function ConnectionGuide({ domain: d, canEdit, connectCloudflare 
                     )}
                     {c.status === "active" && conflicts.length === 0 && !showSteps && (
                         <p className="text-[12px] text-slate-600 leading-relaxed">
-                            {c.method === "nameservers"
+                            {c.method === "subdomain"
+                                ? c.records_check
+                                    ? `${d.name} is a subdomain of ${parent}, with its own mailboxes. Keep its records in place in the DNS of ${parent}.`
+                                    : `${d.name} is a subdomain of ${parent}, with its own mailboxes. Warmbly keeps its records in the DNS of ${parent}.`
+                                : c.method === "nameservers"
                                 ? `${d.name} runs on Warmbly's DNS now. Keep these nameservers in place at your registrar.`
                                 : c.method === "cloudflare"
                                   ? `Warmbly adds and updates the records for ${d.name} in your Cloudflare account, including those new mailboxes need. Keep the account connected.`
@@ -151,7 +159,7 @@ export default function ConnectionGuide({ domain: d, canEdit, connectCloudflare 
 
             {conflicts.length > 0 && <Conflicts d={d} conflicts={conflicts} canEdit={canEdit} />}
 
-            {canEdit && (
+            {canEdit && (c.method !== "subdomain" || !!c.records_check) && (
                 <div className="flex flex-wrap items-center gap-2">
                     {c.status === "expired" ? (
                         <PressButton disabled={regenerate.isPending} onClick={() => regenerate.mutate(d.id)}>
@@ -230,7 +238,8 @@ function ManualSteps({ d, moved }: { d: StoreDomain; moved: boolean }) {
     const checked = useDnsRecordStatus(d.id, records.length > 0);
     const state = new Map((checked.data?.records ?? []).map((r) => [r.id, r.status]));
     const p = d.connection?.dns_provider;
-    const where = p ? p.name : `the DNS provider for ${d.name}`;
+    const parent = parentOf(d);
+    const where = p ? p.name : `the DNS provider for ${parent ?? d.name}`;
     return (
         <div className="space-y-2">
             <p className="text-[12px] text-slate-700 leading-relaxed">
@@ -259,7 +268,7 @@ function ManualSteps({ d, moved }: { d: StoreDomain; moved: boolean }) {
                             <div className="flex items-center gap-2 min-w-0">
                                 <span className="w-12 shrink-0 font-mono text-[10.5px] text-slate-500">{r.type}</span>
                                 <code className="flex-1 min-w-0 font-mono text-[11.5px] text-slate-900 truncate" title={fullRecordName(r.name, d.name)}>
-                                    {r.name}
+                                    {zoneRecordName(r.name, d)}
                                 </code>
                                 {state.get(r.id) === "ok" ? (
                                     <span className="shrink-0 h-[18px] px-1.5 rounded-full bg-emerald-50 border border-emerald-100 text-emerald-700 text-[10px] font-medium inline-flex items-center gap-0.5">
@@ -276,7 +285,7 @@ function ManualSteps({ d, moved }: { d: StoreDomain; moved: boolean }) {
                                         </span>
                                     )
                                 )}
-                                <CopyButton value={r.name} label={`${r.type} name`} />
+                                <CopyButton value={zoneRecordName(r.name, d)} label={`${r.type} name`} />
                             </div>
                             <div className="flex items-center gap-2 min-w-0 pl-14">
                                 <code className="flex-1 min-w-0 font-mono text-[11px] text-slate-600 break-all">
@@ -289,7 +298,9 @@ function ManualSteps({ d, moved }: { d: StoreDomain; moved: boolean }) {
                     ))}
                 </ul>
             )}
-            <p className="text-[11px] text-slate-400">Some providers want the full name, like {fullRecordName("_dmarc", d.name)}. TTL can stay at its default.</p>
+            <p className="text-[11px] text-slate-400">
+                {parent ? `Names are within ${parent}. ` : ""}Some providers want the full name, like {fullRecordName("_dmarc", d.name)}. TTL can stay at its default.
+            </p>
         </div>
     );
 }

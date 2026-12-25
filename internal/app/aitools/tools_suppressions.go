@@ -33,7 +33,7 @@ func (d Deps) registerSuppressionTools(r *Registry) {
 		Name:        "add_suppressions",
 		Description: "Add addresses or whole domains to the suppression list, so campaigns stop mailing them. A domain entry matches every address at it. Requires user approval.",
 		InputSchema: objectSchema(map[string]any{
-			"values": arrProp("Addresses, or bare domains with or without a leading @.", map[string]any{"type": "string"}),
+			"values": arrProp("One address per value, or a bare domain with or without a leading @. A display name (Jane <jane@acme.com>) is dropped. Values that are not one address or domain come back in skipped and suppress nobody.", map[string]any{"type": "string"}),
 			"reason": strProp("Why they are being suppressed, recorded on every entry."),
 		}, "values"),
 		Risk:            generation.RiskWrite,
@@ -44,7 +44,7 @@ func (d Deps) registerSuppressionTools(r *Registry) {
 
 	r.Register(Tool{
 		Name:        "remove_suppression",
-		Description: "Lift one suppression, letting campaigns mail that recipient again. Check why it was suppressed first: undoing somebody's own unsubscribe or a spam complaint is not something to do on a guess. Requires user approval.",
+		Description: "Lift one suppression. Other blocks and independent contact opt-outs still apply when removing a team entry. Check why it was suppressed first: undoing somebody's own unsubscribe or a spam complaint is not something to do on a guess. Requires user approval.",
 		InputSchema: objectSchema(map[string]any{
 			"suppression_id": strProp("The suppression's UUID, from list_suppressions."),
 		}, "suppression_id"),
@@ -95,6 +95,7 @@ func (d Deps) addSuppressions(ctx context.Context, inv Invocation, args json.Raw
 	}
 	d.logAudit(ctx, inv, models.AuditActionCreate, models.AuditEntitySuppression, nil, map[string]string{
 		"added": strconv.Itoa(res.Added), "skipped": strconv.Itoa(len(res.Skipped)),
+		"unchanged": strconv.Itoa(res.Unchanged),
 	})
 	return jsonResult(res)
 }

@@ -88,7 +88,7 @@ type EmailService interface {
 	// trip renewed an existing mailbox (OAuthReauth) rather than connecting
 	// a new one, so the handler can audit and answer accordingly.
 	// loginHint preselects an address in the provider's picker; "" for none.
-	OAuthStart(ctx context.Context, userID string, orgID *uuid.UUID, provider models.InboxProvider, loginHint string, web bool, returnOrigin string) (*models.EmailOnboardingStartResponse, *errx.Error)
+	OAuthStart(ctx context.Context, userID string, orgID *uuid.UUID, provider models.InboxProvider, loginHint string, web bool, returnOrigin string, warmupDays int) (*models.EmailOnboardingStartResponse, *errx.Error)
 	OAuthReturnOrigin(ctx context.Context, state string) string
 	// authorize runs before the code is exchanged, against the organization the
 	// state names, so a caller removed mid-flow cannot finish it.
@@ -121,6 +121,8 @@ type EmailService interface {
 	WireMailboxAllowance(src MailboxAllowanceSource)
 	// WireMailboxCredentials decides whether ADD_EMAIL carries credentials sealed under the organization key.
 	WireMailboxCredentials(creds *mailcred.Sealer)
+	// WireCredentialDelivery selects which mailboxes' credentials are sealed on the event bus.
+	WireCredentialDelivery(mode mailcred.DeliveryMode)
 	// WireGraphDelta attaches the Graph delta-cursor repository so the worker
 	// reconciler can seed a mailbox's saved cursors when loading it.
 	WireGraphDelta(repo repository.EmailGraphDeltaRepository)
@@ -149,9 +151,8 @@ type EmailService interface {
 	WireCloudCredentials(r CloudCredentialRefresher)
 	// WireCloudWarmup relays warmup edits for Cloud-warmed mailboxes to Warmbly Cloud.
 	WireCloudWarmup(r CloudWarmupRelay)
-	// ConnectDelegated stores a Gmail or Outlook mailbox reached through an
-	// administrator's grant and loads it; tokens are minted per use.
-	ConnectDelegated(ctx context.Context, userID string, orgID *uuid.UUID, data models.NewDelegatedAccount) (*models.Email, *errx.Error)
+	// ConnectDelegated returns the mailbox and whether it was updated in place.
+	ConnectDelegated(ctx context.Context, userID string, orgID *uuid.UUID, data models.NewDelegatedAccount) (*models.Email, bool, *errx.Error)
 	// SwitchToAppPassword moves a per-mailbox Google sign-in onto an app password in place.
 	SwitchToAppPassword(ctx context.Context, orgID *uuid.UUID, accountID uuid.UUID, appPassword string) (*models.Email, *errx.Error)
 	// ReactivateDelegated puts a delegated mailbox back to work after its grant recovered.
@@ -220,6 +221,7 @@ type emailService struct {
 	emailRepository    repository.EmailRepository
 	cipherService      cipher.CipherService
 	mailCreds          *mailcred.Sealer
+	mailDelivery       mailcred.DeliveryMode
 	featureGate        feature.FeatureGateService
 	warmupService      warmupapp.Service
 	publisher          events.Publisher
@@ -382,6 +384,10 @@ func (s *emailService) WireMailboxAllowance(src MailboxAllowanceSource) {
 
 func (s *emailService) WireMailboxCredentials(creds *mailcred.Sealer) {
 	s.mailCreds = creds
+}
+
+func (s *emailService) WireCredentialDelivery(mode mailcred.DeliveryMode) {
+	s.mailDelivery = mode
 }
 
 // WireWebhooks attaches the webhook dispatcher after construction. Done

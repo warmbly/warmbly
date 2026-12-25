@@ -40,7 +40,7 @@ import (
 
 // Mailboxes is the mailbox service's side of a delegated connect.
 type Mailboxes interface {
-	ConnectDelegated(ctx context.Context, userID string, orgID *uuid.UUID, data models.NewDelegatedAccount) (*models.Email, *errx.Error)
+	ConnectDelegated(ctx context.Context, userID string, orgID *uuid.UUID, data models.NewDelegatedAccount) (*models.Email, bool, *errx.Error)
 	ReactivateDelegated(ctx context.Context, accountID uuid.UUID) (*models.Email, *errx.Error)
 	Update(ctx context.Context, orgID, userID, emailAccountID string, udata *models.UpdateEmail) (*models.Email, *errx.Error)
 }
@@ -151,6 +151,7 @@ type Service struct {
 
 	// purchased brokers tokens for Google mailboxes bought in the store; nil without the store.
 	purchased PurchasedTokens
+	linked    LinkedTokens
 	// wakers run connects waiting on a tenant's consent once it is verified.
 	wakers []ConsentWaker
 	// consentAttempts and consentPause bound the wait for a fresh consent to reach the token endpoint.
@@ -745,7 +746,7 @@ func (s *Service) brokerReaches(ctx context.Context, g *models.DomainGrant, acco
 	if xerr != nil || d == nil || d.OrganizationID != g.OrganizationID || d.GrantID != g.ID || !covers(g, d.Email) {
 		return false
 	}
-	_, err := s.purchased.GoogleToken(ctx, g.OrganizationID, strings.ToLower(d.Email), []string{gmail.GmailModifyScope, gmail.GmailSettingsBasicScope})
+	_, err := s.brokerToken(ctx, g.OrganizationID, d.GraphKitConnectionID, strings.ToLower(d.Email), []string{gmail.GmailModifyScope, gmail.GmailSettingsBasicScope})
 	return err == nil
 }
 
@@ -840,53 +841,51 @@ func (s *Service) GrantFor(ctx context.Context, orgID uuid.UUID, provider, domai
 	return s.repo.ForDomain(ctx, orgID, provider, domain)
 }
 
-// Connect proves a token works for one address under a grant and stores the mailbox.
-func (s *Service) Connect(ctx context.Context, orgID uuid.UUID, userID string, grantID uuid.UUID, email, name string) (*models.Email, *errx.Error) {
-	return s.connect(ctx, orgID, userID, grantID, email, name, false)
-}
-
-// connect is Connect; purchased marks a mailbox bought in the store, which the mailbox allowance does not bound.
-func (s *Service) connect(ctx context.Context, orgID uuid.UUID, userID string, grantID uuid.UUID, email, name string, purchased bool) (*models.Email, *errx.Error) {
-	g, xerr := s.get(ctx, orgID, grantID)
+// Connect proves the grant and returns the mailbox and whether it was updated in place.
+func (s *Service) Connect(ctx context.Context, orgID uuid.UUID, userID string, data models.NewDelegatedAccount) (*models.Email, bool, *errx.Error) {
+	g, xerr := s.get(ctx, orgID, data.GrantID)
 	if xerr != nil {
-		return nil, xerr
+		return nil, false, xerr
 	}
 	if g.Status != "active" {
-		return nil, errx.NewWithIdentifier(errx.BadRequest, ErrIDGrantInactive, "The administrator's grant for this domain stopped working. Check it, then retry.")
+		return nil, false, errx.NewWithIdentifier(errx.BadRequest, ErrIDGrantInactive, "The administrator's grant for this domain stopped working. Check it, then retry.")
 	}
-	email = strings.TrimSpace(email)
+	data.Email = strings.TrimSpace(data.Email)
 	domain := ""
-	if at := strings.LastIndex(email, "@"); at > 0 {
-		domain = strings.ToLower(email[at+1:])
+	if at := strings.LastIndex(data.Email, "@"); at > 0 {
+		domain = strings.ToLower(data.Email[at+1:])
 	}
-	if domain == "" || !covers(g, email) {
-		return nil, errx.NewWithIdentifier(errx.BadRequest, ErrIDNotCovered, "This address is not on a domain the grant covers.")
+	if domain == "" || !covers(g, data.Email) {
+		return nil, false, errx.NewWithIdentifier(errx.BadRequest, ErrIDNotCovered, "This address is not on a domain the grant covers.")
 	}
-	data := models.NewDelegatedAccount{Email: email, Name: name, GrantID: g.ID, Purchased: purchased}
 	switch g.Provider {
 	case models.GrantProviderGoogle:
 		var addr string
 		var err error
 		if g.Purchased && s.purchased != nil {
-			if xerr := s.provePurchased(ctx, orgID, strings.ToLower(email)); xerr != nil {
-				return nil, xerr
+			var connectionID uuid.UUID
+			if data.GraphKit != nil {
+				connectionID = data.GraphKit.ConnectionID
 			}
-			addr = strings.ToLower(email)
+			if xerr := s.provePurchased(ctx, orgID, connectionID, strings.ToLower(data.Email)); xerr != nil {
+				return nil, false, xerr
+			}
+			addr = strings.ToLower(data.Email)
 		} else {
-			addr, err = s.googleProfile(ctx, strings.ToLower(email))
+			addr, err = s.googleProfile(ctx, strings.ToLower(data.Email))
 		}
 		if err != nil {
-			return nil, s.googleErr(err)
+			return nil, false, s.googleErr(err)
 		}
 		data.Provider, data.Subject, data.Email = models.InboxProviderGoogle, strings.ToLower(addr), addr
 		data.MailHost = "google_workspace"
 	case models.GrantProviderMicrosoft:
-		u, err := s.microsoftResolve(ctx, g.Tenant, email)
+		u, err := s.microsoftResolve(ctx, g.Tenant, data.Email)
 		if err != nil {
-			return nil, s.microsoftErr(err)
+			return nil, false, s.microsoftErr(err)
 		}
 		if !u.AccountEnabled {
-			return nil, errx.NewWithIdentifier(errx.BadRequest, ErrIDMailboxUnreachable, "This Microsoft 365 account is disabled.")
+			return nil, false, errx.NewWithIdentifier(errx.BadRequest, ErrIDMailboxUnreachable, "This Microsoft 365 account is disabled.")
 		}
 		data.Provider, data.Subject, data.MailHost = models.InboxProviderOutlook, u.ID, "microsoft365"
 		if data.Name == "" {
@@ -937,7 +936,7 @@ func (s *Service) accessToken(ctx context.Context, accountID uuid.UUID, imap boo
 			if s.purchased == nil {
 				return nil, true, notConfigured("Google Workspace")
 			}
-			ts = s.purchasedGoogleSource(g.OrganizationID, strings.ToLower(d.Email), scopes...)
+			ts = s.purchasedGoogleSource(g.OrganizationID, d.GraphKitConnectionID, strings.ToLower(d.Email), scopes...)
 			break
 		}
 		if !s.googleEnabled() {

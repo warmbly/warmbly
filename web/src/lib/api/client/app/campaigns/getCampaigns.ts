@@ -2,7 +2,7 @@ import type GetCampaigns from "@/lib/api/models/app/campaigns/GetCampaigns";
 import Request from "../../Request";
 import { DEFAULT_PAGINATION_LIMIT } from "@/lib/information";
 
-export default async function getCampaigns(query: string, cursor: string | null, folder: string | null, limit: number): Promise<GetCampaigns> {
+export default async function getCampaigns(query: string, cursor: string | null, folder: string | null, limit: number, signal?: AbortSignal): Promise<GetCampaigns> {
     const params = new URLSearchParams();
 
     if (query) params.append("q", query);
@@ -17,5 +17,6 @@ export default async function getCampaigns(query: string, cursor: string | null,
         method: "GET",
         url,
         authorization: true,
+        signal,
     })
 }

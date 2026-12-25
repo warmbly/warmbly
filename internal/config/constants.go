@@ -11,6 +11,9 @@ const (
 	LimitMin = 0
 	LimitMax = 5000
 
+	// PageLimitMax is the largest page a list serves when it has no lower maximum of its own.
+	PageLimitMax = 5000
+
 	CampaignDailyLimitMin = 3
 
 	// AppDirectoryPopularInstalls is how many workspaces must use a community
@@ -210,6 +213,10 @@ const (
 	// because a campaign whose every lead is refused must still end the pass
 	// rather than walk a million-row list.
 	CampaignPlacementCandidates = 200
+
+	// CampaignPlacementRuleShare bounds how much of that batch one provider
+	// rule's leads may take while they can be waiting for a mailbox: one part in this many.
+	CampaignPlacementRuleShare = 8
 
 	// CampaignRoutedCandidateChunk is how many ordered candidate leads one
 	// FindRoutedPairs pass hydrates and routes at a time. The ordered candidate
@@ -680,7 +687,7 @@ const (
 	WarmupTopMinMemberDays  = 30
 	WarmupTopEnterInboxRate = 90.0
 	WarmupTopExitInboxRate  = 85.0
-	// No workspace holds more than this share of the Premium pool, except up to the floor.
+	// Fixed Premium pool allocations have a share cap with a floor. Unlimited admits every qualifying mailbox.
 	WarmupTopMaxSharePercent = 15
 	WarmupTopShareFloor      = 250
 	// A big-three spam landing holds the warmup ramp only as part of a pattern:

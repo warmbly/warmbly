@@ -21,7 +21,6 @@ var (
 	ErrTimezone  = New(BadRequest, "Invalid timezone. Use an IANA name such as America/New_York or Europe/London.")
 	ErrTime      = New(BadRequest, "Invalid time format.")
 	ErrNotEnough = New(BadRequest, "Not enough data to perform this action.")
-	ErrLimit     = New(BadRequest, "Limit must be between 10 and 200.")
 
 	// Authorization
 	ErrToken = New(Unauthorized, "Invalid or expired token.")
@@ -188,6 +187,7 @@ var (
 	ErrEmailReauthOAuthOnly      = New(BadRequest, "This mailbox signs in with OAuth. Re-authorize it instead of entering credentials.")
 	ErrEmailReauthWrongAccount   = New(Conflict, "The account you signed in with is not this mailbox's address. Sign in with the mailbox's own account and try again.")
 	ErrEmailReauthCloudManaged   = New(Conflict, "Warmbly Cloud holds this mailbox's sign-in. Reconnect it from your cloud workspace instead.")
+	ErrEmailCredentialsMissing   = NewWithIdentifier(Conflict, "mailbox_credentials_missing", "This mailbox has no stored credentials, for example because it came from an import without them. Choose Update credentials on the mailbox to connect it again.")
 	ErrEmailReauthDelegated      = NewWithIdentifier(Conflict, "mailbox_reauth_delegated", "An administrator's grant for this domain connects this mailbox, so it has nothing to sign in to. Check the grant from Add account > Google or Microsoft > Whole domain.")
 	ErrEmailReauthNoRefreshToken = New(BadRequest, "The provider did not return a refresh token and none is stored. Please try re-authorizing again.")
 	ErrEmailSMTPHost             = New(BadRequest, "SMTP host is required.")
@@ -295,6 +295,7 @@ var (
 	// Filing a message is narrower than scoping a list: the other three are
 	// verdicts the provider reaches, not somewhere a user puts mail.
 	ErrUniboxFilableFolder = New(BadRequest, "Folder must be one of inbox, archive, trash.")
+	ErrUniboxArchiveScope  = New(Forbidden, "Archiving requires access to every mailbox in the conversation.")
 
 	// Servers
 	ErrIPAddr    = New(BadRequest, "Invalid IP Address.")
@@ -378,4 +379,9 @@ func InvalidTemplate(err error) *Error {
 		msg = strings.ToUpper(msg[:1]) + msg[1:]
 	}
 	return NewWithIdentifier(BadRequest, "invalid_template", msg+".")
+}
+
+// PageLimit refuses a page size, naming the range the list accepts.
+func PageLimit(max int) *Error {
+	return New(BadRequest, fmt.Sprintf("Limit must be between 1 and %d.", max))
 }

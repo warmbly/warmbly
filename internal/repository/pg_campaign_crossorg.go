@@ -33,26 +33,27 @@ type CopyCampaignAcrossInput struct {
 // settings and attachments. Nothing that only means something in the source
 // travels: no leads, progress, logs, counters, tasks, ramp level, guardrail
 // trip, tracking domain, sender pool, mailbox tags or folders. A step setting
-// that names a source-workspace row is cleared and reported for review.
-func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCampaignAcrossInput) (*models.Campaign, []models.CopyReview, error) {
+// that names a source-workspace row is cleared and reported for review. The bool
+// reports that single mailboxes were left out of the provider rules.
+func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCampaignAcrossInput) (*models.Campaign, []models.CopyReview, bool, error) {
 	tx, err := r.DB.Begin(ctx)
 	if err != nil {
 		db.CaptureError(err, "", nil, "begin")
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	defer tx.Rollback(ctx)
 
 	const copyCampaign = `
 		INSERT INTO campaigns (
 			id, user_id, organization_id, name, description, status, kind,
-			stop_on_reply, stop_on_meeting, stop_on_company_reply, open_tracking, link_tracking, text_only,
+			stop_on_reply, stop_on_meeting, stop_on_company_reply, exclude_contacted, max_per_company, priority, allocation_mode, allocation_weight, reserved_slots, open_tracking, link_tracking, text_only,
 			daily_limit, unsubscribe_header, unsubscribe_mode, risky_emails,
 			cc_addr, bcc_addr,
-			start_date, end_date, timezone, days, start_time, end_time, schedule_windows,
+			start_date, end_date, timezone, timezone_mode, days, start_time, end_time, schedule_windows,
 			contact_order_by, contact_order_dir, contact_order_field,
 			sender_strategy, rotation_mode, follow_up_sender,
 			ramp_enabled, ramp_start, ramp_increment, ramp_ceiling, ramp_level, ramp_level_date,
-			esp_match_mode, max_new_leads_per_day, prioritize_new_leads, continuous, entry_delay_minutes,
+			esp_match_mode, esp_rules, max_new_leads_per_day, prioritize_new_leads, continuous, entry_delay_minutes,
 			tracking_domain, tracking_domain_verified, tracking_domain_verified_at,
 			guardrail_enabled, guardrail_bounce_rate_max, guardrail_complaint_rate_max,
 			guardrail_reply_rate_min, guardrail_min_sample, guardrail_window_days,
@@ -62,16 +63,16 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 		)
 		SELECT
 			$2, $3, $4, name, description, 'draft', kind,
-			stop_on_reply, stop_on_meeting, stop_on_company_reply, open_tracking, link_tracking, text_only,
+			stop_on_reply, stop_on_meeting, stop_on_company_reply, exclude_contacted, max_per_company, priority, allocation_mode, allocation_weight, reserved_slots, open_tracking, link_tracking, text_only,
 			daily_limit, unsubscribe_header, unsubscribe_mode, risky_emails,
 			cc_addr, bcc_addr,
 			CASE WHEN start_date > NOW() THEN start_date END,
 			CASE WHEN end_date > NOW() THEN end_date END,
-			timezone, days, start_time, end_time, schedule_windows,
+			timezone, timezone_mode, days, start_time, end_time, schedule_windows,
 			contact_order_by, contact_order_dir, contact_order_field,
 			sender_strategy, rotation_mode, follow_up_sender,
 			ramp_enabled, ramp_start, ramp_increment, ramp_ceiling, 0, NULL,
-			esp_match_mode, max_new_leads_per_day, prioritize_new_leads, continuous, entry_delay_minutes,
+			esp_match_mode, esp_rules, max_new_leads_per_day, prioritize_new_leads, continuous, entry_delay_minutes,
 			'', false, NULL,
 			guardrail_enabled, guardrail_bounce_rate_max, guardrail_complaint_rate_max,
 			guardrail_reply_rate_min, guardrail_min_sample, guardrail_window_days,
@@ -85,10 +86,10 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 	cmd, err := tx.Exec(ctx, copyCampaign, args...)
 	if err != nil {
 		db.CaptureError(err, copyCampaign, args, "exec")
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if cmd.RowsAffected() == 0 {
-		return nil, nil, errx.ErrResourceNotFound
+		return nil, nil, false, errx.ErrResourceNotFound
 	}
 
 	// Within one workspace every reference a step holds still resolves.
@@ -98,10 +99,10 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 	}
 	stepIDs, review, err := copyCampaignStepsTx(ctx, tx, in.SourceID, in.NewID, scrubFor)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if err := copyCampaignVariantsTx(ctx, tx, in.SourceID, in.NewID, stepIDs); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	const copySettings = `
 		INSERT INTO campaign_advanced_settings (campaign_id, settings, updated_at)
@@ -109,24 +110,48 @@ func (r *campaignRepository) CopyToOrganization(ctx context.Context, in CopyCamp
 	`
 	if _, err := tx.Exec(ctx, copySettings, in.SourceID, in.NewID); err != nil {
 		db.CaptureError(err, copySettings, []any{in.SourceID, in.NewID}, "exec")
-		return nil, nil, err
+		return nil, nil, false, err
+	}
+	rulesCut := false
+	if scrubFor != nil {
+		if rulesCut, err = dropRuleMailboxesTx(ctx, tx, in.NewID); err != nil {
+			return nil, nil, false, err
+		}
 	}
 	if err := rewriteCopiedBodiesTx(ctx, tx, in.NewID, in.URLRewrites); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if err := insertCopiedAttachmentsTx(ctx, tx, in.DestOrgID, in.NewID, in.UserID, in.Attachments, stepIDs, in.StorageLimit); err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		db.CaptureError(err, "", nil, "commit")
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	campaign, err := r.GetByID(ctx, in.NewID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
-	return campaign, review, nil
+	return campaign, review, rulesCut, nil
+}
+
+// dropRuleMailboxesTx clears the source workspace's mailboxes out of a copy's provider rules, and reports whether it had any.
+func dropRuleMailboxesTx(ctx context.Context, tx pgx.Tx, campaignID uuid.UUID) (bool, error) {
+	const read, write = `SELECT esp_rules FROM campaigns WHERE id = $1`, `UPDATE campaigns SET esp_rules = $2 WHERE id = $1`
+	var rules models.ESPRules
+	if err := tx.QueryRow(ctx, read, campaignID).Scan(&rules); err != nil {
+		db.CaptureError(err, read, []any{campaignID}, "queryrow")
+		return false, err
+	}
+	if len(rules.MailboxIDs()) == 0 {
+		return false, nil
+	}
+	if _, err := tx.Exec(ctx, write, campaignID, rules.WithoutMailboxes()); err != nil {
+		db.CaptureError(err, write, []any{campaignID}, "exec")
+		return false, err
+	}
+	return true, nil
 }
 
 // rewriteCopiedBodiesTx points the copied steps and variants at the

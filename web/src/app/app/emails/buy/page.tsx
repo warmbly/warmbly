@@ -135,13 +135,15 @@ function Checkout({ status }: { status: StoreStatus }) {
     const checkout = useCheckout({ cart, status, prices, onPrices: mergePrices, onPlaced });
 
     const inOrder = React.useCallback((d: string) => cart.domains.some((x) => x.domain === d), [cart.domains]);
-    const onToggle = (r: DomainSearchResult) => {
+    const onToggle = (r: DomainSearchResult, withLabel?: string) => {
         if (inOrder(r.domain)) dispatch({ type: "remove", domain: r.domain });
         else {
             mergePrices({ [r.domain]: { price_micros: r.price_micros, renew_micros: r.renew_micros } });
             dispatch({ type: "add", domain: r.domain, years: r.years });
+            if (withLabel) dispatch({ type: "add_subdomain", parent: r.domain, label: withLabel });
         }
     };
+    const onAddSubdomain = (label: string, parent: string) => dispatch({ type: "add_subdomain", parent, label });
     const onToggleOwned = (d: StoreDomain) => {
         if (inOrder(d.name)) dispatch({ type: "remove", domain: d.name });
         else dispatch({ type: "add_owned", owned: ownedFromDomain(d) });
@@ -150,7 +152,7 @@ function Checkout({ status }: { status: StoreStatus }) {
     const summary = { cart, status, prices, checkout };
     return (
         <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_380px] 2xl:grid-cols-[minmax(0,1fr)_420px] lg:gap-8 2xl:gap-10 lg:items-start">
-            <div className="min-w-0 pb-36 lg:pb-0 space-y-6">
+            <div className="min-w-0 pb-[calc(11rem+env(safe-area-inset-bottom))] lg:pb-0 space-y-6">
                 <div>
                     <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-slate-900">Buy mailboxes</h1>
                     <p className="mt-0.5 text-[12.5px] text-slate-500 leading-relaxed">
@@ -171,10 +173,11 @@ function Checkout({ status }: { status: StoreStatus }) {
                     inOrder={inOrder}
                     onToggle={onToggle}
                     onToggleOwned={onToggleOwned}
+                    onAddSubdomain={onAddSubdomain}
                     atCost={status.domain_markup === "at_cost"}
                     hasOrder={cart.domains.length > 0}
                 />
-                <Senders cart={cart} dispatch={dispatch} limits={limits} paused={pausedProviders} monthlyMicros={status.mailbox_monthly_micros} photos={!!status.photos}
+                <Senders cart={cart} dispatch={dispatch} limits={limits} paused={pausedProviders} monthlyMicros={status.metered ? status.mailbox_monthly_micros : 0} photos={!!status.photos}
                     profileUrl={profileUrl}
                     nudged={checkout.nudge > 0}
                 />

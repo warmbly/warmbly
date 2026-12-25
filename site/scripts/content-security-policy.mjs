@@ -23,8 +23,10 @@ export function inlineHashes(html) {
   return scripts;
 }
 
-// The partner program's click endpoint, reached only when PUBLIC_PARTNER_LINK_DOMAIN is set.
-export const PARTNER_CLICK_ORIGIN = 'https://api.dub.co';
+// The partner program's click endpoint, reached only when PUBLIC_TOLT_TRACKING is set.
+export const PARTNER_CLICK_ORIGIN = 'https://api.warmbly.com';
+// Public DNS over HTTPS, asked by the free domain checkers (src/lib/tools/dns.ts).
+export const DNS_ORIGIN = 'https://cloudflare-dns.com';
 
 export function contentSecurityPolicy(scripts, analyticsHost, partnerClicks = false) {
   const analytics = [];
@@ -47,7 +49,7 @@ export function contentSecurityPolicy(scripts, analyticsHost, partnerClicks = fa
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' data: ${analytics.join(' ')}`,
     "font-src 'self'",
-    `connect-src 'self' https://cloudflareinsights.com ${[...analytics, ...(partnerClicks ? [PARTNER_CLICK_ORIGIN] : [])].join(' ')}`,
+    `connect-src 'self' https://cloudflareinsights.com ${DNS_ORIGIN} ${[...analytics, ...(partnerClicks ? [PARTNER_CLICK_ORIGIN] : [])].join(' ')}`,
     "worker-src 'self' blob:",
   ].join('; ');
 }
@@ -64,7 +66,7 @@ export default function contentSecurityPolicyHeaders() {
           configResolved: ({ mode, envDir }) => {
             const env = loadEnv(mode, envDir, 'PUBLIC_POSTHOG_');
             analyticsHost = env.PUBLIC_POSTHOG_KEY ? env.PUBLIC_POSTHOG_HOST || 'https://us.i.posthog.com' : undefined;
-            partnerClicks = !!loadEnv(mode, envDir, 'PUBLIC_PARTNER_').PUBLIC_PARTNER_LINK_DOMAIN;
+            partnerClicks = loadEnv(mode, envDir, 'PUBLIC_TOLT_').PUBLIC_TOLT_TRACKING === 'true';
           },
         }] } });
       },

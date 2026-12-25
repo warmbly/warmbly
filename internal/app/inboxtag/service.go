@@ -47,11 +47,11 @@ type Categories interface {
 	// AddThreadLabels is additive on purpose. Automatic tagging must never
 	// remove a label a teammate applied by hand, and a "set" would do exactly
 	// that on every re-classification.
-	AddThreadLabels(ctx context.Context, orgID uuid.UUID, threadID string, categoryIDs []uuid.UUID) error
+	AddThreadLabels(ctx context.Context, orgID uuid.UUID, threadID, messageID string, categoryIDs []uuid.UUID) error
 	// SyncExclusiveLabels makes one label from a family the only one on a
 	// thread. Follow-up states change with the calendar, so they are replaced
 	// rather than accumulated; nothing outside the named family is touched.
-	SyncExclusiveLabels(ctx context.Context, orgID uuid.UUID, threadID string, family []string, want string) error
+	SyncExclusiveLabels(ctx context.Context, orgID uuid.UUID, evaluated repository.ThreadFollowUpState, family []string, want string) error
 	// RemoveAutoLabels takes automatic labels off a thread that no stored
 	// verdict in it still carries. A label a person applied is never touched.
 	RemoveAutoLabels(ctx context.Context, orgID uuid.UUID, threadID string, slugs []string) error
@@ -396,7 +396,7 @@ func (s *Service) persist(ctx context.Context, m Message, d Decision, answers ma
 	if err != nil {
 		raw = json.RawMessage(`{}`)
 	}
-	return s.repo.Save(ctx, &repository.InboxTagResult{
+	result := &repository.InboxTagResult{
 		OrganizationID:   m.OrganizationID,
 		EmailAccountID:   m.EmailAccountID,
 		MessageID:        m.MessageID,
@@ -418,7 +418,9 @@ func (s *Service) persist(ctx context.Context, m Message, d Decision, answers ma
 		Model:            model,
 		InputTokens:      tokens,
 		Historical:       m.historical,
-	})
+	}
+	_, result.DraftSkipReason = DraftDecision(result)
+	return s.repo.Save(ctx, result)
 }
 
 // seedTaxonomy creates every label once per workspace per process, so the
@@ -461,7 +463,7 @@ func (s *Service) applyLabels(ctx context.Context, m Message, d Decision) error 
 		}
 		ids = append(ids, id)
 	}
-	return s.categories.AddThreadLabels(ctx, m.OrganizationID, m.ThreadID, ids)
+	return s.categories.AddThreadLabels(ctx, m.OrganizationID, m.ThreadID, m.MessageID, ids)
 }
 
 // MessageFrom projects a stored inbound message into the service's input.

@@ -27,6 +27,7 @@ package inboxtag
 import (
 	"sort"
 
+	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
 )
 
@@ -447,13 +448,13 @@ func sortStrings(s []string) { sort.Strings(s) }
 const (
 	// LabelNeedsReply: they answered and we have not. The most actionable
 	// state on the page, and the easiest to lose.
-	LabelNeedsReply = "Needs reply"
+	LabelNeedsReply = models.LabelNeedsReply
 	// LabelFollowUp: we sent last, long enough ago to chase.
-	LabelFollowUp = "Follow up"
+	LabelFollowUp = models.LabelFollowUp
 	// LabelGoneQuiet: they were interested, then stopped answering. Its own
 	// label because a stalled deal needs something different from a person
 	// than an unanswered cold email.
-	LabelGoneQuiet = "Gone quiet"
+	LabelGoneQuiet = models.LabelGoneQuiet
 )
 
 // FollowUpLabels is the set this feature keeps in sync on a thread. Only these
@@ -467,15 +468,15 @@ var FollowUpLabels = []string{LabelNeedsReply, LabelFollowUp, LabelGoneQuiet}
 const (
 	// OurCourtDays: how long we may sit on an inbound reply before it is worth
 	// flagging. Short, because this is our own delay.
-	OurCourtDays = 2
+	OurCourtDays = models.OurCourtDays
 	// FollowUpDueDays: silence after our message that is worth chasing. Three
 	// working days, allowing for a weekend.
-	FollowUpDueDays = 5
+	FollowUpDueDays = models.FollowUpDueDays
 	// GoingColdDays: silence after a POSITIVE exchange. Longer than
 	// FollowUpDueDays on purpose: someone who said yes has earned more patience
 	// than someone who never answered, and chasing them at day five reads as
 	// pushy rather than diligent.
-	GoingColdDays = 10
+	GoingColdDays = models.GoingColdDays
 )
 
 // positiveIntents are the ones that make later silence expensive. A thread that

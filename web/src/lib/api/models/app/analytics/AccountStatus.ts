@@ -160,6 +160,8 @@ export type SendLifecycle = "active" | "resting" | "reserve";
 // Why a mailbox is not being offered cold sends.
 export interface SendLifecycleState {
     state: SendLifecycle;
+    advisor_cap?: number;
+    advisor_reason?: string;
     since?: Date;
     reason?: string;
 }

@@ -19,8 +19,8 @@ Every store's location is one variable in `.env`. Compose reads a source startin
 
 | Variable | Holds | Default |
 |---|---|---|
-| `WARMBLY_PG_DATA` | Postgres: organizations, users, mailboxes (credentials sealed), contacts, campaigns, the audit trail | `<data root>/postgres` |
-| `WARMBLY_BLOBS` | Message bodies, attachments, avatars, logos and email body images | `<data root>/blobs` |
+| `WARMBLY_PG_DATA` | Organizations, users, mailboxes, contacts, campaigns, audit trail and encrypted message bodies | `<data root>/postgres` |
+| `WARMBLY_BLOBS` | Attachments, avatars, logos, email body images and file-backed messages | `<data root>/blobs` |
 | `WARMBLY_NATS_DATA` | The event bus's JetStream state | `<data root>/nats` |
 | `WARMBLY_REDIS_DATA` | Cache and rate-limit counters. Disposable | `<data root>/redis` |
 | `WARMBLY_WORKER_STATE` | A worker's own id and sync cursors. Disposable | `<data root>/worker` |
@@ -39,7 +39,9 @@ Two keys, and they are not interchangeable.
 | Key | Opens | Read by |
 |---|---|---|
 | `CREDENTIALS_ENCRYPTION_KEY` | Mailbox SMTP and IMAP credentials and OAuth tokens stored under the instance key: everything by default, and only older values and personal mailboxes with `MAILBOX_CREDENTIALS_SEALING=organization` | Backend, consumer and workers |
-| `KMS_LOCAL_MASTER_KEY` | The per-organization data keys, which in turn open everything else, including mailbox credentials sealed under workspace keys | Backend and consumer, and workers when `KMS_PROVIDER=local` |
+| `KMS_LOCAL_MASTER_KEY` | The per-organization data keys, which in turn open everything else, including mailbox credentials sealed under workspace keys, credentials sealed for delivery to workers and refreshed tokens waiting to be stored | Backend and consumer, and workers when `KMS_PROVIDER=local` |
+
+[Binding mailbox credentials](./configuration.mdx#bind-mailbox-credentials-to-their-mailbox) adds no key. A backup taken while it is on needs a release that reads bound values, as well as these keys.
 
 Both are unrecoverable. A database backup without them restores an instance whose mailboxes authenticate against nothing, and there is no way back from that. They are in `.env`, and `install.sh` also writes them to `keys-backup.txt` next to the install, which is on the same disk as the database and therefore not a backup either. Copy them somewhere else.
 
@@ -56,8 +58,36 @@ AWS_ENDPOINT_URL_S3=https://<account>.r2.cloudflarestorage.com
 ```
 
 <Callout type="warn" title="Filesystem blobs stop working when workers run off-host">
-A remote worker writes bodies to its own disk, so the dashboard on the control-plane host finds nothing. Any deployment with workers on more than one machine needs S3-compatible blob storage. This is the one storage choice that is not just a preference.
+A remote worker cannot see files on the control-plane host's local disk. Use shared S3-compatible storage for attachments and blob-backed bodies when workers run on other machines.
 </Callout>
+
+### Message bodies
+
+New installations store plain text and HTML in Postgres, encrypted under the workspace data key. On upgrades, [automatic storage selection](./configuration.mdx#switch-message-bodies-to-postgres) keeps new writes compatible with the previous release while copying inbox history. Sync keeps up to 512 KiB per part in either store. Attachments, images and existing files stay in the blob store.
+
+- `outbound_message_bodies` holds one payload per send reservation. Warmbly removes the payload when the attempt settles or the reservation ends. An uncertain outcome keeps its payload through reconciliation.
+- `mailbox_message_bodies` holds each synchronized copy separately from the inbox preview and searchable text. The backend saves it with the provider mapping and delivery event in one transaction. Finishing delivery leaves the original available for reading and forwarding. Removing an inbox row deletes its Postgres body unless delivery or verification can still replay it. Hidden and ignored copies remain protected during delivery and verification retries. The retention sweep removes unfiled originals after the mailbox's warmup mail retention period and the last pending retry.
+
+Back up the database, keys and blob store together, even after switching. New Postgres bodies have no duplicate in the blob store. A [workspace archive](../guides/workspace-export-import.mdx) can carry visible Postgres originals in the Inbox group when you include credentials and supply an export passphrase. Pending delivery, hidden warmup copies, live dispatches and the copy queue stay on the source instance.
+
+### Copy existing inbox messages
+
+On the first upgrade in [automatic mode](./configuration.mdx#switch-message-bodies-to-postgres), the elected backend copies existing inbox originals from the filesystem or bucket. It validates each file, encrypts the original text and HTML under the workspace key and leaves the source file untouched. It never resends mail, calls an AI model or recreates missing originals from previews. Attachments, images, temporary unfiled copies and sends already in flight keep their existing storage and lifetimes.
+
+The backend processes up to 32 entries at a time and saves its place after each page. A restart or a change of leader resumes the scan. Messages that arrive as blobs during the switch or a pause join a local queue, even after the initial scan finishes. Setting `MESSAGE_BODY_STORE=blob` pauses the job. Returning to `auto` resumes it. Keep enough space for both copies, database write-ahead logs and backups. Budget for one object read per original plus retries.
+
+Look for `mailbox body migration progress` in the backend logs. To check the scan and outstanding work, run these read-only queries on the primary database.
+
+```sql
+SELECT COALESCE((value->>'done')::boolean, false) AS scan_finished, updated_at
+FROM admin_settings WHERE key = 'unibox.mailbox_body_backfill';
+
+SELECT COALESCE(last_error, 'waiting') AS status, count(*) AS messages,
+       min(retry_at) AS next_attempt
+FROM mailbox_body_backfill GROUP BY last_error;
+```
+
+No checkpoint row means the copy has not started. A finished scan and an empty queue mean the job has caught up. For `missing` or `invalid`, restore a valid original at its previous location if one exists. Older messages may never have had a file. For `read` or `encryption`, check storage access or the workspace keys. Retries start after one minute and slow down to once every 30 days for missing or invalid files and once a day for other failures. Other messages keep moving. Removing an inbox row also removes its pending work.
 
 ## What is kept, and for how long
 
@@ -115,6 +145,8 @@ None of them change a number anyone reads. Campaign progress keeps its own summa
 
 The history feeds are the same: a campaign's stats and sent mail are not in its activity feed, and an old notification that was never read stops counting toward the unread badge when it goes. A webhook delivery past its window can no longer be redelivered from the log.
 
+The workspace keeps the last removal time and stored email value for each address removed from the suppression list. These records live in Postgres until the workspace is deleted and travel with Contacts. They let [suppression repair](./warmblyctl.mdx#org-repair-suppressions) respect a removal after the audit log expires.
+
 A few bookkeeping tables are trimmed on fixed windows with no setting: worker health samples are kept 7 days, and a send's queued follow-up effects 7 days after they ran, unless that send could still be applied again. The marks the consumer uses to count each open or click once are not pruned by any window. The send record itself (each task and its message, which tracking, threading and campaign stats read), the message map and synced mail have no window and stay until their mailbox, campaign or workspace is deleted.
 
 <Callout type="warn" title="Shortening a window deletes on the next sweep">
@@ -133,7 +165,19 @@ Warmup keeps the standing of every penalised mailbox (score, state, and any bloc
 
 ### Pending inbox verification
 
-Mail whose warmup verification is temporarily unavailable waits in the `unibox_pending_emails` Postgres table. It holds the sync event, including message metadata and bounded searchable body text, until verification succeeds or the mailbox is deleted. The consumer retries it automatically after restarts. Full bodies remain in blob storage. This pending queue is included in instance backups but excluded from workspace exports, whose destination re-syncs provider mail.
+Mail whose warmup verification is temporarily unavailable waits in the `unibox_pending_emails` Postgres table. It holds the sync event, including message metadata and bounded searchable body text, until verification succeeds or the mailbox is deleted. The consumer retries it automatically after restarts. Full bodies remain in their [original store](#message-bodies). This pending queue is included in instance backups but excluded from workspace exports, whose destination re-syncs provider mail.
+
+### Managed placement and first conversations
+
+The primary database stores a first-conversation flag on new warmup openers. Older rows use pair-specific lookups against retained warmup tokens, verified receipts and managed attempts. The original observation comes from the receiving mailbox. The automatic report needs no extra messages or mailbox history scan. It cannot infer first conversations from linked Cloud summaries or imported daily totals.
+
+Managed tests run only on the hosted service. The test stores the sender’s reviewed copy and the results use opaque slots. The private assignment links a slot to the sending and receiving mailboxes on this instance. A pending send also uses the normal worker envelope and send reservation. Warmbly clears the reservation’s recipient address when the worker starts the send or the unsent reservation is released. The assignment holds a digest of the expected address. If an observation arrives before send confirmation, the assignment can store the first classification, time and a digest of the observed Message-ID for the same retention period. Only a match against the confirmed Message-ID counts. The first matching provider observation stores the folder classification without copying raw folder labels, message bodies or flags into the managed result. The warmup event retention job removes private assignments for finished tests after the configured event window (365 days by default). Deleting a mailbox removes its assignment links. Provider copies and a sender’s existing test history can remain.
+
+Full database backups include private assignments and send reservations. A [workspace archive](../guides/workspace-export-import.mdx) excludes these routes and transfers completed full samples with anonymous outcomes. A restored workspace never resumes the source instance’s placement sends.
+
+For the first hosted rollout, set `MANAGED_PLACEMENT_ENABLED=false` on all control planes. Review the customer disclosures, applicable notices and provider rules before enabling cross-workspace tests. Apply the additive schema before rolling services. Deploy the new API, task dispatchers, send admission and arrival and result consumers, then enable managed sends once older processes have drained. Use the same hosted deployment mode for backend and consumer. No worker protocol change is required. Existing self-hosts retain their current panels and configuration.
+
+Before rolling back, stop managed creation and dispatch with the same setting and let in-flight results and arrivals settle on the upgraded readers. Keep the expanded schema and stored results through the previous-release rollback window. Earlier releases cannot interpret the managed panel or finish the new reports. Keep managed sends disabled until all readers are upgraded again. Do not apply a down migration to an instance with managed history.
 
 ### Placement comparison copies
 
@@ -237,7 +281,7 @@ Disconnecting a mailbox, or deleting the workspace holding it, removes its rows 
 | Owed | What happens |
 |---|---|
 | The OAuth grant | A Gmail mailbox's refresh token is sent to Google's revocation endpoint, which invalidates it and removes the instance from the customer's third-party access list. Microsoft publishes no per-application revocation endpoint, so an Outlook mailbox's tokens are destroyed locally and the customer removes the app themselves |
-| The message bodies | Everything the mailbox wrote under `users/<user>/emails/<mailbox>/` in the blob store is deleted, whether that is a filesystem path or an S3 bucket |
+| The message bodies | Deleting the mailbox removes its Postgres originals and dispatches. Erasure also deletes its `users/<user>/emails/<mailbox>/` prefix in the blob store |
 
 While an erasure is outstanding its row holds a copy of the mailbox's OAuth refresh token, still sealed under the key that sealed the mailbox's credentials, because the row it was read from goes with the mailbox and the token is what the revocation sends. It is destroyed with the rest of the row when the erasure finishes.
 
@@ -409,7 +453,7 @@ These are made only when a workspace uses the feature behind them, so an instanc
 | Lead finder sources (Overpass servers or `LEAD_FINDER_OVERPASS_URL`; `places.googleapis.com`, `places-api.foursquare.com`, `api.app.outscraper.com`) | A workspace searches the lead finder: the area's bounding box, the category and the typed words go to the chosen source, with the key of the workspace or the instance |
 | Location search (`photon.komoot.io`, or `LEAD_FINDER_GEOCODER_URL`) | Someone types in the lead finder's **Where** box: the typed text and the map's center, a few times while they type |
 | Business websites | Someone runs **Find people and emails**: the backend reads the selected businesses' own home pages, their `robots.txt` and up to six contact, team, about or legal pages each, as `WarmblyBot/1.0`. For a business listed without a website it first looks up a few domains built from the business's name and reads up to three of their home pages. Only public addresses on ports 80 and 443 are opened. Unless the request turns verification off (it is on by default), up to three addresses per lead are then checked like a contact's; any beyond the third are not checked |
-| Reader services (`WEB_READER`: a Crawl4AI or DDGS server, `r.jina.ai` or another reader; or `r.jina.ai` with a workspace's own Jina AI key) | A business website, or a page the assistant's `fetch_url` asks for, answers `401`, `403`, `406`, `429` or `503`: the page's address goes to the reader, which fetches it from its own network. At most four reader requests per business, whether or not they succeed. Nothing else about the lead or the workspace is sent |
+| Reader services (`WEB_READER`: a Crawl4AI or DDGS server, `r.jina.ai`, `api.firecrawl.dev` or your own Firecrawl server, or another reader; or `r.jina.ai` with a workspace's own Jina AI key) | A business website, or a page the assistant's `fetch_url` asks for, answers `401`, `403`, `406`, `429` or `503`: the page's address goes to the reader, which fetches it from its own network. At most four reader requests per business, whether or not they succeed. Nothing else about the lead or the workspace is sent |
 | Web search for the lead finder (`SEARCH_PROVIDER`, a workspace's MCP search tool, or `s.jina.ai` with its Jina AI key) | A run looks for a missing website, or for addresses when a site could not be read or published none and the lead has none: the business's name with its town or street, or `"@"` and its domain. A run started with `web_search: false` sends none |
 | Business mail servers | The lead finder works out a person's address: each candidate is checked with the business domain's mail server the same way a contact's address is, a few per person and at most fifteen per business in a run, and nothing is sent |
 
@@ -522,7 +566,8 @@ evidence unavailable when the node has no enrollment-issued log credential.
 For a node installed with the normal join script, obtain a fresh join token
 through Fleet settings (or the existing administrator CLI) and rerun the
 instance's `/join.sh` with the same URL, role and `--config-dir`, retaining the
-original name, region and image-repository options. The script reads
+original name, region and image-repository options. Paste the token when the
+script asks, or pass it with `--token-file`. The script reads
 `WARMBLY_NODE_ID` from the existing `node.env` and sends that UUID in the join
 request. Keep that file and configuration directory in place: removing them
 would enroll a different identity. Do not delete/disconnect the fleet node or

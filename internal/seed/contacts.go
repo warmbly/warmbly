@@ -163,11 +163,12 @@ func seedCampaignLogs(ctx context.Context, pool *pgxpool.Pool, _ *Result) error 
 		{CampaignAcmeActiveID, "contact_replied", "aiden.park@northwind.test replied"},
 		{CampaignAcmeDraftID, "created", "Campaign created"},
 	}
-	for _, r := range rows {
+	for i, r := range rows {
 		_, err := pool.Exec(ctx, `
 			INSERT INTO campaign_logs (id, campaign_id, event_type, message, metadata, created_at)
-			VALUES (gen_random_uuid(), $1, $2, $3, '{}'::jsonb, NOW())
-		`, r.campaign, r.event, r.message)
+			VALUES ($1, $2, $3, $4, '{}'::jsonb, NOW())
+			ON CONFLICT (id) DO NOTHING
+		`, rowID(0x01, i+1), r.campaign, r.event, r.message)
 		if err != nil {
 			return err
 		}

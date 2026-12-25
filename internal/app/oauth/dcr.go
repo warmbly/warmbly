@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/climit"
 )
 
 // Dynamic Client Registration (RFC 7591). An MCP client (Claude Code, Cursor,
@@ -137,7 +138,7 @@ func (s *Service) RegisterDynamicClient(ctx context.Context, clientIP string, re
 // validateDCRRedirectURIs accepts the redirect shapes native apps use: https
 // (non-loopback), loopback http on any port (RFC 8252), and private-use / custom
 // schemes (cursor://, vscode://, com.example.app://). Plain http to a non-loopback
-// host is rejected. Matching at authorize/token time is still exact-string.
+// host is rejected. redirectAllowed does the matching at authorize time.
 func validateDCRRedirectURIs(uris []string) ([]string, error) {
 	out := make([]string, 0, len(uris))
 	seen := map[string]bool{}
@@ -203,12 +204,9 @@ func (s *Service) checkDCRRate(ctx context.Context, ip string) error {
 	}
 	bucket := time.Now().UTC().Unix() / 3600
 	key := fmt.Sprintf("oauth:dcr:%s:%d", ip, bucket)
-	n, err := s.cache.Incr(ctx, key).Result()
+	n, err := climit.Limit(ctx, s.cache, key, time.Hour)
 	if err != nil {
 		return nil
-	}
-	if n == 1 {
-		s.cache.Expire(ctx, key, time.Hour)
 	}
 	if n > dcrMaxPerIPPerHour {
 		return errTooManyRegistrations()

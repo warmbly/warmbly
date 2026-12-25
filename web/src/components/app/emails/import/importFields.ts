@@ -63,6 +63,7 @@ export const FIELD_GROUPS: { group: string; fields: { id: ImportField; label: st
             { id: "warmup_max", label: "Warmup max" },
             { id: "warmup_increase", label: "Warmup daily increase" },
             { id: "warmup_reply_rate", label: "Warmup reply rate" },
+            { id: "warmup_days", label: "Warmup sending days" },
         ],
     },
     { group: "Other", fields: [{ id: "tags", label: "Tags" }] },
@@ -178,6 +179,13 @@ export function linesText(lines: number[], total: number, shown = 6): string {
 
 export function plural(n: number, one: string, many: string): string {
     return `${n.toLocaleString()} ${n === 1 ? one : many}`;
+}
+
+export function importAction(newCount: number, updateCount: number): string {
+    if (newCount && updateCount) return `Import ${newCount.toLocaleString()}, update ${updateCount.toLocaleString()}`;
+    if (updateCount) return `Update ${plural(updateCount, "mailbox", "mailboxes")}`;
+    if (newCount) return `Import ${plural(newCount, "mailbox", "mailboxes")}`;
+    return "Nothing to import";
 }
 
 /** What an import read its rows from: the file, the pasted list, the vendor account or the admin grant. */

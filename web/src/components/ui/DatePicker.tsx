@@ -27,6 +27,8 @@ export function DatePicker({
     clearable = true,
     disabled = false,
     display = "MMM d, yyyy",
+    minDate,
+    maxDate,
 }: {
     /** "yyyy-MM-dd", or "" when unset. */
     value: string;
@@ -37,21 +39,35 @@ export function DatePicker({
     disabled?: boolean;
     /** date-fns format for the trigger label. */
     display?: string;
+    minDate?: Date;
+    maxDate?: Date;
 }) {
     const [open, setOpen] = React.useState(false);
     const wrapRef = React.useRef<HTMLDivElement>(null);
+    const triggerRef = React.useRef<HTMLButtonElement>(null);
     const selected = parseISODate(value);
+    const showClear = clearable && !!value;
+    const close = () => {
+        setOpen(false);
+        triggerRef.current?.focus({ preventScroll: true });
+    };
 
     useClickOutside(open, () => setOpen(false), wrapRef);
 
     return (
         <div ref={wrapRef} className={cn("relative inline-flex", className)}>
             <button
+                ref={triggerRef}
                 type="button"
                 disabled={disabled}
+                aria-expanded={open}
+                aria-haspopup="dialog"
+                aria-label={selected ? `${placeholder}, ${format(selected, "MMMM d, yyyy")}` : placeholder}
+                title={selected ? format(selected, "MMM d, yyyy") : undefined}
                 onClick={() => setOpen((o) => !o)}
                 className={cn(
-                    "h-7 w-full px-2 rounded-md border bg-white inline-flex items-center gap-1.5 text-[12px] transition-colors disabled:opacity-60 disabled:cursor-not-allowed",
+                    "h-7 w-full min-w-0 px-2 rounded-md border bg-white inline-flex items-center gap-1.5 text-[12px] transition-colors disabled:opacity-60 disabled:cursor-not-allowed",
+                    showClear && "pr-6",
                     open ? "border-sky-400 ring-2 ring-sky-100" : "border-slate-200 hover:border-slate-300",
                 )}
             >
@@ -59,25 +75,28 @@ export function DatePicker({
                 <span className={cn("truncate flex-1 text-left", selected ? "text-slate-900" : "text-slate-400")}>
                     {selected ? format(selected, display) : placeholder}
                 </span>
-                {clearable && value && (
-                    <span
-                        role="button"
-                        tabIndex={-1}
-                        aria-label="Clear date"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            onChange("");
-                        }}
-                        className="text-slate-400 hover:text-slate-700 shrink-0"
-                    >
-                        <XIcon className="w-3 h-3" />
-                    </span>
-                )}
             </button>
+            {showClear && (
+                <button
+                    type="button"
+                    disabled={disabled}
+                    aria-label={`Clear ${placeholder.toLowerCase()}`}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onChange("");
+                        close();
+                    }}
+                    className="absolute right-0 top-0 h-7 w-6 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 disabled:opacity-60"
+                >
+                    <XIcon className="w-3 h-3" />
+                </button>
+            )}
             <Calendar
                 date={selected}
+                minDate={minDate}
+                maxDate={maxDate}
                 active={open}
-                close={() => setOpen(false)}
+                close={close}
                 onSubmit={(d) => onChange(d ? format(d, "yyyy-MM-dd") : "")}
             />
         </div>

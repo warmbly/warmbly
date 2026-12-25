@@ -47,7 +47,9 @@ Review **Sessions** now and then, and sign out anything unfamiliar.
 
 ## Where these settings live
 
-Everything here lives under **Settings > Security** and concerns signing in to Warmbly. For authenticating the domains you send from (SPF, DKIM, DMARC), see [Deliverability](./deliverability.mdx).
+On the dashboard, open **Settings > Security**. On [iPhone and iPad](./mobile.mdx#manage-your-account), open **More** or **Settings**. Choose **Security** for passkeys, two-factor authentication and linked sign-ins. Choose **Profile** to change your password or sign out another device.
+
+For authenticating the domains you send from (SPF, DKIM, DMARC), see [Deliverability](./deliverability.mdx).
 
 </Fold>
 
@@ -57,17 +59,24 @@ Everything here lives under **Settings > Security** and concerns signing in to W
 
 | Method | Steps |
 |--------|-------|
-| Password | Email, password, a 6-digit emailed code, then your authenticator code if 2FA is on |
+| Email link or code | Enter your email. Open the link we send in the same browser, or type the 6-digit code from the same email. If 2FA is on, your authenticator code comes next |
+| Password | Email, password, then one code: from your authenticator app if 2FA is on, otherwise a 6-digit code we email you |
 | Passkey | Pick the passkey and unlock with Touch ID, Face ID, Windows Hello, or a security key. No password, no emailed code |
 | Google / Apple | One tap, in the dashboard or natively in the iOS app. No emailed code, since the provider already verified you |
 
-A first sign-in with a new address via Google or Apple creates your account, workspace, and free trial automatically.
+The sign-in page puts the way you signed in last at the top. A self-hosted instance shows only the methods its operator turned on.
+
+The emailed link and code last ten minutes and work once. The link finishes only in the browser you started in: open it in another tab and the first tab signs in too. If you read your mail on another device, type the code instead. If the address has no account yet, Warmbly asks before creating one.
+
+A first sign-in with a new address via Google or Apple creates your account, workspace, and free trial automatically. You can also create an account with just your email address, and add a password later or never.
 
 If the address already has a Warmbly account with a password, the first Google, Apple or single sign-on with it asks for that password before the provider is attached to the account. The provider confirms the address is yours; the password confirms the account is. Once linked, later sign-ins with that provider go straight through. An account that never set a password (created through a provider or an invitation) is linked on the first sign-in.
 
 In the iOS app, the email and password fields offer a password you saved for the Warmbly Cloud dashboard in Apple Passwords or another password manager, so you can sign in with the same one you use on the web.
 
-Accounts created through an external sign-in provider have no password initially. Trying password sign-in returns the same invalid-credentials response as an incorrect password. Continue with your provider, or set a password: while signed in, open **Settings > Security** and choose **Email me a link** under **Password**, or use **Forgot password** on the sign-in page. A reset link works once and only for the password it was requested against: changing your password by any route, including using another reset link, makes every earlier link invalid before it expires.
+When the server asks for the emailed code only on new devices, the code step in the iOS app can offer **Remember this device for 30 days**. It is off until you turn it on. It skips only the emailed code on that device. Your password and the server's other checks still apply, and the app never stores your password. Logging out of the app makes it forget the device.
+
+Accounts created through an external sign-in provider or an emailed link have no password initially. Trying password sign-in returns the same invalid-credentials response as an incorrect password. Continue with your provider or an emailed link, or set a password: while signed in, open **Settings > Security** and choose **Email me a link** under **Password**, or use **Forgot password** on the sign-in page. A reset link works once and only for the password it was requested against: changing your password by any route, including using another reset link, makes every earlier link invalid before it expires.
 
 ### Move from Google or Apple sign-in to email sign-in
 
@@ -75,7 +84,7 @@ To stop using a provider (for example when an Apple ID or a Google Workspace acc
 
 1. While you can still sign in, open **Settings > Security** and choose **Email me a link** under **Password**. The link goes to the email address on your account.
 2. Open the link within one hour and choose a password. This signs out every device.
-3. Sign in with your email and the new password. Warmbly can also email a 6-digit code to that address, for example when you sign in on a new device.
+3. Sign in with your email and the new password. Unless two-factor authentication is on, Warmbly can also email a 6-digit code to that address, for example when you sign in on a new device.
 4. Optionally add a passkey or turn on two-factor authentication on the same page.
 5. Under **Sign-in methods**, choose **Remove** next to the provider. Warmbly asks you to confirm it is you first, refuses if the provider is still your only way in, and signs out every other device that signed in with it.
 
@@ -95,7 +104,7 @@ A passkey is tied to your device and unlocked with biometrics or a PIN, so it al
 
 ## Two-factor authentication
 
-2FA (TOTP) adds a rotating 6-digit code to every password sign-in, so a stolen password alone is not enough. Any standard authenticator works: Google Authenticator, Microsoft Authenticator, 1Password, Authy, Bitwarden.
+2FA (TOTP) adds a rotating 6-digit code to every password sign-in, so a stolen password alone is not enough. It takes the place of the emailed code, so you type one code, not two. Any standard authenticator works: Google Authenticator, Microsoft Authenticator, 1Password, Authy, Bitwarden.
 
 **Set up** walks through three steps:
 
@@ -106,6 +115,8 @@ A passkey is tied to your device and unlocked with biometrics or a PIN, so it al
 <Callout type="warn" title="Recovery codes are shown only once">
 Each works once, and they are your way back in if you lose your authenticator. Store them in a password manager before closing the wizard. With no codes and no authenticator you are locked out of your account.
 </Callout>
+
+In the iOS app, copied codes and setup keys stay on that device's clipboard and leave it after two minutes. **Save to Files** writes every code to a plain-text file, and **Print** uses the system print sheet. Each asks first, and printing appears only where the device supports it. A saved file or printed page holds every code, so keep it somewhere only you can reach and delete copies you don't need. Warmbly can't remove a copy once you save, print or paste it elsewhere.
 
 Once 2FA is on, the Security page shows when it was enabled and how many recovery codes are left. **Regenerate** issues a fresh set of ten after a current code; every previous code stops working the moment the new ones are shown. The row turns amber when three or fewer remain.
 
@@ -127,7 +138,9 @@ Wrong codes are limited three ways: five per sign-in attempt, after which you si
 
 ## Passkeys
 
-A passkey signs you in with whatever unlocks your device. Nothing is phishable, because the credential never leaves the device. Current Chrome, Safari, Edge, and Firefox all support them; if yours does not, the Security page says so and you keep using your password.
+A passkey signs you in with your device or a security key. Your password manager can sync it across devices. The passkey is tied to the site where you registered it. Current Chrome, Safari, Edge and Firefox support passkeys.
+
+In the iOS app, **Create a passkey** and **Sign in with a passkey** are available on Warmbly Cloud when the server supports them. Passkeys for a self-hosted instance belong to its own domain. Use the instance's dashboard to create one or sign in with one.
 
 **Add a passkey** prompts your device to confirm, then asks you to name it ("MacBook Touch ID", "YubiKey"). Add one per device you sign in from. A passkey syncing through iCloud Keychain or Google Password Manager is marked **Synced** and works on your other signed-in devices.
 
@@ -166,7 +179,7 @@ The prompt offers only what your account can actually use:
 - **your password**, if your account has one
 - **a code from your authenticator** or a recovery code, if two-factor authentication is on
 
-The confirmation lasts five minutes, so a run of related changes only asks once. In the iOS app the same prompt offers Continue with Apple and Continue with Google alongside your password and authenticator code.
+The confirmation lasts five minutes, so a run of related changes only asks once. In the iOS app, the available choices depend on your account and server. They can include a password, an authenticator code, a passkey, Apple, Google or your single sign-on provider.
 
 An account with none of these (for example one created through a sign-in provider this server no longer offers) is told so instead of being shown a field it cannot fill. Your sign-in is the confirmation in that case: sign in again and repeat the change within five minutes, then add a passkey or turn on 2FA so it does not happen again.
 
@@ -194,9 +207,20 @@ Sign out the session, change your password, and make sure 2FA is on. Signing out
 
 <Fold>
 
+## Authorized apps
+
+**Settings → Security → Authorized apps** lists the apps and agents you connected to the current workspace. Select an agent in the header to jump here. **Copy URL** gives you the address to paste into [GraphKit](./integrations.mdx#connect-warmbly-to-graphkit) or an [MCP client](../api/mcp.mdx#connect-from-the-dashboard). You still review and approve each connection.
+
+- **Stop launching** removes permission to launch and pause campaigns, if granted. The app keeps its other permissions.
+- **Revoke** ends all your connections to that app in this workspace. Other members and other workspaces keep their own access.
+
+Members who manage settings or API keys can review authorizations for the whole workspace under **Settings → OAuth apps → Authorized apps**.
+
 ## Deleting your account
 
 Delete your account from **Settings > Danger zone** in the dashboard, or from **Profile > Delete account** in the iOS app. Type your email address to confirm, then confirm it is you (see [Confirming sensitive changes](#confirming-sensitive-changes)).
+
+If a partner referred you to Warmbly Cloud, permanent deletion also starts removal of your name and email from the Tolt customer record. Billing references remain available for partner commissions and refunds.
 
 Deleting your account also deletes every workspace you own. What you added to a workspace someone else owns, such as contact notes, CRM tasks and invitations you sent, stays with that workspace without your name on it. Deletion cannot be scheduled while you still have mailboxes, contacts, campaigns, campaign attachments, reply templates, API keys, apps or shared assistant conversations in a workspace you do not own, or while a workspace or [agency](./agencies.mdx) you own has a subscription that will renew: remove those, or cancel the subscription, first. If one of them comes back during the 30 days, the deletion waits and is checked again daily, and nothing is removed until it completes. Nothing is removed straight away: the account stays as it is for 30 days, with reminder emails along the way, and you can cancel from the same place at any time before then. After the 30 days it is removed for good and cannot be recovered. Export a workspace first if you want to keep its data (see [Workspace export and import](./workspace-export-import.mdx)).
 
@@ -254,7 +278,7 @@ Nothing here refuses a signup on its own. A single weak signal is wrong too ofte
 
 A hijacked workspace owns warmed mailboxes and decryptable sending credentials, so it is worth more to an attacker than an ordinary account. Sign-in alerts tell you after the fact; this stops the sign-in.
 
-Warmbly keeps a short window of where your account was recently used and compares each new sign-in against the last. When the two could not physically be the same person travelling, faster than about `1000` km/h, the sign-in has to pass an emailed code even from a browser you have used before. That is exactly the case a remembered device cannot catch, because an attacker holding your cookie looks like a familiar device.
+Warmbly keeps a short window of where your account was recently used and compares each new sign-in against the last. When the two could not physically be the same person travelling, faster than about `1000` km/h, the sign-in has to pass an emailed code even from a browser you have used before. That is exactly the case a remembered device cannot catch, because an attacker holding your cookie looks like a familiar device. With 2FA on, every password sign-in already has to pass your authenticator code, so that is the check instead.
 
 What it deliberately does not do:
 

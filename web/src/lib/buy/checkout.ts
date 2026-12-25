@@ -123,12 +123,15 @@ export function shortfallLine(s: Shortfall, card: StoreCard | null): string {
 }
 
 /** The automatic top-up at checkout: already on (one line), offered with the first purchase (a toggle), or neither. */
-export type ReloadView = { kind: "on"; amount: number; threshold: number } | { kind: "offer"; amount: number } | null;
+export type ReloadView = { kind: "on"; amount: number; threshold: number; storeManaged?: boolean } | { kind: "offer"; amount: number; threshold?: number } | null;
 
 /** What the automatic top-up already does, or what turning it on would. */
 export function autoReloadLine(r: NonNullable<ReloadView>): string {
-    if (r.kind === "on") return `Balance tops up by ${fmtMicros(r.amount)} (+3% processing fee) when it falls below ${fmtMicros(r.threshold)}`;
-    return `Keep my balance topped up · adds ${fmtMicros(r.amount)} (+3% processing fee) when it won't cover next month's mailboxes`;
+    if (r.kind === "on" && !r.storeManaged && r.amount >= r.threshold) return `Balance tops up by ${fmtMicros(r.amount)} (+3% processing fee) when it falls below ${fmtMicros(r.threshold)}`;
+    const prefix = r.kind === "offer" ? "Keep my balance topped up" : "Auto top-up is on";
+    const trigger = r.kind === "offer" || r.storeManaged ? "my added funds fall" : "my balance falls";
+    const when = r.threshold ? `when ${trigger} below ${fmtMicros(r.threshold)}` : "when my added funds won’t cover next month’s mailboxes";
+    return `${prefix} · add at least ${fmtMicros(r.amount)} ${when} (+3% processing fee).`;
 }
 
 /** One thing the order still needs before it can be paid, ticked off as it is done. */

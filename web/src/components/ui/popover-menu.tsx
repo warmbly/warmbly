@@ -45,6 +45,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import useClickOutside from "@/hooks/useClickOutside";
+import { PopoverLayer } from "./popover-layer";
 
 interface MenuCtx {
     id: string;
@@ -146,6 +147,7 @@ export function PopoverMenuContent({
     className,
     minWidth = 200,
     matchTriggerWidth = false,
+    siblingRef,
     role = "menu",
     "aria-label": ariaLabel,
 }: {
@@ -154,10 +156,13 @@ export function PopoverMenuContent({
     minWidth?: number;
     /** Pin the panel to the trigger's measured width (for full-width selects). */
     matchTriggerWidth?: boolean;
+    /** Related controls that handle dismissal on click, after the pointer has been released. */
+    siblingRef?: React.RefObject<HTMLElement | null>;
     role?: "menu" | "dialog";
     "aria-label"?: string;
 }) {
     const { open, setOpen, triggerRef, side, align, sideOffset, anchorPoint } = useMenu();
+    const layer = useContext(PopoverLayer);
     const ref = useRef<HTMLDivElement>(null);
     // Where focus was when the menu opened, so closing gives it back.
     const returnFocus = useRef<HTMLElement | null>(null);
@@ -224,7 +229,7 @@ export function PopoverMenuContent({
     }, [open, side, align, sideOffset, triggerRef, anchorPoint, setOpen]);
 
     // A press outside, Escape (innermost first), or another menu opening closes it.
-    useClickOutside(open, () => setOpen(false), [triggerRef, ref]);
+    useClickOutside(open, () => setOpen(false), siblingRef ? [triggerRef, ref, siblingRef] : [triggerRef, ref]);
 
     // Keyboard: focus lands on the panel (never over an autofocused input), and
     // closing hands it back to whatever held it before, if it is still there.
@@ -340,9 +345,7 @@ export function PopoverMenuContent({
                         maxWidth: "calc(100vw - 16px)",
                         width: matchTriggerWidth ? pos?.width : undefined,
                         visibility: pos ? "visible" : "hidden",
-                        // Above the contact/import drawers (z-110..130) but
-                        // below the global confirm dialog (z-200).
-                        zIndex: 150,
+                        zIndex: layer,
                         transformOrigin,
                         willChange: "transform, opacity",
                     }}
@@ -356,7 +359,7 @@ export function PopoverMenuContent({
                     )}
                     onClick={(e) => e.stopPropagation()}
                 >
-                    {children}
+                    <PopoverLayer.Provider value={layer + 1}>{children}</PopoverLayer.Provider>
                 </motion.div>
             )}
         </AnimatePresence>,

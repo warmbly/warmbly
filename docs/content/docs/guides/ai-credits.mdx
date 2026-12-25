@@ -169,29 +169,31 @@ The card shown is the one on the workspace's Stripe billing account (brand and l
 
 ## Automatic reload
 
-Automatic reload adds money on the saved card when the balance falls below a threshold, so AI never pauses for an empty balance. Each reload is charged with the 3% processing fee on top, so a $25 reload charges $25.75; the dialog shows both. Turning it on needs a saved card and an active paid plan; turning it off never does, so a workspace whose plan lapsed can still switch it off. Set it on the **Auto top-up** tab of **Add funds**, which starts from the values below.
+Automatic reload adds money from your saved card when the balance falls **below** your trigger. With a $15 trigger and a $10 minimum, a $15 balance stays at $15. At $14, Warmbly adds $10 and your balance becomes $24. At $3, the shortfall is larger, so Warmbly adds $12 to reach $15. The 3% processing fee goes on the card separately. Adding $10 costs $10.30.
+
+Open **Add funds** and select **Auto top-up**. Turning it on needs a saved card and an active paid plan. You can turn it off even if your plan has lapsed.
 
 | Setting | Default | Range |
 |---------|---------|-------|
 | **When the balance falls below** | $5 | $0.01 to $1,000 |
-| **Add** | $25 | $5 to $5,000, and more than the threshold |
-| **Monthly limit** | $250 | at least one reload, up to $50,000 |
+| **Minimum to add** | $25 | $10 to $5,000, independent of the trigger |
+| **At most a month** | $250 | at least one reload, up to $50,000 |
 
-Where the store is on, a first setup starts at next month's mailbox charge (at least $10) for the threshold, $100 for each reload and $500 a month, and each reload adds at least the store's minimum card charge.
+Where the store is on, the first manual setup suggests the next monthly mailbox bill as the trigger, up to $1,000, and at least $10 to add. Without a mailbox bill it suggests a $10 trigger and $100 to add. The suggested monthly limit is $500.
 
-The monthly limit counts what automatic reload added to the balance in the calendar month, not the fee. When less than a full reload is left under it, Warmbly adds what is left if that is at least $5, and otherwise waits for next month.
+The monthly limit counts funds added or pending in the calendar month (UTC). Fees are separate. If the limit leaves less than the requested amount, Warmbly adds the remaining amount only if it is at least $10. With $9.99 left, it waits until next month. Existing manual settings below $10 keep their old amounts and $5 floor until you change them.
 
 When a reload is declined:
 
 - **A temporary decline** (for example insufficient funds) is retried 1 hour, 6 hours and 18 hours later. If the last retry also fails, automatic reload turns off.
-- **A hard decline, or your bank asking to confirm the payment**, turns automatic reload off at once, so nothing else is charged. Everyone who manages billing is notified with the reason. Add money once (through Checkout if the bank needs you to confirm), update the card if it was declined, then turn automatic reload back on.
+- **A hard decline, or your bank asking to confirm the payment**, turns automatic reload off at once. Everyone who manages billing is notified with the reason. Add money once (through Checkout if the bank needs you to confirm), update the card if it was declined, then turn automatic reload back on.
 - **Stripe keeps failing to answer**: the reload is given up after 8 tries and automatic reload turns off the same way.
 
-A reload waiting for a retry is canceled, never charged, when you turn automatic reload off or the balance is back above the threshold by the time it is due.
+A retry is canceled if you turn automatic reload off, the balance reaches the trigger, or the charge would exceed the monthly limit.
 
-If you [buy mailboxes](./buy-mailboxes.mdx#automatic-top-ups), Warmbly turns automatic reload on with your first purchase, unless you set it up yourself or untick it at checkout, and keeps it sized to your mailboxes: below what the next monthly mailbox charge needs, it adds at least $10. Once you change those amounts here, Warmbly leaves them as you set them. Store charges also put at least $10 on the card when the balance falls short, and what the charge does not use stays on the balance.
+When you [buy mailboxes](./buy-mailboxes.mdx#automatic-top-ups), the checkout option links the trigger to your mailbox bill. It compares the trigger with money you added, excluding the plan's AI allowance. If you save your own settings here, the trigger stops following your mailboxes and applies to the whole workspace balance.
 
-Domains and mailboxes are paid only from money you added (or your card), never from the monthly allowance or an agency's shared AI balance: those pay for AI usage alone.
+Turning off auto top-up keeps [mailbox renewals](./buy-mailboxes.mdx#mailbox-billing) active. Warmbly collects the combined bill 7 days before your billing day and charges your saved card only if your added funds fall short. The card minimum is $10. Any extra stays on your balance. Your operator can set a longer lead or a higher minimum. Your monthly AI allowance and any shared agency AI funds cannot pay for domains or mailboxes.
 
 The Balance tab shows the last reload, how much has been reloaded this month, a pending retry with its time and an **Update card** button, and a warning when the saved card expires within about a month.
 

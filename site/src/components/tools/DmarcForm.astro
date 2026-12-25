@@ -1,0 +1,36 @@
+---
+import Choices from './Choices.astro';
+import Field from './Field.astro';
+import RecordOutput from './RecordOutput.astro';
+const check = 'flex cursor-pointer items-start gap-2.5 text-[14px] leading-[1.5] text-slate-700';
+---
+<div class="grid lg:grid-cols-[1.15fr_1fr]">
+  <form class="border-b border-slate-200/80 p-5 sm:p-8 lg:border-r lg:border-b-0">
+    <fieldset disabled class="min-w-0 space-y-7">
+      <Field name="domain" label="Your domain" placeholder="yourcompany.com" inputmode="url" />
+      <Choices name="policy" legend="What should happen to mail that fails?" options={[
+        { value: 'none', label: 'Nothing yet (p=none)', text: 'Deliver it and send you reports. Start here.' },
+        { value: 'quarantine', label: 'Send it to spam (p=quarantine)', text: 'When reports show that your own mail passes.' },
+        { value: 'reject', label: 'Refuse it (p=reject)', text: 'The strongest protection against someone forging your domain.' },
+      ]} />
+      <Field name="rua" label="Where should reports go?" placeholder="dmarc@yourcompany.com" inputmode="email" hint="Receivers send a daily summary as an XML file. A separate address or a DMARC report service keeps them out of your inbox." />
+      <details>
+        <summary class="cursor-pointer text-[14px] font-medium text-slate-700 hover:text-slate-900">Advanced settings</summary>
+        <div class="mt-4 space-y-4">
+          <div>
+            <label for="f-subdomains" class="text-[14px] font-medium text-slate-900">Policy for subdomains</label>
+            <select id="f-subdomains" name="subdomains" class="mt-2 h-12 w-full rounded-[10px] border border-slate-200 bg-white px-3 text-[16px] text-slate-900 focus:border-sky-400 focus:outline-none focus:ring-4 focus:ring-sky-100 sm:text-[15px]">
+              <option value="">Same as the domain</option>
+              <option value="none">none</option>
+              <option value="quarantine">quarantine</option>
+              <option value="reject">reject</option>
+            </select>
+          </div>
+          <label class={check}><input type="checkbox" name="adkim" class="mt-0.5 size-4 shrink-0 accent-sky-600" /> Strict DKIM alignment: the signing domain has to match exactly</label>
+          <label class={check}><input type="checkbox" name="aspf" class="mt-0.5 size-4 shrink-0 accent-sky-600" /> Strict SPF alignment: the bounce domain has to match exactly</label>
+        </div>
+      </details>
+    </fieldset>
+  </form>
+  <RecordOutput host="_dmarc" value="v=DMARC1; p=none" />
+</div>

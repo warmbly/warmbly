@@ -185,6 +185,11 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		if err != nil {
 			return errx.InternalError()
 		}
+		if !canParticipate && s.promoteDemotedSender(ctx, account.ID, poolType) {
+			if canParticipate, err = s.warmupRepo.IsPoolEligible(ctx, account.ID, poolType, true); err != nil {
+				return errx.InternalError()
+			}
+		}
 		if !canParticipate {
 			_ = s.taskRepo.UpdateTaskStatus(ctx, taskID, "skipped_warmup_protected")
 			s.scheduleWarmupRecovery(ctx, account.ID, poolType)
@@ -322,9 +327,11 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 	var references []string
 	var threadID string
 	var content warmupContent
+	var candidate *repository.WarmupReplyCandidate
 
 	if shouldReply {
-		candidate, replyErr := lineage.ExactWarmupParent(ctx, taskID)
+		var replyErr error
+		candidate, replyErr = lineage.ExactWarmupParent(ctx, taskID)
 		if replyErr != nil {
 			return errx.InternalError()
 		}
@@ -356,7 +363,12 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 	if err := lintDiagnosticContent(subject, emailBody, shouldReply, *account); err != nil {
 		return s.closeWarmupThread(ctx, taskID, account.ID)
 	}
-	if err := lineage.SaveWarmupLineage(ctx, taskID, repository.WarmupLineage{Subject: subject, References: references, ScenarioVersion: content.scenarioVersion, RenderingVersion: content.renderingVersion, MaxTurns: content.maxTurns}); err != nil {
+	// A reply quotes the history it answers, as a mail client does; replies are text only.
+	var quote string
+	if shouldReply && content.bodyHTML == "" {
+		quote = s.warmupQuote(ctx, lineage, taskID, candidate, *account)
+	}
+	if err := lineage.SaveWarmupLineage(ctx, taskID, repository.WarmupLineage{Subject: subject, References: references, ScenarioVersion: content.scenarioVersion, RenderingVersion: content.renderingVersion, MaxTurns: content.maxTurns, QuotedParent: quote != ""}); err != nil {
 		return errx.InternalError()
 	}
 
@@ -367,6 +379,9 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 			return errx.InternalError()
 		}
 		emailBody, content.bodyHTML = models.AppendWarmupFilterTag(emailBody, content.bodyHTML, tag)
+	}
+	if quote != "" {
+		emailBody = strings.TrimRight(emailBody, " \t\r\n") + "\n\n" + quote
 	}
 
 	// Lineage keeps the thread's subject; what goes out reads as a reply.
@@ -952,6 +967,15 @@ func (s *tasksService) hasPremiumWarmup(ctx context.Context, orgID uuid.UUID) (b
 	}
 	isPaid, xerr := s.featureGate.HasPremiumWarmup(ctx, orgID)
 	return isPaid, xerr == nil
+}
+
+// promoteDemotedSender gives a recipient_only mailbox its sender role back once its task has passed every gate that demotes it.
+func (s *tasksService) promoteDemotedSender(ctx context.Context, accountID uuid.UUID, poolType string) bool {
+	role, err := s.warmupRepo.ParticipantRole(ctx, accountID)
+	if err != nil || role != "recipient_only" {
+		return false
+	}
+	return s.warmupHealth.EnsurePoolMembershipWithRole(ctx, accountID, poolType, "sender_receiver") == nil
 }
 
 func (s *tasksService) scheduleWarmupRecovery(ctx context.Context, accountID uuid.UUID, poolType string) {

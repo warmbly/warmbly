@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/app/cipher"
 	"github.com/warmbly/warmbly/internal/app/contact"
+	"github.com/warmbly/warmbly/internal/app/graphkitworkspace"
 	"github.com/warmbly/warmbly/internal/app/instancesettings"
 	"github.com/warmbly/warmbly/internal/app/store"
 	"github.com/warmbly/warmbly/internal/errx"
@@ -52,11 +55,6 @@ type Credits interface {
 	ChargeAICost(ctx context.Context, orgID uuid.UUID, cost models.Micro, reason, idempotencyKey string) (models.Micro, error)
 }
 
-// Subscriptions resolves the plan a seat is priced at.
-type Subscriptions interface {
-	GetByOrganizationID(ctx context.Context, orgID uuid.UUID) (*models.Subscription, error)
-}
-
 // Publisher fans social changes out to the workspace's dashboards.
 type Publisher interface {
 	PublishSocialEvent(ctx context.Context, orgID uuid.UUID, ev pubsub.SocialEvent)
@@ -64,13 +62,13 @@ type Publisher interface {
 
 // Deps is what the service is built from.
 type Deps struct {
-	Store         Store
-	Repo          repository.SocialRepository
-	Credits       Credits
-	Subscriptions Subscriptions
-	Publisher     Publisher
-	Contacts      contact.ContactService
-	Cipher        cipher.CipherService
+	Workspace *graphkitworkspace.Service
+	Store     Store
+	Repo      repository.SocialRepository
+	Credits   Credits
+	Publisher Publisher
+	Contacts  contact.ContactService
+	Cipher    cipher.CipherService
 	// Replies, Campaigns and CampaignLogs carry social steps and replies into campaigns; each is optional.
 	Replies      Replies
 	Campaigns    Campaigns
@@ -84,7 +82,11 @@ type Deps struct {
 type Service struct {
 	Deps
 
-	mu sync.Mutex
+	mu            sync.Mutex
+	stopAfter     models.StorePage
+	profileAfter  repository.OpenProfileCheck
+	sessionAfter  repository.SocialSessionCursor
+	sessionBefore time.Time
 	// ackVersion is GraphKit's acknowledgement version as last read.
 	ackVersion string
 	// hits keeps recent search hits per workspace, so an import needs no second search.
@@ -119,10 +121,46 @@ func (s *Service) available() bool {
 	return s != nil && s.Store != nil && s.Store.Enabled() && s.Store.API() != nil
 }
 
-func (s *Service) api() graphkit.API { return s.Store.API() }
+func (s *Service) availableFor(ctx context.Context, orgID uuid.UUID) bool {
+	api, err := s.Workspace.Social(ctx, orgID)
+	return err == nil && (api != nil || s.available())
+}
 
-// ready refuses when the instance has no GraphKit connection and makes sure the workspace has a GraphKit account.
+type socialAPI struct {
+	graphkit.API
+	source repository.SocialSource
+}
+
+func (s *Service) resolveAPI(ctx context.Context, orgID uuid.UUID) (socialAPI, error) {
+	api, source, err := s.Workspace.SocialClient(ctx, orgID)
+	if err != nil {
+		return socialAPI{source: source}, err
+	}
+	if api == nil {
+		if !s.available() {
+			return socialAPI{}, errUnavailable
+		}
+		api = s.Store.API()
+	}
+	return socialAPI{API: api, source: source}, nil
+}
+
+func (s *Service) api(ctx context.Context, orgID uuid.UUID) socialAPI {
+	api, err := s.resolveAPI(ctx, orgID)
+	if err != nil {
+		api.API = graphkit.BlockedClient()
+	}
+	return api
+}
+
 func (s *Service) ready(ctx context.Context, orgID uuid.UUID) error {
+	api, err := s.Workspace.Social(ctx, orgID)
+	if err != nil {
+		return errUnavailable
+	}
+	if api != nil {
+		return nil
+	}
 	if !s.available() {
 		return errUnavailable
 	}
@@ -153,33 +191,47 @@ const (
 	TierStandard  = "standard"
 	TierAgency    = "agency"
 	TierAgencyPro = "agency_pro"
+	// TierEnterprise pays the Agency Pro rate.
+	TierEnterprise = "enterprise"
 )
 
-// Price is a seat's monthly price for the workspace.
+// Price applies across channels. Only accounts beyond the allowance pay the monthly rate.
 type Price struct {
-	MonthlyMicros int64  `json:"monthly_micros"`
-	Tier          string `json:"tier"`
+	MonthlyMicros    int64  `json:"monthly_micros"`
+	Tier             string `json:"tier"`
+	IncludedAccounts int    `json:"included_accounts,omitempty"`
 }
 
-// seatPrice resolves the seat price by the plan the workspace pays at; an agency's client pays its agency's rate.
-// A plan that cannot be read is an error, never the standard price.
-func (s *Service) seatPrice(ctx context.Context, orgID uuid.UUID) (Price, error) {
+func (s *Service) seatPrice(ctx context.Context, orgID uuid.UUID) (*Price, error) {
 	r := s.Store.StoreRetail(ctx)
-	var sub *models.Subscription
-	if s.Subscriptions != nil {
-		got, err := s.Subscriptions.GetByOrganizationID(ctx, orgID)
-		if err != nil {
-			return Price{}, err
-		}
-		sub = got
+	plan, err := s.Repo.SeatPlan(ctx, orgID)
+	if err != nil {
+		return nil, err
 	}
-	switch sub.EffectivePlanID() {
+	if plan.Enterprise {
+		return &Price{MonthlyMicros: r.SocialSeatAgencyPro(), Tier: TierEnterprise}, nil
+	}
+	switch plan.PlanID {
 	case models.AgencyProPlanID:
-		return Price{MonthlyMicros: r.SocialSeatAgencyPro(), Tier: TierAgencyPro}, nil
+		return &Price{MonthlyMicros: r.SocialSeatAgencyPro(), Tier: TierAgencyPro}, nil
 	case models.AgencyPlanID:
-		return Price{MonthlyMicros: r.SocialSeatAgency(), Tier: TierAgency}, nil
+		return &Price{MonthlyMicros: r.SocialSeatAgency(), Tier: TierAgency}, nil
 	}
-	return Price{MonthlyMicros: r.SocialSeatMonthly(), Tier: TierStandard}, nil
+	price := &Price{MonthlyMicros: r.SocialSeatMonthly(), Tier: TierStandard}
+	if s.Store.Metered() {
+		price.IncludedAccounts = plan.Included
+	}
+	return price, nil
+}
+
+// seatPricing is the rate and the accounts the plan covers: the oldest connected, even when a page or bill only shows newer ones.
+func (s *Service) seatPricing(ctx context.Context, orgID uuid.UUID) (*Price, []uuid.UUID, error) {
+	price, err := s.seatPrice(ctx, orgID)
+	if err != nil || price.IncludedAccounts == 0 {
+		return price, nil, err
+	}
+	included, err := s.Repo.IncludedSeats(ctx, orgID)
+	return price, included, err
 }
 
 // buyBlocked is why the workspace cannot take a managed seat, "" when it can.
@@ -215,6 +267,7 @@ func (s *Service) requireBuyer(ctx context.Context, orgID uuid.UUID) error {
 // Status is GET /v1/social/status.
 type Status struct {
 	Available              bool                    `json:"available"`
+	Stale                  bool                    `json:"stale,omitempty"`
 	Mode                   string                  `json:"mode"`
 	LinkedWorkspace        *graphkit.WorkspaceName `json:"linked_workspace"`
 	LinkedAt               *time.Time              `json:"linked_at"`
@@ -230,7 +283,10 @@ type Status struct {
 // Status is the workspace's social state, refreshed from GraphKit when it answers in time.
 func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) {
 	st := &Status{Mode: models.SocialModeNone, Price: Price{Tier: TierStandard}}
-	if !s.available() {
+	if _, err := s.resolveAPI(ctx, orgID); err != nil {
+		if !errors.Is(err, errUnavailable) && !errors.Is(err, graphkitworkspace.ErrInactive) {
+			return nil, err
+		}
 		return st, nil
 	}
 	st.Available = true
@@ -238,12 +294,13 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 	if err != nil {
 		return nil, err
 	}
-	st.Price, st.Metered = price, s.Store.Metered()
+	st.Price, st.Metered = *price, s.Store.Metered()
 	if ws, err := s.refreshWorkspace(ctx, orgID, 3*time.Second); err != nil {
-		if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeSocialUnavailable {
+		if ge, ok := graphkit.AsError(err); errors.Is(err, errUnavailable) || ok && (ge.Code == graphkit.CodeSocialUnavailable || ge.Status == http.StatusUnauthorized || ge.Status == http.StatusForbidden) {
 			st.Available = false
 			return st, nil
 		}
+		st.Stale = true
 		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("social: status refresh failed; answering from the last copy")
 	} else if ws != nil {
 		st.AcknowledgementVersion = ws.AcknowledgementVersion
@@ -267,6 +324,7 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*Status, error) 
 		s.mu.Unlock()
 	}
 	if st.Mode == models.SocialModeLinked {
+		st.Price.IncludedAccounts = 0
 		st.CanBuy = true
 	} else {
 		why, err := s.buyBlocked(ctx, orgID)
@@ -291,34 +349,43 @@ func (s *Service) refreshWorkspace(ctx context.Context, orgID uuid.UUID, timeout
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	ws, err := s.api().SocialWorkspace(ctx, ext(orgID))
-	if ge, ok := graphkit.AsError(err); ok && ge.Code == graphkit.CodeAccountNotFound {
-		if err := s.Store.EnsureAccount(ctx, orgID); err != nil {
-			return nil, err
-		}
-		ws, err = s.api().SocialWorkspace(ctx, ext(orgID))
+	api, source, err := s.Workspace.SocialClient(ctx, orgID)
+	if errors.Is(err, graphkitworkspace.ErrInactive) {
+		return nil, errUnavailable
 	}
 	if err != nil {
 		return nil, err
 	}
-	s.applyWorkspace(ctx, orgID, ws)
+	bound := api != nil
+	if !bound {
+		if !s.available() {
+			return nil, errUnavailable
+		}
+		api = s.Store.API()
+	}
+	ws, err := api.SocialWorkspace(ctx, ext(orgID))
+	if ge, ok := graphkit.AsError(err); !bound && ok && ge.Code == graphkit.CodeAccountNotFound {
+		if err := s.Store.EnsureAccount(ctx, orgID); err != nil {
+			return nil, err
+		}
+		ws, err = api.SocialWorkspace(ctx, ext(orgID))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if bound && ws.Mode != graphkit.SocialModeLinked {
+		return nil, errUnavailable
+	}
+	if err := s.applyWorkspace(ctx, orgID, source, ws); err != nil {
+		return nil, err
+	}
 	return ws, nil
 }
 
 // applyWorkspace mirrors GraphKit's mode; a link that ended takes its accounts with it.
-func (s *Service) applyWorkspace(ctx context.Context, orgID uuid.UUID, ws *graphkit.SocialWorkspace) {
+func (s *Service) applyWorkspace(ctx context.Context, orgID uuid.UUID, source repository.SocialSource, ws *graphkit.SocialWorkspace) error {
 	if ws == nil {
-		return
-	}
-	if ws.AcknowledgementVersion != "" {
-		s.mu.Lock()
-		s.ackVersion = ws.AcknowledgementVersion
-		s.mu.Unlock()
-	}
-	prev, err := s.Repo.GetWorkspace(ctx, orgID)
-	if err != nil {
-		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("social: reading the workspace mode failed")
-		return
+		return nil
 	}
 	mode := ws.Mode
 	switch mode {
@@ -330,19 +397,19 @@ func (s *Service) applyWorkspace(ctx context.Context, orgID uuid.UUID, ws *graph
 	if ws.Workspace != nil && ws.Workspace.Name != "" {
 		name = &ws.Workspace.Name
 	}
-	if prev != nil && prev.Mode == mode && strPtrEq(prev.WorkspaceName, name) {
-		return
+	changed, err := s.Repo.SetWorkspace(ctx, orgID, source, mode, name, ws.LinkedAt)
+	if err != nil {
+		return err
 	}
-	if err := s.Repo.SetWorkspace(ctx, orgID, mode, name, ws.LinkedAt); err != nil {
-		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("social: saving the workspace mode failed")
-		return
+	if ws.AcknowledgementVersion != "" {
+		s.mu.Lock()
+		s.ackVersion = ws.AcknowledgementVersion
+		s.mu.Unlock()
 	}
-	if prev != nil && prev.Mode == models.SocialModeLinked && mode != models.SocialModeLinked {
-		if _, err := s.Repo.ForgetLinkedAccounts(ctx, orgID, s.now()); err != nil {
-			log.Warn().Err(err).Str("org_id", orgID.String()).Msg("social: retiring linked accounts failed")
-		}
+	if changed {
+		s.publish(ctx, orgID, pubsub.SocialEvent{BaseEvent: pubsub.BaseEvent{EventType: pubsub.EventSocialLinkUpdated}, Status: mode})
 	}
-	s.publish(ctx, orgID, pubsub.SocialEvent{BaseEvent: pubsub.BaseEvent{EventType: pubsub.EventSocialLinkUpdated}, Status: mode})
+	return nil
 }
 
 func (s *Service) mode(ctx context.Context, orgID uuid.UUID) (string, error) {
@@ -351,13 +418,6 @@ func (s *Service) mode(ctx context.Context, orgID uuid.UUID) (string, error) {
 		return models.SocialModeNone, err
 	}
 	return row.Mode, nil
-}
-
-func strPtrEq(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
 }
 
 // ---- pages ----------------------------------------------------------------

@@ -11,6 +11,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/replyclassify"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/suppressvalue"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -59,7 +60,7 @@ func (s *service) RecheckReplyOptOuts(ctx context.Context, afterID uuid.UUID, li
 		if outcome == replyOptOutLifted || outcome == "" {
 			continue
 		}
-		if err := s.repo.MarkReplyOptOutChecked(ctx, entry.ID, outcome); err != nil {
+		if err := s.repo.MarkReplyOptOutChecked(ctx, entry, outcome); err != nil {
 			log.Warn().Err(err).Str("suppression_id", entry.ID.String()).Msg("reply opt-out recheck: could not record the outcome")
 		}
 	}
@@ -74,6 +75,10 @@ func (s *service) recheckReplyOptOut(ctx context.Context, entry *models.Suppress
 	sender := entry.Email
 	if as, ok := entry.Metadata["replied_as"].(string); ok && as != "" {
 		sender = as
+	}
+	// Evidence is indexed by the bare sender, even for an older display-name entry.
+	if address, kind, ok := suppressvalue.Parse(sender); ok && kind == models.SuppressionKindEmail {
+		sender = address
 	}
 	msgs, err := s.uniboxRepo.ListInboundFrom(ctx, entry.OrganizationID, sender, replyOptOutEvidenceLimit)
 	if err != nil {
@@ -142,9 +147,6 @@ func (s *service) recheckReplyOptOut(ctx context.Context, entry *models.Suppress
 	}
 	if !deleted {
 		return "", nil
-	}
-	if err := s.contactRepo.SetSubscribedByEmail(ctx, entry.OrganizationID, entry.Email, true); err != nil {
-		log.Warn().Err(err).Str("suppression_id", entry.ID.String()).Msg("reply opt-out recheck: could not restore the contact's subscription flag")
 	}
 	if s.audit != nil {
 		s.audit.LogAction(ctx, entry.OrganizationID, uuid.Nil, models.AuditActionDelete, models.AuditEntitySuppression, &entry.ID, "", "", nil,

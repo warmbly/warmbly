@@ -51,7 +51,8 @@ type TasksService interface {
 
 	// Test email and preview support. Both are org-scoped: the mailbox has to
 	// belong to orgID, and the contact (optional) is resolved by the caller.
-	SendTestEmail(ctx context.Context, orgID uuid.UUID, accountID uuid.UUID, recipient string, campaign *models.Campaign, sequence *models.Sequence, contact *models.Contact) *errx.Error
+	// expectedAttachments, when non-nil, is the exact set of attachment ids the caller reviewed; nil sends unguarded.
+	SendTestEmail(ctx context.Context, orgID uuid.UUID, accountID uuid.UUID, recipient string, campaign *models.Campaign, sequence *models.Sequence, contact *models.Contact, expectedAttachments *[]uuid.UUID) *errx.Error
 	PreviewEmail(ctx context.Context, orgID uuid.UUID, in EmailPreviewInput) *EmailPreview
 	GetCampaignSequences(ctx context.Context, campaignID uuid.UUID) ([]models.Sequence, error)
 
@@ -73,7 +74,7 @@ type TasksService interface {
 	// SetAI wires the LLM provider + credit ledger the campaign "switch" sequence
 	// steps run over (mirrors integration.Service.SetAI). Nil provider leaves
 	// AI steps returning a clean "not available".
-	SetAI(p generation.Provider, c credits.CreditService)
+	SetAI(p generation.Provider, c credits.CreditService, orgs generation.WorkspaceReader)
 
 	// SetAISearch wires the optional web-search backend the switch step's
 	// web-search capability uses (nil = capability silently unavailable).
@@ -96,6 +97,8 @@ type TasksService interface {
 	// SetCloudLink wires the self-hosted side of the warmup pool link: a
 	// mailbox the cloud warms gets no local warmup chain.
 	SetCloudLink(r CloudLinkReader)
+	// SetSentCopies wires the synced Sent copies a threaded follow-up quotes; nil sends follow-ups unquoted.
+	SetSentCopies(r SentCopyReader)
 
 	// SetFormLinks wires the minter that resolves {{form_link:...}} markers
 	// into per-recipient form URLs. Nil-safe: markers drop with a warning.
@@ -104,6 +107,11 @@ type TasksService interface {
 	// task fails cleanly.
 	SetPlacement(repo repository.PlacementRepository)
 	HandlePlacementTask(task *proto.ProcessTask) *errx.Error
+}
+
+// SentCopyReader reads a campaign send's synced Sent copy with its whole body, nil when there is none.
+type SentCopyReader interface {
+	CampaignSentCopy(ctx context.Context, orgID, contactID, taskID uuid.UUID) (*models.ForwardedMessage, error)
 }
 
 // CloudLinkReader reports whether Warmbly Cloud warms a mailbox.
@@ -172,6 +180,7 @@ type tasksService struct {
 
 	// aiProvider + aiCredits back the campaign "switch" sequence step (SetAI).
 	aiProvider generation.Provider
+	aiOrgs     generation.WorkspaceReader
 	aiCredits  credits.CreditService
 	aiSearch   generation.SearchClient
 	// aiTools sources the web tools research-mode AI variables run a bounded
@@ -189,6 +198,8 @@ type tasksService struct {
 	domainAuth DomainAuthPolicy
 	// cloudLink is nil on instances that are not linked to Warmbly Cloud.
 	cloudLink CloudLinkReader
+	// sentCopies is what a threaded follow-up quotes; nil sends it unquoted.
+	sentCopies SentCopyReader
 
 	// unsubLinks builds the per-recipient unsubscribe addresses. Nil or
 	// disabled means no link can be minted: the List-Unsubscribe header is
@@ -281,7 +292,8 @@ func NewService(
 }
 
 // SetAI wires the LLM provider + credit ledger for campaign "switch" steps.
-func (s *tasksService) SetAI(p generation.Provider, c credits.CreditService) {
+func (s *tasksService) SetAI(p generation.Provider, c credits.CreditService, orgs generation.WorkspaceReader) {
+	s.aiOrgs = orgs
 	s.aiProvider = p
 	s.aiCredits = c
 }
@@ -306,6 +318,10 @@ func (s *tasksService) SetFormLinks(m FormLinkMinter) {
 
 func (s *tasksService) SetCloudLink(r CloudLinkReader) {
 	s.cloudLink = r
+}
+
+func (s *tasksService) SetSentCopies(r SentCopyReader) {
+	s.sentCopies = r
 }
 
 // domainAuthBlocked reports whether this mailbox may not send because its

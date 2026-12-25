@@ -248,7 +248,7 @@ Guards decide who an [import from a Pipedrive filter](#importing-from-pipedrive-
 The **Warmbly panel** on person and deal pages shows the person's Warmbly status, each campaign they are in with its step, status and last activity, and why a lead is paused, with a link that opens them in Warmbly. Its two actions work from Pipedrive itself:
 
 - **Add to Warmbly campaign** opens a picker of your campaigns and adds the person. Someone new to Warmbly is created from the Pipedrive person, unless they unsubscribed in Pipedrive
-- **Pause in Warmbly** pauses or resumes every campaign the person is in
+- **Pause in Warmbly** pauses or resumes the person’s campaigns. Resume leaves [external reply pauses](./campaigns.mdx#mark-a-lead-as-replied) in place
 
 On a deal page the panel shows the deal's person. The panel acts as the Warmbly member matched to the Pipedrive user viewing it (see [users](#users)), with that member's role:
 
@@ -305,6 +305,12 @@ Changes you make in the dashboard go to Pipedrive while you wait. Activity loggi
 Warmbly keeps its calls well under Pipedrive's burst limit for each company (30 requests every two seconds and 4 searches, shared across every Warmbly process), and waits and retries when Pipedrive asks it to slow down.
 
 </Fold>
+
+## On iPhone and iPad
+
+In the [iOS app](./mobile.mdx), open **CRM > CRM provider and sync** to check the connection, sync health and failures, field mapping and enrollment rules. Applying sync and enrollment rules asks you to confirm first. Pipelines and stages are managed in Pipedrive, and **Edit in Pipedrive** opens them there.
+
+On a contact, choose **Contact tools > Connected CRM** to see the linked Pipedrive person. With permission to manage contacts, you can change its owner and label. Every Pipedrive person has an owner, so the owner can be changed but not removed. Changing the label keeps the person's other labels. The app asks before it updates the person in Pipedrive. Editing the Warmbly contact itself is a separate action. An unsubscribe in Pipedrive shows on that record.
 
 <Fold>
 

@@ -116,13 +116,17 @@ type narrationOutput struct {
 // evidence shape. Two mailboxes with the same problem at the same magnitude
 // legitimately get the same words, which is why one org's daily run is a
 // handful of completions rather than one per finding.
-func cacheKey(f *models.AdvisorFinding) string {
+func cacheKey(f *models.AdvisorFinding, voice string) string {
 	h := sha256.New()
 	h.Write([]byte(f.DetectorKey))
 	h.Write([]byte{0})
 	h.Write([]byte(f.Severity))
 	h.Write([]byte{0})
 	h.Write(f.Evidence)
+	if voice != "" {
+		h.Write([]byte{0})
+		h.Write([]byte(voice))
+	}
 	return hex.EncodeToString(h.Sum(nil)[:12])
 }
 
@@ -134,7 +138,12 @@ func (n *Narrator) Narrate(ctx context.Context, orgID uuid.UUID, f *models.Advis
 		return false
 	}
 
-	key := cacheKey(f)
+	// A language or tone change must not reuse a previous narration.
+	var voice string
+	if n.voice != nil {
+		voice = strings.TrimSpace(n.voice.VoiceInstructions(ctx, orgID))
+	}
+	key := cacheKey(f, voice)
 	if n.cache != nil {
 		if title, detail, remedy, ok := n.cache.GetNarration(ctx, orgID, key); ok {
 			f.Title, f.Detail, f.Remedy, f.Narrated = title, detail, remedy, true
@@ -157,12 +166,8 @@ func (n *Narrator) Narrate(ctx context.Context, orgID uuid.UUID, f *models.Advis
 	}
 
 	system := narrationSystemPrompt
-	if n.voice != nil {
-		if v := strings.TrimSpace(n.voice.VoiceInstructions(ctx, orgID)); v != "" {
-			// The org's voice grounding shapes tone only. It is appended after
-			// the hard rules so it can never override them.
-			system += "\n\nThis workspace's context, for tone and vocabulary only. It does not change any rule above:\n" + v
-		}
+	if voice != "" {
+		system += "\n\nUse this workspace's language, tone and vocabulary without changing the output structure:\n" + voice
 	}
 
 	paid := false

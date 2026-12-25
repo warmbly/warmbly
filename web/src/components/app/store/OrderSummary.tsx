@@ -9,13 +9,14 @@ import { FieldError, TextInput } from "@/components/ui/field";
 import RollingNumber from "@/components/ui/RollingNumber";
 import type { QuoteLine, StoreStatus } from "@/lib/api/models/app/store/Store";
 import { domainMailboxes, effectiveProvider, mailboxCount, type Cart, type PriceBook } from "@/lib/buy/cart";
-import { autoReloadLine, monthlyLine, shortfallLine, type PayStep } from "@/lib/buy/checkout";
-import { fmtMicros, fmtMonthly, fmtYearly } from "@/lib/buy/money";
+import { autoReloadLine, shortfallLine, type PayStep } from "@/lib/buy/checkout";
+import { fmtMicros, fmtMicrosShort, fmtMonthly, fmtYearly } from "@/lib/buy/money";
 import { fmtUsd, fmtUsdTrim, topUpCharge } from "@/lib/money";
 import { EASE, PRESS_SPRING } from "@/lib/buy/motion";
 import { checkPhone, PHONE_EXAMPLE, REGISTRANT_LABELS, registrantProblems, type RegistrantField } from "@/lib/buy/registrant";
 import { cn } from "@/lib/utils";
 import CountryPicker from "./CountryPicker";
+import { MailboxRenewals } from "./MailboxRenewals";
 import PlanUpsell from "./PlanUpsell";
 import type { Busy, CheckoutState } from "./useCheckout";
 
@@ -85,6 +86,7 @@ export function SummarySheet(props: Props) {
         }
     }, [checkout.nudge]);
     const boxes = mailboxCount(props.cart);
+    const increase = checkout.quote?.after_first_year_increase_micros ?? props.status.after_first_year_increase_micros;
     return (
         <>
             <AnimatePresence>
@@ -139,6 +141,10 @@ export function SummarySheet(props: Props) {
                         </button>
                         {!checkout.planNeeded && <PayButton checkout={checkout} compact />}
                     </div>
+                    {!open && checkout.metered && boxes > 0 && !!increase && (
+                        <p className="mt-1.5 text-[11.5px] text-slate-600 leading-snug">+{fmtMonthly(increase)} per mailbox after the first year.</p>
+                    )}
+                    {!open && !checkout.blocker && <RenewalPayment checkout={checkout} status={props.status} compact />}
                     {!open && checkout.blocker && (
                         <p className="mt-1.5 text-[11px] text-slate-500 leading-snug">{checkout.checklist.find((c) => !c.done)?.label ?? checkout.blocker}</p>
                     )}
@@ -148,9 +154,30 @@ export function SummarySheet(props: Props) {
     );
 }
 
+function RenewalPayment({ checkout, status, compact }: Pick<Props, "checkout" | "status"> & { compact?: boolean }) {
+    const terms = status.mailbox_renewal_without_auto_reload;
+    if (!terms || !checkout.metered || !checkout.canPay || !checkout.quote || checkout.monthly <= 0 || checkout.autoReload.enabledAfterOrder !== false) return null;
+    const minimum = fmtMicrosShort(terms.min_card_charge_micros);
+    if (compact) {
+        return (
+            <p className="pt-1 text-[11.5px] text-slate-600 leading-snug">
+                Mailboxes billed {terms.lead_days} days ahead. {checkout.card || checkout.short ? "Saved card covers shortfalls" : "Add a card to cover shortfalls"} ({minimum} minimum).
+            </p>
+        );
+    }
+    return (
+        <p className="pt-1 text-[11.5px] text-slate-600 leading-snug">
+            With auto top-up off, we bill mailboxes together {terms.lead_days} days before your billing day.{" "}
+            {checkout.card || checkout.short
+                ? `We charge your saved card for any shortfall (${minimum} minimum). Extra funds stay on your balance.`
+                : `Add a card in Billing to cover any shortfall automatically (${minimum} minimum).`}
+        </p>
+    );
+}
+
 function SummaryBody({ cart, status, prices, checkout }: Props) {
     const reduced = useReducedMotion();
-    const monthly = monthlyLine(checkout.monthly, checkout.metered);
+    const increase = checkout.quote?.after_first_year_increase_micros ?? status.after_first_year_increase_micros;
     return (
         <div>
             <AnimatePresence initial={false}>
@@ -211,7 +238,7 @@ function SummaryBody({ cart, status, prices, checkout }: Props) {
                     <div className="mt-2 space-y-1">
                         {checkout.metered ? (
                             <>
-                                {monthly && <p className="text-[12px] text-slate-700 leading-snug">{monthly}</p>}
+                                <MailboxRenewals monthly={checkout.monthly} count={mailboxCount(cart)} increase={increase} />
                                 {checkout.due !== null && <BalanceRow balance={checkout.balance} due={checkout.due} />}
                                 {checkout.short && checkout.canPay && (
                                     <p className="rounded-lg border border-amber-200 bg-amber-50/60 px-2.5 py-2 text-[11.5px] text-amber-900 leading-relaxed">
@@ -243,6 +270,7 @@ function SummaryBody({ cart, status, prices, checkout }: Props) {
                                 ) : checkout.autoReload.view?.kind === "on" ? (
                                     <p className="text-[11px] text-slate-500 leading-snug">{autoReloadLine(checkout.autoReload.view)}</p>
                                 ) : null}
+                                <RenewalPayment checkout={checkout} status={status} />
                             </>
                         ) : (
                             <p className="text-[11.5px] text-slate-500 leading-snug">Nothing is charged to this workspace. This instance&apos;s operator covers purchases.</p>
@@ -325,7 +353,11 @@ function Lines({ cart, prices, checkout, monthlyMicros }: { cart: Cart; prices: 
                                 <div className="py-2.5">
                                     <div className="flex items-baseline justify-between gap-3">
                                         <span className="min-w-0 [overflow-wrap:anywhere] text-[12.5px] font-medium text-slate-900">{d.domain}</span>
-                                        {d.kind === "owned" ? <span className="text-[11.5px] text-slate-400 shrink-0">Yours</span> : <Amount micros={domainAmount} pending={checkout.quoteLoading} />}
+                                        {d.kind === "new" ? (
+                                            <Amount micros={domainAmount} pending={checkout.quoteLoading} />
+                                        ) : (
+                                            <span className="text-[11.5px] text-slate-400 shrink-0">{d.kind === "owned" ? "Yours" : `Subdomain of ${d.parent}`}</span>
+                                        )}
                                     </div>
                                     {d.kind === "new" && (
                                         <div className="text-[11px] text-slate-500">

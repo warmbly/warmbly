@@ -141,7 +141,7 @@ func checkBlobRootMissing(ctx context.Context, d Deps, in Input) *Finding {
 	root := env("BLOB_FS_ROOT")
 	if root == "" {
 		return result(CategoryData, SeverityError, "Blob storage root is unusable",
-			"BLOB_PROVIDER is filesystem but BLOB_FS_ROOT is not set. Email bodies, attachments and avatars cannot be stored. "+
+			"BLOB_PROVIDER is filesystem but BLOB_FS_ROOT is not set. Attachments, avatars and file-backed messages cannot be stored. "+
 				"The backend, the consumer and every worker on this host must share this path.",
 			docsStorage)
 	}
@@ -166,7 +166,7 @@ func checkBlobRootMissing(ctx context.Context, d Deps, in Input) *Finding {
 	}
 
 	return result(CategoryData, SeverityError, "Blob storage root is unusable",
-		fmt.Sprintf("BLOB_FS_ROOT (%s) %s. Email bodies, attachments and avatars cannot be stored. "+
+		fmt.Sprintf("BLOB_FS_ROOT (%s) %s. Attachments, avatars and file-backed messages cannot be stored. "+
 			"The backend, the consumer and every worker on this host must share this path.",
 			filepath.Clean(root), problem),
 		docsStorage)

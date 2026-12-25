@@ -77,8 +77,9 @@ func (h *Handler) AddSuppressions(c *gin.Context) {
 		return
 	}
 	h.auditOrg(c, models.AuditActionCreate, models.AuditEntitySuppression, nil, nil, map[string]string{
-		"added":   strconv.Itoa(res.Added),
-		"skipped": strconv.Itoa(len(res.Skipped)),
+		"added":     strconv.Itoa(res.Added),
+		"unchanged": strconv.Itoa(res.Unchanged),
+		"skipped":   strconv.Itoa(len(res.Skipped)),
 	})
 	c.JSON(http.StatusOK, res)
 }

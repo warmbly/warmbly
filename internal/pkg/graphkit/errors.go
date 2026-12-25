@@ -38,10 +38,13 @@ const (
 	CodeCredentialsUnavailable     = "credentials_unavailable"
 	CodeDNSRecordConflict          = "dns_record_conflict"
 	CodeDNSRecordManaged           = "dns_record_managed"
+	CodeDNSRecordLimit             = "dns_record_limit"
 	CodeRenewalInProgress          = "renewal_in_progress"
 	CodeStateConflict              = "state_conflict"
 	// CodeNotRegisteredHere is a registrar operation on a domain registered elsewhere.
 	CodeNotRegisteredHere = "not_registered_here"
+	// CodeDomainInUse fails a Google mailboxes item whose domain already has an active Google Workspace subscription.
+	CodeDomainInUse = "domain_in_use"
 	// CodePartnerSuspended refuses every key of a partner GraphKit suspended.
 	CodePartnerSuspended   = "partner_suspended"
 	CodeSendingUnavailable = "sending_unavailable"

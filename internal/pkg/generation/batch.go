@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -26,10 +27,34 @@ type BatchRequest struct {
 // one of Conversation or Err is set per line; Err carries a per-line failure so
 // a single bad response never fails the whole ingest.
 type BatchResult struct {
-	CustomID     string
-	Theme        string
-	Conversation *Conversation
-	Err          string
+	CustomID       string
+	Theme          string
+	Conversation   *Conversation
+	Err            string
+	QuotaExhausted bool
+}
+
+// ErrBatchQuota is also the safe reason stored on a failed job across scheduler restarts.
+var ErrBatchQuota = errors.New("OpenAI batch quota exhausted. Check the API project's credit balance and billing limit")
+
+func batchQuota(code, kind string) bool {
+	switch code {
+	case "credit_balance_exhausted", "billing_hard_limit_reached", "insufficient_quota":
+		return true
+	}
+	return kind == "insufficient_quota"
+}
+
+// BatchSubmissionError keeps provider response bodies and request details out of job history.
+func BatchSubmissionError(err error) error {
+	var api *openai.Error
+	if errors.As(err, &api) {
+		if batchQuota(api.Code, api.Type) {
+			return ErrBatchQuota
+		}
+		return fmt.Errorf("provider batch submission failed (HTTP %d)", api.StatusCode)
+	}
+	return errors.New("provider batch submission failed")
 }
 
 // BatchCounts mirrors the OpenAI batch request_counts object.
@@ -70,6 +95,7 @@ type batchOutputLine struct {
 	Error *struct {
 		Message string `json:"message"`
 		Code    string `json:"code"`
+		Type    string `json:"type"`
 	} `json:"error"`
 }
 
@@ -158,6 +184,9 @@ func batchFailureReason(errs []openai.BatchError) string {
 	// Count only entries that carry a message: a blank one is not a reason to go looking for.
 	msgs := make([]string, 0, len(errs))
 	for _, e := range errs {
+		if batchQuota(e.Code, "") {
+			return ErrBatchQuota.Error()
+		}
 		if msg := strings.TrimSpace(e.Message); msg != "" {
 			msgs = append(msgs, msg)
 		}
@@ -216,8 +245,12 @@ func parseBatchOutputLine(raw string) BatchResult {
 		return BatchResult{Err: fmt.Sprintf("parse output line: %v", err)}
 	}
 	res := BatchResult{CustomID: line.CustomID}
-	if line.Error != nil && line.Error.Message != "" {
+	if line.Error != nil {
 		res.Err = line.Error.Message
+		if res.Err == "" {
+			res.Err = "batch request failed"
+		}
+		res.QuotaExhausted = batchQuota(line.Error.Code, line.Error.Type)
 		return res
 	}
 	if line.Response == nil {
@@ -228,7 +261,9 @@ func parseBatchOutputLine(raw string) BatchResult {
 		// An error line carries {"body":{"error":{"message":...}}}, which does
 		// not fit ChatCompletion; without this the reason is reduced to a code.
 		res.Err = fmt.Sprintf("response status %d", line.Response.StatusCode)
-		if msg := batchLineErrorMessage(raw); msg != "" {
+		msg, quota := batchLineError(raw)
+		res.QuotaExhausted = quota
+		if msg != "" {
 			res.Err += ": " + msg
 		}
 		return res
@@ -255,20 +290,21 @@ type namedReader struct {
 
 func (n namedReader) Name() string { return n.name }
 
-// batchLineErrorMessage pulls the provider's message out of a failed batch
-// line, whose body is an error object rather than a chat completion.
-func batchLineErrorMessage(raw string) string {
+func batchLineError(raw string) (string, bool) {
 	var line struct {
 		Response struct {
 			Body struct {
 				Error struct {
 					Message string `json:"message"`
+					Code    string `json:"code"`
+					Type    string `json:"type"`
 				} `json:"error"`
 			} `json:"body"`
 		} `json:"response"`
 	}
 	if err := json.Unmarshal([]byte(raw), &line); err != nil {
-		return ""
+		return "", false
 	}
-	return strings.TrimSpace(line.Response.Body.Error.Message)
+	e := line.Response.Body.Error
+	return strings.TrimSpace(e.Message), batchQuota(e.Code, e.Type)
 }

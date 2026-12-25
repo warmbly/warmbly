@@ -16,7 +16,19 @@ type WorkerWarmupDispatch interface {
 	WarmupDispatch(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, bool, *models.SendEmailResult) (*WarmupDispatchState, error)
 }
 
+type WorkerBodyDispatch interface {
+	InspectBodyDispatch(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (*WarmupDispatchState, error)
+}
+
+func (r *httpSyncContextRepository) InspectBodyDispatch(ctx context.Context, task, mailbox, worker uuid.UUID) (*WarmupDispatchState, error) {
+	return r.dispatch(ctx, task, mailbox, worker, uuid.Nil, false, nil, true)
+}
+
 func (r *httpSyncContextRepository) WarmupDispatch(ctx context.Context, task, mailbox, worker, nonce uuid.UUID, start bool, result *models.SendEmailResult) (*WarmupDispatchState, error) {
+	return r.dispatch(ctx, task, mailbox, worker, nonce, start, result, false)
+}
+
+func (r *httpSyncContextRepository) dispatch(ctx context.Context, task, mailbox, worker, nonce uuid.UUID, start bool, result *models.SendEmailResult, withBody bool) (*WarmupDispatchState, error) {
 	raw, err := json.Marshal(struct {
 		TaskID    uuid.UUID               `json:"task_id"`
 		MailboxID uuid.UUID               `json:"mailbox_id"`
@@ -24,7 +36,8 @@ func (r *httpSyncContextRepository) WarmupDispatch(ctx context.Context, task, ma
 		Nonce     uuid.UUID               `json:"nonce"`
 		Start     bool                    `json:"start"`
 		Result    *models.SendEmailResult `json:"result,omitempty"`
-	}{task, mailbox, worker, nonce, start, result})
+		WithBody  bool                    `json:"with_body,omitempty"`
+	}{task, mailbox, worker, nonce, start, result, withBody})
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +52,7 @@ func (r *httpSyncContextRepository) WarmupDispatch(ctx context.Context, task, ma
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound && !start && result == nil {
+	if resp.StatusCode == http.StatusNotFound && !start && result == nil && !withBody {
 		return &WarmupDispatchState{State: "legacy"}, nil
 	}
 	if result != nil && resp.StatusCode == http.StatusNoContent {

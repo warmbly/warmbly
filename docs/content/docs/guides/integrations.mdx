@@ -5,6 +5,8 @@ description: "Connect third-party tools over OAuth and send data out via webhook
 
 Integrations connect Warmbly to the rest of your tools. When a reply lands, a meeting is booked or an email bounces, your CRM, chat channel or automation tool hears about it.
 
+On [iPhone and iPad](./mobile.mdx#connect-a-service), open **Workspace tools > Integrations** to search for a service, connect an account or check recent activity.
+
 ## Connect an integration
 
 <Steps>
@@ -28,6 +30,47 @@ Sign in to the provider for a one-click connection, or paste an API key or webho
 </Step>
 
 </Steps>
+
+## Connect Warmbly to GraphKit
+
+Connect once to work from either app. You can use GraphKit social accounts and mailboxes in Warmbly, run Warmbly campaigns from GraphKit, and [ask an agent in either app](../api/mcp.mdx#work-across-both-apps) to do the work. For example, “Find the people who replied in Warmbly and add them to my GraphKit list called Follow up.”
+
+1. In Warmbly, open **Integrations → GraphKit → Connect GraphKit** and choose your GraphKit workspace. You can also start in GraphKit under **Integrations → Email platforms → Warmbly**. Choose **Both workspaces** for a new connection or **Connect both workspaces** on an existing campaign connection.
+2. Check both workspaces and the server address. If you start in GraphKit and run your own Warmbly instance, choose **Self-hosted** and paste the URL from **Copy URL** in Warmbly's agent menu. Only connect to a server whose operator you trust. It receives access to your GraphKit workspace.
+3. Choose **Continue to Warmbly**. Sign in if needed and review **GraphKit Workspace** and its requested access. To enable replies, new emails, placement tests and campaign launches, select **Send email and launch campaigns**. Warmup can send email and social accounts can send messages independently of this option.
+4. Choose **Authorize**. Warmbly may ask you to confirm your identity. GraphKit saves the connection and registers a signed webhook for replies, bounces and unsubscribes.
+
+Your agents can now act directly as you, including changing data, making purchases and deleting records. If the destination, price or scope is unclear, the agent should ask you in chat. Your personal agent access stays with the member who connected the apps. Your teammates can use shared accounts and campaigns according to their roles. Existing social accounts and separate mailbox links stay in place. You can [link additional GraphKit workspaces for mailboxes](./mailbox-import.mdx#link-a-graphkit-workspace) alongside this two-way connection.
+
+In GraphKit you need a verified email and permission to manage integrations and infrastructure and connect accounts. In Warmbly you need workspace-wide access, including billing and the permissions listed on the consent screen. You can keep a narrower connection by choosing **Campaigns only**. Existing connections keep their permissions until you explicitly upgrade them. If you only need [social accounts](./social.mdx#use-your-own-graphkit-workspace), you can link just those even on a private server.
+
+If social access pauses, open **Integrations → Connected → GraphKit → Social accounts**. If the shortcut is missing, ask a member with **Manage mailboxes** and **Manage billing** to check the connection. Once the person who linked the apps has access again, choose **Check access again**. You can also [unlink a separate social connection](./social.mdx#use-your-own-graphkit-workspace) while it’s paused.
+
+To restore a service you unlinked from a two-way connection, open **Integrations → GraphKit → Reconnect GraphKit** as the person who connected the apps. Check the workspace names and which services will reconnect. Separate providers stay in place.
+
+If setup is interrupted or Warmbly disables the webhook after repeated failures, open the connection's **Webhook** tab in GraphKit and choose **Verify webhook**. Check **Settings → Webhooks** in Warmbly for the result. A successful check resumes queued deliveries on the same webhook. If the webhook was removed, GraphKit registers a new one.
+
+For **Campaigns only**, you need a Warmbly role that can read and manage campaigns and contacts and manage workspace settings. GraphKit can update campaigns and work with contacts in bulk, including removing them. This option excludes launching campaigns and sending mail. Neither option needs you to register an app or create a key.
+
+If the member who authorized GraphKit temporarily loses these permissions or an operator blocks their sign-in, pending deliveries wait. They resume automatically when the member regains access, provided the webhook is enabled and the connection is still valid. If GraphKit shows a connection error, choose **Check** beside the connection after restoring access.
+
+To disconnect both workspaces, choose **Disconnect** in **Integrations → Email platforms** in GraphKit or **Revoke** beside **GraphKit Workspace** in Warmbly under **Settings → Security → Authorized apps**. You can also withdraw sending separately there. Disconnecting ends the agent access and links granted by this connection. Social accounts stay in GraphKit. Imported mailboxes keep their history but need their link to connect. Separate **GraphKit** and **GraphKit Mailboxes** grants have their own **Revoke** actions. Credential managers can revoke access for a specific member under **Settings → OAuth apps → Authorized apps**.
+
+### Manage mailboxes in GraphKit
+
+A two-way connection already includes mailbox management. With a campaigns-only connection, open **Integrations → Sending** and choose **Allow mailbox access** once. In Warmbly, select the same workspace and authorize **GraphKit Mailboxes**. You need workspace-wide access and permission to view campaigns and manage mailboxes. The campaign webhook stays in place. There is no need to buy GraphKit's Email add-on.
+
+GraphKit members and connected AI tools with the appropriate GraphKit permissions can list the workspace's mailboxes, change sending limits and schedules, control warmup and disconnect mailboxes from Warmbly. Starting or resuming [warmup](./warmup.mdx) sends real email. Both **Pause** and **Stop** keep the ramp history. **Stop** also turns off diagnostic participation and lifts the cold sending ceiling. Disconnecting a mailbox removes it from Warmbly and leaves its provider subscription in place.
+
+For existing mailboxes, choose **Import from GraphKit** in GraphKit and link the workspace there, or [link from Warmbly](./mailbox-import.mdx#link-a-graphkit-workspace). GraphKit and the agent import tools bring over new addresses with warmup off. In Warmbly’s import wizard, check the saved warmup setting before you start. Select **Warmup Off** if you want to review the mailboxes first.
+
+An [agent with access to both services](../api/mcp.mdx#graphkit-mailboxes) can link the workspaces and import addresses directly. An agent already authorized on your plan can also edit settings, change warmup and disconnect addresses without another dashboard approval. For a large change, the agent can follow a pending request to completion with the same request ID. It should report which addresses changed and which ones still need attention.
+
+For a separate mailbox grant, revoke **GraphKit Mailboxes** under **Settings → Security → Authorized apps**. Your campaign connection and webhook keep working. Warmup already running continues until you pause or stop it.
+
+### Connect another client
+
+On a phone, choose **Copy URL** under **Settings → Security → Authorized apps**. Credential managers can also copy the URL from **Settings → OAuth apps**. It contains no credentials. Paste it into a [compatible MCP client](../api/mcp.mdx#connect-from-the-dashboard) to connect other tools. For two-way access, [self-hosted instances](../development/configuration.mdx#allow-graphkit-to-connect-to-warmbly) need a public HTTPS address.
 
 ## Good to know
 
@@ -144,7 +187,7 @@ A workspace uses one verification service. Connecting a second one is refused wh
 
 A community app is an [OAuth app](../api/oauth.mdx) another team built on the Warmbly API and published. Opening one shows who built it, what it does, how many workspaces use it, and every permission it can ask for.
 
-**Install** opens the app's own install page. The app then sends you back to Warmbly's consent screen, where you approve exactly what it gets, the same as any OAuth app. Starting and pausing campaigns is a separate **Launch and pause campaigns** option there, ticked when the app asks for it and unticked for an agent that registered itself, and you can withdraw it later with **Stop launching** without disconnecting the app. Nothing is granted by opening the listing or clicking Install. A row reads **Installed** once anyone in your workspace has authorized the app, and you can remove your own access from the listing or under **Settings > OAuth apps > Authorized apps**.
+**Install** opens the app's own install page. The app then sends you back to Warmbly's consent screen, where you approve exactly what it gets, the same as any OAuth app. Starting and pausing campaigns is a separate **Launch and pause campaigns** option there, ticked when the app asks for it and unticked for an agent that registered itself, and you can withdraw it later with **Stop launching** without disconnecting the app. Nothing is granted by opening the listing or clicking Install. A row reads **Installed** once anyone in your workspace has authorized the app, and you can remove your own access from the listing or under **Settings → Security → Authorized apps**.
 
 Publishing an app does not put it in front of everyone. A published app is **link only**: its developer shares `/app/integrations/apps/<slug>` with the people who use it, and it stays out of the directory, search and recommendations. It joins the **Community apps** view in one of two ways:
 
@@ -166,6 +209,20 @@ An OAuth app can only authorize against the instance that registered it, so a se
 Any change to the listing, or to the app's name, logo, website or permissions, removes the Featured mark until the team picks it again, so a featured app cannot change after it was chosen. Saving without changing anything keeps it. A hidden listing stays hidden when edited, and shows the team's note. **Unpublish** removes the listing and its link; workspaces that already installed the app keep their access until they revoke it.
 
 A listing's link must be 3 to 48 lowercase letters, numbers or single dashes, and the names of the built-in integrations are reserved. The tagline is at most 120 characters and the description 2,000. Every link must be `https`.
+
+</Fold>
+
+<Fold>
+
+## Integrations in the iOS app
+
+In the [iOS app](./mobile.mdx#connect-a-service), open **Workspace tools > Integrations**. Search covers built-in and listed community apps together. Filter by category, set up or connected, official or community, featured or coming soon, and change the sort. Search covers the listings loaded so far.
+
+To reach an unlisted app, choose **Open an app link** and paste the link from this server's dashboard or type its link name. On Warmbly Cloud, the app link can also open the app directly. A community app's page separates the workspace's installs from your own approval. Installing opens the developer's `https` install page after you confirm the host, and the page refreshes when you return. Approval still happens on Warmbly's consent screen. From your approval you can choose **Stop launching campaigns** or **Remove access**.
+
+**Your Slack account** is also here for members with full access, even without integration permissions. See [Slack in the iOS app](./slack.mdx#slack-in-the-ios-app).
+
+Provider sign-ins use the system sign-in sheet. On a self-hosted server, returning to the app after a provider or app approval needs a server that knows its dashboard address. If the app says the server can't do this yet, ask the operator to set `APP_URL`, then open the screen again.
 
 </Fold>
 

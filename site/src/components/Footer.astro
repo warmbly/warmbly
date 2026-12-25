@@ -1,6 +1,7 @@
 ---
 import Wordmark from './Wordmark.astro';
 import Icon from './Icon.astro';
+import { toolHref, tools } from '../lib/tools/registry';
 
 const groups: { title: string; links: { label: string; href: string }[] }[] = [
   {
@@ -46,6 +47,10 @@ const groups: { title: string; links: { label: string; href: string }[] }[] = [
     ],
   },
   {
+    title: 'Free tools',
+    links: [...tools.map((t) => ({ label: t.name, href: toolHref(t) })), { label: 'All free tools', href: '/tools/' }],
+  },
+  {
     title: 'Learn',
     links: [
       { label: 'Email warmup guide', href: 'https://docs.warmbly.com/learn/email-warmup/' },
@@ -62,16 +67,12 @@ const groups: { title: string; links: { label: string; href: string }[] }[] = [
     title: 'Company',
     links: [
       { label: 'About', href: '/about/' },
+      { label: 'Affiliates', href: '/affiliates/' },
       { label: 'Blog', href: '/blog/' },
       { label: 'FAQ', href: '/faq/' },
       { label: 'Contact', href: '/contact/' },
       { label: 'Brand', href: '/brand/' },
       { label: 'Trust', href: '/trust/' },
-    ],
-  },
-  {
-    title: 'Legal',
-    links: [
       { label: 'Terms', href: '/terms/' },
       { label: 'Privacy', href: '/privacy/' },
     ],

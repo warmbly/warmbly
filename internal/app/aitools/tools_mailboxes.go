@@ -34,34 +34,13 @@ func (d Deps) registerMailboxTools(r *Registry) {
 	})
 
 	r.Register(Tool{
-		Name:        "update_mailbox",
-		Description: "Update a mailbox's settings: display name, reply-to, signature, cold-send cap (campaign_limit), minimum gap between sends, status, warmup parameters, and whether another service warms it. Only provided fields change.",
-		InputSchema: objectSchema(map[string]any{
-			"email_account_id": strProp("The mailbox UUID."),
-			"name":             strProp("Display name."),
-			"reply_to":         strProp("Reply-to address."),
-			"signature_html":   strProp("Signature added under HTML email, as HTML such as <p>Best,<br>Ana</p>. An empty string removes it."),
-			"signature_plain":  strProp("Signature added under plain-text email, as plain text with \\n line breaks. An empty string removes it."),
-			"signature_sync": boolProp("Append the signature to every campaign and inbox email this mailbox sends. " +
-				"Set both signature_html and signature_plain when turning it on, since a campaign sends both parts."),
-			"status":                enumProp("Mailbox status. inactive switches the mailbox off entirely: no sending, warmup or sync. To stop only cold sending, use set_mailbox_send_hold.", "active", "inactive"),
-			"campaign_limit":        intProp("Cold-email safety ceiling across all campaigns, 0 to 5000, default 50. Separate from the configurable daily sending-plan target (new mailboxes: 28-32/day, about 30). The lower limit wins."),
-			"min_wait_time":         intProp("Minimum seconds between sends."),
-			"warmup":                boolProp("Enable or disable warmup."),
-			"warmup_volume_mode":    enumProp("auto lets Warmbly run the recommended ramp and give live campaigns the send slots they need; manual follows warmup_base, warmup_increase and warmup_max exactly. Setting any of those three switches to manual.", "auto", "manual"),
-			"warmup_base":           intProp("Warmup starting emails/day. Switches the mailbox to manual."),
-			"warmup_max":            intProp("Warmup ceiling emails/day. Switches the mailbox to manual."),
-			"warmup_increase":       intProp("Warmup daily ramp increment. Switches the mailbox to manual."),
-			"warmup_reply_rate":     intProp("Warmup reply rate percent."),
-			"warmup_days":           intProp("Warmup active days bitmask."),
-			"warmup_placement":      enumProp("Where warmup mail is filed in the mailbox itself.", "folder", "inbox", "archive"),
-			"warmup_folder":         strProp("Folder (Gmail label) for warmup mail when warmup_placement is folder. Empty string means the instance default, Warmbly."),
-			"warmup_retention_days": intProp("Days warmup mail stays in the mailbox before Warmbly deletes it, wherever warmup_placement keeps it: 3 to 3650, or 0 to follow the instance setting."),
-			"external_warmup":       boolProp("true marks the mailbox as warmed by another service, so the Advisor stops flagging it for cold sending with Warmbly warmup off. Changes nothing else."),
-		}, "email_account_id"),
+		Name:            "update_mailbox",
+		Description:     "Update a mailbox's settings: display name, reply-to, signature, cold-send cap (campaign_limit), minimum gap between sends, status, warmup parameters, and whether another service warms it. Only provided fields change.",
+		InputSchema:     objectSchema(mergeProps(mailboxSettingProps(), map[string]any{"email_account_id": strProp("The mailbox UUID.")}), "email_account_id"),
 		Risk:            generation.RiskWrite,
 		RequiredOrgPerm: models.PermManageEmails,
 		RequiredAPIPerm: models.APIPermWriteEmails,
+		DirectWrite:     d.graphKitMailbox,
 		Handler:         d.updateMailbox,
 	})
 
@@ -76,6 +55,7 @@ func (d Deps) registerMailboxTools(r *Registry) {
 		AlwaysAsk:       true,
 		RequiredOrgPerm: models.PermManageEmails,
 		RequiredAPIPerm: models.APIPermWriteEmails,
+		DirectWrite:     d.graphKitMailbox,
 		Handler:         d.setMailboxWarmup,
 	})
 
@@ -133,13 +113,14 @@ func (d Deps) registerMailboxTools(r *Registry) {
 
 	r.Register(Tool{
 		Name:        "disconnect_mailbox",
-		Description: "Disconnect (remove) a mailbox from the workspace. Destructive; stops all sending from it and requires user approval.",
+		Description: "Remove a mailbox from Warmbly and stop all sending from it. Only on explicit request. Verify the address first and ask in chat if the selection is unclear. This leaves its provider subscription intact.",
 		InputSchema: objectSchema(map[string]any{
 			"email_account_id": strProp("The mailbox UUID."),
 		}, "email_account_id"),
 		Risk:            generation.RiskWrite,
 		RequiredOrgPerm: models.PermManageEmails,
 		RequiredAPIPerm: models.APIPermWriteEmails,
+		DirectWrite:     d.graphKitMailbox,
 		Handler:         d.disconnectMailbox,
 	})
 }
@@ -162,28 +143,57 @@ func (d Deps) getMailbox(ctx context.Context, inv Invocation, args json.RawMessa
 	return withFields(mb, map[string]any{"signature_appended": appended})
 }
 
+func mailboxSettingProps() map[string]any {
+	return map[string]any{
+		"name":            strProp("Display name."),
+		"reply_to":        strProp("Reply-to address."),
+		"signature_html":  strProp("Signature added under HTML email, as HTML such as <p>Best,<br>Ana</p>. An empty string removes it."),
+		"signature_plain": strProp("Signature added under plain-text email, as plain text with \\n line breaks. An empty string removes it."),
+		"signature_sync": boolProp("Append the signature to every campaign and inbox email this mailbox sends. " +
+			"Set both signature_html and signature_plain when turning it on, since a campaign sends both parts."),
+		"status":                enumProp("Mailbox status. inactive switches the mailbox off entirely: no sending, warmup or sync. To stop only cold sending, use set_mailbox_send_hold.", "active", "inactive"),
+		"campaign_limit":        intProp("Cold-email safety ceiling across all campaigns, 0 to 5000, default 50. Separate from the configurable daily sending-plan target (new mailboxes: 28-32/day, about 30). The lower limit wins."),
+		"min_wait_time":         intProp("Minimum seconds between sends."),
+		"warmup":                boolProp("Enable or disable warmup."),
+		"warmup_volume_mode":    enumProp("auto lets Warmbly run the recommended ramp and give live campaigns the send slots they need; manual follows warmup_base, warmup_increase and warmup_max exactly. Setting any of those three switches to manual.", "auto", "manual"),
+		"warmup_base":           intProp("Warmup starting emails/day. Switches the mailbox to manual."),
+		"warmup_max":            intProp("Warmup ceiling emails/day. Switches the mailbox to manual."),
+		"warmup_increase":       intProp("Warmup daily ramp increment. Switches the mailbox to manual."),
+		"warmup_reply_rate":     intProp("Warmup reply rate percent."),
+		"warmup_days":           intProp("Warmup active days bitmask."),
+		"warmup_placement":      enumProp("Where warmup mail is filed in the mailbox itself.", "folder", "inbox", "archive"),
+		"warmup_folder":         strProp("Folder (Gmail label) for warmup mail when warmup_placement is folder. Empty string means the instance default, Warmbly."),
+		"warmup_retention_days": intProp("Days warmup mail stays in the mailbox before Warmbly deletes it, wherever warmup_placement keeps it: 3 to 3650, or 0 to follow the instance setting."),
+		"external_warmup":       boolProp("true marks the mailbox as warmed by another service, so the Advisor stops flagging it for cold sending with Warmbly warmup off. Changes nothing else."),
+	}
+}
+
+type mailboxSettings struct {
+	Name            *string `json:"name"`
+	ReplyTo         *string `json:"reply_to"`
+	SignatureHTML   *string `json:"signature_html"`
+	SignaturePlain  *string `json:"signature_plain"`
+	SignatureSync   *bool   `json:"signature_sync"`
+	Status          *string `json:"status"`
+	CampaignLimit   *int    `json:"campaign_limit"`
+	MinWaitTime     *int    `json:"min_wait_time"`
+	Warmup          *bool   `json:"warmup"`
+	WarmupMode      *string `json:"warmup_volume_mode"`
+	WarmupBase      *int    `json:"warmup_base"`
+	WarmupMax       *int    `json:"warmup_max"`
+	WarmupIncrease  *int    `json:"warmup_increase"`
+	WarmupReplyRate *int    `json:"warmup_reply_rate"`
+	WarmupDays      *int    `json:"warmup_days"`
+	WarmupPlacement *string `json:"warmup_placement"`
+	WarmupFolder    *string `json:"warmup_folder"`
+	WarmupRetention *int    `json:"warmup_retention_days"`
+	ExternalWarmup  *bool   `json:"external_warmup"`
+}
+
 func (d Deps) updateMailbox(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
 	in, err := decodeArgs[struct {
-		EmailAccountID  string  `json:"email_account_id"`
-		Name            *string `json:"name"`
-		ReplyTo         *string `json:"reply_to"`
-		SignatureHTML   *string `json:"signature_html"`
-		SignaturePlain  *string `json:"signature_plain"`
-		SignatureSync   *bool   `json:"signature_sync"`
-		Status          *string `json:"status"`
-		CampaignLimit   *int    `json:"campaign_limit"`
-		MinWaitTime     *int    `json:"min_wait_time"`
-		Warmup          *bool   `json:"warmup"`
-		WarmupMode      *string `json:"warmup_volume_mode"`
-		WarmupBase      *int    `json:"warmup_base"`
-		WarmupMax       *int    `json:"warmup_max"`
-		WarmupIncrease  *int    `json:"warmup_increase"`
-		WarmupReplyRate *int    `json:"warmup_reply_rate"`
-		WarmupDays      *int    `json:"warmup_days"`
-		WarmupPlacement *string `json:"warmup_placement"`
-		WarmupFolder    *string `json:"warmup_folder"`
-		WarmupRetention *int    `json:"warmup_retention_days"`
-		ExternalWarmup  *bool   `json:"external_warmup"`
+		EmailAccountID string `json:"email_account_id"`
+		mailboxSettings
 	}](args)
 	if err != nil {
 		return "", err

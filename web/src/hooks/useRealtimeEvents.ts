@@ -15,6 +15,8 @@ import {
   type QueryMatch,
 } from '@/lib/realtime/refreshCoalescer'
 import { createListHeadRefresh } from '@/lib/api/hooks/app/unibox/refreshListHead'
+import type { AppError } from '@/lib/api/client/normalizeError'
+import type { SentCopy } from '@/lib/api/client/app/contacts/getContactEmail'
 
 // What an inbox event moves besides its own thread; refreshed through the coalescer, never per event.
 const INBOX_AGGREGATES: QueryKey[] = [
@@ -35,7 +37,7 @@ const OVERVIEW_REFRESH_MAX_WAIT_MS = 15_000
 // cache so list pages, detail panes, counters, and workflow states stay live.
 
 // A campaign's send plan: ['campaigns', id, 'send-plan'].
-const isSendPlanQuery: QueryMatch = (q) => q.queryKey[2] === 'send-plan'
+const isSendPlanQuery: QueryMatch = (q) => q.queryKey[2] === 'send-plan' || q.queryKey[1] === 'sender-capacity'
 
 export function useRealtimeEvents() {
   const { isConnected, subscribeToChannel } = useSocket()
@@ -87,7 +89,7 @@ export function useRealtimeEvents() {
   }, [])
 
   // One aggregate refresh per quiet interval; per-thread work once per delivery, not per channel.
-  // A conversation list with several pages loaded refetches only its first.
+  // A newest-first conversation list with several pages loaded refetches only its first.
   const [inboxRefresh] = useState(() =>
     createRefreshCoalescer(queryClient, { invalidate: createListHeadRefresh(queryClient, gate.invalidate) }),
   )
@@ -149,11 +151,11 @@ export function useRealtimeEvents() {
         if (event === 'SOCIAL_CONNECTION_UPDATED') {
           const sessionId = getString('session_id') ?? getString('id')
           invalidate(sessionId ? [['social', 'connections', sessionId]] : [['social', 'connections']])
-          if (getString('status') === 'succeeded') invalidate([['social', 'accounts'], ['social', 'status']])
+          if (getString('status') === 'succeeded') invalidate([['social', 'accounts'], ['social', 'capacity'], ['social', 'status'], ['store', 'status']])
           return
         }
         if (event === 'SOCIAL_LINK_UPDATED') {
-          invalidate([['social']])
+          invalidate([['social'], ['graphkit-connection'], ['mailbox-vendors']])
           return
         }
         if (event === 'SOCIAL_MESSAGE') {
@@ -172,11 +174,14 @@ export function useRealtimeEvents() {
         if (event === 'SOCIAL_ACTION_UPDATED') {
           const campaignId = getString('campaign_id')
           invalidate([['social', 'contacts']])
+          // Binding a contact to one sender changes the unassigned share on the others.
+          campaignRefresh.add([['social', 'capacity']])
           if (campaignId) campaignRefresh.add([['analytics', 'campaigns', campaignId]])
           return
         }
         const accountId = getString('account_id') ?? getString('id')
         invalidate([['social', 'accounts', 'list'], ['social', 'status']])
+        if (event === 'SOCIAL_ACCOUNT_UPDATED') accountRefresh.add([['store', 'status'], ['social', 'capacity']])
         if (accountId) invalidate([['social', 'accounts', accountId]])
         return
       }
@@ -201,6 +206,7 @@ export function useRealtimeEvents() {
         const domainId = getString('domain_id')
         const accountId = getString('email_account_id')
         invalidate([['store', 'mailboxes'], ['store', 'orders'], ['emails', 'list']])
+        accountRefresh.add([['store', 'status']])
         if (domainId) invalidate([['store', 'domains', domainId]])
         if (accountId) invalidate([['emails', accountId]])
         return
@@ -279,6 +285,18 @@ export function useRealtimeEvents() {
       const eventOrg = getString('org_id')
       if (inboxEvent && eventOrg && currentOrg?.id && eventOrg !== currentOrg.id) return
 
+      // The timeline can show a send before its mailbox syncs the Sent copy.
+      const mailboxId = getString('email_account_id')
+      const sentFolder = getString('folder') === 'sent'
+      if (inboxEvent && mailboxId && (sentFolder || includes('EMAIL_UPDATED', 'EMAIL_DELETED'))) {
+        inboxRefresh.add([['unibox', 'sent-copy', mailboxId]], (query) => {
+          if (sentFolder && (query.state.status === 'pending' || (query.state.error as AppError | null)?.status === 404)) return true
+          const copy = query.state.data as SentCopy | undefined
+          // A folder deletion has no individual message id.
+          return !!copy && (copy.id === emailId || (!emailId && includes('EMAIL_DELETED')))
+        })
+      }
+
       // The named thread and message refresh now; without a thread id the message may sit in any open thread, refreshed later.
       const refreshInbox = (aggregates: QueryKey[]) => {
         overviewRefresh.add([OVERVIEW_KEY])
@@ -308,6 +326,8 @@ export function useRealtimeEvents() {
       // A message read or removed takes its reply notification with it
       // (server side), so the bell refreshes along with the inbox.
       if (includes('EMAIL_UPDATED', 'EMAIL_DELETED', 'INBOX_UPDATE')) {
+        // A late classification can dismiss a pending suggestion on the open thread.
+        if (threadId) inboxRefresh.add([['unibox', 'agent-drafts', threadId]])
         refreshInbox([...INBOX_AGGREGATES, ['inbox-tagging'], ['notifications', 'feed']])
         return
       }
@@ -377,7 +397,7 @@ export function useRealtimeEvents() {
         }
         queryClient.removeQueries({ queryKey: ['campaigns', campaignId] })
         queryClient.removeQueries({ queryKey: ['analytics', 'campaigns', campaignId] })
-        invalidate([['campaigns', 'list'], ['analytics'], ['contacts']])
+        invalidate([['campaigns', 'list'], ['campaigns', 'sender-capacity'], ['social', 'capacity'], ['analytics'], ['contacts']])
         return
       }
 
@@ -417,8 +437,10 @@ export function useRealtimeEvents() {
         }
         campaignRefresh.add([
           ['campaigns', 'list'],
+          ['campaigns', 'sender-capacity'],
           ['analytics'],
         ])
+        if (includes('CAMPAIGN')) campaignRefresh.add([['social', 'capacity']])
         // A reply can open a CRM task or deal (reply intents, reply actions), which publish no event of their own.
         if (includes('EMAIL_REPLIED')) campaignRefresh.add([['crm', 'tasks'], ['crm', 'deals']])
         // Sends and progress record no verification evidence; opens, clicks, replies and bounces do.
@@ -616,11 +638,11 @@ export function useRealtimeEvents() {
           client_report: [['reports']],
           // An agency's clients, staff, caps, plan or brand changed; a client joining or leaving moves the workspace list too.
           agency: [['agency'], ['organizations'], ['brand']],
-          campaign: [['campaigns'], ['analytics']],
+          campaign: [['campaigns'], ['social', 'capacity'], ['analytics']],
           // One lead paused or resumed inside one campaign: the Leads list and
           // its scope-chip counts move, and so does the contact drawer.
-          campaign_lead: [['contacts'], ['campaigns']],
-          step: [['campaigns']],
+          campaign_lead: [['contacts'], ['campaigns'], ['social', 'capacity'], ['analytics', 'campaigns']],
+          step: [['campaigns'], ['social', 'capacity']],
           // ['emails'] rather than ['emails', 'list']: it prefix-matches the
           // per-mailbox detail reads too (['emails', id, 'behavior'] and its
           // rolled plan), so a teammate retuning a mailbox's sending behaviour
@@ -646,9 +668,9 @@ export function useRealtimeEvents() {
           // Purchased domains and mailboxes: an order placed, auto-renew or forwarding changed, a renewal, a cancellation.
           store_order: [['store', 'orders'], ['store', 'status']],
           store_domain: [['store', 'domains'], ['sending-domains']],
-          store_mailbox: [['store', 'mailboxes'], ['emails']],
+          store_mailbox: [['store', 'mailboxes'], ['store', 'status'], ['emails']],
           // Social accounts connected, changed or removed, the GraphKit link, and saved LinkedIn lead searches.
-          social_account: [['social', 'accounts'], ['social', 'status']],
+          social_account: [['social', 'accounts'], ['social', 'capacity'], ['social', 'status'], ['store', 'status']],
           social_link: [['social']],
           linkedin_saved_search: [['social', 'saved-searches']],
           api_key: [['api-keys']],
@@ -686,7 +708,7 @@ export function useRealtimeEvents() {
           // Money added, an automatic reload, a reset or a settings change
           // refreshes the balance, invoices and activity for every teammate.
           credit_purchase: [['subscription', 'credits'], ['subscription']],
-          credit_grant: [['subscription', 'credits'], ['subscription']],
+          credit_grant: [['subscription', 'credits'], ['subscription'], ['store', 'status']],
           // AI assistant sessions (per-user; refreshes the session list).
           ai_session: [['ai', 'sessions']],
           // AI skills (org playbooks).
@@ -700,7 +722,7 @@ export function useRealtimeEvents() {
           // A teammate created, edited, deleted or rotated a secret of one of the workspace's apps.
           oauth_application: [['oauth-apps']],
           // A member's app authorization ended, by them or by a workspace admin.
-          oauth_authorization: [['oauth-authorized-apps']],
+          oauth_authorization: [['oauth-authorized-apps'], ['webhooks']],
           // Advisor: a background evaluation that opened or resolved findings,
           // or a teammate applying/snoozing/dismissing one. Refreshes every
           // strip and every nav badge at once.
@@ -761,6 +783,8 @@ export function useRealtimeEvents() {
           gate.invalidate({
             predicate: (q) => {
               const [root, kind, options] = q.queryKey as [unknown, unknown, { campaign_ids?: string[] } | undefined]
+              // An open drawer's lead status follows the campaign's settings.
+              if (root === 'contacts' && (options as unknown) === 'campaign-state') return true
               return root === 'contacts' && kind === 'list' && !!options?.campaign_ids?.includes(entityId)
             },
           })

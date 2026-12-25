@@ -3,11 +3,30 @@ import { DashboardImage } from "@/components/ui/dashboard-image";
 // Pieces shared by the OAuth apps page and its register dialog.
 
 import React from "react";
+import toast from "react-hot-toast/headless";
 import { CheckIcon, CopyIcon } from "lucide-react";
 
+import { API_URL } from "@/lib/information";
+import { mcpServerUrl } from "@/lib/agentSetupPrompt";
 import { SearchInput } from "@/components/ui/field";
 import type { WebhookEventDescriptor } from "@/lib/api/models/app/webhooks/Webhook";
 import { cn } from "@/lib/utils";
+
+export function ServerUrl() {
+    const serverUrl = mcpServerUrl(API_URL || window.location.origin);
+    return (
+        <div className="mb-5 grid min-w-0 gap-2 rounded-lg border border-slate-200 px-4 py-3">
+            <p className="text-[13px] font-medium text-slate-900">Connect GraphKit or an MCP client</p>
+            <p className="text-[12.5px] leading-relaxed text-slate-600">
+                Paste this URL into your app and approve access in Warmbly. You can skip app registration and API keys.
+            </p>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <code className="min-w-0 select-all break-all text-[12px] text-slate-700">{serverUrl}</code>
+                <CopyButton value={serverUrl} label="Copy URL" />
+            </div>
+        </div>
+    );
+}
 
 export function CopyButton({ value, label, onCopied }: { value: string; label?: string; onCopied?: () => void }) {
     const [copied, setCopied] = React.useState(false);
@@ -21,9 +40,10 @@ export function CopyButton({ value, label, onCopied }: { value: string; label?: 
                     onCopied?.();
                     setTimeout(() => setCopied(false), 1500);
                 } catch {
-                    /* clipboard blocked */
+                    toast.error("Clipboard unavailable. Select the text and copy it manually.");
                 }
             }}
+            aria-live="polite"
             className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 h-7 text-[11.5px] text-slate-600 hover:bg-slate-50"
         >
             {copied ? <CheckIcon className="w-3.5 h-3.5 text-emerald-600" /> : <CopyIcon className="w-3.5 h-3.5" />}

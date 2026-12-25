@@ -11,6 +11,7 @@ import (
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/db"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/dsn"
 )
 
 type AnalyticsRepository interface {
@@ -169,6 +170,23 @@ const (
 	positiveReplyCount = `COUNT(CASE WHEN ` + positiveReply + ` THEN 1 END) as positive_replies`
 )
 
+// progressBounceEvent holds for a recorded send (alias ccp) with a bounce reported for the task that made it, narrowed by extra on de.
+func progressBounceEvent(extra string) string {
+	return `(ccp.sent_at IS NOT NULL AND EXISTS (
+	SELECT 1 FROM deliverability_events de
+	WHERE de.task_id = ccp.dispatch_task_id AND de.event_type = 'bounce'
+	  AND de.campaign_id = ccp.campaign_id AND de.contact_id = ccp.contact_id` + extra + `))`
+}
+
+// providerBlocked narrows a bounce event to a provider refusing the sender.
+const providerBlocked = ` AND de.metadata->>'bounce_cause' = '` + string(dsn.CauseReputationBlock) + `'`
+
+// A recorded send bounced on any bounce reported for the task that made it; bounced_at marks only the bounces that stop the lead.
+var progressBounced = `(ccp.bounced_at IS NOT NULL OR ` + progressBounceEvent("") + `)`
+
+// An auto-pause counts a send whose address bounced or whose provider refused the sender; a full mailbox or a temporary failure says nothing about the campaign.
+var progressPauseBounced = `(ccp.bounced_at IS NOT NULL OR ` + progressBounceEvent(providerBlocked) + `)`
+
 // A rate of opens or clicks is of the sends that could register one, so a
 // send made while tracking was off is in neither half. A send recorded before
 // the flag existed follows its campaign's setting now. All need ccp
@@ -238,10 +256,20 @@ func scopeArgs(scope *models.CampaignScope) []any {
 
 func (r *analyticsRepository) GetCampaignSummary(ctx context.Context, orgID, campaignID uuid.UUID, period *models.DateRange) (*models.CampaignSummary, *errx.Error) {
 	cohort, cohortArgs := sentWithin("ccp", period, 3)
+	recordedWithin := ""
+	if period != nil {
+		recordedWithin = " AND er.recorded_at >= $3 AND er.recorded_at < $4"
+	}
 	// Contacts and pending sends are the campaign's state now, so they read
 	// every send whatever the period.
 	query := `
-		WITH campaign_plan AS (
+		WITH responses AS (
+			SELECT er.contact_id, TRUE AS external FROM campaign_external_replies er
+			WHERE er.campaign_id = $1 AND er.organization_id = $2 AND er.undone_at IS NULL` + recordedWithin + `
+			UNION ALL
+			SELECT ccp.contact_id, FALSE FROM campaign_contact_progress ccp
+			WHERE ccp.campaign_id = $1 AND ccp.replied_at IS NOT NULL` + cohort + `
+		), campaign_plan AS (
 			SELECT
 				(SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = $1) AS total_contacts,
 				(SELECT COUNT(*) FROM sequences WHERE campaign_id = $1 AND kind = 'email') AS email_steps
@@ -253,6 +281,8 @@ func (r *analyticsRepository) GetCampaignSummary(ctx context.Context, orgID, cam
 		)
 		SELECT
 			cp.total_contacts,
+			(SELECT count(*) FROM responses WHERE external),
+			(SELECT count(DISTINCT contact_id) FROM responses),
 			cs.first_sent_at,
 			COUNT(CASE WHEN ccp.sent_at IS NOT NULL THEN 1 END) as emails_sent,
 			GREATEST(cp.total_contacts * cp.email_steps - cs.sent_all, 0) as emails_pending,
@@ -269,7 +299,7 @@ func (r *analyticsRepository) GetCampaignSummary(ctx context.Context, orgID, cam
 			COUNT(CASE WHEN ccp.replied_at IS NOT NULL AND ccp.reply_class NOT IN ('positive', 'neutral', 'negative', 'unsubscribe') THEN 1 END) as unclassified_replies,
 			COUNT(CASE WHEN ccp.replied_at IS NULL AND ccp.reply_class = 'out_of_office' THEN 1 END) as out_of_office_replies,
 			COUNT(CASE WHEN ccp.replied_at IS NULL AND ccp.reply_class IN ('auto_reply', 'sender_verification') THEN 1 END) as auto_replies,
-			COUNT(CASE WHEN ccp.bounced_at IS NOT NULL THEN 1 END) as bounces,
+			COUNT(CASE WHEN ` + progressBounced + ` THEN 1 END) as bounces,
 			` + openTrackedCount + ` as open_tracked_sent,
 			` + clickTrackedCount + ` as click_tracked_sent,
 			` + trackedOpensCount + ` as tracked_opens,
@@ -289,6 +319,8 @@ func (r *analyticsRepository) GetCampaignSummary(ctx context.Context, orgID, cam
 	var trackedOpens, trackedClicks int
 	err := r.DB.QueryRow(ctx, query, params...).Scan(
 		&summary.TotalContacts,
+		&summary.ExternalReplies,
+		&summary.TotalResponses,
 		&summary.FirstSentAt,
 		&summary.EmailsSent,
 		&summary.EmailsPending,
@@ -481,7 +513,7 @@ func (r *analyticsRepository) GetSequenceStats(ctx context.Context, campaignID u
 			` + machineClicksCount + `,
 			COUNT(CASE WHEN ccp.replied_at IS NOT NULL THEN 1 END) as replies,
 			` + positiveReplyCount + `,
-			COUNT(CASE WHEN ccp.bounced_at IS NOT NULL THEN 1 END) as bounces,
+			COUNT(CASE WHEN ` + progressBounced + ` THEN 1 END) as bounces,
 			` + openTrackedCount + ` as open_tracked_sent,
 			` + clickTrackedCount + ` as click_tracked_sent,
 			` + trackedOpensCount + ` as tracked_opens,
@@ -815,7 +847,7 @@ func (r *analyticsRepository) GetDashboardOverallStats(ctx context.Context, orgI
 			COUNT(CASE WHEN ccp.clicked_at IS NOT NULL AND ccp.sent_at >= $2 AND ccp.sent_at <= $3 THEN 1 END) as total_clicks,
 			COUNT(CASE WHEN ccp.clicked_at IS NULL AND ccp.sent_at >= $2 AND ccp.sent_at <= $3 AND mo.campaign_id IS NOT NULL THEN 1 END) as machine_clicks,
 			COUNT(CASE WHEN ccp.replied_at IS NOT NULL AND ccp.sent_at >= $2 AND ccp.sent_at <= $3 THEN 1 END) as total_replies,
-			COUNT(CASE WHEN ccp.bounced_at IS NOT NULL AND ccp.sent_at >= $2 AND ccp.sent_at <= $3 THEN 1 END) as total_bounces,
+			COUNT(CASE WHEN ` + progressBounced + ` AND ccp.sent_at >= $2 AND ccp.sent_at <= $3 THEN 1 END) as total_bounces,
 			` + openTrackedCount + ` as open_tracked_sent,
 			` + clickTrackedCount + ` as click_tracked_sent,
 			` + trackedOpensCount + ` as tracked_opens,
@@ -923,6 +955,19 @@ func (r *analyticsRepository) GetRecentActivity(ctx context.Context, orgID uuid.
 			JOIN campaigns c ON c.id = ccp.campaign_id
 			JOIN contacts co ON co.id = ccp.contact_id
 			WHERE c.organization_id = $1 AND ccp.bounced_at IS NOT NULL` + inScope + `
+
+			UNION ALL
+
+			-- Bounces that left the lead running (a provider block, a full mailbox), on the send whose task they name
+			SELECT 'bounced' as type, ccp.campaign_id, c.name as campaign_name,
+				   co.email as contact_email, ccp.contact_id, ccp.sequence_id, de.created_at as timestamp, NULL as link
+			FROM deliverability_events de
+			JOIN campaign_contact_progress ccp
+			  ON ccp.dispatch_task_id = de.task_id AND ccp.campaign_id = de.campaign_id AND ccp.contact_id = de.contact_id
+			JOIN campaigns c ON c.id = ccp.campaign_id
+			JOIN contacts co ON co.id = ccp.contact_id
+			WHERE de.organization_id = $1 AND de.event_type = 'bounce' AND c.organization_id = $1
+			  AND ccp.bounced_at IS NULL AND ccp.sent_at IS NOT NULL` + inScope + `
 		), page AS (
 			SELECT * FROM recent_events
 			ORDER BY timestamp DESC
@@ -1197,7 +1242,7 @@ func (r *analyticsRepository) CompareCampaigns(ctx context.Context, orgID uuid.U
 				THEN COUNT(CASE WHEN ccp.replied_at IS NOT NULL THEN 1 END)::float / COUNT(CASE WHEN ccp.sent_at IS NOT NULL THEN 1 END) * 100
 				ELSE 0 END as reply_rate,
 			CASE WHEN COUNT(CASE WHEN ccp.sent_at IS NOT NULL THEN 1 END) > 0
-				THEN COUNT(CASE WHEN ccp.bounced_at IS NOT NULL THEN 1 END)::float / COUNT(CASE WHEN ccp.sent_at IS NOT NULL THEN 1 END) * 100
+				THEN COUNT(CASE WHEN ` + progressBounced + ` THEN 1 END)::float / COUNT(CASE WHEN ccp.sent_at IS NOT NULL THEN 1 END) * 100
 				ELSE 0 END as bounce_rate
 		FROM campaigns c
 		LEFT JOIN campaign_contact_progress ccp ON ccp.campaign_id = c.id

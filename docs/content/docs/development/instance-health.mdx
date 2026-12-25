@@ -344,11 +344,11 @@ A reachable realtime service that still leaves the dashboard dead has a differen
 
 ### blob_root_missing
 
-`BLOB_PROVIDER=filesystem` and `BLOB_FS_ROOT` is unset, missing or not writable, so email bodies, attachments and avatars cannot be stored. The check writes and deletes a probe file to prove the path is usable. The backend, the consumer and every worker on the host must share that path. See [storage](./configuration.mdx#storage).
+`BLOB_PROVIDER=filesystem` and `BLOB_FS_ROOT` is unset, missing or not writable, so file-backed messages, attachments and avatars cannot be stored. The check writes and deletes a probe file to prove the path is usable. The backend, the consumer and every worker on the host must share that path. See [storage](./configuration.mdx#storage).
 
 ### fleet_blobs_not_shared
 
-`BLOB_PROVIDER=filesystem` while nodes check in from more than one machine. A worker reads the message body the backend wrote, so a node that does not share this filesystem cannot send, and nothing says so until the last step of a send. Move to `BLOB_PROVIDER=s3` with a bucket both sides reach. See [split deployment](./split-deployment.mdx).
+`BLOB_PROVIDER=filesystem` while nodes check in from more than one machine. Remote workers need shared access to attachments and file-backed messages, even after new bodies switch to Postgres. Use `BLOB_PROVIDER=s3` for shared storage. See [split deployment](./split-deployment.mdx).
 
 ## What each service needs to be healthy
 

@@ -1,0 +1,148 @@
+---
+import Icon from '../Icon.astro';
+import Photo from '../Photo.astro';
+import { affiliatePlans, defaultCustomers, earnings } from '../../lib/affiliateCalc';
+import { usd } from '../../lib/plans';
+
+const initialPlan = affiliatePlans.find((p) => p.name === 'Business')!;
+const initial = earnings(initialPlan, defaultCustomers, false);
+const stepClass = 'grid size-10 place-items-center rounded-full text-xl text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-30';
+---
+<section id="calculator" aria-labelledby="calc-title" class="container-page scroll-mt-20">
+  <div class="relative isolate overflow-hidden rounded-[6px] bg-sky-100 p-3 sm:p-8 lg:p-12 xl:p-20">
+    <Photo name="sheer-sky" priority sizes="(min-width: 1440px) 1360px, 100vw" class="pointer-events-none absolute inset-0 -z-10 size-full select-none object-cover" />
+    <div class="mx-auto max-w-[1120px] overflow-hidden rounded-[14px] bg-white shadow-[0_35px_80px_-34px_rgba(15,23,42,0.42)] ring-1 ring-slate-900/[0.07]">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-5 py-5 sm:px-8 lg:px-10">
+        <h2 id="calc-title" class="flex items-center gap-2.5 text-[18px] font-medium tracking-tight sm:text-[21px]">
+          <Icon name="chart" size={20} class="text-sky-600" /> Earnings calculator
+        </h2>
+        <a href="/pricing/" class="inline-flex items-center gap-1 text-sm text-slate-600 hover:text-sky-700">See pricing <Icon name="arrowUpRight" size={15} /></a>
+      </div>
+      <div class="grid lg:grid-cols-[0.9fr_1.25fr]">
+        <fieldset id="referrals" disabled class="min-w-0 space-y-6 border-b border-slate-200/80 p-5 sm:p-8 lg:border-r lg:border-b-0 lg:p-10">
+          <legend class="sr-only">Referral details</legend>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label for="customers" class="text-[15px] font-medium">Paying customers</label>
+            <div class="flex items-center rounded-full border border-slate-200">
+              <button type="button" class={stepClass} data-step="-1" aria-label="Remove one customer">−</button>
+              <span id="count" aria-hidden="true" class="min-w-10 text-center font-medium tabular-nums">{defaultCustomers}</span>
+              <button type="button" class={stepClass} data-step="1" aria-label="Add one customer">+</button>
+            </div>
+            <input id="customers" type="range" min="1" max="100" value={defaultCustomers} class="h-8 w-full cursor-pointer accent-sky-600" />
+          </div>
+          <fieldset>
+            <legend class="text-[15px] font-medium">Customer billing</legend>
+            <div class="mt-3 flex rounded-full bg-slate-100 p-1">
+              {['Monthly', 'Yearly'].map((period) => (
+                <label class="flex-1 cursor-pointer">
+                  <input class="peer sr-only" type="radio" name="billing" value={period} checked={period === 'Monthly'} />
+                  <span class="block rounded-full py-2.5 text-center text-sm text-slate-600 peer-checked:bg-white peer-checked:font-medium peer-checked:text-slate-900 peer-checked:shadow-sm peer-focus-visible:outline-2 peer-focus-visible:outline-sky-700">{period}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend class="mb-3 text-[15px] font-medium">Workspace plan</legend>
+            <div class="space-y-2">
+              {affiliatePlans.map((plan) => (
+                <label class="flex min-h-12 cursor-pointer flex-wrap items-center gap-2 rounded-[10px] border border-slate-200 px-3 py-2 text-sm transition-colors hover:bg-slate-50 has-checked:border-sky-500 has-checked:bg-sky-50 has-focus-visible:outline-2 has-focus-visible:outline-sky-700 sm:px-4">
+                  <input class="size-4 accent-sky-600" type="radio" name="plan" value={plan.name} checked={plan === initialPlan} />
+                  <span class="font-medium">{plan.name}</span>
+                  <span class="ml-auto text-slate-600 tabular-nums" data-price>{usd(plan.monthly)}/mo</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <noscript><p class="text-sm">Enable JavaScript to change this example.</p></noscript>
+        </fieldset>
+
+        <div class="flex flex-col justify-between gap-7 bg-slate-50/60 p-5 sm:p-8 lg:p-10">
+          <div role="status" aria-atomic="true">
+            <p class="text-sm text-slate-600">Estimated first-year commission</p>
+            <p id="total" class="mt-2 text-[clamp(1.875rem,8vw,3.75rem)] font-medium leading-none tracking-[-0.055em] tabular-nums">{initial.total}</p>
+            <p class="mt-3 text-[15px] leading-relaxed text-slate-600">
+              <strong id="amount" class="font-medium text-emerald-700">{initial.amount}</strong>
+              <span id="period">{initial.period}</span>
+            </p>
+          </div>
+          <figure>
+            <figcaption class="mb-4 flex flex-wrap items-center justify-between gap-1 text-[13px] text-slate-600">
+              <span>Commission to date</span>
+              <span id="chart-value" class="font-medium tabular-nums text-slate-900">Month 12 · {initial.total}</span>
+            </figcaption>
+            <div class="relative flex h-36 gap-1 sm:h-44 sm:gap-2" id="chart">
+              <div aria-hidden="true" class="pointer-events-none absolute inset-0 flex flex-col justify-between">
+                {[0, 1, 2, 3, 4].map(() => <div class="border-t border-dashed border-slate-200"></div>)}
+              </div>
+              {initial.cumulative.map((value, i) => (
+                <div class="group relative flex flex-1 items-end" data-month={i + 1}>
+                  <span class="sr-only">Month {i + 1} · {value}</span>
+                  <div class="bar w-full rounded-t-[4px] border-t-2 border-sky-500 bg-linear-to-b from-sky-400 to-sky-200 group-hover:from-sky-600 group-hover:to-sky-400 motion-safe:transition-[height] motion-safe:duration-500" style={`height:${(i + 1) / 12 * 100}%`}></div>
+                </div>
+              ))}
+            </div>
+            <div class="mt-2 flex justify-between text-xs text-slate-500" aria-hidden="true"><span>Month 1</span><span>Month 6</span><span>Month 12</span></div>
+          </figure>
+          <div class="space-y-3 border-t border-slate-200 pt-5 text-sm text-slate-600">
+            <div class="flex flex-wrap justify-between gap-1"><span>Per customer per payment</span><span class="font-medium text-slate-900" id="perCustomer">{initial.perCustomer}</span></div>
+            <div class="flex flex-wrap justify-between gap-1"><span>Per billing cycle</span><span class="font-medium text-slate-900" id="breakdown">{initial.breakdown}</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="mx-auto mt-5 max-w-3xl text-center text-[14px] leading-relaxed text-slate-500">
+    Estimates assume a full year at list price in USD. Only workspace base plans count.
+    Discounts, credits and refunds can reduce earnings. Agency plans, taxes and add-ons are excluded.
+  </p>
+</section>
+
+<script>
+  import { affiliatePlans, earnings } from '../../lib/affiliateCalc';
+  import { usd } from '../../lib/plans';
+
+  const calculator = document.querySelector<HTMLElement>('#calculator')!;
+  const controls = calculator.querySelector<HTMLFieldSetElement>('#referrals')!;
+  const customers = controls.querySelector<HTMLInputElement>('#customers')!;
+  const yearly = controls.querySelector<HTMLInputElement>('input[value="Yearly"]')!;
+  const prices = controls.querySelectorAll<HTMLElement>('[data-price]');
+  const steps = controls.querySelectorAll<HTMLButtonElement>('[data-step]');
+  const months = calculator.querySelectorAll<HTMLElement>('[data-month]');
+  const chartValue = calculator.querySelector<HTMLElement>('#chart-value')!;
+
+  function update() {
+    const selected = controls.querySelector<HTMLInputElement>('input[name="plan"]:checked')!;
+    const plan = affiliatePlans.find((p) => p.name === selected.value)!;
+    const { cumulative, ...result } = earnings(plan, customers.valueAsNumber, yearly.checked);
+    controls.querySelector('#count')!.textContent = customers.value;
+    for (const [id, text] of Object.entries(result)) {
+      calculator.querySelector('#' + id)!.textContent = text;
+    }
+    prices.forEach((el, i) => {
+      const p = affiliatePlans[i];
+      el.textContent = yearly.checked ? usd(p.yearly) + '/yr' : usd(p.monthly) + '/mo';
+    });
+    steps.forEach((button) => {
+      button.disabled = button.dataset.step === '-1' ? customers.value === customers.min : customers.value === customers.max;
+    });
+    months.forEach((month, i) => {
+      month.querySelector('span')!.textContent = 'Month ' + (i + 1) + ' · ' + cumulative[i];
+      month.querySelector<HTMLElement>('.bar')!.style.height = (yearly.checked ? 100 : (i + 1) / 12 * 100) + '%';
+    });
+    chartValue.textContent = 'Month 12 · ' + result.total;
+  }
+  steps.forEach((button) => button.addEventListener('click', () => {
+    customers.stepUp(Number(button.dataset.step));
+    update();
+  }));
+  months.forEach((month) => month.addEventListener('pointerenter', () => {
+    chartValue.textContent = month.querySelector('span')!.textContent;
+  }));
+  calculator.querySelector('#chart')!.addEventListener('pointerleave', () => {
+    chartValue.textContent = months[11].querySelector('span')!.textContent;
+  });
+  controls.addEventListener('input', update);
+  window.addEventListener('pageshow', update);
+  update();
+  controls.disabled = false;
+</script>

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,7 +102,7 @@ func verifyPooledTimeouts(ctx context.Context, conn *pgx.Conn) error {
 		(SELECT setting::bigint FROM pg_settings WHERE name='statement_timeout'),
 		(SELECT setting::bigint FROM pg_settings WHERE name='idle_in_transaction_session_timeout')`).Scan(&statement, &idle)
 	if err != nil {
-		return errors.New("cannot verify transaction-pool database timeouts")
+		return fmt.Errorf("cannot verify transaction-pool database timeouts: %w", err)
 	}
 	if statement <= 0 || statement > 60000 || idle <= 0 || idle > 300000 {
 		return errors.New("transaction pooling requires role defaults: statement_timeout at most 60s and idle_in_transaction_session_timeout at most 5min, both nonzero")

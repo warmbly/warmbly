@@ -13,19 +13,26 @@ func (c *Cipher) Encrypt(ctx context.Context, s string) (string, error) {
 	if s == "" {
 		return "", nil // handle empty string
 	}
-	block, err := aes.NewCipher(c.plainDEK)
+	data, err := c.SealBytes([]byte(s), nil)
 	if err != nil {
 		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(data), nil
+}
+
+// SealBytes binds a binary payload to its record without a text encoding.
+func (c *Cipher) SealBytes(plain, scope []byte) ([]byte, error) {
+	block, err := aes.NewCipher(c.plainDEK)
+	if err != nil {
+		return nil, err
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	nonce := make([]byte, gcm.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", err
+		return nil, err
 	}
-	ciphertext := gcm.Seal(nonce, nonce, []byte(s), nil)
-
-	return base64.StdEncoding.EncodeToString(ciphertext), nil
+	return gcm.Seal(nonce, nonce, plain, scope), nil
 }

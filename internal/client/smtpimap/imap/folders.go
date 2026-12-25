@@ -72,31 +72,49 @@ func (c *Client) listFoldersStatus(limit int) (FolderListing, map[string]struct{
 		// Asking a server without CONDSTORE for HIGHESTMODSEQ is a BAD.
 		HighestModSeq: caps.Has(imap.CapCondStore),
 	}
-	opts, _ := listOptionsFor(caps, status)
+	opts, extendedStatus := listOptionsFor(caps, status)
+	extended := !c.plainList.Load() && (extendedStatus || opts.ReturnSpecialUse)
+	if !extended {
+		opts = nil
+	}
 
 	var all []models.Mailbox
 	present := map[string]struct{}{}
 	statuses := map[string]*imap.StatusData{}
-	cmd := c.client.List("", "*", opts)
-	for f := cmd.Next(); f != nil; f = cmd.Next() {
-		if !slices.Contains(f.Attrs, imap.MailboxAttrNonExistent) {
-			present[f.Mailbox] = struct{}{}
+	read := func(opts *imap.ListOptions) error {
+		cmd := c.client.List("", "*", opts)
+		for f := cmd.Next(); f != nil; f = cmd.Next() {
+			if !slices.Contains(f.Attrs, imap.MailboxAttrNonExistent) {
+				present[f.Mailbox] = struct{}{}
+			}
+			attrs := make([]string, len(f.Attrs))
+			for i := range f.Attrs {
+				attrs[i] = string(f.Attrs[i])
+			}
+			box := models.Mailbox{Name: f.Mailbox, Attrs: attrs, Delim: delimString(f.Delim)}
+			if !selectableFolder(attrs) || IsVirtualFolder(box) {
+				continue
+			}
+			all = append(all, box)
+			if f.Status != nil {
+				statuses[f.Mailbox] = f.Status
+			}
 		}
-		attrs := make([]string, len(f.Attrs))
-		for i := range f.Attrs {
-			attrs[i] = string(f.Attrs[i])
-		}
-		box := models.Mailbox{Name: f.Mailbox, Attrs: attrs, Delim: delimString(f.Delim)}
-		if !selectableFolder(attrs) || IsVirtualFolder(box) {
-			continue
-		}
-		all = append(all, box)
-		if f.Status != nil {
-			statuses[f.Mailbox] = f.Status
+		return cmd.Close()
+	}
+	err := read(opts)
+	if extended && commandRejected(err) {
+		// A refused extended LIST can already have streamed part of the listing.
+		all = nil
+		clear(present)
+		clear(statuses)
+		err = read(nil)
+		if err == nil {
+			c.plainList.Store(true)
 		}
 	}
-	if err := cmd.Close(); err != nil {
-		return FolderListing{}, nil, c.handleError(err)
+	if err != nil {
+		return FolderListing{}, nil, c.commandError("LIST", err)
 	}
 
 	// Before the cap, not after: a name the server listed twice would
@@ -114,8 +132,8 @@ func (c *Client) listFoldersStatus(limit int) (FolderListing, map[string]struct{
 		st := statuses[box.Name]
 		if st == nil {
 			data, err := c.client.Status(box.Name, status).Wait()
-			if err != nil {
-				merr := c.handleError(err)
+			if err != nil && !commandRejected(err) {
+				merr := c.commandError("STATUS", err)
 				if merr.Code == errx.ErrMailResourceNotFound.Code {
 					// Only explicit absence can retire a folder's stored state.
 					delete(present, box.Name)
@@ -123,7 +141,7 @@ func (c *Client) listFoldersStatus(limit int) (FolderListing, map[string]struct{
 				}
 				return FolderListing{}, nil, merr
 			}
-			if data.Mailbox == "" && encodedOnWire(box.Name) {
+			if err != nil || data.Mailbox == "" && encodedOnWire(box.Name) {
 				if unpaired == nil {
 					unpaired = map[string]struct{}{}
 				}
@@ -167,7 +185,7 @@ func (c *Client) examineUnpaired(listing FolderListing, unpaired map[string]stru
 		if _, ok := unpaired[box.Name]; ok {
 			sel, err := c.examineLocked(box.Name)
 			if err != nil {
-				merr := c.handleError(err)
+				merr := c.commandError("EXAMINE", err)
 				if merr.Code == errx.ErrMailResourceNotFound.Code {
 					delete(listing.Present, box.Name)
 					continue

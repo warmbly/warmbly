@@ -49,3 +49,18 @@ struct MoreRoleChipView: View {
             .lineLimit(1)
     }
 }
+
+/// Server timestamps read from untyped documents: RFC 3339, with or without fractions, or a bare day.
+enum MoreDate {
+    static func parse(_ raw: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: raw) { return date }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        if let date = plain.date(from: raw) { return date }
+        let day = ISO8601DateFormatter()
+        day.formatOptions = [.withFullDate]
+        return day.date(from: String(raw.prefix(10)))
+    }
+}

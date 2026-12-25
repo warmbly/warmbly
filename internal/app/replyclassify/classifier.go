@@ -30,7 +30,7 @@ import (
 // Reply class enum. These exact strings are the shared contract: they are stored
 // on campaign_contact_progress.reply_class and matched by the reply_* branch
 // conditions in the campaign editor. Keep in sync with migrations 000027 and
-// 000433's CHECK constraint and the frontend.
+// 000481's CHECK constraint and the frontend.
 const (
 	ClassPositive           = "positive"
 	ClassNegative           = "negative"

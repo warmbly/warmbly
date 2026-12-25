@@ -95,6 +95,7 @@ export function NotificationBell() {
     const close = React.useCallback(() => setOpen(false), []);
 
     const unread = data?.unread ?? 0;
+    const unreadId = React.useId();
     const items = data?.notifications ?? [];
     const visible = filter === "unread" ? items.filter((n) => !n.read_at) : items;
 
@@ -182,14 +183,17 @@ export function NotificationBell() {
                 <button
                     type="button"
                     aria-label="Notifications"
+                    aria-describedby={unread > 0 ? unreadId : undefined}
                     aria-haspopup="dialog"
-                    className="relative w-7 h-7 rounded-md flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 transition-colors"
+                    title={unread > 0 ? `${unread} unread` : undefined}
+                    className="relative size-8 rounded-md flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 transition-colors"
                 >
                     <BellIcon className="w-4 h-4" />
                     {unread > 0 && (
-                        <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-semibold flex items-center justify-center">
-                            {unread > 9 ? "9+" : unread}
-                        </span>
+                        <>
+                            <span aria-hidden className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-sky-500 ring-2 ring-slate-100" />
+                            <span id={unreadId} className="sr-only">{unread} unread</span>
+                        </>
                     )}
                 </button>
             </PopoverMenuTrigger>

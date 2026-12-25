@@ -112,18 +112,18 @@ func (r *cliAuthRepository) ClaimCode(ctx context.Context, deviceCodeHash string
 			SET status = 'claimed', api_key_secret = NULL
 			FROM picked
 			WHERE p.id = picked.id
-			RETURNING p.id, p.user_code, p.client_name, p.hostname, p.cli_version, p.scopes, p.status, p.organization_id, p.expires_at, p.created_at, picked.api_key_secret AS secret
+			RETURNING p.id, p.user_code, p.client_name, p.hostname, p.cli_version, p.scopes, p.status, p.organization_id, p.expires_at, p.created_at, p.api_key_id, picked.api_key_secret AS secret
 		)
-		SELECT id, user_code, client_name, hostname, cli_version, scopes, status, organization_id, expires_at, created_at, COALESCE(secret, '') FROM claimed
+		SELECT id, user_code, client_name, hostname, cli_version, scopes, status, organization_id, expires_at, created_at, api_key_id, COALESCE(secret, '') FROM claimed
 		UNION ALL
-		SELECT ` + cliAuthCodeColumns + `, '' FROM cli_auth_codes
+		SELECT ` + cliAuthCodeColumns + `, api_key_id, '' FROM cli_auth_codes
 		WHERE device_code_hash = $1 AND expires_at > NOW() AND NOT EXISTS (SELECT 1 FROM claimed)
 		LIMIT 1
 	`
 	var c models.CLIAuthCode
 	var scopes int64
 	var secret string
-	err := r.db.QueryRow(ctx, query, deviceCodeHash).Scan(&c.ID, &c.UserCode, &c.ClientName, &c.Hostname, &c.CLIVersion, &scopes, &c.Status, &c.OrganizationID, &c.ExpiresAt, &c.CreatedAt, &secret)
+	err := r.db.QueryRow(ctx, query, deviceCodeHash).Scan(&c.ID, &c.UserCode, &c.ClientName, &c.Hostname, &c.CLIVersion, &scopes, &c.Status, &c.OrganizationID, &c.ExpiresAt, &c.CreatedAt, &c.APIKeyID, &secret)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, "", nil

@@ -1,9 +1,9 @@
 ---
 title: Authentication
-description: Learn how to authenticate with the Warmbly API using API keys.
+description: Authenticate with an OAuth access token or a scoped API key.
 ---
 
-The Warmbly API uses API keys for authentication. Each API key has specific permissions that control what operations it can perform.
+Use [OAuth](./oauth.mdx) to let a member authorize an app, or a scoped API key for your own scripts. [GraphKit](../guides/integrations.mdx#connect-warmbly-to-graphkit) and [compatible MCP clients](./mcp.mdx#connect-from-the-dashboard) can open the Warmbly approval page without asking you to register an app or supply a key.
 
 API responses use `Cache-Control: no-store` by default to instruct browsers and intermediaries not to retain private data. Public uploaded assets keep their explicit caching policy.
 
@@ -23,11 +23,11 @@ An [agency API key](#agency-api-keys) has the same shape with its own prefix, `w
 
 ## Three ways to get a key
 
-1. **The dashboard.** Settings > API keys, pick the scopes, copy the secret. This is the right path for a key a server will use.
+1. **The dashboard.** Resources > API Keys, pick the scopes, copy the secret. This is the right path for a key a server will use.
 2. **The CLI.** [`warmbly auth login`](./cli.mdx) opens a browser approval and mints a key named for the machine that asked, then stores it at 0600. This is the right path for a key you will use yourself, and it is the only one that does not involve pasting a secret into a shell.
 3. **The API.** `POST /v1/api-keys` with a key that carries `API_KEYS`. The secret is in that response and nowhere else.
 
-All three produce the same thing: a `wmbly_` key with a scope bitmask, listed under Settings > API keys, revocable there.
+All three produce the same thing: a `wmbly_` key with a scope bitmask, listed under Resources > API Keys, revocable there.
 
 ### The CLI device flow
 
@@ -39,11 +39,21 @@ All three produce the same thing: a `wmbly_` key with a scope bitmask, listed un
 
 Codes expire after ten minutes, both halves are per-IP rate limited, and the `device_code` is stored hashed. Anything else can drive the same flow: it is two public endpoints and a browser.
 
+### The agent sign-in
+
+An AI agent has no browser and often works for someone who has no account yet, so it can drive the same handshake with an email address:
+
+1. The agent calls `POST /v1/auth/agent/start` with the address. It gets back everything `/v1/auth/cli/code` returns plus a `session`, and the address is emailed a 6-digit code.
+2. If the person has no account, they read the code to the agent, which calls `POST /v1/auth/agent/verify`. That opens their account and answers with the key.
+3. If they have an account, they open `verification_uri_complete` and approve, and the agent polls `/v1/auth/cli/poll` as the CLI does. Verifying a code for an address that already has an account answers `agent_approval_required`.
+
+A key from the emailed code always leaves out the scopes that start campaigns, send or reply, share or email reports, buy domains, mailboxes or social seats, use GraphKit tools, manage members or create keys: `SEND_CAMPAIGNS`, `WRITE_UNIBOX`, `MANAGE_REPORTS`, `MANAGE_STORE`, `MANAGE_SOCIAL`, `GRAPHKIT`, `MANAGE_TEAM` and `API_KEYS`. An agent that needs them names them in `scopes`, and the owner grants them by approving the link, which shows what was asked for. Leave `scopes` out and the link asks for the same set as the code. The [reference](./reference/account-org.mdx#sign-in-from-an-agent) has the requests, and `https://warmbly.com/auth.md` is the version written for the agent.
+
 ### Ending a key
 
 `DELETE /v1/api-keys/:id` revokes any key in the workspace and needs the `API_KEYS` scope. `DELETE /v1/api-keys/self` revokes the key the call was made with and needs no scope at all, so a narrowly scoped credential can always end itself. This is what `warmbly auth logout` uses.
 
-Revoking leaves the key listed, with the time and reason it ended, and its request history intact. `DELETE /v1/api-keys/:id/permanent` removes the row for good, along with its usage logs, and is how the **Delete key** button under a revoked key in Settings > API keys works. It refuses a key that could still authenticate with a `409`: revoke it first, so what ended the credential is on the record. A key past its `expires_at` can be deleted directly, since it already authenticates nothing.
+Revoking leaves the key listed, with the time and reason it ended, and its request history intact. `DELETE /v1/api-keys/:id/permanent` removes the row for good, along with its usage logs, and is how the **Delete key** button under a revoked key in Resources > API Keys works. It refuses a key that could still authenticate with a `409`: revoke it first, so what ended the credential is on the record. A key past its `expires_at` can be deleted directly, since it already authenticates nothing.
 
 ## Using your API key
 
@@ -96,7 +106,13 @@ For a restricted session, `/auth/me` returns only conversation categories applie
 
 ## OAuth access tokens
 
-API keys authenticate your own scripts. If you are building an app that other people connect their Warmbly workspace to, use OAuth instead: the user grants your app scoped access and you receive a bearer **access token** (prefix `wmat_`). It goes in the same `Authorization: Bearer` header and is checked against the same permissions, so every endpoint below behaves identically whether you present an API key or an OAuth token, with two differences: an OAuth token also acts within the approving member's current role, and it can never manage API keys or OAuth apps. See [OAuth](./oauth.mdx) for the full flow.
+After a member approves your app, use its **access token** (prefix `wmat_`) in the `Authorization: Bearer` header. Access depends on the granted scopes and the approving member's current role. OAuth tokens cannot manage API keys or OAuth apps. See [OAuth](./oauth.mdx) for the full flow.
+
+**GraphKit Workspace** pairs the two workspaces with a single [OAuth grant](./oauth.mdx#connect-without-registering-an-app). Only that client can exchange workspace credentials, which stay on the servers. The member's connected agents can use `GRAPHKIT` and `AI_AGENT` to [call GraphKit tools](./mcp.mdx#work-across-both-apps). These tools run directly, including writes. A social-only link gives the workspace access to social accounts without a personal tool grant.
+
+The built-in GraphKit campaign client needs workspace-wide access and all six campaign connection permissions to refresh its tokens. It can only register, verify and remove [webhooks for its own connection](./reference/webhooks.mdx#graphkit-connection-webhooks). Verifying or removing a managed webhook requires that connection's OAuth access token.
+
+**GraphKit Mailboxes** uses a separate grant with `READ_EMAILS` and `WRITE_EMAILS`. An agent with independent access to both products can [link workspaces](./endpoints.mdx#inbox-vendors) with workspace-wide `WRITE_EMAILS` and the required GraphKit permissions. Linking leaves campaign access unchanged.
 
 ## Agency API keys
 
@@ -279,10 +295,12 @@ Limit API keys to specific email accounts:
 
 A restricted key only reaches those mailboxes and their mail, and naming any other mailbox answers `403`:
 
-- **Unibox reads.** `GET /unibox` lists only their conversations, `GET /unibox/verifications` lists only their pending sender verification requests, `GET /unibox/thread` returns only their messages, `GET /unibox/count` and `GET /unibox/overview` count only them, and `GET /unibox/:id`, thread labels and agent drafts are refused or left out for mail in any other mailbox.
+- **Unibox reads.** `GET /unibox` lists only their conversations, `GET /unibox/verifications` lists only their pending sender verification requests, `GET /unibox/thread` returns only their messages, `GET /unibox/count` and `GET /unibox/overview` count only them, and `GET /unibox/:id`, `GET /unibox/:id/reply-history`, thread labels and agent drafts are refused or left out for mail in any other mailbox.
 - **Unibox writes.** Resolving a sender verification requires `WRITE_UNIBOX` and `WRITE_CAMPAIGNS` and only applies to messages in the listed mailboxes. Reply, compose (an automatic pick chooses among the listed mailboxes), drafts, agent-draft approval and discard, `PATCH /unibox/seen`, `PATCH /unibox/folder` and snoozes refuse a message or conversation with mail in another mailbox. Marking a whole folder read (`folder` on `PATCH /unibox/seen`) is refused, since it reaches every mailbox.
 - **Campaigns and analytics.** A sender pool (`senders` on `POST /campaigns`, `PUT /campaigns/:id/senders`) may only name listed mailboxes, `GET /analytics/accounts` lists only them, and `GET /analytics/accounts/:id` refuses any other. The key's campaigns use an explicit sender list (`sender_strategy` `explicit`): a pool resolved from mailbox tags, setting `email_tag_ids` or `email_tags`, or starting a campaign whose pool is not an explicit list of the key's mailboxes answers `403` with code `api_key_mailbox_limited`.
+- **Realtime.** The [WebSocket](./realtime.mdx#connecting) delivers events about the listed mailboxes only, and withholds mail activity that names no mailbox.
 - **Advisor.** Applying or undoing a fix is refused when the fix changes another mailbox.
+- **Deliverability.** When `POST /deliverability/events` includes a `task_id`, the task's sending mailbox must be on the key's list. For a campaign send, wait until the task is completed. Events without a task remain workspace feedback.
 - **AI tools.** `/ai/tools` and `/mcp` act across the whole workspace, so a restricted key is refused there with code `api_key_mailbox_limited`. Use the REST endpoints, which apply the limit.
 - **Mailbox sources.** Mailbox imports, inbox vendors, admin grants and sending domains reach the whole workspace, so a restricted key is refused on [those routes](./endpoints.mdx#mailbox-sources) with code `api_key_mailbox_limited`.
 

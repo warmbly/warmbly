@@ -5,6 +5,9 @@ import { Loading } from "@/components/loader";
 import { useCampaign } from "@/hooks/context/campaign";
 import type Campaign from "@/lib/api/models/app/campaigns/Campaign";
 import { isValidCampaignDailyLimit } from "@/lib/api/models/app/campaigns/Campaign";
+import { allocationSaved, sameAllocation, senderAllocation } from "@/lib/api/models/app/campaigns/SenderCapacity";
+import SenderAllocationFields from "@/components/app/campaigns/SenderAllocationFields";
+import { CampaignCapacity } from "@/components/app/campaigns/SenderCapacity";
 import {
     DeliverabilitySection,
     GeneralSection,
@@ -21,6 +24,7 @@ import { FirstEmailSection } from "@/components/app/campaigns/preferences/Campai
 import { GuardrailsSection } from "@/components/app/campaigns/preferences/CampaignGuardrails";
 import { PlacementMonitorSection } from "@/components/app/campaigns/preferences/CampaignPlacementMonitor";
 import { guardrailValidationError } from "@/lib/helper/guardrail";
+import { espRulesError, sameEspRules } from "@/lib/espRules";
 import CampaignFolderField from "@/components/app/campaigns/CampaignFolderField";
 import CampaignDangerZone from "@/components/app/campaigns/preferences/CampaignDangerZone";
 import useUpdateCampaign from "@/lib/api/hooks/app/campaigns/useUpdateCampaign";
@@ -48,6 +52,11 @@ const SECTIONS = [
         id: "senders",
         label: "Sending accounts",
         description: "Which mailboxes send this campaign — by tag, individually, or both — and the per-mailbox daily cap.",
+    },
+    {
+        id: "capacity",
+        label: "Shared senders",
+        description: "Set campaign priority and see how a launch or change affects each mailbox today.",
     },
     {
         id: "social",
@@ -87,7 +96,7 @@ const SECTIONS = [
     {
         id: "leadflow",
         label: "Lead flow",
-        description: "New-lead throttle, prioritization, and risky-address policy.",
+        description: "New-lead limits and risky-address policy. Due follow-ups take priority across campaigns.",
     },
     {
         id: "ccbcc",
@@ -242,6 +251,8 @@ export default function CampaignPreferences() {
             ...(newData.daily_limit !== campaign.daily_limit && { daily_limit: newData.daily_limit }),
             ...(newData.stop_on_reply !== campaign.stop_on_reply && { stop_on_reply: newData.stop_on_reply }),
             ...(newData.stop_on_meeting !== campaign.stop_on_meeting && { stop_on_meeting: newData.stop_on_meeting }),
+            ...(newData.max_per_company !== campaign.max_per_company && { max_per_company: newData.max_per_company }),
+            ...(newData.exclude_contacted !== campaign.exclude_contacted && { exclude_contacted: newData.exclude_contacted }),
             ...(newData.stop_on_company_reply !== campaign.stop_on_company_reply && {
                 stop_on_company_reply: newData.stop_on_company_reply,
             }),
@@ -281,12 +292,11 @@ export default function CampaignPreferences() {
 
             // ESP matching + new-lead throttle
             ...(newData.esp_match_mode !== campaign.esp_match_mode && { esp_match_mode: newData.esp_match_mode }),
+            ...(!sameEspRules(newData.esp_rules, campaign.esp_rules) && { esp_rules: newData.esp_rules ?? {} }),
             ...(newData.max_new_leads_per_day !== campaign.max_new_leads_per_day && {
                 max_new_leads_per_day: newData.max_new_leads_per_day,
             }),
-            ...(newData.prioritize_new_leads !== campaign.prioritize_new_leads && {
-                prioritize_new_leads: newData.prioritize_new_leads,
-            }),
+            ...(!sameAllocation(newData, campaign) && senderAllocation(newData)),
             ...(newData.continuous !== campaign.continuous && { continuous: newData.continuous }),
             ...(newData.risky_emails !== campaign.risky_emails && { risky_emails: newData.risky_emails }),
 
@@ -344,6 +354,8 @@ export default function CampaignPreferences() {
         }
         const guardrail = guardrailValidationError(newData);
         if (guardrail) return guardrail;
+        const rules = espRulesError(newData.esp_rules);
+        if (rules) return rules;
         // Sending accounts: nothing selected is valid — it means "all active
         // mailboxes", so there is no minimum-selection requirement anymore.
         return null;
@@ -369,6 +381,16 @@ export default function CampaignPreferences() {
                 (async () => {
                     if (Object.keys(data).length > 0) {
                         const saved = await updateCampaign.mutateAsync(data);
+                        if (data.allocation_mode && !allocationSaved(senderAllocation(data), saved)) {
+                            throw new Error("The server did not save the sender allocation. Try again in a few minutes.");
+                        }
+                        if ((data.max_per_company !== undefined && saved?.max_per_company !== data.max_per_company)
+                            || (data.exclude_contacted !== undefined && saved?.exclude_contacted !== data.exclude_contacted)) {
+                            throw new Error("The server did not store the outreach limits. Try again in a few minutes.");
+                        }
+                        if (data.esp_rules !== undefined && (!saved?.esp_rules || !sameEspRules(saved.esp_rules, data.esp_rules))) {
+                            throw new Error("The server did not store the provider rules. Try again in a few minutes.");
+                        }
                         // A backend from before this setting ignores it and omits it, so only a matching answer proves either value was stored.
                         if (data.stop_on_company_reply !== undefined && saved?.stop_on_company_reply !== data.stop_on_company_reply) {
                             throw new Error('The server did not store "Stop when anyone at the company replies". Try again in a few minutes.');
@@ -420,6 +442,23 @@ export default function CampaignPreferences() {
                         explicitAccounts={explicitAccounts}
                         setExplicitAccounts={setExplicitAccounts}
                     />
+                );
+            case "capacity":
+                return (
+                    <div className="space-y-5">
+                        <SenderAllocationFields value={senderAllocation(newData)}
+                            onChange={(value) => setNewData((old) => ({ ...old, ...value }))} />
+                        <div className="space-y-2 rounded-md border border-slate-200 p-3">
+                            <h4 className="text-[12.5px] font-medium text-slate-900">If this campaign runs today</h4>
+                            {(accountsDirty || !sameIdSet(newData.email_tags ?? [], campaign.email_tags ?? []) || newData.daily_limit !== campaign.daily_limit
+                                || newData.esp_match_mode !== campaign.esp_match_mode || !sameEspRules(newData.esp_rules, campaign.esp_rules) || newData.max_new_leads_per_day !== campaign.max_new_leads_per_day
+                                || newData.ramp_enabled !== campaign.ramp_enabled || newData.ramp_start !== campaign.ramp_start
+                                || newData.ramp_increment !== campaign.ramp_increment || newData.ramp_ceiling !== campaign.ramp_ceiling) && (
+                                <p className="text-[11.5px] text-amber-700">Previewing priority and allocation with your saved mailboxes and limits. Save other edits to include them.</p>
+                            )}
+                            <CampaignCapacity campaignId={campaign.id} settings={senderAllocation(newData)} />
+                        </div>
+                    </div>
                 );
             case "social":
                 return <SocialAccountsSection value={socialIds} onChange={setSocialIds} stepChannels={stepChannels} />;

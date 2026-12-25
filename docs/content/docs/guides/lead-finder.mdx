@@ -5,6 +5,8 @@ description: "Find local businesses on a map, read their websites for the people
 
 The lead finder searches a map for businesses of a kind, in the exact area you choose, and keeps every one it finds as a lead in your workspace. From there you can read each business's own website for the people who work there, email addresses and social profiles, work out and check those people's addresses, sort and filter the results, and turn the good ones into contacts or a campaign's leads. Open it from **Lead finder** in the sidebar.
 
+On [iPhone and iPad](./mobile.mdx), open **Workspace tools > Lead finder > Find businesses**. Pan and pinch the map to set the visible area. Choose **Radius** for a circle around the center, or **Draw** and move the center to each corner, tapping **Add point at center** at least three times. The map and the list share the same filters. **All matching** acts on what matches when the action runs, capped at the 5,000 businesses with the best score. **Export leads** writes one row per business, or one row per person found with the business's columns repeated, which leaves out businesses with nobody found. Enrichment keeps running if you leave the screen, and it stops when the workspace balance or spend limit runs out. LinkedIn people search is described in [Social](./social.mdx#linkedin-search-on-the-app).
+
 ## Search an area
 
 <Steps>
@@ -95,10 +97,10 @@ Where they come from, tried in this order:
 
 | Fallback | Set up by | Charged to |
 |---|---|---|
-| The instance's reader services (Crawl4AI, Jina Reader, DDGS, or any reader your operator points at) | The operator, with [`WEB_READER`](../development/configuration.mdx#ai-and-search) | Included in the website read |
+| The instance's reader services (Crawl4AI, Jina Reader, DDGS, Firecrawl, or any reader your operator points at) | The operator, with [`WEB_READER`](../development/configuration.mdx#ai-and-search) | Included in the website read |
 | A tool on one of your [MCP servers](./connect-mcp-tools.mdx) picked as the workspace's web search | You, under **Settings → Connections** | Nothing on your balance |
 | Jina AI, with your own key | You, under **Integrations** | Your Jina account |
-| The instance's web search (DDGS, SearXNG, Jina, Brave, Tavily, Serper or Keenable) | The operator, with [`SEARCH_PROVIDER`](../development/configuration.mdx#ai-and-search) | Your balance, $0.0125 a search at the default prices, refunded when it finds nothing |
+| The instance's web search (DDGS, SearXNG, Jina, Brave, Tavily, Serper, Keenable or Firecrawl) | The operator, with [`SEARCH_PROVIDER`](../development/configuration.mdx#ai-and-search) | Your balance, $0.0125 a search at the default prices, refunded when it finds nothing |
 
 To use an MCP search tool, connect and enable the server, then pick the tool in its **Web search** setting. Any tool that takes a search query works, for example `search_text` on the DDGS MCP server. The finder sends it only the search text (the business's name and town, or `"@domain"`), and reads back the links and text it returns. The assistant's `search_web` uses the same tool when the instance has no web search of its own. A search you set up yourself is always tried before the instance's, so it is only charged when yours finds nothing.
 

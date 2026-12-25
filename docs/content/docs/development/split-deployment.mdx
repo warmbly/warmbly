@@ -53,13 +53,13 @@ Amazon RDS presents a chain rooted in an RDS CA that is in no public trust store
 The cache holds each organization's decrypted data key for the life of its entry. A plaintext connection across the internet publishes key material, and a password does not change that. On one machine the loopback bind was the protection; once the control plane is somewhere else, TLS is.
 </Callout>
 
-**Blobs have to be object storage.** A worker reads the message body the backend wrote. With `BLOB_PROVIDER=filesystem` it has neither the disk nor the permissions, and the failure arrives at the last step of a send with everything else looking healthy. `warmbly join` warns about this and starts the node anyway; the warning is the whole warning you get.
+**Workers need access to shared files.** Use `BLOB_PROVIDER=s3` for attachments and file-backed messages, including sends already in flight. Postgres bodies travel through the internal API. `warmbly join` warns if `BLOB_PROVIDER=filesystem` is set because a remote worker's disk is separate from the backend's.
 
 ## Nodes carry no cloud credentials
 
-A machine in the fleet needs two privileged things: opening the sealed data key for an organization, and reading and writing message bodies. Both would normally mean an AWS credential on every box, in a file `warmbly join` rewrites on each run.
+A worker needs to open the sealed data key for an organization and access attachments and file-backed messages. The backend can broker access to the key and the bucket.
 
-It does not work that way. When the control plane runs `KMS_PROVIDER=aws` or `BLOB_PROVIDER=s3`, a joining node is handed the brokered form instead:
+When the control plane runs `KMS_PROVIDER=aws` or `BLOB_PROVIDER=s3`, a joining node is handed the brokered form instead:
 
 | Control plane | What a node is given |
 |---|---|
@@ -168,10 +168,11 @@ warmblyctl fleet join-token
 # on each machine, as root
 curl -fsSL https://api.example.com/join.sh | sh -s -- \
   --url https://api.example.com \
-  --token <join-token> \
   --role worker \
   --region eu-central
 ```
+
+The script asks for the token on the terminal and does not show what you type, so the token stays out of shell history and the process list. For automation, pass [`--token-file`](./deployment-guide.mdx#joining-without-a-terminal).
 
 Nothing connects back to the machine, then or later. It needs no inbound port and no SSH key, and re-running the same command re-joins it under the same identity, keeping its mailboxes.
 

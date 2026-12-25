@@ -81,6 +81,9 @@ const (
 	// Team: members, roles and invitations. Ownership, billing and workspace deletion stay with sessions.
 	APIPermReadTeam
 	APIPermManageTeam
+
+	// Use a GraphKit workspace the granting member personally connected.
+	APIPermGraphKit
 )
 
 // AgencyAPIPermissionsMask is every agency bit; a workspace key never holds one.
@@ -88,7 +91,7 @@ const AgencyAPIPermissionsMask uint64 = APIPermAgencyRead | APIPermAgencyManageC
 	APIPermAgencyReadUsage | APIPermAgencyTransferAI | APIPermAgencyMigrate
 
 // AgencyKeyWorkspaceScopes are the workspace bits an agency key may hold: it manages no keys or members, opens no socket and takes no mailbox credentials.
-const AgencyKeyWorkspaceScopes = AllAPIPermissionsMask &^ (APIPermAPIKeys | APIPermRealtimeSubscribe | APIPermConnectEmails | APIPermManageTeam)
+const AgencyKeyWorkspaceScopes = AllAPIPermissionsMask &^ (APIPermGraphKit | APIPermAPIKeys | APIPermRealtimeSubscribe | APIPermConnectEmails | APIPermManageTeam)
 
 // AgencyKeyGrantable is every bit an agency key may carry.
 const AgencyKeyGrantable = AgencyKeyWorkspaceScopes | AgencyAPIPermissionsMask
@@ -123,7 +126,7 @@ const AllAPIPermissionsMask uint64 = APIPermReadEmails | APIPermReadCampaigns |
 	APIPermImportTools |
 	APIPermReadStore | APIPermManageStore |
 	APIPermReadSocial | APIPermManageSocial |
-	APIPermReadTeam | APIPermManageTeam
+	APIPermReadTeam | APIPermManageTeam | APIPermGraphKit
 
 // Preset permission sets surfaced via GET /api-keys/permissions so a
 // caller can grant a sane default without picking bits by hand.
@@ -145,7 +148,7 @@ var (
 		APIPermManageReports |
 		APIPermImportTools |
 		APIPermManageStore | APIPermManageSocial |
-		APIPermConnectEmails | APIPermManageTeam
+		APIPermConnectEmails | APIPermManageTeam | APIPermGraphKit
 )
 
 type APIPermission struct {
@@ -188,6 +191,7 @@ var AllAPIPermissions = []APIPermission{
 	{"READ_SOCIAL", APIPermReadSocial, "View social accounts and conversations, and search LinkedIn for leads", "read"},
 	{"MANAGE_SOCIAL", APIPermManageSocial, "Connect, configure and remove social accounts, upload voice notes, import leads and reply to conversations", "write"},
 	{"READ_TEAM", APIPermReadTeam, "View members and roles", "read"},
+	{"GRAPHKIT", APIPermGraphKit, "Use your connected GraphKit workspace and its AI tools, including direct changes", "special"},
 	{"MANAGE_TEAM", APIPermManageTeam, "Invite and remove members, change their roles and access, manage invitations and custom roles", "write"},
 }
 
@@ -238,6 +242,18 @@ var apiPermissionRoleNeeds = map[uint64]OrganizationPermission{
 	APIPermManageSocial: PermManageEmails,
 	APIPermReadTeam:     0,
 	APIPermManageTeam:   PermManageTeam,
+	APIPermGraphKit:     PermUseAI | PermUseIntegrations,
+}
+
+// RequiredMemberPermissions is the combined role requirement for a set of API scopes.
+func RequiredMemberPermissions(scopes uint64) OrganizationPermission {
+	var required OrganizationPermission
+	for bit, need := range apiPermissionRoleNeeds {
+		if scopes&bit != 0 {
+			required |= need
+		}
+	}
+	return required
 }
 
 // APIPermissionsForMember is the widest API scope set a member may delegate to a key or an app.
@@ -264,3 +280,9 @@ func APIPermissionsFor(m *OrganizationMember) uint64 {
 
 // AppGrantableScopes is every scope a third-party app may be granted. Keys and members stay with people: either would outlive revoking the app.
 const AppGrantableScopes = AllAPIPermissionsMask &^ (APIPermAPIKeys | APIPermManageTeam)
+
+// AgentSignInScopes is the most a key from an emailed code may hold. What sends
+// mail to people (scheduled reports too) or buys something needs its owner to
+// approve the request in the browser.
+const AgentSignInScopes = AppGrantableScopes &^
+	(APIPermSendCampaigns | APIPermWriteUnibox | APIPermManageReports | APIPermManageStore | APIPermManageSocial | APIPermGraphKit)

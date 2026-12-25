@@ -27,6 +27,10 @@ type DeploymentAuthConfig struct {
 	// OIDC or passkeys.
 	PasswordLogin bool `json:"password_login"`
 
+	// EmailSignIn reports whether an emailed code or link alone signs someone
+	// in (POST /auth/email/start). Off, email means email and password.
+	EmailSignIn bool `json:"email_sign_in"`
+
 	// LoginCode is always, new_device or off. The client uses it to decide
 	// whether to expect a code step, and to explain the flow up front.
 	LoginCode string `json:"login_code"`
@@ -63,6 +67,9 @@ type DeploymentAuthConfig struct {
 	// Google sign-in. False routes the connect dialog through the app-password
 	// walkthrough; mailboxes already on Google sign-in are unaffected.
 	GmailOAuthConnect bool `json:"gmail_oauth_connect"`
+
+	// NativeOAuthReturn is whether mailbox, admin grant, integration and Slack OAuth flows honour ?return=native (warmbly://).
+	NativeOAuthReturn bool `json:"native_oauth_return"`
 
 	// BillingEnabled mirrors the backend feature gate exactly: false when
 	// BILLING_PROVIDER=none, in which case every feature is unlocked and the
@@ -138,6 +145,7 @@ func (h *Handler) AuthConfig(c *gin.Context) {
 		Captcha:           config.CaptchaProvider() != "none",
 		AppAttest:         h.AppAttestService.Enabled(),
 		PasswordLogin:     !policy.DisablePasswordLogin,
+		EmailSignIn:       policy.EmailSignIn,
 		LoginCode:         policy.LoginCode,
 		Registration:      registration,
 		EmailVerification: policy.RequireEmailVerification,
@@ -147,6 +155,8 @@ func (h *Handler) AuthConfig(c *gin.Context) {
 		ProviderLabels:    h.AuthService.FederatedProviderLabels(),
 		SelfHosted:        config.SelfHosted(),
 		GmailOAuthConnect: config.GoogleOAuthConnect(),
+		// A native start stores no origin, so its callback resolves only through the primary dashboard origin.
+		NativeOAuthReturn: config.PrimaryDashboardOrigin() != "",
 		BillingEnabled:    config.BillingProvider() != "none",
 		SetupRequired:     h.BootstrapService != nil && h.BootstrapService.Required(c.Request.Context()),
 		InvitesRequired:   registration == config.RegistrationInviteOnly,

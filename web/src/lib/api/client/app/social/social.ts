@@ -49,11 +49,15 @@ export async function getSocialChannels(signal?: AbortSignal): Promise<ChannelSp
 
 // ---------------------------------------------------------------- GraphKit link
 
-export async function startSocialLink(): Promise<SocialLinkStart> {
+export async function startSocialLink(direct: boolean): Promise<SocialLinkStart> {
+    if (direct) return await Request<SocialLinkStart>({ method: "POST", url: "/graphkit/social-link", authorization: true });
     return await Request<SocialLinkStart>({ method: "POST", url: "/social/link", headers: idem(), authorization: true });
 }
 
-export async function completeSocialLink(session: string): Promise<SocialStatus> {
+export async function completeSocialLink(session: string | { code: string; challenge: string }): Promise<SocialStatus> {
+    if (typeof session !== "string") {
+        return await Request<SocialStatus>({ method: "POST", url: "/graphkit/social-link/complete", data: session, authorization: true });
+    }
     return await Request<SocialStatus>({ method: "POST", url: `/social/link/${id(session)}/complete`, headers: idem(), authorization: true });
 }
 
@@ -79,6 +83,7 @@ export async function createConnection(body: CreateConnection, idempotencyKey: s
         url: "/social/connections",
         data: body,
         headers: idem(idempotencyKey),
+        timeout: 60_000,
         authorization: true,
     });
 }
@@ -127,7 +132,7 @@ export async function patchSocialAccount(accountId: string, patch: SocialAccount
     return await Request<SocialAccount>({ method: "PATCH", url: `/social/accounts/${id(accountId)}`, data: patch, headers: idem(), authorization: true });
 }
 
-export type AccountAction = "pause" | "resume" | "resync";
+export type AccountAction = "pause" | "resume" | "resume-invites" | "resync";
 
 export async function socialAccountAction(accountId: string, action: AccountAction): Promise<SocialAccount> {
     return await Request<SocialAccount>({ method: "POST", url: `/social/accounts/${id(accountId)}/${action}`, headers: idem(), authorization: true });

@@ -2,6 +2,7 @@ package templates
 
 import (
 	"bytes"
+	_ "embed"
 	"html/template"
 	"strings"
 
@@ -38,11 +39,23 @@ type footerLink struct {
 
 type baseData struct {
 	Subject        string
+	Preheader      string
 	Content        template.HTML
 	CompanyName    string
+	AssetURL       string
+	Centered       bool
+	Adaptive       bool
 	FooterLinks    []footerLink
 	LegalLine      string
 	RegisteredAddr string
+}
+
+// shellOptions vary the frame around one message.
+type shellOptions struct {
+	Preheader string
+	Centered  bool
+	// Adaptive follows the reader's dark mode, so the content must use the shell's classes.
+	Adaptive bool
 }
 
 // footerLinks is the configured subset of privacy, terms and website.
@@ -76,16 +89,33 @@ func legalLine(b config.BrandConfig) string {
 	return "\u00a9 " + strings.Join(parts, " \u00b7 ")
 }
 
+// assetURL is where the dashboard serves the email artwork. A renamed product
+// gets none, because the artwork carries the Warmbly mark.
+func assetURL(b config.BrandConfig) string {
+	if b.Name != "Warmbly" {
+		return ""
+	}
+	return AppURL()
+}
+
 var baseTmpl = template.Must(template.New("base").Parse(baseHTML))
 
 func renderEmail(subject, content string) (string, error) {
+	return renderShell(subject, content, shellOptions{})
+}
+
+func renderShell(subject, content string, opts shellOptions) (string, error) {
 	// One read of the environment per render, so the header, the links and
 	// the legal line can never disagree with each other.
 	brand := config.Brand()
 	data := baseData{
 		Subject:        subject,
+		Preheader:      opts.Preheader,
 		Content:        template.HTML(content),
 		CompanyName:    brand.Name,
+		AssetURL:       assetURL(brand),
+		Centered:       opts.Centered,
+		Adaptive:       opts.Adaptive,
 		FooterLinks:    footerLinks(brand),
 		LegalLine:      legalLine(brand),
 		RegisteredAddr: brand.Address,
@@ -98,80 +128,8 @@ func renderEmail(subject, content string) (string, error) {
 	return buf.String(), nil
 }
 
-// Dashboard-style transactional email shell.
+// baseHTML is the frame of every transactional email. Tables and inline styles
+// carry the layout; the style block only adds dark mode and phone sizes.
 //
-// Replaces the previous radial-blue-gradient marketing-y design with
-// the same chrome the user sees in the dashboard:
-//   - clean cream background (#f5f6f8),
-//   - white card with a hairline #e2e8f0 border,
-//   - slate type, no fancy gradients,
-//   - slate-900 logo monogram, no decorative haze.
-const baseHTML = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-<meta name="color-scheme" content="light"/>
-<meta name="supported-color-schemes" content="light"/>
-<title>{{.Subject}}</title>
-</head>
-<body style="margin:0;padding:0;background-color:#f5f6f8;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
-
-<table width="100%" cellpadding="0" cellspacing="0" border="0" role="presentation" style="background-color:#f5f6f8;">
-
-<tr>
-<td align="center" style="padding:40px 24px 20px;">
-<table cellpadding="0" cellspacing="0" border="0" role="presentation">
-<tr>
-<td valign="middle" style="padding-right:10px;line-height:0;">
-<svg width="22" height="22" viewBox="0 0 746 764" fill="none" xmlns="http://www.w3.org/2000/svg" style="display:block;">
-<path d="M222.805 644.772L186.274 108.881L704.5 451.158L484.5 451.158L245.5 196.158L444 463.5L222.805 644.772Z" fill="#0f172a"/>
-</svg>
-</td>
-<td valign="middle">
-<span style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-weight:700;font-size:15px;color:#0f172a;letter-spacing:-0.01em;">{{.CompanyName}}</span>
-</td>
-</tr>
-</table>
-</td>
-</tr>
-
-<tr>
-<td align="center" style="padding:0 24px;">
-<table cellpadding="0" cellspacing="0" border="0" width="520" align="center" role="presentation" style="max-width:520px;width:100%;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:8px;">
-<tr>
-<td style="padding:32px 36px;">
-{{.Content}}
-</td>
-</tr>
-</table>
-</td>
-</tr>
-
-<tr>
-<td align="center" style="padding:32px 24px 48px;">
-<table cellpadding="0" cellspacing="0" border="0" role="presentation" style="max-width:520px;width:100%;">
-{{if .FooterLinks}}<tr>
-<td align="center" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:11px;line-height:18px;padding-bottom:8px;">
-{{range $i, $link := .FooterLinks}}{{if $i}}<span style="color:#cbd5e1;">&nbsp;·&nbsp;</span>
-{{end}}<a href="{{$link.URL}}" style="color:#64748b;text-decoration:none;">{{$link.Label}}</a>
-{{end}}</td>
-</tr>{{end}}
-{{if .LegalLine}}<tr>
-<td align="center" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:10px;line-height:16px;color:#94a3b8;">
-{{.LegalLine}}
-</td>
-</tr>{{end}}
-{{if .RegisteredAddr}}<tr>
-<td align="center" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:10px;line-height:16px;color:#94a3b8;padding-top:4px;">
-{{.RegisteredAddr}}
-</td>
-</tr>{{end}}
-</table>
-</td>
-</tr>
-
-</table>
-
-</body>
-</html>`
+//go:embed base.html
+var baseHTML string

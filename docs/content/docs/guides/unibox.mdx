@@ -7,6 +7,8 @@ Unibox is one inbox for every connected mailbox. You read, sort and reply from a
 
 ![The unibox: folders, mailboxes and labels on the left, the conversation list, and the open thread](/guides/unibox.webp)
 
+On iPhone or iPad, use **Inbox** for conversations and **Workspace tools > Inbox tools** for [drafts, snoozes and scheduled sends](./mobile.mdx#review-a-suggested-reply).
+
 ## Reply to a conversation
 
 <Steps>
@@ -51,7 +53,7 @@ The queue starts with new arrivals. Older messages can still show a manual link 
 
 A request linked to a campaign lead holds that lead in the campaign it answers. Other leads and campaigns continue. If a message went to several recipients and Warmbly cannot tell whose filter sent the request, the notice stays in the queue without pausing the primary lead. The same applies to a notice without a matching send.
 
-On a self-hosted instance, upgrade all consumers and schedulers before relying on holds. During a rolling upgrade or rollback, older consumers can miss new requests. With migration `000435` in place, the database still blocks new sends for existing holds, even if an older scheduler tries to send. Use an upgraded Unibox to resolve them.
+On a self-hosted instance, upgrade all consumers and schedulers before relying on holds. During a rolling upgrade or rollback, older consumers can miss new requests. With migration `000483` in place, the database still blocks new sends for existing holds, even if an older scheduler tries to send. Use an upgraded Unibox to resolve them.
 
 After the last pending request for the lead in that campaign clears, normal scheduling resumes. Other pauses, approvals, sending windows and suppression rules still apply. The hold depends on the stored notice, so retain it until review. Permanently deleting it removes its queue entry and the associated hold.
 
@@ -61,7 +63,7 @@ A request does not count as a human reply for **Stop on reply** or **Replied**. 
 
 - Verified warmup mail stays out of Unibox and does not raise the unread count.
 - Archive and Delete also file the conversation in Gmail, Outlook or your IMAP mailbox, and Delete only moves mail to the mailbox's own trash.
-- Remote images in mail you receive stay hidden until you click **Load images**.
+- Remote images in synced messages, including sent copies, stay hidden until you click **Load images**.
 - Instant sends wait 30 seconds by default, so you can **Cancel** one before it goes.
 - Nothing needs refreshing: new mail and unread counts update on their own.
 
@@ -72,6 +74,8 @@ A request does not count as a human reply for **Stop on reply** or **Replied**. 
 Browsing filters, searches and view choices are [remembered in your browser tab](./browsing.mdx) across refreshes and navigation, separately for each user and workspace.
 
 One inbox for every connected mailbox. Read, sort, and reply from a single screen instead of logging into each account. Three columns: a **scope rail** for picking what to look at, a **conversation list**, and a **thread view** where you read and reply.
+
+In **Inbox** or an individual mailbox, tick **Hide threads where we sent the last message** to see conversations waiting on you. The list checks the newest message in Inbox and Sent, including messages from any of your workspace addresses. A contact's next reply brings the conversation back. Searches and other folders keep their usual results.
 
 Verified [warmup mail](./warmup.mdx) stays out of Unibox, including your mailbox's Sent copies and warmup run by [Warmbly Cloud](./warmbly-cloud.mdx). It does not create inbox notifications, raise the unread count or trigger reply classification. The consumer also checks existing messages in batches (once a day and after every restart) and removes confirmed warmup from Unibox, and any reply notification it had raised goes with it. This leaves the messages in your email provider and keeps ordinary conversations intact.
 
@@ -128,6 +132,7 @@ The conversation list takes the keyboard, so a triage pass never needs the mouse
 | `Escape` | Clear the ticked rows, then the open conversation. Inside the search box it gives the keyboard back to the list. |
 | `/` | Put the caret in the list's search box. |
 | `c` | Label the open conversation. |
+| `r` / `a` / `f` | After the last page loads, reply or reply all to the latest eligible message, or forward the newest message. `a` works only when there is someone else to include. |
 
 The shortcuts modal only lists what the screen you are on can actually do, so these rows appear while the inbox is open and not elsewhere.
 
@@ -201,7 +206,13 @@ Participant substring matching starts once the query contains at least three con
 
 It searches the scope you are in. When that finds nothing, the empty state offers **Search all mail**, which widens to every folder and keeps what you typed. Changing view yourself clears the box, so a query typed for one scope never silently filters the next.
 
-The filter button next to the title opens a small panel that narrows the list on the spot: read state, a date range (today, the last 7 or 30 days, or two dates), sender, labels, mailboxes (or a whole tag of them), and sort order. Anything you add shows as a chip under the search box, and each chip removes itself with one click. A view that already fixes one of these, such as Unread or a single mailbox, does not offer that control again.
+Open **Filters** next to the title to narrow the list by read state, date, sender, campaign, labels, mailboxes or a mailbox tag. **Unread** includes a conversation if any matching message is unread. **Read** shows conversations where every matching message has been read. A view that already fixes one of these, such as Unread or a single mailbox, hides that control.
+
+With **View campaigns**, a campaign name appears beside the sender when Warmbly can match the conversation to a campaign send. Open **Filters → Campaign**, search by name and choose one campaign to see its conversations in this view. You can combine it with search and other filters. Remove the campaign chip or choose **All campaigns** to clear just that filter. If a conversation belongs to several campaigns, the row shows the latest match or the campaign you selected.
+
+Choose **Today**, **7d**, **30d** or **Custom**. In a custom range, pick **From**, **Until** or both. The range includes both days in your local time zone. Once you set one end, the calendar disables dates that would put the end before the start.
+
+**Newest first** is the default. **Oldest first** puts conversations with the oldest last activity at the top, including as more pages load. Each row still shows its latest matching message. Remove the **Oldest first** chip to restore the default order, or choose **Clear all** to reset the filters and sort together.
 
 </Fold>
 
@@ -217,13 +228,15 @@ With [social accounts](./social.mdx) connected, the rail gains a **Social** scop
 
 ## Threading
 
-Each row is a conversation, not a message, with a count next to the sender when more than one message is inside. Opening it shows every message in order, with the message count and the owning mailbox under the subject. Replies and new inbound mail land in the same thread. Rows group under `Today`, `Yesterday`, `This week`, and `Earlier` headers.
+Each row represents a conversation. A count next to the sender shows when it contains more than one message. Open it to see the messages in order, with the message count and the owning mailbox under the subject. Replies and new inbound mail land in the same thread. Rows group under `Today`, `Yesterday`, `This week`, and `Earlier` headers.
+
+The reader loads up to 500 messages at a time, oldest first. Choose **Load newer messages** to continue. If a page fails to load, you can still read and answer the messages on screen. Choose **Try again** to continue loading. Closing and reopening the conversation starts you on the first page again, keeping unread messages on later pages unread.
 
 The list loads more conversations as you reach the end of it, and it keeps its place: opening a conversation, or leaving the inbox and coming back, returns you to the row you were on rather than the top of the list.
 
 Picking another folder or view closes the open conversation, since it may not be in the new list. To close it yourself, use the **X** at the right of the conversation header on a wide screen, the back link above it on a phone (it names the list you came from), or `Escape`.
 
-Threading applies on both sides. A reply carries an `In-Reply-To` header naming the last message in the conversation, which is what nests it for the recipient. From a Gmail mailbox that holds the conversation it also carries Gmail's thread id, which nests it in your own mailbox. The recipient's mail client only ever sees the header: a thread id means nothing outside the mailbox that issued it, so a reply sent [from another mailbox](#choosing-the-sending-mailbox) goes without one.
+Threading applies on both sides. A reply carries an `In-Reply-To` header naming the message you chose to answer when it has a valid Message-ID, which is what nests it for the recipient. From a Gmail mailbox that holds the conversation it also carries Gmail's thread id, which nests it in your own mailbox. The recipient's mail client only ever sees the header: a thread id means nothing outside the mailbox that issued it, so a reply sent [from another mailbox](#choosing-the-sending-mailbox) goes without one.
 
 <Callout type="info" title="Keyboard navigation">
 `j` / `k` move between rows, `Enter` opens, `Esc` closes, `/` focuses search, `c` labels. Press `?` for the full list.
@@ -235,19 +248,23 @@ Threading applies on both sides. A reply carries an `In-Reply-To` header naming 
 
 ## Reading a message
 
-The newest message in a conversation opens expanded, along with anything still unread. Older messages collapse to their preview line; click the header (or the preview) to open one. Bodies load per message, so a long thread does not pull down every message at once.
+Unread messages open expanded as they load. The newest message also opens expanded once you reach the last page. Click the header or preview of an older message to open it. Bodies load per message, so a long thread does not pull down every message at once.
 
 What you see is the message as it was sent: paragraphs, line breaks, lists, tables, and inline images are all preserved, and special characters and emoji render as themselves rather than as entity codes. The conversation list still shows a one-line preview, which is a summary of the message and not the message itself.
 
 HTML mail renders in an isolated frame, so a sender's styling cannot leak into the dashboard and nothing in the message can run code. Links open in a new tab and carry no referrer. If the stored copy of a message cannot be read, Warmbly shows the preview it has and says so instead of failing to open the conversation.
 
-The conversation has one reading scrollbar. Message bodies resize as you change the pane width, load images or expand quoted history. Wide newsletters fit the pane instead of clipping the right edge; layouts that cannot wrap scale down to stay complete. The subject and actions stay above the reading area, with Reply and Forward below it. Narrow panes put filing actions behind **More thread actions**, even on a wide screen.
+The conversation scrolls vertically as one page. Message bodies resize as you change the pane width, load images or expand quoted history. Long lines, including diagnostic headers in delivery failures, wrap inside the message.
+
+If a table or newsletter still needs more room, choose **Actual size** above the message to enlarge it and scroll sideways. Choose **Fit to width** to see the whole layout again. Messages that would shrink below half size open at actual size automatically.
+
+The subject and actions stay above the reading area, with Reply and Forward below it. Narrow panes put filing actions behind **More thread actions**, even on a wide screen.
 
 Warmbly removes its open-tracking pixels from the displayed copy, including quoted messages. Reading mail here, whether in Inbox, Sent or another view, does not record a campaign open. The delivered email keeps its tracking pixel for recipient opens.
 
-Remote images in mail you receive are held back until you ask for them. Any sender can put a tracking pixel in a message, and loading it would tell them when you read it, your IP address and your mail client. A message that references remote images, backgrounds or fonts shows a bar with **Load images**; click it to show them for that message. Images embedded in the message itself display straight away, and your own sent messages are not affected.
+Remote images stay hidden in synced messages, including sent copies and messages from your own address. You may see the image description in its place. Loading remote content can tell the sender when you read the message and reveal your IP address. Choose **Load images** to allow remote content for that message only. Embedded images appear immediately. Draft previews are unchanged.
 
-Recognized quoted history collapses behind **Show quoted text**. Click it to read the full chain. Messages made entirely of quoted content and ambiguous inline replies stay visible. Outgoing messages from the connected mailbox have a blue left border and an **Outgoing** badge.
+Recognized quoted history collapses behind **Show quoted text**. Click it to read the full chain. Messages made entirely of quoted content and ambiguous inline replies stay visible. Sent copies and sent forwards filed in the conversation have a blue left border and an **Outgoing** badge. During an upgrade or rollback, an older backend can omit the sent-copy flag. In that case the badge falls back to a matching From address. Image consent applies in either case.
 
 ### Message details
 
@@ -261,7 +278,13 @@ Every open message has a details toggle on its recipient line, the `to` under th
 
 Labels are one workspace list, used on [contacts](./contacts-crm.mdx#labels), on conversations here and by [forms](./forms.mdx), so `Interested` means the same thing on a contact as it does on a conversation. The list is shared with the rest of the team too: a label anyone creates is available to everyone, and a conversation one member labels shows that label to the next. Label with the tag button in the conversation header or `c`: search existing labels, tick what applies, or type a name and **Create**. A conversation can carry several.
 
-Labeled conversations show colored chips on the row and in the header, and each label appears in the rail with its own count for one-click filtering. Labels you apply are never touched by the system. [Automatic inbox tagging](./inbox-tagging.mdx) adds its own labels alongside them, additively, and never removes one a person applied.
+Labeled conversations show colored chips on the row and in the header, and each label appears in the rail with its own count for one-click filtering. [Automatic inbox tagging](./inbox-tagging.mdx) can add labels to the same conversation.
+
+Under **Settings, Workspace, Clear labels on reply and archive**, choose which labels represent tasks. By default these are **Needs reply**, **Needs review**, **Question**, **Interested**, **Action required**, **Follow up** and **Gone quiet**. A successful reply or archiving the conversation clears the selected labels, including ones you applied by hand. Other labels, such as **Unsubscribe**, stay in place. Contact labels are unaffected. You need **Manage contacts** to change the selection.
+
+For conversations shared across mailboxes, reply or archive in Unibox with access to all of them to clear shared labels. A reply sent from a provider's app still updates **Waiting on me** for people who can see it. Syncing one mailbox cannot clear shared labels or trigger an archive for the whole conversation.
+
+If label cleanup has to retry, the sent message stays saved. A label added by a person or an automation after the send stays in place.
 
 <Callout type="info" title="Labels vs mailbox tags">
 Labels mark conversations and contacts. Mailbox tags mark the mailboxes themselves (grouping accounts by client or domain). Both filter from the rail, but they describe different things.
@@ -273,7 +296,7 @@ Labels mark conversations and contacts. Mailbox tags mark the mailboxes themselv
 
 ## Read state
 
-A conversation is unread when any message inside is unseen, marked by a blue dot in the margin, bolder text, and a blue timestamp. Opening it marks its messages seen and updates the counts, and so does **Mark as read** on the row or on a selection, without opening anything.
+A conversation is unread when any message inside is unseen, marked by a blue dot in the margin, bolder text, and a blue timestamp. Opening it marks only the loaded messages as read for the workspace. Unread messages on later pages stay unread until you load them. **Mark as read** on the row or on a selection marks the whole conversation as read.
 
 **Mark as unread** marks only the newest message you received in the conversation unread, preferring one outside Spam and Trash. If the conversation has no received message, its newest sent copy turns unread instead. Otherwise your own sent copies stay read. Drafts are never marked unread, and marking individual message ids or sweeping a folder never marks sent or draft copies unread. Marking it unread from the open conversation closes it, because the reader marks whatever it shows as read.
 
@@ -335,13 +358,44 @@ To keep filing inside Warmbly for one mailbox, turn off **Mirror Archive and Del
 
 ## Replying
 
-Reply, forward, or hover any single message to reply to it specifically. The composer appears when you ask for it or return to a conversation with a saved reply or forward. You can apply a saved **template** or **Insert booking link**. A template with an HTML body keeps its formatting; see [templates and HTML](#templates-and-html).
+At the bottom of the conversation, **Reply** and **Reply all** answer the latest message that isn’t a draft or a forward filed in the conversation. **Forward** uses the newest message. These buttons and their keyboard shortcuts become available once the last page loads. To answer a specific email on any page, use the controls on that message.
+
+The composer appears when you ask for it or return to a conversation with a saved reply or forward. You can apply a saved **template** or **Insert booking link**. A template with an HTML body keeps its formatting. See [templates and HTML](#templates-and-html).
+
+### Quoting the message you answer
+
+Replies include the message you answer by default. When Warmbly finds earlier messages, it shows how many messages everyone will see, including anyone you add to Cc or Bcc. Open **•••** below the editor to review them. Choose **Send with history** or **Schedule with history** to include the earlier messages. With extra history, **Ctrl+Enter** (**⌘Enter** on Mac) focuses **Send with history**. Press **Enter** to confirm.
+
+Choose **Quote only this message** to leave out the earlier messages Warmbly found. The selected email keeps any text already quoted inside it. The **×** beside the sender removes the whole quote. **Include the original message** puts it back.
+
+If the message already quotes the exchange, Warmbly keeps it. Otherwise Warmbly follows direct replies back through the same mailbox and conversation. It can add up to 11 earlier messages and 48 KB of text. Later messages, other branches, drafts and forwards filed in the conversation stay out. Each added message includes its sender, date and text. Attachments and Bcc headers stay out.
+
+The composer tells you when it can include only part of the history. If a body couldn’t load, choose **Retry**. If only a preview of the selected message is stored, the reply goes out without a quote.
+
+Warmbly adds the quote when you send, keeping it separate from the text you write. Quoted links stay out of click tracking. When you quote a tracked send, Warmbly restores the original link destinations. In the conversation, **Show quoted text** expands a sent reply’s quote.
+
+### Who a reply goes to
+
+Recipients are filled in the way mail clients fill them:
+
+- **Reply** goes to the address the message asks replies to go to (its Reply-To), or to its sender when it names none
+- **Reply all** also puts the message's other To recipients in To and keeps its Cc recipients in Cc. It appears on a message, and in the bar under the conversation, only when there is someone besides the sender to include
+- answering a message one of your own mailboxes sent (to follow up on it, say) goes back to the people it was sent to, not to yourself
+- none of the workspace's own mailboxes are ever added as recipients. The one exception is a note you sent only to yourself, which a reply answers back to you
+
+The recipients come from the message's full envelope, so **Send** waits a moment while that loads. If it cannot load, the composer says so with **Retry**, and sends only once it has loaded or you have edited the recipients yourself. You can change any of it before you send.
 
 ### Choosing the sending mailbox
 
-**From** starts on the mailbox that holds the message, so a reply you do not touch goes out exactly as before. The exception is a [shared reply inbox](./mailboxes.mdx#a-shared-reply-inbox): when the message answers an email from another mailbox whose reply-to names this one, From starts on that sending mailbox, so the contact keeps hearing from the address they wrote to, and a note under From says so with a button to reply from the inbox itself. The message also shows which mailbox's email it answers, next to the sender's name. Click it to send from any other active mailbox in the workspace: the same searchable picker as [Compose](#composing), with each mailbox's budget for today, auth health and history with the recipient. There is no Auto here; a reply always names its mailbox. The signature preview follows the mailbox you pick. When the mailbox holding the message is no longer active, the composer says so and **Send** stays off until you pick one that is.
+**From** starts on the mailbox that holds the message, so a reply you do not touch goes out exactly as before. The exception is a [shared reply inbox](./mailboxes.mdx#a-shared-reply-inbox): when the message answers an email from another mailbox whose reply-to names this one, From starts on that sending mailbox, so the contact keeps hearing from the address they wrote to, and a note under From says so with a button to reply from the inbox itself. The message also shows which mailbox's email it answers, next to the sender's name. Click it to send from any other active mailbox in the workspace: the same searchable picker as [Compose](#composing), with each mailbox's budget for today, auth health and history with the recipient. There is no Auto here; a reply always names its mailbox. The [signature](#the-signature) follows the mailbox you pick. When the mailbox holding the message is no longer active, the composer says so and **Send** stays off until you pick one that is.
 
 A reply from a different mailbox keeps the conversation's subject and its In-Reply-To and References headers, so the recipient sees it in the same conversation. A provider thread belongs to the mailbox that holds it, so unless the mailbox you pick already has a message in this conversation, the first such reply starts a conversation of its own there (later replies from it continue that one), and the recipient's answer arrives in that mailbox, or in the address its reply-to names. A note under **From** says so, with **Switch back** to return to the original mailbox. A forward has no thread to keep, so it simply leaves from the mailbox you pick.
+
+### The signature
+
+Under a reply or a forward, **Signature** shows the sending mailbox's signature the way the recipient gets it, with its formatting, links and images. A tall signature scrolls in place, so your text and **Send** stay on screen. The signature is added below your text when you send, so there is no need to type one. A signature that has only a plain text version goes into the email's plain text part, which most mail apps do not show, and the composer says so.
+
+For members who can manage mailboxes, **Edit** opens the mailbox's settings, where you [write the signature](./mailboxes.mdx). When the mailbox has none, or has one that is turned off, the composer says so and offers **Add** or **Turn on**. Your draft is saved when you follow the link.
 
 ### Forwarding
 
@@ -353,19 +407,27 @@ Once sent, the forward shows in the conversation you forwarded from, as the next
 
 ### Pausing their follow-ups
 
+If you heard back elsewhere, choose [Mark as replied](./campaigns.mdx#mark-a-lead-as-replied) on the campaign in the contact panel. Check the contact's name before saving. For a colleague writing from a different address, open the original lead in **Campaigns** if the panel shows someone else.
+
 The contact panel lists every campaign the sender is a lead of, with their status in it and what happens next: the next step and when, the hold and when it lifts, or why the flow ended. A campaign with a step still to send has **Pause**, which opens the same dialog as the campaign's Leads list (until a date, or until you resume them, with an optional note). A held lead has **Resume** instead; for a contact held because they are [copied on another lead's emails](./campaigns.mdx#copying-colleagues-on-one-lead) it asks first, since it starts a second thread to them. Neither appears on a lead whose flow has ended, and both need the **Manage campaigns** permission. See [Out of office and pausing one lead](./campaigns.mdx#out-of-office-and-pausing-one-lead).
 
 The reply composer offers the same thing for the moment you answer. When the recipient still has a follow-up queued, **Pause follow-ups** next to **Schedule** holds them for 3 days, 1 week, 2 weeks, 30 days or until you resume them. When they are a lead of more than one such campaign, the menu lists each one, all ticked, and you untick the ones to leave running (at least one stays ticked). Nothing is paused until the reply is accepted, and a send that fails pauses nothing. A scheduled reply pauses the follow-ups straight away and counts the length from when the reply goes out, so a follow-up cannot overtake it. Undoing or cancelling the reply does not lift the pause, so use **Resume** in the contact panel if you change your mind. A lead already on hold, for example after an away message arrived while you were writing, keeps that hold.
 
 ### Reply drafts
 
-Replies and forwards save after a short typing pause, and save the latest edits when you close the composer, leave the conversation, or reload. Returning to the thread reopens a saved draft, including one addressed to an older message, with the mailbox you picked and its HTML body, if it has one. **Discard** removes it; successfully queuing a send removes it too. Undoing a send restores the message for editing, from the same mailbox.
+Replies and forwards save after a short typing pause, and save the latest edits when you close the composer, leave the conversation, or reload. Returning to the thread reopens a saved draft, including one addressed to an older message, with the mailbox you picked and its HTML body, if it has one. **Discard** removes it. Successfully queuing a send removes it too.
+
+Undoing a send saves the reply back to your drafts in this browser. If you answered a message on a later page, choose **Load newer messages** until you reach it. The draft reopens on that message with the same recipients, mailbox and quote choice. If the earlier messages have changed, choose which history to include before sending again.
 
 These reply drafts are personal to your signed-in user and workspace in this browser. They do not sync to other devices, appear in the mailbox's **Drafts** folder, or travel in a [workspace export](./workspace-export-import.mdx). Clearing browser data removes them. **Draft saved** confirms browser storage succeeded; **Draft not saved** means you should copy your text before leaving.
 
 ### AI drafts
 
-AI lives at your cursor, not in the toolbar. With the cursor in the body, click the sparkle (or press **⌘J**) for three options: write something inline, **Draft a reply from this thread**, or **Continue writing**.
+Click the sparkle or press **Ctrl+J** (**⌘J** on Mac) in the message body to open the AI menu. You can write something inline, choose **Draft a reply from this thread**, or **Continue writing**.
+
+To skip the menu on an empty reply, turn on **Draft an empty reply** under **Settings, Profile**. The shortcut then starts a draft immediately, with the usual AI usage charge on metered workspaces. When you have already written something, the menu still opens. This preference only affects replies.
+
+The reply editor and the AI suggestion grow as text appears, including text added by AI. They leave room to read the conversation. While you are replying, the editor gets more space and a long suggestion scrolls.
 
 A thread draft is grounded in the whole conversation, the contact's record and campaign membership, and your workspace **voice profile**. Grounding reads the messages themselves, not their preview lines, with quoted history stripped and the most recent messages given the most room, so the draft answers what was actually asked rather than the opening sentence. While it writes, a review bar offers **Keep**, **Retry**, **Adjust** (steer with an instruction like "shorter"), or **Discard**. Nothing sends until you press Send. Each draft is charged to the [workspace balance](./ai-credits.mdx) for what it uses, typically $0.02 to $0.03.
 
@@ -373,9 +435,9 @@ Select any text for a floating **Edit with AI** pill: quick actions (improve, sh
 
 An edit applies your instruction and leaves everything else alone: it does not rewrite the passage into a fresh email, and "fix the grammar" changes the grammar and nothing more. Personalization tokens, conditions, spintax, AI blocks, form links and links (their destinations included) are carried through unchanged, so rewriting copy never drops a `{{.FirstName}}` or an opt-out link. Bold, italic and headings inside the rewritten selection are not preserved, so select around them when the styling matters. When the model decides the passage already satisfies the instruction, the review row says **No change** rather than claiming a rewrite you cannot see.
 
-Set your voice profile under **Settings, Workspace**: what you sell, who to, and how you want to sound. It grounds every AI writing surface.
+Under **Settings, Workspace**, set your voice profile and **AI writing language**. Choose a language for new AI writing throughout the workspace, including Remie, campaigns and reply drafts. **Automatic** lets replies follow the conversation. Changing the setting leaves existing drafts alone.
 
-For drafts written automatically on every inbound reply and held for approval, turn on the [inbox agent](./inbox-agent.mdx). It never sends on its own.
+For suggested replies held for approval on eligible conversations, turn on the [inbox agent](./inbox-agent.mdx). You can also configure [automatic replies](./inbox-agent.mdx#automatic-replies) with exact text for routine requests.
 
 </Fold>
 
@@ -460,7 +522,25 @@ A send that was interrupted before it was handed to a worker, for example by a r
 
 <Fold>
 
+## On iPhone and iPad
+
+- **Images.** Remote images in a received message stay hidden until you tap **Load images**. That loads images for that one message only, and other remote content stays blocked. Loading images can tell the sender you opened the message.
+- **Filing.** Select conversations and choose **Archive**, **Move to Inbox** or **Move to Trash**. Large selections are filed in batches of 500. **Undo** on the confirmation puts them back in the folder they came from.
+- **Quoting.** Replies you write in the mobile app leave out the original message. When you [approve an agent draft](./inbox-agent.mdx#on-iphone-and-ipad), Warmbly can quote the original below your reply.
+- **Reply drafts.** A reply or forward you are writing is kept on this device only, separate from drafts saved in your mailboxes. It does not reach your other devices. If the workspace is paused by its partner, or your role can no longer send, your text stays and can be kept on the device, but nothing sends and AI writing is off.
+- **Pausing their follow-ups.** When a reply answers a campaign, choose **Pause their follow-ups** and a length such as **For 2 weeks**, **For 30 days** or **Until I resume them**, or **Don't pause**. The pause is applied only after the reply is accepted. A campaign that is already paused, finished or ended is left alone.
+- **Booking links.** With Calendly or Cal.com connected under Integrations and a secure (https) booking link saved, **Insert booking link** adds it prefilled for the main recipient.
+- **Length.** A plain message is limited to 4,000 characters. Longer text stays editable so you can shorten it before sending. A formatted message can hold up to 100 KB per part.
+
+Compose can also add this workspace's own [seed inboxes](./placement-tests.mdx#on-iphone-and-ipad) to **To**.
+
+</Fold>
+
+<Fold>
+
 ## Realtime
+
+With the **Read** filter selected, a conversation that receives an unread reply leaves the results even if you have scrolled several pages down.
 
 Nothing needs refreshing. New mail appears in the list, updates the open thread, and raises the unread count on its own. The open conversation updates as soon as its mail changes; rail counts, lists and analytics catch up within a couple of seconds, so a burst of incoming mail refreshes them once instead of once per message. The count on **Unibox** in the navigation (and in the browser tab) is the number of unread conversations in **Inbox**, the view it opens, so it never points at mail that view does not list: sent mail, drafts, archived, snoozed and automated conversations are left out. Read-state changes, replies, scheduled sends, snoozes, and label changes all refresh the affected views, keeping rail counts, the list, and the open thread consistent.
 

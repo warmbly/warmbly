@@ -3,6 +3,8 @@
 // pages on CHECKED_ON and links to them. Leave a field out rather than guess:
 // a row with no verified value is not shown.
 
+import { channelList, includedLinkedInShort, socialPrice } from './addons';
+
 export const CHECKED_ON = '30 November 2026';
 export const CHECKED_ON_ISO = '2026-11-30';
 
@@ -95,8 +97,8 @@ export const warmbly: Tool = {
     agencies:
       'Agency plans from $249 a month: unlimited client workspaces with no per-client fee, one shared monthly send pool and your own brand on client pages.',
     leads: 'A map-based lead finder for local businesses, plus Apollo and Clay integrations. No large B2B contact database.',
-    multichannel: 'LinkedIn, Instagram, WhatsApp, Telegram and Facebook steps in campaigns, $49 per connected account a month.',
-    buyMailboxes: 'Google Workspace or Microsoft 365 mailboxes from $2.50 to $3 a month each by plan, domains at cost.',
+    multichannel: `${channelList} steps in campaigns. ${includedLinkedInShort} Each extra account costs $${socialPrice.standard} a month.`,
+    buyMailboxes: 'Google Workspace or Microsoft 365 mailboxes cost $2.50 to $3 a month each by plan in year one, then $2 more per month. Domains at cost.',
     openSource: 'Yes. Apache 2.0, self-hosted with one command. Self-hosted warmup pairs only that instance’s mailboxes.',
   },
 };
@@ -424,7 +426,7 @@ function cheaperAnswer(c: Competitor): string {
     case 'smartlead':
       return 'At the entry level, yes: $29 a month against Smartlead’s $39 Base plan. For agencies the gap is larger, because Smartlead charges $29 a month per client workspace and Warmbly’s agency plans have no per-client fee. Smartlead’s top plans include unlimited active leads, which Warmbly does not count in the first place.';
     case 'lemlist':
-      return 'For email, usually yes: Warmbly starts at $29 a month and charges nothing per seat, while lemlist’s Email plan is $69 a month and Multichannel is $109 per user. lemlist includes calling and SMS steps that Warmbly does not; LinkedIn and WhatsApp steps are on both, billed per connected account on Warmbly.';
+      return 'For email, usually yes. Warmbly starts at $29 a month with no per-user fee. lemlist’s Email plan is $69 a month and Multichannel is $109 per user. lemlist also includes calling and SMS. Both offer LinkedIn and WhatsApp steps. Warmbly charges per connected account and includes one free on Business.';
     case 'saleshandy':
       return 'At the entry level, yes: $29 a month against Saleshandy’s $41 Starter (or $23 against $34 billed yearly). Saleshandy bundles lead finder, verification and AI credits into its plans, so if you would otherwise buy lead data, its bundle can work out cheaper.';
     case 'woodpecker':

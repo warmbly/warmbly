@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/warmbly/warmbly/internal/models"
 )
 
 // TagCategoryStore resolves a tag slug to the workspace category row it files
@@ -140,18 +142,30 @@ func (s *TagCategoryStore) EnsureAll(ctx context.Context, orgID uuid.UUID, slugs
 // not lose it because the classifier ran again. Only the workspace's own
 // categories are attached (the SELECT is the guard), and the applier is left
 // NULL because there is no human behind an automatic label.
-func (s *TagCategoryStore) AddThreadLabels(ctx context.Context, orgID uuid.UUID, threadID string, categoryIDs []uuid.UUID) error {
+func (s *TagCategoryStore) AddThreadLabels(ctx context.Context, orgID uuid.UUID, threadID, messageID string, categoryIDs []uuid.UUID) error {
 	if threadID == "" || len(categoryIDs) == 0 {
 		return nil
 	}
-	_, err := s.db.Exec(ctx, `
-		INSERT INTO unibox_thread_labels (organization_id, thread_id, category_id)
-		SELECT $1, $2, c.id
-		FROM categories c
-		WHERE c.organization_id = $1 AND c.id = ANY($3)
-		ON CONFLICT (organization_id, thread_id, category_id) DO NOTHING
-	`, orgID, threadID, categoryIDs)
-	return err
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockUniboxThread(ctx, tx, orgID, threadID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO unibox_thread_labels (organization_id, thread_id, category_id)
+			SELECT $1, $2, c.id
+			FROM categories c
+			WHERE c.organization_id = $1 AND c.id = ANY($3)
+			  AND (NOT `+taskLabelSQL+` OR (
+				SELECT m.folder = 'inbox' AND m.message_id = $4 AND NOT `+confirmedReplySQL("m.thread_id", "m.internal_date", "")+`
+				FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
+				WHERE ea.organization_id = $1 AND m.thread_id = $2
+				  AND m.folder IN ('inbox','sent','archive') AND NOT m.filed_forward
+				ORDER BY m.internal_date DESC, m.id DESC LIMIT 1
+			  ))
+			ON CONFLICT (organization_id, thread_id, category_id) DO NOTHING
+		`, orgID, threadID, categoryIDs, messageID)
+		return err
+	})
 }
 
 // IsOwnAddress reports whether the sender belongs to this workspace.
@@ -187,11 +201,9 @@ func normalizeMailboxAddress(raw string) string {
 // yesterday and is follow-up-due today must wear one, not both. Adding without
 // removing would leave a thread wearing its whole history.
 //
-// Only labels in `family` are ever removed. A label a person applied by hand,
-// and every classification label, are untouched. An empty `want` removes the
-// family entirely, which is the right answer for a thread that has been
-// answered or closed.
-func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.UUID, threadID string, family []string, want string) error {
+// Only replace automatic states in this family, independently of the cleanup preference.
+func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.UUID, evaluated ThreadFollowUpState, family []string, want string) error {
+	threadID := evaluated.ThreadID
 	if threadID == "" || len(family) == 0 {
 		return nil
 	}
@@ -215,18 +227,67 @@ func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.U
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockUniboxThread(ctx, tx, orgID, threadID); err != nil {
+		return err
+	}
+
+	// A send or a completed archive can overtake a sweep after it reads a page.
+	delay := 0
+	switch want {
+	case models.LabelNeedsReply:
+		delay = models.OurCourtDays
+	case models.LabelFollowUp:
+		delay = models.FollowUpDueDays
+	case models.LabelGoneQuiet:
+		delay = models.GoingColdDays
+	}
+	const cutoff = "CASE WHEN m.folder = 'inbox' THEN m.internal_date ELSE m.due_before END"
+	var eligible bool
+	err = tx.QueryRow(ctx, `
+		WITH latest AS (
+			SELECT m.id, m.thread_id, m.folder, m.internal_date, NOW() - $3::int * INTERVAL '24 hours' AS due_before
+			FROM unibox_emails m JOIN email_accounts ea ON ea.id = m.email_id
+			WHERE ea.organization_id = $1 AND m.thread_id = $2
+			  AND m.folder IN ('inbox','sent','archive') AND NOT m.filed_forward
+			ORDER BY m.internal_date DESC, m.id DESC LIMIT 1
+		)
+		SELECT m.internal_date <= m.due_before
+		  AND ((m.folder = 'inbox' AND $8::boolean) OR
+		       (m.folder = 'sent' AND NOT $8 AND NOT EXISTS (
+				SELECT 1 FROM unibox_emails a JOIN email_accounts ea ON ea.id = a.email_id
+				WHERE ea.organization_id = $1 AND a.thread_id = $2 AND a.folder = 'archive'
+				  AND a.thread_archived_at >= m.internal_date
+			   )))
+		  AND NOT `+confirmedReplySQL("m.thread_id", cutoff, "")+`
+		FROM latest m
+		WHERE (m.folder = 'inbox' AND $4::boolean AND m.id = $5 AND m.internal_date = $6)
+		   OR (m.folder = 'sent' AND NOT $4 AND m.internal_date = $7)`,
+		orgID, threadID, delay, evaluated.LastInboundAt.After(evaluated.LastOutboundAt),
+		evaluated.LastInboundID, evaluated.LastInboundAt, evaluated.LastOutboundAt,
+		want == "" || want == models.LabelNeedsReply).Scan(&eligible)
+	if err == pgx.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if want == models.LabelNeedsReply && !eligible {
+		return nil
+	}
 
 	if len(remove) > 0 {
 		if _, err := tx.Exec(ctx, `
-			DELETE FROM unibox_thread_labels
-			WHERE organization_id = $1 AND thread_id = $2
-			  AND category_id = ANY($3) AND user_id IS NULL
-		`, orgID, threadID, remove); err != nil {
+			DELETE FROM unibox_thread_labels l USING categories c
+			WHERE l.organization_id = $1 AND l.thread_id = $2
+			  AND l.category_id = ANY($3) AND l.user_id IS NULL AND NOT l.explicitly_applied
+			  AND c.organization_id = $1 AND c.id = l.category_id
+			  AND ($4 OR c.clear_on_reply IS DISTINCT FROM false)
+		`, orgID, threadID, remove, eligible); err != nil {
 			return err
 		}
 	}
 
-	if wantID != uuid.Nil {
+	if eligible && wantID != uuid.Nil {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO unibox_thread_labels (organization_id, thread_id, category_id)
 			VALUES ($1, $2, $3)
@@ -238,9 +299,7 @@ func (s *TagCategoryStore) SyncExclusiveLabels(ctx context.Context, orgID uuid.U
 	return tx.Commit(ctx)
 }
 
-// RemoveAutoLabels takes automatic labels off a thread when no stored verdict
-// in it still carries them. Only rows with no applier are removed, so a label
-// a person applied by hand stays.
+// RemoveAutoLabels drops classifier labels once no stored verdict still carries them.
 func (s *TagCategoryStore) RemoveAutoLabels(ctx context.Context, orgID uuid.UUID, threadID string, slugs []string) error {
 	if threadID == "" || len(slugs) == 0 {
 		return nil
@@ -248,7 +307,7 @@ func (s *TagCategoryStore) RemoveAutoLabels(ctx context.Context, orgID uuid.UUID
 	_, err := s.db.Exec(ctx, `
 		DELETE FROM unibox_thread_labels l
 		USING categories c
-		WHERE l.organization_id = $1 AND l.thread_id = $2 AND l.user_id IS NULL
+		WHERE l.organization_id = $1 AND l.thread_id = $2 AND l.user_id IS NULL AND NOT l.explicitly_applied
 		  AND c.id = l.category_id AND c.organization_id = $1
 		  AND LOWER(c.title) IN (SELECT LOWER(x) FROM unnest($3::text[]) AS x)
 		  AND NOT EXISTS (

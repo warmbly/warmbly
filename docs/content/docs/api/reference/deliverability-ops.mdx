@@ -131,7 +131,9 @@ The `unsubscribe` block is the workspace default for the opt-out appended after 
 
 `PATCH /outreach/settings`
 
-Replaces the organization's advanced outreach settings with the supplied object. Send the full settings block (the value is upserted, not deep-merged). A field the object omits takes its default, not its previous value. Returns no body on success.
+For a partial edit during an upgrade, use `PATCH /outreach/settings/merge`. It accepts the same body. Older servers reject that path, so the caller can retry once the upgrade finishes.
+
+Wrap the fields to change in a `settings` object. Nested objects merge with the workspace's current settings. Omitted fields keep their values and arrays replace the corresponding lists. A missing or null `settings` object, unknown fields or a null scalar setting returns `400` without saving anything.
 
 Auth: **Scope** `WRITE_CAMPAIGNS` · **Org permission** `manage_settings`
 
@@ -139,7 +141,7 @@ Auth: **Scope** `WRITE_CAMPAIGNS` · **Org permission** `manage_settings`
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `settings` | object | Yes | The full `AdvancedOutreachSettings` object (same shape as the GET response). |
+| `settings` | object | Yes | Any subset of the fields in the GET response. |
 
 ```json
 {
@@ -194,6 +196,8 @@ Auth: **Scope** `WRITE_CAMPAIGNS` · **Org permission** `send_campaigns`
 | `reason` | string | No | Human-readable reason or diagnostic text. |
 | `idempotency_key` | string | No | De-duplicates retried events. |
 | `metadata` | object | No | Free-form JSON attached to the event. |
+
+When you supply `task_id`, a [mailbox-restricted API key](../authentication.mdx#email-account-restrictions) must include the mailbox that sent that task. Otherwise the request returns `403` before recording the event. For these keys a campaign task must also be completed. A request for an unfinished campaign task returns `409`. Without a task, the event can still affect workspace suppression and campaign settings, but it does not count against an individual sender's health.
 
 ```json
 {
@@ -264,7 +268,7 @@ Auth: **Scope** `READ_CONTACTS` · **Org permission** `view_contacts`
 
 `POST /suppressions`
 
-Adds addresses and domains. A value containing `@` is an address; a bare host, with or without a leading `@`, is a domain. Values that are neither are reported in `skipped` rather than failing the request, and a value already on the list is updated in place, so the call is safe to repeat. At most 5000 entries per request.
+Adds up to 5000 entries per request. Use a single mailbox such as `jane@intranet` or `Jane Doe <jane@acme.com>`, or a domain such as `acme.com` or `@acme.com`. The service drops display names and matches the plain address. Lists, groups and ambiguous entries appear in `skipped` as submitted. This includes a different mailbox in a name or comment, such as `jane@intranet (ops@hq)`. Existing team entries update in place. Active unsubscribes, complaints and bounces keep their original source, reason and expiry.
 
 Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 
@@ -289,15 +293,17 @@ Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 { "added": 3, "skipped": [] }
 ```
 
+`added` counts distinct addresses and domains written, so two spellings of one address count once. When present, `unchanged` counts active recipient or provider blocks that were kept. The request creates no additional team block for those addresses.
+
 ## Remove from the suppression list
 
 `DELETE /suppressions/:id`
 
-Lifts one entry, so campaigns can email the address (or every address at the domain) again. Removing an address entry also restores the matching contact's `subscribed` flag. The removal is written to the audit log with the entry's value, kind and source, since lifting an opt-out the recipient made themselves is the action a compliance review looks for.
+Lifts one entry. Other suppressions still apply. Removing a team address entry restores `subscribed` only for contacts it switched off, provided no later subscription decision or address change intervened. When that history is unavailable, the flag stays off. The removal is written to the audit log with the entry's value, kind and source, since lifting an opt-out the recipient made themselves is the action a compliance review looks for.
 
 Auth: **Scope** `WRITE_CONTACTS` · **Org permission** `manage_contacts`
 
-Returns `204` on success and `404` when the entry does not exist in this organization.
+Returns `204` on success, `404` when the entry does not exist in this organization and `409` when the entry changes during removal. Refresh the list and review the current entry before retrying. Address repairs assign a new ID to each corrected or merged entry.
 
 ## List task dead letters
 
@@ -343,7 +349,7 @@ Send dead letters become `resolved` only after an authoritative worker or operat
 
 `POST /tasks/dlq/:id/replay`
 
-Replays only a dead-lettered campaign wakeup with explicit durable wakeup intent, rechecked under its campaign lock. Once a task binds a contact or sequence for sending, its send intent stays restrictive even after either record is deleted. Legacy or imported tasks without verified wakeup intent and all send-capable tasks return `409 Conflict` and retain their dead-letter evidence. A retry date, JSON payload, null contact/sequence, or missing send marker cannot grant replay. This route requires the send permission rather than plain write access.
+Replays only a dead-lettered campaign wakeup with explicit durable wakeup intent, rechecked under its campaign lock. Once a task binds a contact or sequence for sending, its send intent stays restrictive even after either record is deleted. Legacy or imported tasks without verified wakeup intent and all send-capable tasks return `409 Conflict` and retain their dead-letter evidence. A dead letter that was already replayed returns `409 Conflict` saying so. A retry date, JSON payload, null contact/sequence, or missing send marker cannot grant replay. This route requires the send permission rather than plain write access.
 
 Database downgrades refuse to discard this provenance while send-intent or unresolved unverified dead-letter rows exist. Keep the schema and roll forward instead.
 

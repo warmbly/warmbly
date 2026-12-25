@@ -1,0 +1,50 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import CTA from '../../components/CTA.astro';
+import Faq from '../../components/page/Faq.astro';
+import Rule from '../../components/page/Rule.astro';
+import SectionIntro from '../../components/page/SectionIntro.astro';
+import ToolGrid from '../../components/tools/ToolGrid.astro';
+import { SITE } from '../../lib/product';
+import { groups, toolHref, tools } from '../../lib/tools/registry';
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'ItemList',
+  name: 'Free email tools by Warmbly',
+  itemListElement: tools.map((t, i) => ({ '@type': 'ListItem', position: i + 1, name: t.name, url: `${SITE}${toolHref(t)}` })),
+};
+const faq: [string, string][] = [
+  ['Are these tools free?', 'Yes, all of them, with no account, no email address and no daily limit from us.'],
+  ['What happens to what I type?', 'Drafts, headers, names and numbers stay in your browser. The DNS checkers have your browser ask Cloudflare’s public DNS service for the records, so Cloudflare sees the domain and we do not.'],
+  ['Can a tool tell me whether I will reach the inbox?', 'Not on its own. These find problems you can fix: records, wording and volume. To see where mail lands you have to send some, which is what placement tests in Warmbly do.'],
+  ['Where should I start?', 'With the domain checker. If SPF, DKIM or DMARC is missing, fix that before you spend time on wording.'],
+];
+---
+<Layout
+  title="Free Email Deliverability Tools | Warmbly"
+  description="Free tools for cold email: check SPF, DKIM, DMARC and MX, score a draft for spam words, read headers and plan mailboxes. No signup."
+  breadcrumbs={[{ name: 'Free tools', href: '/tools/' }]}
+  jsonLd={jsonLd}
+>
+  <section class="container-page pb-14 pt-14 md:pb-20 md:pt-24">
+    <h1 class="max-w-4xl text-[clamp(2.15rem,9vw,2.75rem)] font-medium leading-[0.99] tracking-[-0.05em] text-slate-900 sm:text-[60px] md:text-[76px]">
+      Free tools for email that has to arrive.
+    </h1>
+    <p class="mt-6 max-w-2xl text-[17px] leading-[1.5] text-slate-500 md:text-[20px]">
+      Check your domain, read a draft for spam words, look inside a message and plan your mailboxes. No account needed.
+    </p>
+  </section>
+  {groups.map((g) => (
+    <>
+      <Rule />
+      <section class="container-page py-14 md:py-20">
+        <SectionIntro lead={g.lead} title={g.title} />
+        <div class="mt-9"><ToolGrid tools={tools.filter((t) => t.group === g.id)} /></div>
+      </section>
+    </>
+  ))}
+  <Rule />
+  <Faq items={faq} title="About these tools." />
+  <CTA photo="lake-mist" />
+</Layout>

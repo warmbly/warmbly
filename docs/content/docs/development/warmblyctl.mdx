@@ -274,6 +274,7 @@ The [shared authentication reference](../api/authentication.mdx) remains the bac
 | [`org list`](#org-list) | Lists the workspaces on this instance with their id, owner, and size |
 | [`org export`](#org-export) | Writes a whole workspace to a portable archive file |
 | [`org import`](#org-import) | Applies an archive to a workspace on this instance |
+| [`org repair-suppressions`](#org-repair-suppressions) | Counts suppression entries stored with a name around the address, and corrects them |
 | [`db load`](#db-load) | Shows what the database is busy with: connections by service, costliest queries, largest tables |
 
 `warmblyctl --help` lists them, and `warmblyctl <command> --help` prints one command's flags with an example. The [API commands](#the-api-commands) are further down, because they authenticate differently.
@@ -491,7 +492,7 @@ docker compose -p warmbly cp backend:/data/blobs/warmbly.tar.gz ./warmbly.tar.gz
 
 `/data/blobs` is the one path the container and the host both see, so it is the hand-off. Move the bundle out and delete it: `backup` excludes its own output from the archive, but a bundle left behind is swept into the next one. The delete is chained with `&&` so a failed copy cannot take the only copy with it.
 
-Writes one bundle holding the three things that only restore together: a `pg_dump` of the database, the blob root (message bodies, attachments, avatars), and the encryption keys. The dump is taken with the client matching the server's major version, and the manifest records both versions.
+Writes one bundle containing a `pg_dump` of the database (including any Postgres message bodies), the blob root (blob-backed messages, attachments and avatars), and the encryption keys. Restore all three together. The dump is taken with the client matching the server's major version, and the manifest records both versions.
 
 That combination is the whole reason this is a command rather than a documented list of steps. A dump alone restores an instance whose every mailbox credential decrypts to nothing, because the ciphertext is in the database and the key that opens it is in `.env`. The blob root alone restores bodies nothing points at.
 
@@ -555,7 +556,9 @@ The tooling for [rotating instance keys](./configuration.mdx#rotate-instance-key
 | read key | Opens only under a read key. `keys reseal --apply` moves it to the primary |
 | workspace | Sealed under its workspace key, as mailbox credentials are with `MAILBOX_CREDENTIALS_SEALING=organization`. An instance key rotation does not touch it |
 | unsealed | Stored outside the sealed format, such as a legacy OAuth token or a `whsec_` webhook secret. The backend seals it on its next write |
-| unreadable | Sealed, but opens under no configured key. Left untouched by every command here |
+| unreadable | Sealed, but opens under no configured key, or bound to another mailbox or field. Left untouched by every command here |
+
+The `bound` column counts the mailbox credentials [bound to their mailbox](./configuration.mdx#bind-mailbox-credentials-to-their-mailbox). Each is also counted in one of the states above, and `keys reseal` keeps its binding.
 
 It also lists any `INTERNAL_API_PREVIOUS_UNTIL`, `NODE_BROKER_PREVIOUS_UNTIL` and `UNSUBSCRIBE_SIGNING_READ_UNTIL` window and whether it is still open.
 
@@ -603,7 +606,7 @@ Writes one workspace to a single archive file: the organization, its members and
 It holds every mailbox password and refresh token in the workspace, protected only by the passphrase you type. Warmbly stores that passphrase nowhere, so losing it means exporting again, and anyone holding both the file and the passphrase can send mail as those mailboxes.
 </Callout>
 
-Without `--with-credentials` the credential fields travel empty and every mailbox arrives on the destination needing a reconnect. Everything else moves either way.
+Without `--with-credentials` the credential fields travel empty and every mailbox arrives on the destination needing a reconnect. Inbox previews and searchable text still travel. To include original Postgres message bodies, select the Inbox group and use `--with-credentials`. If you recently upgraded, [check the copy progress](./data-control.mdx#copy-existing-inbox-messages) before exporting. Only originals already in Postgres are included.
 
 Progress goes to stderr and the archive to the file, so `--out -` streams cleanly:
 
@@ -632,11 +635,59 @@ Applies an archive to a workspace on this instance. It always prints what the ar
 
 Run it with `--dry-run` first. The report is the same preflight the dashboard shows, and it costs nothing. The admin panel offers the same import, preflight included, under **Instance > Transfers**.
 
+Archives with suppression removal history require format 5. Upgrade the destination and CLI before importing them. When importing Contacts, the latest removal time for each value wins with or without `--overwrite`.
+
+To restore original Postgres messages from a format 3 archive, use the upgraded CLI with `--with-credentials` and the destination's own database, Redis cache and key provider. The CLI reads the [automatic storage decision](./configuration.mdx#switch-message-bodies-to-postgres) from the destination database. If the destination still writes blobs, wait for the next compatible upgrade, omit the Inbox group or import without credentials to leave the sealed originals out.
+
 The whole import runs in one transaction: if any part fails, nothing lands and the workspace is untouched. Members are matched to accounts on this instance by email address, and anyone without one has their rows reassigned to the workspace owner, named in the report before you commit. An archive carries no password material, so it can never create an account here.
 
 `org export` and `org import` are the per-workspace tool and [`backup`](#backup) is the instance-level one. They are not interchangeable: a bundle cannot be applied to one workspace, and a workspace archive cannot restore an instance.
 
 Billing history, plan overrides, worker placement, mailbox sync checkpoints and warmup pool membership are exported for the record but never applied: each belongs to the instance rather than to the workspace. [Export and import](../guides/workspace-export-import.mdx) has the full table.
+
+## org repair-suppressions
+
+```bash
+docker compose -p warmbly exec backend warmblyctl org repair-suppressions --all
+docker compose -p warmbly exec backend warmblyctl org repair-suppressions --org you@example.com
+docker compose -p warmbly exec backend warmblyctl org repair-suppressions --org you@example.com --apply
+```
+
+Checks active [suppression entries](../guides/unsubscribe.mdx#the-suppression-list) against the plain address format used for sending. It reports totals per workspace without printing addresses. It runs only when invoked and defaults to a dry run.
+
+If you interrupt a scan or an entry fails, the report is partial and the JSON field `complete` is false. A commit already in progress can finish before the command exits. Run a fresh dry run to see what remains.
+
+| Flag | Does |
+|---|---|
+| `--org` | The workspace: id, slug, or owner email |
+| `--all` | Counts across every workspace. Cannot be combined with `--apply` |
+| `--apply` | Writes the corrections to the workspace in `--org` |
+| `--limit` | Corrects at most this many entries in one run |
+| `--json` | Prints the totals as JSON, with the ids of the entries left for review |
+
+| Column | Means |
+|---|---|
+| Rewrite | The entry is stored as its plain address |
+| Merge | The address already has an entry, so the two become one |
+| Ambiguous | The entry does not name one address. Left as it is |
+| Lifted since | Somebody removed the same address from the list after this entry was added. Left as it is |
+| Separate | The entry needs a reply check or has a separate block at the same address. It stays in place for review |
+| Changed | The entry changed, expired or was removed while the command ran |
+| Failed | The entry could not be read or written. Run the command again |
+| Contacts off | Contacts whose **Subscribed** flag is switched off |
+
+- **Merging keeps the stronger block.** The reason, source, campaign and date come from the entry with the stronger source, in this order: complaint, unsubscribe, bounce, added by hand, imported. The later expiry wins, and a permanent entry stays permanent. Every original is kept in the entry's `metadata.address_repair`, and each correction is written to the workspace's audit log.
+- **Review separate entries before sending.** A recipient can undo their unsubscribe independently of a team or provider block. The command keeps these active entries separate and leaves pending reply checks to finish. A name wrapped around an address may still prevent matching. Use the IDs in `--json` to check the original decisions and confirm the intended plain address is on the list.
+- **A pending reply stays separate even when it is the only entry.** The background check looks up the sender by plain address. Repeat the dry run after the check finishes. Review any remaining entries with the workspace owner.
+- **Expired entries are not touched.** An expired entry already at the address adds its history and nothing else.
+- **A contact is switched off only when its address becomes blocked for good.** An entry with an expiry date blocks the address until then and leaves the flag alone.
+- **It can be stopped and repeated.** Each entry is its own transaction. During a correction, removals and imports of removal history in that workspace may briefly wait. The check covers other spellings of the same address. A dry run takes no such lock. Run the command again to continue with what is left.
+
+Upgrade every backend first. Review the dry run and [back up](#backup) before using `--apply`. There is no undo command. Repeat the dry run after importing a workspace archive written by an older version.
+
+Each corrected or merged entry gets a new ID. The command carries forward which contacts a team entry switched off. Moving that record alone does not count towards **Contacts off**. Refresh open suppression lists before removing an entry. The workspace keeps the latest removal time for each stored email value. Upgraded backends also record recipient resubscriptions even when no exact address entry exists. This record travels with [Contacts](../guides/workspace-export-import.mdx) and is independent of audit log retention.
+
+Check older entries before applying changes. For removals before migration 000477, the command can only consult the retained audit log. Confirm the recipient's current consent for older entries and resubscriptions handled by a previous backend during an upgrade or rollback. Entries with a recorded removal since creation are left for review in **Contacts > Suppression list**.
 
 ## org attachments-preflight
 
@@ -705,7 +756,7 @@ docker compose -p warmbly exec backend warmblyctl partner key --partner graphkit
 Everything in this section talks to the public REST API with an API key, so it runs from anywhere: your laptop, a CI job, an agent's sandbox. It needs no database access and works against the hosted service and self-hosted instances alike.
 
 ```bash
-export WARMBLY_API_KEY=wmbly_...                       # Settings > API keys
+export WARMBLY_API_KEY=wmbly_...                       # Resources > API Keys
 export WARMBLY_API_URL=https://api.your-instance.com  # omit for the hosted service
 
 warmblyctl me                 # who the key is, and its scopes
@@ -744,7 +795,17 @@ warmblyctl api patch "/campaigns/<id>" --data @changes.json
 warmblyctl api delete "/webhooks/<id>"
 ```
 
-Paths are relative to `/v1`. `--data` takes a JSON literal, `-` for stdin, or `@file`.
+Paths are relative to `/v1`. `--data` takes a JSON literal, `-` for stdin, or `@file`. Put the path before or after the flags. For compatibility with older installations, put all flags before the path.
+
+To check the [GraphKit connection](../guides/integrations.mdx#connect-warmbly-to-graphkit) and discover the connected member's tools, use a workspace key with `GRAPHKIT` and `AI_AGENT`.
+
+```bash
+warmblyctl api get /graphkit/connection
+warmblyctl api post --data '{"query":"workspace_context"}' /ai/tools/find_graphkit_tools/call
+warmblyctl api post --data '{"name":"workspace_context","arguments":{}}' /ai/tools/call_graphkit_tool/call
+```
+
+Each tool response puts the result in `data.result`. Check `workspace.id` and `readOnly` in the returned context before requesting a change.
 
 ### Conventions
 
@@ -827,8 +888,10 @@ Then on the machine itself:
 
 ```bash
 curl -fsSL https://<your-instance>/join.sh | sh -s -- \
-  --url https://<your-instance> --token <token> --role worker
+  --url https://<your-instance> --role worker
 ```
+
+It asks for the token and does not show what you type. For automation, pass [`--token-file`](./deployment-guide.mdx#joining-without-a-terminal).
 
 The token is shown once. It joins any number of machines until it expires: seven days by default, or what `--ttl` sets, up to `720h`. Issuing another revokes the previous one; machines that already joined are unaffected. A machine presenting an expired token is refused, so issue a fresh one.
 

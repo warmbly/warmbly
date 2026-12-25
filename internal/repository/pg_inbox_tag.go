@@ -27,6 +27,8 @@ type InboxTagResult struct {
 	Priority         string
 	NeedsReview      bool
 	ReviewReason     string
+	// DraftSkipReason is the policy decision at write time, including on reclassification.
+	DraftSkipReason string `json:"-"`
 	// Automated is a trusted verdict that no person wrote the message. It is
 	// mirrored onto unibox_emails.automated, which is what keeps the
 	// conversation out of the inbox.
@@ -139,8 +141,8 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 				organization_id, email_account_id, message_id, thread_id,
 				kind, kind_confidence, kind_source, intent, intent_confidence,
 				relevance, priority, needs_review, review_reason, answers, labels, model, input_tokens,
-				automated, campaign, return_date
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+				automated, campaign, return_date, draft_skip_reason
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,NULLIF($21::text,''))
 			ON CONFLICT (organization_id, message_id) DO UPDATE SET
 				email_account_id = EXCLUDED.email_account_id,
 				thread_id = EXCLUDED.thread_id,
@@ -160,6 +162,7 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 				automated = EXCLUDED.automated,
 				campaign = EXCLUDED.campaign,
 				return_date = EXCLUDED.return_date,
+				draft_skip_reason = EXCLUDED.draft_skip_reason,
 				status = 'complete',
 				updated_at = NOW()
 			RETURNING email_account_id, message_id, automated, kind, needs_review
@@ -167,16 +170,30 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 			INSERT INTO unibox_sender_verifications (unibox_email_id)
 			SELECT ue.id FROM saved JOIN unibox_emails ue
 			  ON ue.email_id = saved.email_account_id AND ue.message_id = saved.message_id
-			WHERE NOT $21::boolean AND saved.kind = 'sender_verification' AND NOT saved.needs_review AND saved.message_id <> ''
+			WHERE NOT $22::boolean AND saved.kind = 'sender_verification' AND NOT saved.needs_review AND saved.message_id <> ''
 			  AND ue.folder NOT IN ('sent','drafts') AND ue.provider_folder NOT IN ('sent','drafts')
 			ON CONFLICT DO NOTHING
+		), dismissed AS (
+			UPDATE ai_thread_drafts d SET status = 'discarded', updated_at = NOW()
+			FROM saved, unibox_emails m
+			WHERE $21::text <> '' AND d.organization_id = $1 AND d.status = 'pending'
+			  AND d.source_message_id = m.id AND m.email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
+			  AND m.message_id = saved.message_id AND saved.message_id <> ''
+			RETURNING d.source_message_id, m.email_id, d.thread_id
+		), refresh AS (
+			INSERT INTO unibox_thread_updates (organization_id, email_account_id, thread_id)
+			SELECT DISTINCT $1::uuid, email_id, thread_id FROM dismissed
 		)
 		UPDATE unibox_emails ue
-		SET automated = saved.automated
+		SET automated = CASE WHEN ue.email_id = saved.email_account_id THEN saved.automated ELSE ue.automated END,
+		    ai_draft_skip_reason = CASE WHEN ue.id IN (SELECT source_message_id FROM dismissed)
+		        THEN $21 ELSE ue.ai_draft_skip_reason END
 		FROM saved
-		WHERE ue.email_id = saved.email_account_id
-		  AND ue.message_id = saved.message_id
-		  AND ue.automated IS DISTINCT FROM saved.automated
+		WHERE ue.id IN (
+			SELECT m.id FROM unibox_emails m
+			WHERE m.email_id = $2 AND m.message_id = $3 AND m.automated IS DISTINCT FROM $18
+			UNION ALL SELECT source_message_id FROM dismissed
+		)
 	`
 	answers := res.Answers
 	if len(answers) == 0 {
@@ -186,13 +203,19 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 	if labels == nil {
 		labels = []string{}
 	}
-	_, err := r.db.Exec(ctx, q,
-		res.OrganizationID, res.EmailAccountID, res.MessageID, res.ThreadID,
-		res.Kind, res.KindConfidence, res.KindSource, res.Intent, res.IntentConfidence,
-		res.Relevance, res.Priority, res.NeedsReview, res.ReviewReason, answers, labels, res.Model, res.InputTokens,
-		res.Automated, res.Campaign, res.ReturnDate, res.Historical,
-	)
-	return err
+	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		if err := lockDraftSource(ctx, tx, "SELECT $1::uuid, $2::text, $3::text",
+			res.OrganizationID, res.ThreadID, res.MessageID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, q,
+			res.OrganizationID, res.EmailAccountID, res.MessageID, res.ThreadID,
+			res.Kind, res.KindConfidence, res.KindSource, res.Intent, res.IntentConfidence,
+			res.Relevance, res.Priority, res.NeedsReview, res.ReviewReason, answers, labels, res.Model, res.InputTokens,
+			res.Automated, res.Campaign, res.ReturnDate, res.DraftSkipReason, res.Historical,
+		)
+		return err
+	})
 }
 
 func (r *inboxTagRepository) ListForReview(ctx context.Context, orgID uuid.UUID, limit, offset int, needsReviewOnly bool) ([]InboxTagResult, int, error) {

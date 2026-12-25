@@ -12,11 +12,13 @@ If you landed here after seeing **"This server is not accepting new accounts"** 
 | Setting | Self-host default | What it does |
 |---|---|---|
 | `AUTH_LOGIN_CODE` | `off` | Whether a login also requires a code emailed to the account |
+| `AUTH_EMAIL_SIGN_IN` | `false` | Whether an emailed link or code signs someone in without a password. See [email sign-in](#email-sign-in) |
 | `REQUIRE_EMAIL_VERIFICATION` | `false` | Whether a signup must confirm an emailed code before the account exists |
 | `DISABLE_REGISTRATION` | `invite_only` | Who may create an account from the sign-up form |
 | `DISABLE_PASSWORD_LOGIN` | `false` | Turns off email and password entirely, for single sign-on only deployments |
 | `SSO_AUTO_PROVISION` | `false` | Whether an identity provider assertion alone may create an account |
 | `AUTH_IP_RATE_LIMIT` | `60` | Unauthenticated auth requests allowed per source IP per 15 minutes |
+| `AGENT_SIGN_IN_IP_RATE_LIMIT` | `20` | Agent sign-ins allowed per source IP per hour |
 
 ## First owner
 
@@ -78,7 +80,8 @@ Older builds returned the invite-only refusal with the text "This server is not 
 | Method | Needs a mail relay | Notes |
 |---|---|---|
 | Email and password | No | The default. Turn it off with `DISABLE_PASSWORD_LOGIN=true` for a single sign-on only deployment |
-| Emailed login code | Yes, when enabled | Off on self-host. See [login codes](#login-codes) |
+| Emailed link or code | Yes | Off on self-host. Set `AUTH_EMAIL_SIGN_IN=true` to offer it. See [email sign-in](#email-sign-in) |
+| Emailed login code | Yes, when enabled | Off on self-host, and never asked for on an account with TOTP on. See [login codes](#login-codes) |
 | TOTP | No | Applies to every sign-in path, including Google, Apple and single sign-on |
 | Passkeys | No | Requires a secure context, so `APP_URL` must be HTTPS or a `localhost` address |
 | Single sign-on (OIDC) | No | The recommended posture when you have no relay. See [single sign-on](#single-sign-on) |
@@ -88,6 +91,18 @@ Older builds returned the invite-only refusal with the text "This server is not 
 `DISABLE_PASSWORD_LOGIN=true` with no configured provider leaves no way to sign in at all. The `no_sign_in_method` check on [Instance health](./instance-health.mdx#no_sign_in_method) fires when that happens.
 </Callout>
 
+## Email sign-in
+
+`AUTH_EMAIL_SIGN_IN=true` lets someone sign in with their address alone. One email carries a link and a 6-digit code. Both last ten minutes and either one finishes the sign-in, once. It is on by default on the hosted product and off on self-host, where signing in should not depend on a relay you have not set up. It stays off, whatever the setting says, while the mail transport does not deliver or `DISABLE_PASSWORD_LOGIN` is on.
+
+- **The link opens only in the browser that asked for it.** Anywhere else the page asks for the code to be typed where the sign-in started.
+- **An authenticator still applies.** An account with TOTP on is asked for its code after the link or the emailed code.
+- **New addresses follow the registration mode.** An address with no account is asked before one is created, and [registration modes](#registration-modes) decide whether that is allowed. The account has no password until its owner sets one under **Settings > Security**.
+- **An issued initial password is still replaced first**, through the password sign-in.
+- **Guesses are limited** to five wrong codes per email and 20 per address in 24 hours.
+
+The same setting lets [an AI agent open an account](../api/cli.mdx#from-an-ai-agent) with a code its owner reads out. That follows the registration mode too, so an invite-only or closed instance creates no account this way once it has its first one (see [the first-launch exemption](#the-first-launch-exemption)), and it never signs an agent in to an existing account: the owner approves that in the browser. An agent solves no captcha, so its sign-ins are limited to 5 a day per address, 300 an hour across the instance, and `AGENT_SIGN_IN_IP_RATE_LIMIT` an hour per IP address.
+
 ## Login codes
 
 `AUTH_LOGIN_CODE` is `always`, `new_device` or `off`, and self-host defaults to `off`.
@@ -96,9 +111,11 @@ That default is deliberate. Emailing a code on every sign-in makes the mail rela
 
 Set `new_device` to require one only from a device the user has not asked to remember, or `always` to require one on every sign-in. If the transport does not deliver, `always` is demoted to `new_device` at boot, because otherwise nobody could complete a login at all.
 
+An account with an authenticator turned on is never asked for the emailed code after its password, under any of the three settings. It confirms with its authenticator code instead, which is the stronger of the two, including on a sign-in the risk assessment flags. If the server cannot tell whether an authenticator is on, `AUTH_LOGIN_CODE` decides about the emailed code as usual, and the sign-in does not complete until the server can tell.
+
 ### Remembered devices
 
-Under `new_device` the code step offers **Remember this device for 30 days**. Ticking it returns a random 256-bit token that the browser keeps. The server stores only its SHA-256, bound to that account, and the next password sign-in that sends it skips the emailed code. Nothing else changes for that sign-in: the password, the captcha and two-factor authentication still apply, and a sign-in the risk assessment flags (a new country, impossible travel) gets the code anyway. The 30 days are counted from when the box was ticked and are not extended by later sign-ins. Signing out forgets the device it happens on: the dashboard sends the tokens that browser holds with the sign-out, the server deletes them, and the browser drops its copy, so the next sign-in there asks for a code. Every remembered device is forgotten when the password is reset or changed, and when the user signs out everywhere or signs out their other sessions. `always` ignores remembered devices.
+Under `new_device` the code step offers **Remember this device for 30 days**. Ticking it returns a random 256-bit token that the browser keeps. The server stores only its SHA-256, bound to that account, and the next password sign-in that sends it skips the emailed code. Nothing else changes for that sign-in: the password and the captcha still apply, and a sign-in the risk assessment flags (a new country, impossible travel) gets the code anyway. The 30 days are counted from when the box was ticked and are not extended by later sign-ins. Signing out forgets the device it happens on: the dashboard sends the tokens that browser holds with the sign-out, the server deletes them, and the browser drops its copy, so the next sign-in there asks for a code. Every remembered device is forgotten when the password is reset or changed, and when the user signs out everywhere or signs out their other sessions. `always` ignores remembered devices.
 
 ### Excusing one account
 

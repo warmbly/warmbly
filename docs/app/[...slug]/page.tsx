@@ -66,7 +66,7 @@ export async function generateMetadata(props: PageProps<'/[...slug]'>): Promise<
       url,
       title: page.data.title,
       description: page.data.description,
-      images: getPageImage(page).url,
+      images: getPageImage(page).image,
     },
   };
 }

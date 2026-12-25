@@ -30,6 +30,10 @@ export type ShortcutActions = Partial<{
     focusSearch: () => void;
     /** Open the label menu for the open conversation. */
     labelThread: () => void;
+    /** Reply, reply all or forward the open conversation's newest message. */
+    replyThread: () => void;
+    replyAllThread: () => void;
+    forwardThread: () => void;
 }>;
 
 type Entry = { actions: ShortcutActions; suspended: boolean };

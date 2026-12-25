@@ -258,6 +258,26 @@ The vendor's domain list is read with the workspace's own API key, only for conn
 
 <Fold>
 
+## On iPhone and iPad
+
+Open **Workspace tools > Sending domains** and tap **Select**, then choose domains. Selected domains stay selected when you search or filter, even if they are not shown. Tap **Done** when you finish. **More for N selected** acts on the selected domains only:
+
+- With more than one domain selected, **Set up tracking hosts** or **Set up redirects** starts setup with just those domains. **Set up several domains** starts from the whole list.
+- **Check DNS now** checks what can be checked and skips the rest. A check reads DNS. It does not change a record or guarantee verification.
+- **Copy DNS records to add** copies the records still missing, ready to paste into a sheet. A new tracking host's ownership TXT record, and a CNAME whose target the server does not name, can be missing from the copy.
+- **Export as CSV** saves the list to a place you pick.
+- **Clear tracking host** and **Remove redirect** ask you to confirm first. Remove the old records at your DNS provider too.
+
+Each domain is read again before a change. One that changed since you reviewed it is left as it is and shown as skipped. The results show each step as **Done**, **Refused**, **Not confirmed**, **Nothing found**, **Skipped** or **Not sent**. Not confirmed means no answer arrived, so the change may already be in place. Nothing found means Warmbly found nothing to change, which does not confirm that anything changed.
+
+To retry, choose **Read the domains again**, then **Review again**. A retry covers only the steps that did not go through, checked against the domains as they are now, and lists the rest under **Left out of this retry**. Steps that were not confirmed stay out unless you turn on **Include not confirmed**. Nothing that went through is sent again.
+
+On a self-hosted server linked to [Warmbly Cloud](./warmbly-cloud.mdx), the list offers to serve redirects that do not reach visitors from Warmbly Cloud, within the room Cloud has for your instance. Pick the redirects to move and confirm. This does not buy or change a plan.
+
+</Fold>
+
+<Fold>
+
 ## What travels in an export
 
 Redirects travel in a [workspace export](./workspace-export-import.mdx). They arrive unverified and are served once the destination's own check sees both records. One Warmbly Cloud served for the source arrives served by the destination itself. The ownership value belongs to the workspace on the instance that issued it, so the destination lists its own value: publish that value in the `TXT` record, and point the root at the destination. A tracking host is part of each mailbox's settings and travels with the mailbox; it arrives unverified, and the destination's hourly check verifies it once the `CNAME` points at the destination and the destination's ownership value is published. Forwarding set through a vendor lives at the vendor and is unaffected by a move. [Confirmed websites](#confirm-your-website) do not travel: their record is bound to the source workspace, so the destination shows its own record to add for each website its redirects point at.

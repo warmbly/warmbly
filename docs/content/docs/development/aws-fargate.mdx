@@ -171,6 +171,10 @@ switches. Put passwords, tokens, encryption material and credential-bearing
 connection strings in Secrets Manager. Reference both stores from ECS task
 definitions. Running tasks must be replaced to pick up updated injected values.
 
+Leave `MESSAGE_BODY_STORE` unset for [automatic Postgres storage](./configuration.mdx#switch-message-bodies-to-postgres). New databases use Postgres immediately. Existing deployments keep writing bodies to S3 through their first compatible release. The next stable upgrade switches writes automatically once it verifies the previous backend can read both stores. Workers learn the decision through heartbeats. Older workers keep receiving S3 references.
+
+The migration task prepares the schema. The elected backend [copies existing inbox bodies](./data-control.mdx#copy-existing-inbox-messages) from S3 in the background starting on the first upgrade. Allow for S3 reads, Postgres disk growth, write-ahead logs and backups. Keep the bucket and its permissions for source objects, attachments and images.
+
 The foundation also creates a separate rotation secret. It holds the state of a
 [key rotation](#rotate-keys) in progress, including the pending and previous
 values, so the rotator task can resume or undo it. Keep that secret restricted
