@@ -618,6 +618,8 @@ is.
 
 Any URL serving a MaxMind-format database works, and the shape is read from the content rather than the file name, so a `.tar.gz`, a `.mmdb.gz` and a bare `.mmdb` are all accepted. A credential in the userinfo, as above, is sent as HTTP basic authentication. DB-IP's free [Lite databases](https://db-ip.com/db/lite.php) need no account at all and are published in the same format under `dbip-city-lite` and `dbip-asn-lite`; their country data is comparable and their city data is weaker.
 
+IP2Location LITE DB11 is another option that needs no account. Its MMDB edition uses the GeoLite2-City layout, and its BIN edition is read directly, so either file works at `GEODB_PATH`. Both are published as ZIP archives, and `GEODB_URL` unpacks those too, so it can point straight at `https://download.ip2location.com/lite/ip2location/db11/IP2LOCATION-LITE-DB11.IPV6.BIN.ZIP` (or the `.MMDB.ZIP`). Registration is optional. The database is licensed under CC BY-SA 4.0, which asks for attribution, for example: "<your product> uses the IP2Location LITE database for IP geolocation."
+
 Two things to know:
 
 - **Nothing waits for it.** The service starts with location lookups answering `Unknown` and picks the database up when it arrives, so a mirror that is slow or gone costs city labels rather than a deploy's health check.
