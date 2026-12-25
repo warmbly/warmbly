@@ -139,13 +139,14 @@ func (s *Service) Enabled() bool {
 // Message is the projection the service needs. Built by the caller from the
 // stored message; the service never reads the database for it.
 type Message struct {
-	OrganizationID uuid.UUID
-	UserID         uuid.UUID
-	EmailAccountID uuid.UUID
-	MessageID      string
-	ThreadID       string
-	Subject        string
-	BodyText       string
+	OrganizationID   uuid.UUID
+	UserID           uuid.UUID
+	EmailAccountID   uuid.UUID
+	MessageID        string
+	ThreadID         string
+	Subject          string
+	BodyText         string
+	VerificationText string
 	// Snippet stands in for an empty BodyText where the out-of-office hold
 	// reads a return date, so the tagger asks about the same words.
 	Snippet  string
@@ -195,11 +196,28 @@ func (s *Service) Classify(ctx context.Context, m Message) (Decision, error) {
 	// before spending a model call.
 	ctx = typesafe.WithUsage(ctx, "inbox_tagging", m.OrganizationID.String())
 	ws := s.workspace(ctx, m.OrganizationID)
-	facts := Facts{DeterministicKind: DeterministicKind(m, ws.languages)}
+	facts := deterministicFacts(m, ws.languages)
 
-	state := BuildState(m.Subject, m.BodyText, m.PreviousMessage, m.Campaign, ws.languages...)
-	var custom []models.InboxTagQuestion
 	back, confirm := returnDateToConfirm(m, ws, facts.DeterministicKind, time.Now())
+	body, previous, campaign := m.BodyText, m.PreviousMessage, m.Campaign
+	if facts.DeterministicKind == KindAutoReplyOOO {
+		// Keep previous messages out of the return date and verification questions.
+		body, previous, campaign = m.holdBody(), "", ""
+	} else if strings.TrimSpace(m.BodyText) == "" {
+		// The general tagging call cannot confirm a date found only in the snippet.
+		confirm = false
+	}
+	state := BuildState(m.Subject, body, previous, campaign, ws.languages...)
+	if facts.VerificationCandidate {
+		in := replyclassify.Input{BodyText: m.holdBody(), VerificationText: m.VerificationText}
+		wording := trimTo(in.VerificationWording(), BodyLimit)
+		if confirm {
+			state.VerificationText = wording
+		} else {
+			state.Body = wording
+		}
+	}
+	var custom []models.InboxTagQuestion
 
 	var resp *Response
 	switch {
@@ -213,8 +231,7 @@ func (s *Service) Classify(ctx context.Context, m Message) (Decision, error) {
 		// 4. Send every question, the workspace's own included, in one request
 		// to avoid repeated state ingest.
 		questions := QuestionsFor(custom, ws.actionRequired)
-		// A phrase found only in the snippet is not in the body this call reads.
-		if confirm && strings.TrimSpace(m.BodyText) != "" {
+		if confirm {
 			state.ReturnPhrase = back.Phrase
 			questions[QReturnDate] = ReturnDateQuestion()
 		}
@@ -223,25 +240,40 @@ func (s *Service) Classify(ctx context.Context, m Message) (Decision, error) {
 			release()
 			return Decision{}, err
 		}
-	case facts.DeterministicKind == KindAutoReplyOOO && confirm:
-		// Known to be an away message, so only its date is asked, over the
-		// message alone: our previous send holds dates of its own.
-		ooo := BuildState(m.Subject, m.holdBody(), "", "", ws.languages...)
-		ooo.Language = LanguageHint(ws.languages)
-		ooo.ReturnPhrase = back.Phrase
-		resp, err = s.asker.Ask(ctx, ooo, map[string]Question{QReturnDate: ReturnDateQuestion()})
+	case facts.DeterministicKind == KindAutoReplyOOO && (confirm || (facts.VerificationCandidate && HasContent(state))):
+		state.Language = LanguageHint(ws.languages)
+		questions := map[string]Question{}
+		if confirm {
+			state.ReturnPhrase = back.Phrase
+			questions[QReturnDate] = ReturnDateQuestion()
+		}
+		if facts.VerificationCandidate && HasContent(state) {
+			questions[KindSenderVerification] = verificationQuestion()
+		}
+		resp, err = s.asker.Ask(ctx, state, questions)
 		if err != nil {
 			// The parser's date stands, as it did before the question existed.
-			log.Warn().Err(err).Str("message_id", m.MessageID).Msg("inbox tagging: return date not confirmed; parsed date stands")
+			log.Warn().Err(err).Str("message_id", m.MessageID).Msg("inbox tagging: retaining offline auto-reply verdict")
+			resp = nil
+		}
+	case facts.DeterministicKind == KindAutoReplyTicket && facts.VerificationCandidate && HasContent(state):
+		state.Language = LanguageHint(ws.languages)
+		resp, err = s.asker.Ask(ctx, state, map[string]Question{KindSenderVerification: verificationQuestion()})
+		if err != nil {
 			resp = nil
 		}
 	case facts.DeterministicKind == KindNotification && HasContent(state):
 		// A notice decided offline is still asked whether it needs acting on.
-		if qs := NotificationQuestions(ws.questions, ws.actionRequired); len(qs) > 0 {
+		qs := NotificationQuestions(ws.questions, ws.actionRequired)
+		hadBaseQuestions := len(qs) > 0
+		if facts.VerificationCandidate {
+			qs[KindSenderVerification] = verificationQuestion()
+		}
+		if len(qs) > 0 {
 			custom = ws.questions
 			state.Language = LanguageHint(ws.languages)
 			resp, err = s.asker.Ask(ctx, state, qs)
-			if err != nil && !ws.actionRequired {
+			if err != nil && hadBaseQuestions && !ws.actionRequired {
 				release()
 				return Decision{}, err
 			}
@@ -301,6 +333,10 @@ func (s *Service) isOwn(ctx context.Context, m Message) bool {
 
 // DeterministicKind maps definite offline machine signals onto the inbox taxonomy.
 func DeterministicKind(m Message, langs []string) string {
+	return deterministicFacts(m, langs).DeterministicKind
+}
+
+func deterministicFacts(m Message, langs []string) Facts {
 	headers := m.Headers
 	if len(headers["From"]) == 0 && m.FromAddr != "" {
 		headers = make(map[string][]string, len(m.Headers)+1)
@@ -309,39 +345,41 @@ func DeterministicKind(m Message, langs []string) string {
 		}
 		headers["From"] = []string{m.FromAddr}
 	}
+	body := m.BodyText
+	if strings.TrimSpace(body) == "" {
+		body = m.Snippet
+	}
 	in := replyclassify.Input{
-		Headers:   headers,
-		Subject:   m.Subject,
-		BodyText:  m.BodyText,
-		Languages: langs,
+		Headers:          headers,
+		Subject:          m.Subject,
+		BodyText:         body,
+		VerificationText: m.VerificationText,
+		Languages:        langs,
 	}
 	if replyclassify.IsSystemReport(in) {
-		return KindNotification
+		return Facts{DeterministicKind: KindNotification}
 	}
 	if replyclassify.IsDeliveryFailure(in) {
 		if dsn.IsTransientNotice(m.Subject, m.BodyText) {
-			return KindBounceSoft
+			return Facts{DeterministicKind: KindBounceSoft}
 		}
-		return KindBounceHard
+		return Facts{DeterministicKind: KindBounceHard}
 	}
-	res := replyclassify.ClassifyOffline(in)
+	res, sv := replyclassify.MachineVerdict(in)
+	facts := Facts{VerificationURL: sv.URL, VerificationProvider: sv.Provider}
 	switch res.Class {
+	case replyclassify.ClassSenderVerification:
+		facts.DeterministicKind = KindSenderVerification
 	case replyclassify.ClassOutOfOffice:
-		return KindAutoReplyOOO
+		facts.DeterministicKind = KindAutoReplyOOO
 	case replyclassify.ClassAutoReply:
-		// The header layer's auto-reply is any machine mail. Only an answer to
-		// something is an auto-reply; a no-reply alert or a list mailing is a
-		// notification.
+		facts.DeterministicKind = KindNotification
 		if isAnswer(m) {
-			return KindAutoReplyTicket
+			facts.DeterministicKind = KindAutoReplyTicket
 		}
-		return KindNotification
-	default:
-		// Positive, negative and neutral are lexicon guesses about a human
-		// reply, not statements about what the message is. They are exactly
-		// the judgment the model is better at, so they are not mapped.
-		return ""
 	}
+	facts.VerificationCandidate = sv.At && sv.Reason == ""
+	return facts
 }
 
 // isAnswer reports a message that replies to an earlier one.
@@ -379,6 +417,7 @@ func (s *Service) persist(ctx context.Context, m Message, d Decision, answers ma
 		Labels:           d.Labels,
 		Model:            model,
 		InputTokens:      tokens,
+		Historical:       m.historical,
 	}
 	_, result.DraftSkipReason = DraftDecision(result)
 	return s.repo.Save(ctx, result)
@@ -442,20 +481,21 @@ func MessageFrom(orgID, userID uuid.UUID, msg *models.EmailMessageStoreData, hea
 		headers["From"] = []string{from}
 	}
 	return Message{
-		OrganizationID:  orgID,
-		UserID:          userID,
-		EmailAccountID:  msg.EmailID,
-		MessageID:       msg.MessageID,
-		ThreadID:        msg.ThreadID,
-		Subject:         msg.Subject,
-		BodyText:        msg.BodyText,
-		Snippet:         msg.Snippet,
-		FromAddr:        from,
-		Headers:         headers,
-		InReplyTo:       msg.InReplyTo,
-		PreviousMessage: previous,
-		Campaign:        campaign,
-		Outbound:        !msg.MayBeInbound(),
+		OrganizationID:   orgID,
+		UserID:           userID,
+		EmailAccountID:   msg.EmailID,
+		MessageID:        msg.MessageID,
+		ThreadID:         msg.ThreadID,
+		Subject:          msg.Subject,
+		BodyText:         msg.BodyText,
+		VerificationText: msg.VerificationText,
+		Snippet:          msg.Snippet,
+		FromAddr:         from,
+		Headers:          headers,
+		InReplyTo:        msg.InReplyTo,
+		PreviousMessage:  previous,
+		Campaign:         campaign,
+		Outbound:         !msg.MayBeInbound(),
 	}
 }
 

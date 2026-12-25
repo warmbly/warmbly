@@ -916,6 +916,10 @@ var Tables = []Table{
 		ResetOnImport: []string{"campaign_reply_claimed_at", "campaign_reply_claim_token", "campaign_reply_processed_at"},
 	},
 	{
+		Name: "unibox_sender_verifications", Group: models.OrgDataGroupInbox,
+		Scope: `unibox_email_id IN (SELECT id FROM unibox_emails WHERE email_id IN ` + orgMailboxes + `)`,
+	},
+	{
 		Name: mailboxBodiesTable, Group: models.OrgDataGroupInbox,
 		Scope: scopeOrg + ` AND unfiled_since IS NULL AND email_id IN ` + orgMailboxes + `
 			AND EXISTS (SELECT 1 FROM unibox_emails u WHERE u.email_id=mailbox_message_bodies.email_id AND u.id=mailbox_message_bodies.id)

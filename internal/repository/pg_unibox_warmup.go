@@ -192,7 +192,8 @@ func (r *uniboxRepository) ListUnprocessedCampaignReplies(ctx context.Context, s
 	rows, err := r.db.Query(ctx, `
 		SELECT u.user_id, u.id, u.email_id, u.message_id, u.thread_id, u.flags, u.from_addr, u.to_addr, u.cc, u.bcc,
 		       u.reply_to, u.in_reply_to, u.subject, u.snippet, u.body_text, u.folder, u.provider_folder,
-		       u.gmail_id, u.uid, u.mailbox, u.folder_path, u.internal_date
+		       u.gmail_id, u.uid, u.mailbox, u.folder_path, u.internal_date,
+           (SELECT resolved_at IS NULL FROM unibox_sender_verifications WHERE unibox_email_id=u.id)
 		FROM unibox_emails u
 		WHERE u.id > $1 AND u.id <= $3
 		  AND u.created_at >= $2
@@ -227,7 +228,7 @@ func (r *uniboxRepository) ListUnprocessedCampaignReplies(ctx context.Context, s
 		m := e.Message
 		if err := rows.Scan(&e.UserID, &m.ID, &m.EmailID, &m.MessageID, &m.ThreadID, &m.Flags, &m.FromAddr, &m.ToAddr, &m.CC, &m.BCC,
 			&m.ReplyTo, &m.InReplyTo, &m.Subject, &m.Snippet, &m.BodyText, &m.Folder, &m.ProviderFolder,
-			&m.GmailID, &m.UID, &m.Mailbox, &m.FolderPath, &m.InternalDate); err != nil {
+			&m.GmailID, &m.UID, &m.Mailbox, &m.FolderPath, &m.InternalDate, &m.VerificationPending); err != nil {
 			return page, err
 		}
 		page.Events = append(page.Events, e)

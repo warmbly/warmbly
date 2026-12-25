@@ -105,4 +105,19 @@ describe("contact campaign steps", () => {
         expect(screen.getByText("Email 1")).toBeInTheDocument();
         expect(screen.getByText("· Hello Alice")).toBeInTheDocument();
     });
+
+    it("shows the sender verification hold without a manual resume button", () => {
+        campaignStates.data.data = [{
+            ...campaign([]),
+            hold: {
+                since: new Date("2026-10-01T00:00:00Z"),
+                until: null,
+                source: "sender_verification",
+            },
+        }];
+        render(<ActivityTab contactId="a" contactName="Alice" />, { wrapper: Owner });
+
+        expect(screen.getByText("Waiting for sender verification in Unibox")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /Resume|Approve|Send their own too/i })).not.toBeInTheDocument();
+    });
 });

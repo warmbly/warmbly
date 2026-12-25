@@ -14,6 +14,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/warmbly/warmbly/internal/app/advanced"
 	"github.com/warmbly/warmbly/internal/app/inboxtag"
+	"github.com/warmbly/warmbly/internal/app/replyclassify"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
@@ -139,26 +140,23 @@ func (s *JobsService) ingestNewEmail(ctx context.Context, e *models.JobEventNewE
 		CaptureError(e.UserID, e.Message.EmailID, err)
 		return err
 	}
-	if e.Message != nil {
-		finish = arrivaldiag.Begin(ctx, arrivaldiag.Realtime)
-		inbox := s.emailInboxEvent(ctx, e.UserID, e.Message)
-		if s.StreamingPublisher != nil {
-			s.StreamingPublisher.PublishEmailReceived(ctx, inbox)
+	verification := verificationForArrival(e.Message)
+	if verification.Reason != "" {
+		if err := s.UniboxRepository.QueueSenderVerification(ctx, e.Message.EmailID, e.Message.ID); err != nil {
+			return fmt.Errorf("queue sender verification: %w", err)
 		}
-		finish()
-		// Fan an opt-in firehose webhook for the arrival (inbox.email_received).
-		if s.AdvancedService != nil && inbox.OrgID != "" {
-			if orgID, perr := uuid.Parse(inbox.OrgID); perr == nil {
-				finish = arrivaldiag.Begin(ctx, arrivaldiag.Webhook)
-				s.AdvancedService.EmitCampaignEvent(ctx, orgID, models.WebhookEventInboxEmailReceived, map[string]any{
-					"email_account_id": inbox.EmailAccountID,
-					"message_id":       inbox.MessageID,
-					"thread_id":        inbox.ThreadID,
-					"subject":          inbox.Subject,
-					"from":             inbox.From,
-				})
-				finish()
-			}
+	}
+	finish = arrivaldiag.Begin(ctx, arrivaldiag.Realtime)
+	inbox := s.emailInboxEvent(ctx, e.UserID, e.Message)
+	if s.StreamingPublisher != nil {
+		s.StreamingPublisher.PublishEmailReceived(ctx, inbox)
+	}
+	finish()
+	if s.AdvancedService != nil && inbox.OrgID != "" {
+		if orgID, perr := uuid.Parse(inbox.OrgID); perr == nil {
+			finish = arrivaldiag.Begin(ctx, arrivaldiag.Webhook)
+			s.AdvancedService.EmitCampaignEvent(ctx, orgID, models.WebhookEventInboxEmailReceived, inboxEmailReceivedPayload(inbox, verification))
+			finish()
 		}
 	}
 
@@ -236,6 +234,41 @@ func (s *JobsService) emailInboxEvent(ctx context.Context, userID uuid.UUID, mes
 		Preview:        message.Snippet,
 		Folder:         models.NormalizeFolder(message.Folder, message.Flags),
 	}
+}
+
+func verificationForArrival(msg *models.EmailMessageStoreData) replyclassify.SenderVerification {
+	if !msg.MayBeInbound() {
+		return replyclassify.SenderVerification{}
+	}
+	headers := replyclassify.FlagHeaders(msg.Flags)
+	if len(msg.FromAddr) > 0 {
+		headers["From"] = msg.FromAddr
+	}
+	sv, _ := replyclassify.VerificationOf(replyclassify.Input{
+		Headers: headers, Subject: msg.Subject,
+		BodyText: msg.BodyText, VerificationText: msg.VerificationText,
+	})
+	return sv
+}
+
+func inboxEmailReceivedPayload(inbox *pubsub.EmailInboxEvent, sv replyclassify.SenderVerification) map[string]any {
+	data := map[string]any{
+		"email_account_id": inbox.EmailAccountID,
+		"message_id":       inbox.MessageID,
+		"thread_id":        inbox.ThreadID,
+		"subject":          inbox.Subject,
+		"from":             inbox.From,
+	}
+	if sv.Reason != "" {
+		data["classification"] = replyclassify.ClassSenderVerification
+		if sv.Provider != "" {
+			data["verification_provider"] = sv.Provider
+		}
+		if sv.URL != "" {
+			data["verification_url"] = sv.URL
+		}
+	}
+	return data
 }
 
 // extractHeaderValue extracts a custom header value from the email message

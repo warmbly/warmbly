@@ -62,6 +62,12 @@ export interface UniboxEmailDetail {
   body_plain: string;
   /** True when the stored body could not be read and body_plain is only the preview. */
   body_truncated?: boolean;
+  /** Optional read-only metadata on anti-spam sender-verification challenges for manual confirmation. */
+  sender_verification?: {
+    pending: boolean;
+    provider?: string;
+    url?: string;
+  };
 }
 
 export interface UniboxReplyHistory {

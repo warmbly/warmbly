@@ -303,7 +303,7 @@ func buildWebhookEventCatalog() []WebhookEventDescriptor {
 		{WebhookEventCampaignEmailOpened, WebhookCatCampaign, "A campaign email was opened."},
 		{WebhookEventCampaignEmailClicked, WebhookCatCampaign, "A link in a campaign email was clicked."},
 		{WebhookEventCampaignEmailBounced, WebhookCatCampaign, "A campaign email bounced."},
-		{WebhookEventCampaignReplyReceived, WebhookCatCampaign, "A contact replied to a campaign email."},
+		{WebhookEventCampaignReplyReceived, WebhookCatCampaign, "A reply landed on a campaign thread, including auto-replies and sender verification notices."},
 		{WebhookEventCampaignUnsubscribed, WebhookCatCampaign, "A contact unsubscribed from a campaign."},
 		{WebhookEventCampaignDeliverabilityWarning, WebhookCatCampaign, "A campaign entered the deliverability early-warning band."},
 		{WebhookEventCampaignAction, WebhookCatCampaign, "Deprecated, never delivered: the trigger of automations a campaign step runs."},

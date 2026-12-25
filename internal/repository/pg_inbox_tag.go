@@ -45,8 +45,10 @@ type InboxTagResult struct {
 	InputTokens int
 	// Actions is what the workspace's switches let this verdict do: "hold",
 	// "stop", "task", "suppress". Empty for a verdict that only labelled.
-	Actions   []string
-	CreatedAt time.Time
+	Actions []string
+	// Historical marks backfill/recheck runs that must not enqueue live verification holds.
+	Historical bool
+	CreatedAt  time.Time
 }
 
 type InboxTagRepository interface {
@@ -163,7 +165,14 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 				draft_skip_reason = EXCLUDED.draft_skip_reason,
 				status = 'complete',
 				updated_at = NOW()
-			RETURNING email_account_id, message_id, automated
+			RETURNING email_account_id, message_id, automated, kind, needs_review
+		), queued AS (
+			INSERT INTO unibox_sender_verifications (unibox_email_id)
+			SELECT ue.id FROM saved JOIN unibox_emails ue
+			  ON ue.email_id = saved.email_account_id AND ue.message_id = saved.message_id
+			WHERE NOT $22::boolean AND saved.kind = 'sender_verification' AND NOT saved.needs_review AND saved.message_id <> ''
+			  AND ue.folder NOT IN ('sent','drafts') AND ue.provider_folder NOT IN ('sent','drafts')
+			ON CONFLICT DO NOTHING
 		), dismissed AS (
 			UPDATE ai_thread_drafts d SET status = 'discarded', updated_at = NOW()
 			FROM saved, unibox_emails m
@@ -203,7 +212,7 @@ func (r *inboxTagRepository) Save(ctx context.Context, res *InboxTagResult) erro
 			res.OrganizationID, res.EmailAccountID, res.MessageID, res.ThreadID,
 			res.Kind, res.KindConfidence, res.KindSource, res.Intent, res.IntentConfidence,
 			res.Relevance, res.Priority, res.NeedsReview, res.ReviewReason, answers, labels, res.Model, res.InputTokens,
-			res.Automated, res.Campaign, res.ReturnDate, res.DraftSkipReason,
+			res.Automated, res.Campaign, res.ReturnDate, res.DraftSkipReason, res.Historical,
 		)
 		return err
 	})
