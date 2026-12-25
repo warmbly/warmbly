@@ -41,7 +41,6 @@ type Store interface {
 	DeclinePartnerPayment(context.Context, models.PartnerPayment) error
 	FinishPartnerDecline(context.Context, models.PartnerPayment) error
 	HoldPartnerPayment(ctx context.Context, invoiceID string) error
-	PartnerPaymentHeld(ctx context.Context, invoiceID string) (bool, error)
 	ClaimPartnerErasures(context.Context, int) ([]models.PartnerErasure, error)
 	FinishPartnerErasure(context.Context, uuid.UUID, string) error
 }

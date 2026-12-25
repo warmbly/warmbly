@@ -99,8 +99,8 @@ var Catalog = []EventDef{
 	},
 	{
 		Key: EventAffiliateCommission, Group: "Sales",
-		Label:       "Affiliate commission declined or needs review",
-		Description: "A commission was declined because the payer looks like the affiliate or the payment is disputed, or a dispute closed and the commission needs a decision.",
+		Label:       "Affiliate commission declined",
+		Description: "A commission was declined because the payer looks like the affiliate or the payment is disputed.",
 		Severity:    SeverityWarning,
 	},
 	{

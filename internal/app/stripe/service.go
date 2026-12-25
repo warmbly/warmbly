@@ -149,7 +149,6 @@ type PartnerAttribution interface {
 	RecordPayment(context.Context, models.PartnerPayment) error
 	RefundPayment(context.Context, uuid.UUID, string) error
 	HoldPayment(ctx context.Context, invoiceID string) error
-	ReviewPayment(ctx context.Context, invoiceID string) error
 }
 
 type stripeService struct {

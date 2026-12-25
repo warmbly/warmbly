@@ -82,7 +82,7 @@ func (s *Service) sendPayment(ctx context.Context, p models.PartnerPayment) erro
 		}
 		p.TransactionID = tx.ID
 		if !p.Refunded && p.DeclineReason == "" {
-			reason, err := s.selfReferral(ctx, p, tx.PartnerID)
+			reason, err := s.declineReason(ctx, p, tx.PartnerID)
 			if err != nil {
 				return err
 			}

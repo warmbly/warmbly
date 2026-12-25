@@ -34,7 +34,7 @@ var declineSummary = map[models.PartnerDecline]string{
 	models.PartnerDeclineCard:    "The payment used a card saved on the affiliate's own Warmbly account." + approveHint,
 	models.PartnerDeclineTaxID:   "The invoice carries the same business tax ID as the affiliate's own Warmbly account." + approveHint,
 	models.PartnerDeclineAddress: "The invoice has the same full billing address as the affiliate's own Warmbly account." + approveHint,
-	models.PartnerDeclineDispute: "The customer's bank disputed the payment. Losing the dispute for the full charge reverses the commission automatically. Any other outcome sends another alert so you can decide.",
+	models.PartnerDeclineDispute: "The customer's bank disputed the payment. Losing it for the full charge reverses the commission automatically. If you win or lose only part of it, approve the commission in Tolt if the affiliate should be paid.",
 }
 
 type commission struct {
@@ -43,8 +43,8 @@ type commission struct {
 	TransactionID string `json:"transaction_id"`
 }
 
-// selfReferral asks only whether the payer is the affiliate. Customers are never compared with each other.
-func (s *Service) selfReferral(ctx context.Context, p models.PartnerPayment, partnerID string) (models.PartnerDecline, error) {
+// declineReason asks whether the payment is disputed and the payer is the affiliate. Customers are never compared with each other.
+func (s *Service) declineReason(ctx context.Context, p models.PartnerPayment, partnerID string) (models.PartnerDecline, error) {
 	if partnerID == "" {
 		return "", nil
 	}
@@ -66,15 +66,20 @@ func (s *Service) selfReferral(ctx context.Context, p models.PartnerPayment, par
 		return "", err
 	}
 	var reason models.PartnerDecline
-	if sameEmail {
-		reason = models.PartnerDeclineEmail
-	} else if s.payers != nil {
+	if s.payers != nil {
 		if reason, err = s.payers.MatchPayer(ctx, p.InvoiceID, customers); err != nil {
 			return "", err
 		}
 	}
-	if reason == "" || reason == models.PartnerDeclineDispute {
+	// An earlier approval covers who the payer is, never a dispute.
+	if reason == models.PartnerDeclineDispute {
 		return reason, nil
+	}
+	if sameEmail {
+		reason = models.PartnerDeclineEmail
+	}
+	if reason == "" {
+		return "", nil
 	}
 	allowed, err := s.approvedBefore(ctx, p)
 	if err != nil || allowed {
@@ -141,18 +146,9 @@ func (s *Service) declineCommission(ctx context.Context, p models.PartnerPayment
 	return nil
 }
 
-// HoldPayment declines the commission on a disputed payment until the dispute closes.
+// HoldPayment declines the commission on a disputed payment. Its alert says what to do when the dispute closes.
 func (s *Service) HoldPayment(ctx context.Context, invoiceID string) error {
 	return s.store.HoldPartnerPayment(ctx, invoiceID)
-}
-
-// ReviewPayment asks for a manual decision on a held payment whose dispute did not end in a full loss.
-func (s *Service) ReviewPayment(ctx context.Context, invoiceID string) error {
-	held, err := s.store.PartnerPaymentHeld(ctx, invoiceID)
-	if err == nil && held {
-		s.notify("Affiliate commission needs review", "The dispute on this payment closed without a full loss. Approve its commission in Tolt if the affiliate should be paid.", invoiceID)
-	}
-	return err
 }
 
 func (s *Service) notify(title, summary, invoiceID string) {

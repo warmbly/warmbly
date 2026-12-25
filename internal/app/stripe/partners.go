@@ -271,9 +271,9 @@ func (s *stripeService) partnerDispute(ctx context.Context, disputeID string) er
 		return nil
 	}
 	switch d.Status {
-	case stripe.DisputeStatusNeedsResponse, stripe.DisputeStatusUnderReview, stripe.DisputeStatusLost, stripe.DisputeStatusWon:
+	case stripe.DisputeStatusNeedsResponse, stripe.DisputeStatusUnderReview, stripe.DisputeStatusLost:
 	default:
-		// An inquiry never took the money.
+		// A won dispute returned the money and an inquiry never took it.
 		return nil
 	}
 	invoices, err := invoicesPaidBy(ctx, d.PaymentIntent.ID)
@@ -299,15 +299,8 @@ func (s *stripeService) partnerDispute(ctx context.Context, disputeID string) er
 			}
 			continue
 		}
-		if d.Status != stripe.DisputeStatusWon {
-			if err := s.partners.HoldPayment(ctx, id); err != nil {
-				return err
-			}
-		}
-		if d.Status == stripe.DisputeStatusWon || d.Status == stripe.DisputeStatusLost {
-			if err := s.partners.ReviewPayment(ctx, id); err != nil {
-				return err
-			}
+		if err := s.partners.HoldPayment(ctx, id); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -1058,7 +1058,7 @@ If a declined commission is legitimate, approve it in Tolt. Later payments from 
 
 When a bank withdraws a disputed payment, Warmbly declines its commission. Losing the dispute for the full charge reverses the transaction, including a commission already paid out. If the dispute is won or only partly lost, the commission stays declined until someone approves it in Tolt.
 
-The [operator alert](./operator-notifications.mdx) `affiliate.commission_review` reports each declined commission and each closed dispute that needs a decision.
+The [operator alert](./operator-notifications.mdx) `affiliate.commission_review` reports each declined commission, why it was declined and when to approve it.
 
 After permanent account or workspace deletion, the backend clears the original name and replaces the email on the Tolt customer with a unique non-deliverable address. Billing references and payment records remain available to settle commissions and refunds. The cleanup runs asynchronously and retries if Tolt is unavailable.
 
