@@ -32,6 +32,7 @@ func newSyncTracker(seed *models.SyncState, emit func(models.SyncState) error) *
 	}
 	// A loaded checkpoint is not a completed pass in this worker incarnation.
 	t.state.TransportGeneration = uuid.Nil
+	t.state.ReachedAt = nil
 	if t.state.BackfillStatus == "" {
 		t.state.BackfillStatus = models.SyncBackfillPending
 	}
@@ -107,12 +108,25 @@ func (t *syncTracker) flush(now time.Time) {
 	if !t.dirty && now.Sub(t.lastSent) < syncStateHeartbeat {
 		return
 	}
-	if err := t.emit(t.state); err != nil {
+	if err := t.relay(now); err != nil {
 		log.Warn().Err(err).Msg("sync state relay failed")
 		return
 	}
 	t.dirty = false
 	t.lastSent = now
+}
+
+// relay publishes the state stamped later than the last report, a previous worker's included, at the millisecond Avro keeps.
+func (t *syncTracker) relay(now time.Time) error {
+	stamp := now.UTC().Truncate(time.Millisecond)
+	if last := t.state.ReportedAt; last != nil && !stamp.After(*last) {
+		stamp = last.Truncate(time.Millisecond).Add(time.Millisecond)
+	}
+	t.state.ReportedAt = &stamp
+	err := t.emit(t.state)
+	// One report carries it, confirmed or not: a stamp the consumer refused as ahead of its clock must not turn valid on a later report.
+	t.state.ReachedAt = nil
+	return err
 }
 
 // startBackfill fixes the window when the import first runs, so an operator

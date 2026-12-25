@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +24,10 @@ func (s *JobsService) HandleSyncState(ctx context.Context, e *models.JobEventSyn
 	}
 
 	recover := func(ctx context.Context, prev *repository.SyncStatePrior) error {
+		// A full pass the server answered after the last completed one disproves an outage too, mail left on budget or not.
+		if r := e.State.ReachedAt; r != nil && (e.State.LastSyncedAt == nil || r.After(*e.State.LastSyncedAt)) {
+			return s.resolveTransientMailErrors(ctx, e.EmailID, r, e.ReportGeneration)
+		}
 		if e.State.LastSyncedAt != nil && e.State.Deferred == 0 && e.State.BackfillCursor.GoogleRecovery == nil &&
 			(prev == nil || prev.LastSyncedAt == nil || !models.ValidMailTransportTime(*prev.LastSyncedAt, time.Now()) || e.State.LastSyncedAt.After(*prev.LastSyncedAt)) {
 			return s.resolveTransientMailErrors(ctx, e.EmailID, e.State.LastSyncedAt, e.State.TransportGeneration)
@@ -46,6 +51,10 @@ func (s *JobsService) HandleSyncState(ctx context.Context, e *models.JobEventSyn
 		if err == nil {
 			err = s.EmailSyncStateRepository.Put(ctx, e.UserID, e.EmailID, &e.State)
 		}
+	}
+	if errors.Is(err, repository.ErrSyncReportSuperseded) {
+		log.Info().Str("email_id", e.EmailID.String()).Msg("sync state report dropped: older than the stored one")
+		return nil
 	}
 	if err != nil {
 		if s.dropForDeletedMailbox(ctx, e.UserID, e.EmailID, err) {
@@ -124,7 +133,7 @@ func (s *JobsService) HandleSyncState(ctx context.Context, e *models.JobEventSyn
 	return nil
 }
 
-// transientMailErrorCodes are the errors a completed sync pass disproves.
+// transientMailErrorCodes are the errors a sync pass the server answered to its end disproves.
 // Anything that needs the user to act (credentials, domain authentication,
 // fair-use deactivation) is deliberately absent: those stay until the person
 // fixes them or reconnects the mailbox.
@@ -134,7 +143,7 @@ var transientMailErrorCodes = []string{
 	string(errx.MailErrorCodeNotFound),
 	// A NO/BAD the client has no dedicated error for. It is relayed as a
 	// temporary server error and never deactivates the mailbox, so a pass
-	// that completed afterwards disproves it like any other outage.
+	// answered afterwards disproves it like any other outage.
 	string(errx.MailErrorCodeImapUnknown),
 	string(errx.MailErrorCodeSendingTooFast),
 	string(errx.MailErrorCodeQuotaExceeded),
