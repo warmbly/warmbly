@@ -289,8 +289,16 @@ func (v *SMTPVerifier) Verify(ctx context.Context, email string) Result {
 	// bare or reserved name gets the SESSION rejected, and that rejection
 	// arrives on RCPT looking exactly like a dead mailbox.
 	if !isFQDN(v.cfg.HeloHost) {
+		// A role address is still flagged without the probe, so the campaign's
+		// risky toggle keeps deciding whether shared inboxes get mail.
+		if role {
+			res.Status = StatusRisky
+			res.SubStatus = SubStatusRole
+			res.Reason = "role address (shared inbox); mailbox not probed"
+			return res
+		}
 		res.Status = StatusUnknown
-		res.Reason = "smtp probe skipped: set EMAIL_VERIFY_HELO_HOST to a public fully-qualified hostname for this instance"
+		res.Reason = "smtp probe skipped: this instance does not probe mailboxes (EMAIL_VERIFY_SMTP_PROBE), or EMAIL_VERIFY_HELO_HOST is not a public fully-qualified hostname"
 		return res
 	}
 	probe := v.probeHosts(ctx, hosts, localpart, domain)

@@ -218,7 +218,7 @@ The first owner, either as a printed claim link or unattended from `WARMBLY_BOOT
 
 Everything, or core only (no tracking pixel, no websockets, no hosted forms, no portal). Core only leaves `TRACKING_DOMAIN`, `FORMS_DOMAIN` and `PORTAL_DOMAIN` unset, because naming a host nothing answers on is worse than naming none: campaign mail would ship links and an opt-out address pointing at a name that does not resolve. Sending still works, without open and click tracking, and every [unsubscribe link](../guides/unsubscribe.mdx) is served from `API_PUBLIC_URL`. Client connect links and shared reports are refused without the portal.
 
-Ports are checked for collisions before anything is written. Last, the update check, which is one outbound call to the GitHub releases API and the only outbound call this instance makes on its own. There is no telemetry in Warmbly.
+Ports are checked for collisions before anything is written. Last, the update check, which is one outbound call to the GitHub releases API. It is one of two outbound calls this instance makes on its own, each listed with its off switch on [data control](./data-control.mdx). There is no telemetry in Warmbly.
 
 </Step>
 
