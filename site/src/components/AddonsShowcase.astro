@@ -2,7 +2,7 @@
 import Icon from './Icon.astro';
 import SetupTrackScene from './scenes/mailboxes/SetupTrackScene.astro';
 import AccountsScene from './scenes/social/AccountsScene.astro';
-import { MAILBOXES_PER_DOMAIN, MAILBOX_INCREASE, channelList, mailboxPriceRange, money, socialPrice } from '../lib/addons';
+import { MAILBOXES_PER_DOMAIN, MAILBOX_INCREASE, channelList, linkedInAccounts, linkedInIncluded, mailboxPriceRange, money, socialPrice } from '../lib/addons';
 
 /**
  * Landing page section for the two things bought per unit inside the app:
@@ -23,7 +23,7 @@ const cards = [
     eyebrow: 'LinkedIn and social',
     title: 'Put LinkedIn in the same sequence as email.',
     text: `Connect ${channelList} accounts and add their steps to a campaign beside the email ones. A reply on any channel lands in the unified inbox and stops the sequence on all of them.`,
-    facts: ['1 free account on Business', `$${socialPrice.standard}/month per extra account`, 'LinkedIn lead search included'],
+    facts: [`${linkedInIncluded.grow} account on Grow, ${linkedInIncluded.business} on Business`, `$${socialPrice.standard}/month per extra account`, 'LinkedIn lead search included'],
     link: 'How social outreach works',
   },
 ];
@@ -32,10 +32,10 @@ const cards = [
   <div class="flex flex-wrap items-end justify-between gap-x-10 gap-y-6">
     <h2 class="max-w-3xl text-[36px] md:text-[58px] font-medium tracking-[-0.045em] leading-[1.04]">
       <span class="text-slate-400">More to send from.</span>
-      <span class="text-slate-900"> Mailboxes and social accounts, bought in the app.</span>
+      <span class="text-slate-900"> Mailboxes and LinkedIn accounts, bought in the app.</span>
     </h2>
     <p class="max-w-md text-[17px] md:text-[18px] leading-[1.55] text-slate-500 lg:pb-2">
-      Connect mailboxes you already have or buy new ones. On Business, your first social account is free.
+      Connect mailboxes you already have or buy new ones. Grow includes {linkedInAccounts(linkedInIncluded.grow)} and Business includes {linkedInIncluded.business}.
     </p>
   </div>
 

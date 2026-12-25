@@ -979,9 +979,9 @@ The [social accounts](../guides/social.mdx) routes (`/social/*`, see [social](./
 | `social_unpaid` | 402 | `POST /social/accounts/:id/resume` or `/resume-invites` on an account paused because its month went unpaid. Paying the month resumes the account. Any separate invitation pause stays in place. |
 | `store_managed_by_partner` | 403 | The workspace's seats are bought through its partner |
 | `social_mode_conflict` | 409 | Linking a GraphKit workspace while accounts Warmbly bills are connected. Remove them first |
-| `social_accept_required` | 409 | A paid connection requires `accept: true`. An account included with Business needs no charge acceptance. `details.quote` gives the price in `{"monthly_micros", "currency", "billed_by"}`, `billed_by` being `warmbly` or `linked_workspace` |
+| `social_accept_required` | 409 | A paid connection requires `accept: true`. An account included in the plan needs no charge acceptance. `details.quote` gives the price in `{"monthly_micros", "currency", "billed_by"}`, `billed_by` being `warmbly` or `linked_workspace` |
 | `social_session_expired` | 409 | The connection expired or was never paid for. Start a new one |
-| `social_state_conflict` | 409 | For an account update, read the account again and retry the change. For a new connection, finish or cancel any sign-in using the Business allowance and request a fresh quote before trying again |
+| `social_state_conflict` | 409 | For an account update, read the account again and retry the change. For a new connection, finish or cancel any sign-in using the plan's allowance and request a fresh quote before trying again |
 | `capability_unavailable` | 409 | The account cannot do that action on its channel (the provider has it switched off for the account, or a written voice note on an account with no voice). The `message` says why |
 | `licence_required` | 409 | The search needs an account with a Sales Navigator or Recruiter licence |
 | `search_limit_reached` | 409 | The account used its searches for the day; `usage.resets_at` says when they return |

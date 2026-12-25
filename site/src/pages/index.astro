@@ -13,8 +13,8 @@ import ProviderMarks from '../components/ProviderMarks.astro';
 import SocialMarks from '../components/SocialMarks.astro';
 import ChannelMark from '../components/scenes/social/Mark.astro';
 import PlanBenefits from '../components/PlanBenefits.astro';
-import { businessSocial, mailboxPrice, mailboxPriceRange, mailboxRate, sellsMailboxes, sellsSocial, socialLine, socialPrice } from '../lib/addons';
-import { businessBenefits } from '../lib/plans';
+import { includedLinkedIn, mailboxPrice, mailboxPriceRange, mailboxRate, sellsMailboxes, sellsSocial, socialLine, socialPrice } from '../lib/addons';
+import { businessBenefits, growBenefits } from '../lib/plans';
 import AutomationsShowcase from '../components/AutomationsShowcase.astro';
 import LeadFinderShowcase from '../components/LeadFinderShowcase.astro';
 
@@ -62,6 +62,7 @@ const plans = [
     cta: 'Get started',
     href: 'https://app.warmbly.com/auth/register?plan=grow',
     highlight: false,
+    included: growBenefits,
     sendsPerDay: 3000,
     save: '$216',
     meter: 76,
@@ -164,7 +165,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
           Star on GitHub
         </a>
       </div>
-      <p class="mt-5 text-[13.5px] text-slate-500">14-day free trial · No credit card · Plans from $29 a month · <ProviderMarks size={12} class="mr-1" /><a href="/mailboxes/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month in year one</a> · <SocialMarks size={12} class="mr-1" /><a href="/social/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">1 free social account on Business</a></p>
+      <p class="mt-5 text-[13.5px] text-slate-500">14-day free trial · No credit card · Plans from $29 a month · <ProviderMarks size={12} class="mr-1" /><a href="/mailboxes/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">Mailboxes from {mailboxPriceRange} a month in year one</a> · <SocialMarks size={12} class="mr-1" /><a href="/social/" class="underline decoration-slate-300 underline-offset-[3px] transition-colors hover:text-slate-900">LinkedIn accounts included from Grow</a></p>
     </div>
 
     <div class="container-page mt-14 md:mt-20">
@@ -234,7 +235,7 @@ const softwareJsonLd = softwareApplicationJsonLd();
             <span class="text-slate-900"> Pay for what you send.</span>
           </h2>
           <p class="mt-5 max-w-2xl text-[17px] md:text-[19px] leading-[1.55] text-slate-500">
-            Every paid plan includes warmup, a unified inbox and analytics. Grow adds the CRM and API. {businessSocial}
+            Every paid plan includes warmup, a unified inbox and analytics. Grow adds the CRM and API. {includedLinkedIn}
           </p>
         </div>
 

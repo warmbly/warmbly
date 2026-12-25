@@ -6,7 +6,7 @@ import type { QuotePayment } from "@/lib/api/models/app/store/Store";
 
 export type SocialChannel = "linkedin" | "instagram" | "whatsapp" | "telegram" | "facebook";
 export type SocialMode = "none" | "managed" | "linked";
-export type SocialTier = "standard" | "agency" | "agency_pro";
+export type SocialTier = "standard" | "agency" | "agency_pro" | "enterprise";
 export type SocialBuyBlocked = "plan_required" | "partner_managed";
 
 export interface SocialStatus {

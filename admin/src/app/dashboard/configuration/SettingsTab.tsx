@@ -1472,7 +1472,7 @@ function StorePricingGroup({
             <NumberRow
                 id="store-social-seat"
                 label="Social account price ($ per month)"
-                help="Monthly rate per paid account on any channel outside the agency plans. Business includes one account per workspace and pays this rate for each extra account. Linked workspaces pay GraphKit directly."
+                help="Monthly rate per paid account on any channel outside the agency and Enterprise plans. Grow includes 1 account per workspace and Business includes 5; each extra account pays this rate. Linked workspaces pay GraphKit directly."
                 range={`Between $0 and $${SOCIAL_USD_MAX}.`}
                 value={store.socialSeat}
                 onChange={(v) => onChange({ ...store, socialSeat: v })}
@@ -1493,8 +1493,8 @@ function StorePricingGroup({
             />
             <NumberRow
                 id="store-social-agency-pro"
-                label="Social account price on Agency Pro ($ per month)"
-                help="The same price for workspaces on the Agency Pro plan, and the client workspaces of an Agency Pro."
+                label="Social account price on Agency Pro and Enterprise ($ per month)"
+                help="The same price for workspaces on the Agency Pro plan, the client workspaces of an Agency Pro, and Enterprise workspaces."
                 range={`Between $0 and $${SOCIAL_USD_MAX}.`}
                 value={store.socialAgencyPro}
                 onChange={(v) => onChange({ ...store, socialAgencyPro: v })}

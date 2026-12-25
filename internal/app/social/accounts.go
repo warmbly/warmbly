@@ -3,6 +3,7 @@ package social
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -105,7 +106,7 @@ func (s *Service) accountView(ctx context.Context, a *models.SocialAccount) *Acc
 // Show the next renewal price after a plan change or removal without rewriting the previous payment.
 func (s *Service) applySeatPrices(ctx context.Context, orgID uuid.UUID, accounts []*Account) {
 	var price *Price
-	var first uuid.UUID
+	var included []uuid.UUID
 	for _, a := range accounts {
 		if a.Billing.Mode != models.SocialBillingStore || a.Status == graphkit.SocialRemoved || a.Billing.PaidThrough == nil {
 			continue
@@ -116,14 +117,14 @@ func (s *Service) applySeatPrices(ctx context.Context, orgID uuid.UUID, accounts
 		}
 		if price == nil {
 			var err error
-			price, first, err = s.seatPricing(ctx, orgID)
+			price, included, err = s.seatPricing(ctx, orgID)
 			if err != nil {
 				log.Warn().Err(err).Str("org_id", orgID.String()).Msg("social: showing recorded account prices")
 				return
 			}
 		}
 		monthly := price.MonthlyMicros
-		if a.ID == first {
+		if slices.Contains(included, a.ID) {
 			monthly, a.Billing.Included = 0, true
 		}
 		a.Billing.MonthlyMicros = &monthly

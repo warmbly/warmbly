@@ -49,7 +49,7 @@ import { AUTH_METHOD_LABEL, CHANNELS, channelLabel, orderedCatalog } from "@/lib
 import { acceptQuoteMicros, attemptsRemaining, checkoutUrl, socialErrorCode, socialErrorMessage } from "@/lib/social/errors";
 import { cn } from "@/lib/utils";
 import ChannelMark from "./ChannelMark";
-import { Avatar, LicenceChips, TIER_LABEL } from "./parts";
+import { Avatar, LicenceChips, TIER_LABEL, includedAccounts } from "./parts";
 
 type Step = "channel" | "price" | "ack" | "sign_in" | "verify" | "done" | "failed";
 const ORDER: Step[] = ["channel", "price", "ack", "sign_in", "verify", "done", "failed"];
@@ -595,7 +595,7 @@ function PriceStep({
     const rate = status?.price.included_accounts ? "Additional account" : `${TIER_LABEL[tier] ?? tier} pricing`;
     let priceLabel = `${rate} · ${fmtMonthly(monthly)}`;
     if (free) priceLabel = status?.mode === "linked" ? "Billed by your GraphKit workspace" : "No charge on this instance";
-    if (included) priceLabel = "Included with Business";
+    if (included) priceLabel = "Included in your plan";
     const plan = payment ? paymentPlan(payment, payment.balance_micros, due) : null;
     const paidHow = plan && due ? balanceLine(plan, due) : null;
 
@@ -618,7 +618,7 @@ function PriceStep({
                 </div>
                 {included && (
                     <p className="mt-2 text-[11.5px] text-slate-500 leading-snug">
-                        Business covers one account across all channels. If you switch plans, the new rate applies at the next renewal.
+                        {status?.price.included_accounts ? `Your plan includes ${includedAccounts(status.price.included_accounts)}, and any channel counts as one. ` : ""}If you switch plans, the new rate applies at the next renewal.
                     </p>
                 )}
                 {!free && (

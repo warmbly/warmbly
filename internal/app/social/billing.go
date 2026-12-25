@@ -26,8 +26,7 @@ const unpaidRemovalRetry = 3 * time.Minute
 
 // FirstSeatAt implements store.Social.
 func (s *Service) FirstSeatAt(ctx context.Context, orgID uuid.UUID) (*time.Time, error) {
-	_, started, err := s.Repo.FirstSeat(ctx, orgID)
-	return started, err
+	return s.Repo.FirstSeatAt(ctx, orgID)
 }
 
 // OrgsWithSeats implements store.Social.
@@ -86,13 +85,11 @@ func (s *Service) SeatsDue(ctx context.Context, orgID uuid.UUID, dueBefore time.
 	if err != nil || len(rows) == 0 {
 		return store.SeatBatch{}, err
 	}
-	price, first, err := s.seatPricing(ctx, orgID)
+	price, included, err := s.seatPricing(ctx, orgID)
 	if err != nil {
 		return store.SeatBatch{}, err
 	}
-	if first != uuid.Nil {
-		rows = slices.DeleteFunc(rows, func(a models.SocialAccount) bool { return a.ID == first })
-	}
+	rows = slices.DeleteFunc(rows, func(a models.SocialAccount) bool { return slices.Contains(included, a.ID) })
 	return seatBatch(rows, func(*models.SocialAccount) int64 { return price.MonthlyMicros }), nil
 }
 
