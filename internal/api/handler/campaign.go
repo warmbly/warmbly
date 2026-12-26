@@ -313,6 +313,11 @@ func (h *Handler) UpdateCampaign(c *gin.Context) {
 		return
 	}
 
+	if xerr := h.campaignStatusAllowed(c, *orgID, id, &data); xerr != nil {
+		errx.JSON(c, xerr)
+		return
+	}
+
 	resp, err := h.CampaignService.Update(c.Request.Context(), orgID.String(), id, &data)
 	if err != nil {
 		errx.JSON(c, err)
@@ -325,6 +330,28 @@ func (h *Handler) UpdateCampaign(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, resp)
+}
+
+// campaignStatusAllowed holds a status write to the start route's permission unless it only stops the campaign:
+// the platform restarts some of the other states by itself, so they count as starting too.
+func (h *Handler) campaignStatusAllowed(c *gin.Context, orgID uuid.UUID, id string, data *models.UpdateCampaign) *errx.Error {
+	if data.Status == nil || *data.Status == "paused" || *data.Status == "draft" {
+		return nil
+	}
+	denied := h.hasAccess(c, models.PermSendCampaigns, models.APIPermSendCampaigns)
+	if denied == nil {
+		return nil
+	}
+	// A client sending the whole campaign back repeats its status; that is not a change, so it is dropped.
+	current, xerr := h.CampaignService.Get(c.Request.Context(), orgID.String(), id)
+	if xerr != nil {
+		return xerr
+	}
+	if current.Status != *data.Status {
+		return denied
+	}
+	data.Status = nil
+	return nil
 }
 
 // DeleteCampaign permanently removes a campaign of the current organization.
