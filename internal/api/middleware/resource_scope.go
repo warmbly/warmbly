@@ -116,6 +116,11 @@ var scopeActionRoutes = map[string]ScopeAction{
 	"POST /v1/campaigns/:id/stop":                                       {models.PermSendCampaigns, ScopeCheckCampaignParam},
 }
 
+// scopeActionAlternatives are action routes a second permission also opens.
+var scopeActionAlternatives = map[string]models.OrganizationPermission{
+	"POST /v1/campaigns/:id/stop": models.PermManageCampaigns,
+}
+
 // ScopeAwareRoutes lists grant-aware and target-authorized routes for the route-table test.
 func ScopeAwareRoutes() []string {
 	out := make([]string, 0, len(scopeAwareRoutes)+len(organizationPolicyRoutes)+len(scopeActionRoutes))
@@ -183,7 +188,7 @@ func (h *Handler) ResourceScopeGate() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		if acts && !scope.CanAct(action.Perm) {
+		if acts && !scope.CanAct(action.Perm) && !scope.CanAct(scopeActionAlternatives[route]) {
 			errx.JSON(c, errScopeActionRefused)
 			c.Abort()
 			return

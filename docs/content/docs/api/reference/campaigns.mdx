@@ -964,7 +964,7 @@ A campaign whose email step has nothing in either body is refused with `empty_st
 
 `POST /campaigns/:id/stop`
 
-Stop (pause) an active campaign. **Scope** `SEND_CAMPAIGNS` · **Org permission** `send_campaigns`.
+Stop (pause) an active campaign. **Scope** `SEND_CAMPAIGNS` or `WRITE_CAMPAIGNS` · **Org permission** `send_campaigns` or `manage_campaigns`, matching the scope.
 
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |
@@ -982,7 +982,8 @@ Stop (pause) an active campaign. **Scope** `SEND_CAMPAIGNS` · **Org permission*
 
 Applies one action to up to 100 campaigns in a single call. Each campaign goes through the same path as its single route ([start](#start-a-campaign), [stop](#stop-a-campaign), [delete](#delete-a-campaign)), with the same checks and side effects, and one campaign failing does not stop the others.
 
-- Start and stop: **Scope** `SEND_CAMPAIGNS` and `BULK_CAMPAIGNS` · **Org permission** `send_campaigns`.
+- Start: **Scope** `SEND_CAMPAIGNS` and `BULK_CAMPAIGNS` · **Org permission** `send_campaigns`.
+- Stop: **Scope** `BULK_CAMPAIGNS` with `SEND_CAMPAIGNS` or `WRITE_CAMPAIGNS` · **Org permission** `send_campaigns` or `manage_campaigns`, matching the scope.
 - Delete: **Scope** `WRITE_CAMPAIGNS` and `BULK_CAMPAIGNS` · **Org permission** `manage_campaigns`.
 
 | Field | Type | Required | Description |

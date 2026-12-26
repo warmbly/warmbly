@@ -1283,7 +1283,7 @@ Turning on two-factor authentication (`POST /auth/2fa/enroll/start` and `/confir
 
 #### Member access scope
 
-A member restricted to [selected resources](../guides/team-roles.mdx#access-scope), and any API key or OAuth app acting for one, reaches only the routes that filter to their grants, and writes only through a [client role](../guides/team-roles.mdx#client-roles) that acts in scope. The scope's own refusals:
+A member restricted to [selected resources](../guides/team-roles.mdx#access-scope), and any API key or OAuth app acting for one, reaches only the routes that filter to their grants, and writes only through a [role that allows changes there](../guides/team-roles.mdx#roles-for-selected-resources). The scope's own refusals:
 
 | `code` | Status | Meaning |
 |--------|--------|---------|

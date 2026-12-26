@@ -6650,7 +6650,7 @@
       "post": {
         "operationId": "campaigns_stop",
         "summary": "Stop a campaign",
-        "description": "Pause an active campaign. Scope SEND_CAMPAIGNS, org permission send_campaigns.",
+        "description": "Pause an active campaign. Scope SEND_CAMPAIGNS or WRITE_CAMPAIGNS, org permission send_campaigns or manage_campaigns.",
         "tags": [
           "campaigns"
         ],

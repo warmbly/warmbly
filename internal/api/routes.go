@@ -639,7 +639,10 @@ func Run(
 			emails := protected.Group("/emails")
 			emails.Use(m.RateLimitMiddleware(models.RateLimitWrite), middleware.UUIDParams("id"))
 			{
-				emails.GET("", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadEmails), h.EmailsSearch)
+				// The inbox names, filters and replies by mailbox, so inbox access opens the list too.
+				emails.GET("", m.RequireOneAccess(
+					middleware.AccessGrant{OrgPerm: models.PermViewCampaigns, APIPerm: models.APIPermReadEmails},
+					middleware.AccessGrant{OrgPerm: models.PermAccessUnibox, APIPerm: models.APIPermReadEmails}), h.EmailsSearch)
 				// A managed workspace's per-mailbox enablement, read-only; its partner sets it.
 				emails.GET("/partner", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadEmails), h.WorkspacePartnerMailboxes)
 				emails.GET("/:id", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadEmails), middleware.RequireEmailAccountParam("id"), h.GetEmail)
@@ -1051,13 +1054,17 @@ func Run(
 				campaigns.PUT("/:id/placement-monitor", m.RequireOrganization(), m.RequireAccess(models.PermSendCampaigns, models.APIPermSendCampaigns), h.PutPlacementMonitor)
 				campaigns.DELETE("/:id/placement-monitor", m.RequireOrganization(), m.RequireAccess(models.PermSendCampaigns, models.APIPermSendCampaigns), h.DeletePlacementMonitor)
 
-				// Campaign start/stop
+				// Campaign start/stop: starting takes the send permission, pausing either that or campaign management.
 				// Bulk lifecycle: each campaign goes through the single route's checks and answers in its own row.
 				campaigns.POST("/bulk/start", m.RequireOrganization(), m.RequireAccess(models.PermSendCampaigns, models.APIPermSendCampaigns|models.APIPermBulkCampaigns), h.BulkStartCampaigns)
-				campaigns.POST("/bulk/stop", m.RequireOrganization(), m.RequireAccess(models.PermSendCampaigns, models.APIPermSendCampaigns|models.APIPermBulkCampaigns), h.BulkStopCampaigns)
+				campaigns.POST("/bulk/stop", m.RequireOrganization(), m.RequireOneAccess(
+					middleware.AccessGrant{OrgPerm: models.PermSendCampaigns, APIPerm: models.APIPermSendCampaigns | models.APIPermBulkCampaigns},
+					middleware.AccessGrant{OrgPerm: models.PermManageCampaigns, APIPerm: models.APIPermWriteCampaigns | models.APIPermBulkCampaigns}), h.BulkStopCampaigns)
 				campaigns.POST("/bulk/delete", m.RequireOrganization(), m.RequireAccess(models.PermManageCampaigns, models.APIPermWriteCampaigns|models.APIPermBulkCampaigns), h.BulkDeleteCampaigns)
 				campaigns.POST("/:id/start", m.RequireOrganization(), m.RequireAccess(models.PermSendCampaigns, models.APIPermSendCampaigns), h.StartCampaign)
-				campaigns.POST("/:id/stop", m.RequireOrganization(), m.RequireAccess(models.PermSendCampaigns, models.APIPermSendCampaigns), h.StopCampaign)
+				campaigns.POST("/:id/stop", m.RequireOrganization(), m.RequireOneAccess(
+					middleware.AccessGrant{OrgPerm: models.PermSendCampaigns, APIPerm: models.APIPermSendCampaigns},
+					middleware.AccessGrant{OrgPerm: models.PermManageCampaigns, APIPerm: models.APIPermWriteCampaigns}), h.StopCampaign)
 				campaigns.GET("/:id/logs", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadCampaigns), h.GetCampaignLogs)
 				// Today's sending plan: derived through the scheduler's gates on
 				// every read, never stored.
