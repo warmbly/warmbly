@@ -13,7 +13,9 @@ Most read routes require the **Read emails** scope and write routes require the 
 
 Returns the organization's connected mailboxes, newest first, with cursor pagination.
 
-Auth: **Scope** `READ_EMAILS` · **Org permission** `view_campaigns` or `access_unibox`
+Auth: **Scope** `READ_EMAILS` · **Org permission** `view_campaigns`
+
+Inbox access lists mailboxes too, with **Scope** `READ_UNIBOX` · **Org permission** `access_unibox`. Each mailbox then carries only `id`, `email`, `name`, `send_as_email`, `reply_to`, `signature_plain`, `signature_html`, `signature_sync`, `provider`, `mail_host`, `avatar_url`, `status`, `timezone` and `tags`: its sending, tracking, authentication and warmup settings are left out.
 
 | Parameter | In | Type | Description |
 |-----------|----|------|-------------|

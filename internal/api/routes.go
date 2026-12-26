@@ -639,10 +639,10 @@ func Run(
 			emails := protected.Group("/emails")
 			emails.Use(m.RateLimitMiddleware(models.RateLimitWrite), middleware.UUIDParams("id"))
 			{
-				// The inbox names, filters and replies by mailbox, so inbox access opens the list too.
+				// The inbox names, filters and replies by mailbox, so inbox access lists them too, without their settings.
 				emails.GET("", m.RequireOneAccess(
 					middleware.AccessGrant{OrgPerm: models.PermViewCampaigns, APIPerm: models.APIPermReadEmails},
-					middleware.AccessGrant{OrgPerm: models.PermAccessUnibox, APIPerm: models.APIPermReadEmails}), h.EmailsSearch)
+					middleware.AccessGrant{OrgPerm: models.PermAccessUnibox, APIPerm: models.APIPermReadUnibox}), h.EmailsSearch)
 				// A managed workspace's per-mailbox enablement, read-only; its partner sets it.
 				emails.GET("/partner", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadEmails), h.WorkspacePartnerMailboxes)
 				emails.GET("/:id", m.RequireAccess(models.PermViewCampaigns, models.APIPermReadEmails), middleware.RequireEmailAccountParam("id"), h.GetEmail)

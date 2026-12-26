@@ -25,7 +25,7 @@ All paths below are relative to the versioned base URL `https://api.warmbly.com/
 - `GET /auth/me` and `/unibox/overview` include only categories applied to messages in accessible mailboxes for restricted members. Unrestricted members keep the workspace category registry. Inbox access is mailbox-based: granting a shared mailbox exposes its conversations from other campaigns too.
 - `GET /unibox/overview` includes `drafts`, the distinct conversation count across mailbox drafts and visible pending inbox-agent replies, scoped to accessible mailboxes. Older servers omit this field; during rolling upgrades the dashboard uses their mailbox-only Drafts count until it is available.
 - `GET /unibox/thread/labels` checks for a message in the selected organization and effective mailbox allowlist before listing labels. Unknown, cross-workspace and inaccessible threads have the same `404`. An accessible thread with no labels returns an empty list.
-- `GET /emails` needs `view_campaigns` or `access_unibox` from the member, because the inbox names and filters conversations by mailbox. It resolves a pagination cursor only inside the selected organization and effective mailbox allowlist. A cursor outside either boundary does not supply a timestamp for pagination.
+- `GET /emails` answers with full mailbox records for `READ_EMAILS` (**View campaigns**), and with [identity fields only](./reference/mailboxes.mdx#list-mailboxes) for `READ_UNIBOX` (**Use unified inbox**), because the inbox names and filters conversations by mailbox. It resolves a pagination cursor only inside the selected organization and effective mailbox allowlist. A cursor outside either boundary does not supply a timestamp for pagination.
 
 Workspace creation and limit-request routes are exceptions to the route-wide refusal described above: they authorize the account or target workspace in the service. `POST /organization` refuses accounts whose memberships are all restricted with `403` `member_access_restricted`, unless they are instance administrators. Accounts with no memberships or at least one unrestricted membership remain subject to the existing creation limits. Submitting or listing `/organization/:orgId/limit-requests`, and deleting `/limit-requests/:id`, requires an unrestricted membership in the request's target organization. Switching the selected workspace does not bypass these checks.
 
@@ -45,7 +45,7 @@ These checks use existing grants on hosted and self-hosted instances and need no
 
 | Method | Path | API Permission |
 |--------|------|----------------|
-| GET | `/emails` | `READ_EMAILS` |
+| GET | `/emails` | `READ_EMAILS`, or `READ_UNIBOX` without mailbox settings |
 | GET | `/emails/:id` | `READ_EMAILS` |
 | PATCH | `/emails/:id` | `WRITE_EMAILS` |
 | PATCH | `/emails/tags` | `WRITE_EMAILS` |

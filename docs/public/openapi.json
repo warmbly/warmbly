@@ -2631,7 +2631,7 @@
       "get": {
         "operationId": "mailboxes_list",
         "summary": "List mailboxes",
-        "description": "Returns the organization's connected mailboxes, newest first, with cursor pagination.",
+        "description": "Returns the organization's connected mailboxes, newest first, with cursor pagination. Scope READ_EMAILS with org permission view_campaigns returns full records. Scope READ_UNIBOX with org permission access_unibox returns only id, email, name, send_as_email, reply_to, signature_plain, signature_html, signature_sync, provider, mail_host, avatar_url, status, timezone and tags.",
         "tags": [
           "mailboxes"
         ],
@@ -2688,7 +2688,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MailboxList"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MailboxList"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InboxMailboxList"
+                    }
+                  ]
                 }
               }
             }
@@ -6650,7 +6657,7 @@
       "post": {
         "operationId": "campaigns_stop",
         "summary": "Stop a campaign",
-        "description": "Pause an active campaign. Scope SEND_CAMPAIGNS or WRITE_CAMPAIGNS, org permission send_campaigns or manage_campaigns.",
+        "description": "Pause an active campaign. Scope SEND_CAMPAIGNS with org permission send_campaigns, or scope WRITE_CAMPAIGNS with org permission manage_campaigns.",
         "tags": [
           "campaigns"
         ],
@@ -67650,6 +67657,86 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Mailbox"
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "data",
+          "pagination"
+        ]
+      },
+      "InboxMailbox": {
+        "type": "object",
+        "description": "A mailbox as inbox access alone sees it, without its sending, tracking, authentication or warmup settings.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "send_as_email": {
+            "type": "string"
+          },
+          "reply_to": {
+            "type": "string"
+          },
+          "signature_plain": {
+            "type": "string"
+          },
+          "signature_html": {
+            "type": "string"
+          },
+          "signature_sync": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "mail_host": {
+            "type": "string"
+          },
+          "avatar_url": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "provider",
+          "status"
+        ]
+      },
+      "InboxMailboxList": {
+        "type": "object",
+        "description": "A page of mailboxes without their settings.",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboxMailbox"
             }
           },
           "pagination": {
