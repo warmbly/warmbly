@@ -52,7 +52,7 @@ export function roleScopeSafe(permissions: number, actsInScope: boolean): boolea
 export const SCOPE_STEP_ACTIONS: ReadonlySet<string> = new Set(["wait", "end"]);
 
 export interface ClientRolePreset {
-    key: "client_view" | "client_reply" | "client_campaigns";
+    key: "client_view" | "client_reply" | "client_campaigns" | "inbox_teammate";
     name: string;
     summary: string;
     color: string;
@@ -60,7 +60,7 @@ export interface ClientRolePreset {
     acts_in_scope: boolean;
 }
 
-/** One-click roles for clients, created in the workspace the first time one is picked. */
+/** One-click roles for members limited to selected resources, created in the workspace the first time one is picked. */
 export const CLIENT_ROLE_PRESETS: readonly ClientRolePreset[] = [
     {
         key: "client_view",
@@ -84,6 +84,14 @@ export const CLIENT_ROLE_PRESETS: readonly ClientRolePreset[] = [
         summary: "Everything in can reply, plus editing the shared campaigns' steps and schedule and starting or pausing them.",
         color: "#10b981",
         permissions: SCOPE_ACTION_PERMISSIONS,
+        acts_in_scope: true,
+    },
+    {
+        key: "inbox_teammate",
+        name: "Inbox teammate",
+        summary: "Reads, replies, labels, archives and snoozes in the selected mailboxes. Sees no campaigns or analytics.",
+        color: "#8b5cf6",
+        permissions: PERMISSION_BITS.ACCESS_UNIBOX,
         acts_in_scope: true,
     },
 ];
