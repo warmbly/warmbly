@@ -411,12 +411,17 @@ type AccessGrant struct {
 func (h *Handler) RequireOneAccess(first AccessGrant, others ...AccessGrant) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		for _, g := range others {
-			if h.holdsAccess(c, g) {
+			if actsInScope(c, g.OrgPerm) && h.holdsAccess(c, g) {
 				h.RequireAccess(g.OrgPerm, g.APIPerm)(c)
 				return
 			}
 		}
 		// The first grant answers for the refusal too.
+		if !actsInScope(c, first.OrgPerm) {
+			errx.JSON(c, errScopeActionRefused)
+			c.Abort()
+			return
+		}
 		h.RequireAccess(first.OrgPerm, first.APIPerm)(c)
 	}
 }

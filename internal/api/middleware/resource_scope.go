@@ -198,6 +198,17 @@ func (h *Handler) ResourceScopeGate() gin.HandlerFunc {
 	}
 }
 
+// actsInScope reports whether a restricted member may write to this route with perm, so one grant
+// answers for the credential, the role and the scope together. Reads and unrestricted callers pass.
+func actsInScope(c *gin.Context, perm models.OrganizationPermission) bool {
+	scope := GetResourceScope(c)
+	if scope == nil {
+		return true
+	}
+	_, acts := scopeActionRoutes[c.Request.Method+" "+c.FullPath()]
+	return !acts || scope.CanAct(perm)
+}
+
 // grantList is a restricted member's grants as an allowlist, which is never empty.
 func grantList(ids []uuid.UUID) []uuid.UUID {
 	if len(ids) == 0 {
