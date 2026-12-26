@@ -29132,7 +29132,7 @@
       "post": {
         "operationId": "mailbox_grants_check",
         "summary": "Check an admin grant",
-        "description": "Verifies the grant now, restarts its stopped mailboxes when it passes, and adds the tenant's new domains to domains when covers_tenant is true. A refusal marks the grant invalid. Safe to repeat. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
+        "description": "Verifies the grant now, restarts its stopped mailboxes when it passes, and adds the tenant's new domains to domains when covers_tenant is true, looking at up to about 10,000 accounts. A refusal marks the grant invalid. Safe to repeat. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -29231,7 +29231,7 @@
       "get": {
         "operationId": "mailbox_grants_users",
         "summary": "List a grant's directory",
-        "description": "The granted directory, read live from Google or Microsoft on every call, each user marked enabled and connected; upgrade marks a mailbox here on its own sign-in that connecting moves onto the grant. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
+        "description": "The granted directory, read live from Google or Microsoft on every call (up to about 10,000 accounts), each user marked enabled and connected; upgrade marks a mailbox here on its own sign-in that connecting moves onto the grant. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
