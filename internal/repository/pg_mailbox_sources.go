@@ -23,8 +23,9 @@ type DomainGrantRepository interface {
 	// GetByID skips the organization; the caller checks it against the mailbox.
 	GetByID(ctx context.Context, id uuid.UUID) (*models.DomainGrant, error)
 	SetStatus(ctx context.Context, id uuid.UUID, status, lastError string) error
-	// AddDomains widens a grant that covers its whole tenant; any other grant is left as it is.
-	AddDomains(ctx context.Context, id uuid.UUID, domains []string) error
+	// AddDomains widens a grant that covers its whole tenant. It reports false, and changes nothing, for any other
+	// grant and for one deleted meanwhile.
+	AddDomains(ctx context.Context, id uuid.UUID, domains []string) (bool, error)
 	// SettleCoverage marks grants an older release recorded from an administrator's proof as covering their tenant.
 	SettleCoverage(ctx context.Context) error
 	// Delete removes the grant and returns the mailboxes it connected.
@@ -135,15 +136,16 @@ func (r *domainGrantRepository) SetStatus(ctx context.Context, id uuid.UUID, sta
 	return nil
 }
 
-func (r *domainGrantRepository) AddDomains(ctx context.Context, id uuid.UUID, domains []string) error {
+func (r *domainGrantRepository) AddDomains(ctx context.Context, id uuid.UUID, domains []string) (bool, error) {
 	query := `UPDATE mailbox_domain_grants
 		SET domains = ARRAY(SELECT DISTINCT d FROM unnest(domains || $2::text[]) AS d ORDER BY d), updated_at = now()
 		WHERE id = $1 AND covers_tenant`
-	if _, err := r.DB.Exec(ctx, query, id, domains); err != nil {
+	tag, err := r.DB.Exec(ctx, query, id, domains)
+	if err != nil {
 		db.CaptureError(err, query, nil, "exec")
-		return err
+		return false, err
 	}
-	return nil
+	return tag.RowsAffected() > 0, nil
 }
 
 func (r *domainGrantRepository) SettleCoverage(ctx context.Context) error {

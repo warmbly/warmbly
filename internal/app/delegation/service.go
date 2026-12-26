@@ -777,9 +777,14 @@ func (s *Service) widen(ctx context.Context, g *models.DomainGrant, seen []strin
 	if len(added) == 0 {
 		return nil
 	}
-	if err := s.repo.AddDomains(ctx, g.ID, added); err != nil {
+	widened, err := s.repo.AddDomains(ctx, g.ID, added)
+	if err != nil {
 		log.Warn().Err(err).Str("grant_id", g.ID.String()).Msg("delegation: recording a grant's new domains failed")
 		return errx.InternalError()
+	}
+	// Deleted or narrowed since it was read: the new domains are not this workspace's to see.
+	if !widened {
+		return nil
 	}
 	g.Domains = append(slices.Clone(g.Domains), added...)
 	slices.Sort(g.Domains)

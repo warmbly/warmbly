@@ -44,8 +44,10 @@ type ConsentState struct {
 	ReturnOrigin string `json:"return_origin,omitempty"`
 	// Tenant is the only organization that may consent, when one is named. ReturnURL is where a purchased mailbox's
 	// tenant consent goes back to.
-	Tenant    string `json:"tenant,omitempty"`
-	ReturnURL string `json:"return_url,omitempty"`
+	Tenant string `json:"tenant,omitempty"`
+	// GrantID is the Microsoft grant being approved again, which must still be there at the finish.
+	GrantID   *uuid.UUID `json:"grant_id,omitempty"`
+	ReturnURL string     `json:"return_url,omitempty"`
 	// Owned marks a tenant consent the workspace started for its own tenant, recorded as not purchased.
 	Owned bool `json:"owned,omitempty"`
 }
@@ -393,7 +395,7 @@ func (s *Service) StartMicrosoft(ctx context.Context, orgID, userID uuid.UUID, g
 		if g.Provider != models.GrantProviderMicrosoft {
 			return "", "", errx.ErrNotFound
 		}
-		st.Tenant = g.Tenant
+		st.Tenant, st.GrantID = g.Tenant, grantID
 	}
 	if err := s.states.Put(ctx, "mailbox_grant_state:"+state, st, stateTTL); err != nil {
 		return "", "", errx.InternalError()
@@ -416,6 +418,11 @@ func (s *Service) FinishMicrosoft(ctx context.Context, orgID, userID uuid.UUID, 
 	st, xerr := s.takeState(ctx, microsoftStatePrefix, state, orgID, userID)
 	if xerr != nil {
 		return nil, xerr
+	}
+	if st.GrantID != nil {
+		if _, xerr := s.get(ctx, orgID, *st.GrantID); xerr != nil {
+			return nil, xerr
+		}
 	}
 	tenant, xerr := s.microsoftAdminTenant(ctx, code, st)
 	if xerr != nil {

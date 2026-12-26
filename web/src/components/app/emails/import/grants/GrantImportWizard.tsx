@@ -70,7 +70,6 @@ export default function GrantImportWizard({
         if (noGrants) setAdding(true);
     }, [noGrants]);
     const setupMode = canAdd && enabled && adding;
-    const cancelSetup = grants.length > 0 ? () => setAdding(false) : undefined;
 
     const draft = useGoogleDraft(initialDomain ?? "");
     const [msError, setMsError] = React.useState<string | null>(null);
@@ -89,9 +88,29 @@ export default function GrantImportWizard({
         (text, code) => draft.setError({ text, code }),
     );
     const msConsent = useMicrosoftAdminConsent((g) => {
+        // A backend from before Approve again accepts any organization's administrator.
+        if (approving && g.id !== approving.id) {
+            setMsError(`${grantName(g)} was approved instead. Sign in as an administrator of ${grantName(approving)}.`);
+            return;
+        }
         setMsError(null);
         granted(g);
     }, setMsError);
+    // Another target drops the sign-in still open for the last one, so it cannot finish here.
+    const startSetup = (target: DomainGrant | null) => {
+        msConsent.reset();
+        setGrantId(null);
+        setApproving(target);
+        setMsError(null);
+        setAdding(true);
+    };
+    const cancelSetup =
+        grants.length > 0
+            ? () => {
+                  msConsent.reset();
+                  setAdding(false);
+              }
+            : undefined;
 
     const noun = provider === "google" ? "domain" : "organization";
     const grantIssue = !grant
@@ -157,26 +176,8 @@ export default function GrantImportWizard({
                             if (g && advance && g.id === grantId) void users.refetch();
                             if (g && advance) next();
                         }}
-                        onAddNew={
-                            canAdd
-                                ? () => {
-                                      setGrantId(null);
-                                      setApproving(null);
-                                      setMsError(null);
-                                      setAdding(true);
-                                  }
-                                : undefined
-                        }
-                        onApproveAgain={
-                            provider === "microsoft"
-                                ? (g) => {
-                                      setGrantId(null);
-                                      setApproving(g);
-                                      setMsError(null);
-                                      setAdding(true);
-                                  }
-                                : undefined
-                        }
+                        onAddNew={canAdd ? () => startSetup(null) : undefined}
+                        onApproveAgain={provider === "microsoft" ? startSetup : undefined}
                     />
                 ),
             },

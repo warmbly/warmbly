@@ -78,11 +78,13 @@ func (m *memGrants) SetStatus(_ context.Context, id uuid.UUID, status, last stri
 	}
 	return nil
 }
-func (m *memGrants) AddDomains(_ context.Context, id uuid.UUID, domains []string) error {
-	if g, ok := m.grants[id]; ok && g.CoversTenant {
-		g.Domains = append(append([]string(nil), g.Domains...), domains...)
+func (m *memGrants) AddDomains(_ context.Context, id uuid.UUID, domains []string) (bool, error) {
+	g, ok := m.grants[id]
+	if !ok || !g.CoversTenant {
+		return false, nil
 	}
-	return nil
+	g.Domains = append(append([]string(nil), g.Domains...), domains...)
+	return true, nil
 }
 func (m *memGrants) SettleCoverage(context.Context) error { return nil }
 func (m *memGrants) Delete(_ context.Context, org, id uuid.UUID) ([]uuid.UUID, error) {

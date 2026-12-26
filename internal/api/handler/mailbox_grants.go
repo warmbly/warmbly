@@ -236,9 +236,10 @@ func (h *Handler) CheckMailboxGrant(c *gin.Context) {
 	}
 	g, xerr := h.DelegationService.Recheck(c.Request.Context(), orgID, id)
 	if xerr != nil {
-		// A refused check stops the grant's mailboxes, which every teammate's view has to show.
-		if failed, _ := h.DelegationService.Get(c.Request.Context(), orgID, id); failed != nil && failed.Status == "invalid" {
-			h.auditOrg(c, models.AuditActionTest, models.AuditEntityMailboxGrant, &id, nil, map[string]string{"status": failed.Status})
+		// A refused check stops the grant's mailboxes, and one that passed but could not save its domains may have
+		// restarted them; every teammate's view has to show either.
+		if now, _ := h.DelegationService.Get(c.Request.Context(), orgID, id); now != nil && (now.Status == "invalid" || xerr.Code == errx.Internal) {
+			h.auditOrg(c, models.AuditActionTest, models.AuditEntityMailboxGrant, &id, nil, map[string]string{"status": now.Status})
 		}
 		errx.Handle(c, xerr)
 		return
