@@ -401,6 +401,49 @@ func (h *Handler) RequireAccess(orgPerm models.OrganizationPermission, apiPerm u
 	}
 }
 
+// AccessGrant is one way through a route: the member permission a session needs and the scope a key or app needs.
+type AccessGrant struct {
+	OrgPerm models.OrganizationPermission
+	APIPerm uint64
+}
+
+// RequireOneAccess is RequireAccess for a route any one of several grants opens.
+func (h *Handler) RequireOneAccess(first AccessGrant, others ...AccessGrant) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		for _, g := range others {
+			if actsInScope(c, g.OrgPerm) && h.holdsAccess(c, g) {
+				h.RequireAccess(g.OrgPerm, g.APIPerm)(c)
+				return
+			}
+		}
+		// The first grant answers for the refusal too.
+		if !actsInScope(c, first.OrgPerm) {
+			errx.JSON(c, errScopeActionRefused)
+			c.Abort()
+			return
+		}
+		h.RequireAccess(first.OrgPerm, first.APIPerm)(c)
+	}
+}
+
+// holdsAccess reports whether RequireAccess would pass g; a failed lookup reads as no.
+func (h *Handler) holdsAccess(c *gin.Context, g AccessGrant) bool {
+	if bitmaskAuth(c.GetString(AuthTypeKey)) {
+		if !models.HasAPIPermission(GetAPIKeyPermissions(c), g.APIPerm) {
+			return false
+		}
+		ok, xerr := h.oauthMemberAllows(c, g.OrgPerm)
+		return xerr == nil && ok
+	}
+	userID, err := GetUserUUID(c)
+	orgID := GetOrganizationID(c)
+	if err != nil || orgID == nil || h.OrganizationService == nil {
+		return false
+	}
+	ok, xerr := h.memberHasPermission(c, *orgID, userID, g.OrgPerm)
+	return xerr == nil && ok
+}
+
 // RequireKeyHolder passes an API key only while the member who created it holds perm; other callers pass.
 func (h *Handler) RequireKeyHolder(perm models.OrganizationPermission) gin.HandlerFunc {
 	return func(c *gin.Context) {
