@@ -1,0 +1,16 @@
+-- Set on a grant the tenant's own administrator proved to this workspace, which
+-- then covers domains added to the tenant later. A grant made any other way
+-- covers only the domains it was recorded with.
+ALTER TABLE public.mailbox_domain_grants
+    ADD COLUMN covers_tenant boolean NOT NULL DEFAULT false;
+
+-- Only an administrator's proof writes a create entry for a grant.
+UPDATE public.mailbox_domain_grants g
+SET covers_tenant = true
+WHERE EXISTS (
+    SELECT 1 FROM public.audit_logs a
+    WHERE a.organization_id = g.organization_id
+      AND a.entity_type = 'mailbox_grant'
+      AND a.action = 'create'
+      AND a.entity_id = g.id
+);

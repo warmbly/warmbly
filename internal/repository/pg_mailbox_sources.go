@@ -22,6 +22,8 @@ type DomainGrantRepository interface {
 	// GetByID skips the organization; the caller checks it against the mailbox.
 	GetByID(ctx context.Context, id uuid.UUID) (*models.DomainGrant, error)
 	SetStatus(ctx context.Context, id uuid.UUID, status, lastError string) error
+	// AddDomains widens a grant that covers its whole tenant; any other grant is left as it is.
+	AddDomains(ctx context.Context, id uuid.UUID, domains []string) error
 	// Delete removes the grant and returns the mailboxes it connected.
 	Delete(ctx context.Context, orgID, id uuid.UUID) ([]uuid.UUID, error)
 	// ForDomain is the workspace's active grant covering a domain for a provider, nil when none.
@@ -41,11 +43,11 @@ func NewDomainGrantRepository(database *db.DB) DomainGrantRepository {
 
 const grantColumns = `g.id, g.organization_id, g.provider, g.tenant, g.admin_email, g.domains, g.status, g.last_error,
 	g.verified_at, g.created_at,
-	(SELECT count(*) FROM email_accounts ea WHERE ea.domain_grant_id = g.id), g.purchased`
+	(SELECT count(*) FROM email_accounts ea WHERE ea.domain_grant_id = g.id), g.purchased, g.covers_tenant`
 
 func scanGrant(row pgx.Row, g *models.DomainGrant) error {
 	return row.Scan(&g.ID, &g.OrganizationID, &g.Provider, &g.Tenant, &g.AdminEmail, &g.Domains, &g.Status, &g.LastError,
-		&g.VerifiedAt, &g.CreatedAt, &g.Mailboxes, &g.Purchased)
+		&g.VerifiedAt, &g.CreatedAt, &g.Mailboxes, &g.Purchased, &g.CoversTenant)
 }
 
 func (r *domainGrantRepository) Upsert(ctx context.Context, g *models.DomainGrant, createdBy uuid.UUID) error {
@@ -54,13 +56,14 @@ func (r *domainGrantRepository) Upsert(ctx context.Context, g *models.DomainGran
 		lowered = append(lowered, strings.ToLower(strings.TrimSpace(d)))
 	}
 	query := `
-		INSERT INTO mailbox_domain_grants (id, organization_id, provider, tenant, admin_email, domains, status, last_error, verified_at, created_by, purchased)
-		VALUES ($1, $2, $3, $4, $5, $6, 'active', '', now(), $7, $8)
+		INSERT INTO mailbox_domain_grants (id, organization_id, provider, tenant, admin_email, domains, status, last_error, verified_at, created_by, purchased, covers_tenant)
+		VALUES ($1, $2, $3, $4, $5, $6, 'active', '', now(), $7, $8, $9)
 		ON CONFLICT (organization_id, provider, tenant) DO UPDATE
 		SET admin_email = EXCLUDED.admin_email, domains = EXCLUDED.domains, status = 'active', last_error = '',
-		    verified_at = now(), updated_at = now(), purchased = EXCLUDED.purchased
+		    verified_at = now(), updated_at = now(), purchased = EXCLUDED.purchased,
+		    covers_tenant = mailbox_domain_grants.covers_tenant OR EXCLUDED.covers_tenant
 		RETURNING id`
-	if err := r.DB.QueryRow(ctx, query, g.ID, g.OrganizationID, g.Provider, g.Tenant, g.AdminEmail, lowered, createdBy, g.Purchased).Scan(&g.ID); err != nil {
+	if err := r.DB.QueryRow(ctx, query, g.ID, g.OrganizationID, g.Provider, g.Tenant, g.AdminEmail, lowered, createdBy, g.Purchased, g.CoversTenant).Scan(&g.ID); err != nil {
 		db.CaptureError(err, query, nil, "queryrow")
 		return err
 	}
@@ -117,6 +120,17 @@ func (r *domainGrantRepository) SetStatus(ctx context.Context, id uuid.UUID, sta
 	query := `UPDATE mailbox_domain_grants SET status = $2, last_error = $3, updated_at = now(),
 		verified_at = CASE WHEN $2 = 'active' THEN now() ELSE verified_at END WHERE id = $1`
 	if _, err := r.DB.Exec(ctx, query, id, status, lastError); err != nil {
+		db.CaptureError(err, query, nil, "exec")
+		return err
+	}
+	return nil
+}
+
+func (r *domainGrantRepository) AddDomains(ctx context.Context, id uuid.UUID, domains []string) error {
+	query := `UPDATE mailbox_domain_grants
+		SET domains = ARRAY(SELECT DISTINCT d FROM unnest(domains || $2::text[]) AS d ORDER BY d), updated_at = now()
+		WHERE id = $1 AND covers_tenant`
+	if _, err := r.DB.Exec(ctx, query, id, domains); err != nil {
 		db.CaptureError(err, query, nil, "exec")
 		return err
 	}

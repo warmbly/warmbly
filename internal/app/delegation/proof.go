@@ -312,7 +312,7 @@ func (s *Service) FinishGoogle(ctx context.Context, orgID, userID uuid.UUID, in 
 	if xerr := s.googleRequireAdmin(ctx, admin); xerr != nil {
 		return nil, xerr
 	}
-	g.ID, g.OrganizationID = uuid.New(), orgID
+	g.ID, g.OrganizationID, g.CoversTenant = uuid.New(), orgID, true
 	if err := s.repo.Upsert(ctx, g, userID); err != nil {
 		return nil, errx.InternalError()
 	}
@@ -414,7 +414,7 @@ func (s *Service) FinishMicrosoft(ctx context.Context, orgID, userID uuid.UUID, 
 	if xerr != nil {
 		return nil, xerr
 	}
-	g.ID, g.OrganizationID = uuid.New(), orgID
+	g.ID, g.OrganizationID, g.CoversTenant = uuid.New(), orgID, true
 	if err := s.repo.Upsert(ctx, g, userID); err != nil {
 		return nil, errx.InternalError()
 	}

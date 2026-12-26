@@ -224,9 +224,14 @@ func (h *Handler) CheckMailboxGrant(c *gin.Context) {
 	}
 	g, xerr := h.DelegationService.Recheck(c.Request.Context(), orgID, id)
 	if xerr != nil {
+		// A refused check stops the grant's mailboxes, which every teammate's view has to show.
+		if failed, _ := h.DelegationService.Get(c.Request.Context(), orgID, id); failed != nil && failed.Status == "invalid" {
+			h.auditOrg(c, models.AuditActionTest, models.AuditEntityMailboxGrant, &id, nil, map[string]string{"status": failed.Status})
+		}
 		errx.Handle(c, xerr)
 		return
 	}
+	h.auditOrg(c, models.AuditActionTest, models.AuditEntityMailboxGrant, &id, nil, map[string]string{"status": g.Status})
 	c.JSON(http.StatusOK, g)
 }
 

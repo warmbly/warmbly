@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -512,13 +513,20 @@ func (s *Service) verifyGoogle(ctx context.Context, domain, admin string) (*mode
 	if err != nil {
 		return nil, s.googleErr(err)
 	}
-	domains := map[string]bool{domain: true}
+	domains := googleDomains(users)
+	domains[domain] = true
+	return &models.DomainGrant{Provider: models.GrantProviderGoogle, Tenant: domain, AdminEmail: admin, Domains: sortedKeys(domains)}, nil
+}
+
+// googleDomains are the domains on a directory's addresses.
+func googleDomains(users []googleUser) map[string]bool {
+	domains := map[string]bool{}
 	for _, u := range users {
 		if at := strings.LastIndex(u.PrimaryEmail, "@"); at > 0 {
 			domains[strings.ToLower(u.PrimaryEmail[at+1:])] = true
 		}
 	}
-	return &models.DomainGrant{Provider: models.GrantProviderGoogle, Tenant: domain, AdminEmail: admin, Domains: sortedKeys(domains)}, nil
+	return domains
 }
 
 // unavailable is a failure that says nothing about the grant: a timeout, a 5xx, a dropped connection.
@@ -562,6 +570,11 @@ func (s *Service) verifyMicrosoft(ctx context.Context, tenant string) (*models.D
 	if err != nil {
 		return nil, s.microsoftErr(err)
 	}
+	return &models.DomainGrant{Provider: models.GrantProviderMicrosoft, Tenant: tenant, Domains: sortedKeys(microsoftDomains(users))}, nil
+}
+
+// microsoftDomains are the domains on a tenant's own users' addresses.
+func microsoftDomains(users []graphUser) map[string]bool {
 	domains := map[string]bool{}
 	for _, u := range users {
 		// A guest's own domain belongs to another organization.
@@ -574,7 +587,7 @@ func (s *Service) verifyMicrosoft(ctx context.Context, tenant string) (*models.D
 			}
 		}
 	}
-	return &models.DomainGrant{Provider: models.GrantProviderMicrosoft, Tenant: tenant, Domains: sortedKeys(domains)}, nil
+	return domains
 }
 
 func (s *Service) microsoftErr(err error) *errx.Error {
@@ -696,6 +709,7 @@ func (s *Service) Recheck(ctx context.Context, orgID, id uuid.UUID) (*models.Dom
 // check re-verifies one grant, records the verdict, and revives its mailboxes on recovery.
 func (s *Service) check(ctx context.Context, g *models.DomainGrant) *errx.Error {
 	var xerr *errx.Error
+	var seen *models.DomainGrant
 	switch g.Provider {
 	case models.GrantProviderGoogle:
 		// A purchased Workspace has no directory of the customer's to read; its tokens are brokered per mailbox,
@@ -710,13 +724,13 @@ func (s *Service) check(ctx context.Context, g *models.DomainGrant) *errx.Error 
 			return notConfigured("Google Workspace")
 		}
 		s.forget("g\x00" + g.AdminEmail)
-		_, xerr = s.verifyGoogle(ctx, g.Tenant, g.AdminEmail)
+		seen, xerr = s.verifyGoogle(ctx, g.Tenant, g.AdminEmail)
 	case models.GrantProviderMicrosoft:
 		if !s.microsoftEnabled() {
 			return notConfigured("Microsoft 365")
 		}
 		s.forget("m\x00" + g.Tenant)
-		_, xerr = s.verifyMicrosoft(ctx, g.Tenant)
+		seen, xerr = s.verifyMicrosoft(ctx, g.Tenant)
 	}
 	if xerr != nil {
 		// A provider that did not answer says nothing about the grant.
@@ -726,6 +740,9 @@ func (s *Service) check(ctx context.Context, g *models.DomainGrant) *errx.Error 
 		return xerr
 	}
 	_ = s.repo.SetStatus(ctx, g.ID, "active", "")
+	if seen != nil {
+		s.widen(ctx, g, seen.Domains)
+	}
 	ids, err := s.repo.InactiveMailboxes(ctx, g.ID)
 	if err == nil {
 		for _, id := range ids {
@@ -738,6 +755,29 @@ func (s *Service) check(ctx context.Context, g *models.DomainGrant) *errx.Error 
 		}
 	}
 	return nil
+}
+
+// widen adds domains the directory now holds to a grant its administrator proved.
+// Any other grant was scoped to the domains the workspace showed are its own, and keeps them.
+func (s *Service) widen(ctx context.Context, g *models.DomainGrant, seen []string) {
+	if !g.CoversTenant {
+		return
+	}
+	var added []string
+	for _, d := range seen {
+		if !slices.Contains(g.Domains, d) {
+			added = append(added, d)
+		}
+	}
+	if len(added) == 0 {
+		return
+	}
+	if err := s.repo.AddDomains(ctx, g.ID, added); err != nil {
+		log.Warn().Err(err).Str("grant_id", g.ID.String()).Msg("delegation: recording a grant's new domains failed")
+		return
+	}
+	g.Domains = append(slices.Clone(g.Domains), added...)
+	slices.Sort(g.Domains)
 }
 
 // brokerReaches reports whether the broker mints a token for a purchased grant's mailbox right now.
@@ -772,7 +812,8 @@ func (s *Service) Delete(ctx context.Context, orgID, userID, id uuid.UUID) *errx
 	return nil
 }
 
-// Users lists the granted directory, marking who is already connected here.
+// Users lists the granted directory, marking who is already connected here. The read is live, so it also
+// picks up domains added to the tenant since the grant was last checked.
 func (s *Service) Users(ctx context.Context, orgID, id uuid.UUID) ([]models.DirectoryUser, *errx.Error) {
 	g, xerr := s.get(ctx, orgID, id)
 	if xerr != nil {
@@ -785,6 +826,7 @@ func (s *Service) Users(ctx context.Context, orgID, id uuid.UUID) ([]models.Dire
 		if err != nil {
 			return nil, s.googleErr(err)
 		}
+		s.widen(ctx, g, sortedKeys(googleDomains(users)))
 		for _, u := range users {
 			out = append(out, models.DirectoryUser{ID: strings.ToLower(u.PrimaryEmail), Email: u.PrimaryEmail, Name: u.Name.FullName, Enabled: !u.Suspended})
 		}
@@ -793,6 +835,7 @@ func (s *Service) Users(ctx context.Context, orgID, id uuid.UUID) ([]models.Dire
 		if err != nil {
 			return nil, s.microsoftErr(err)
 		}
+		s.widen(ctx, g, sortedKeys(microsoftDomains(users)))
 		for _, u := range users {
 			if u.Mail == "" || strings.EqualFold(u.UserType, "Guest") {
 				continue

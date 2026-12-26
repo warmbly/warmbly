@@ -149,6 +149,8 @@ export default function GrantImportWizard({
                         selectedId={grantId}
                         onSelect={(g, advance) => {
                             setGrantId(g?.id ?? null);
+                            // Another grant loads on its own; reopening the same one asks for its directory again.
+                            if (g && advance && g.id === grantId) void users.refetch();
                             if (g && advance) next();
                         }}
                         onAddNew={
@@ -181,6 +183,9 @@ export default function GrantImportWizard({
                         grant: no passwords, and nothing for each person to approve.
                         {items?.some((i) => i.upgrade) &&
                             " A mailbox marked Moves here signs in on its own today; it keeps its history, campaigns and warmup when it moves."}
+                        {provider === "microsoft" &&
+                            grant.covers_tenant === false &&
+                            " Mailboxes on another domain of this organization show up once an admin approves it again: go back and choose Approve again in its menu."}
                     </p>
                 ) : null
             }
