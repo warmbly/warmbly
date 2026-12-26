@@ -15,7 +15,8 @@ import (
 // DomainGrantRepository stores administrator grants over whole domains. Every
 // read a caller can reach is scoped by organization.
 type DomainGrantRepository interface {
-	// Upsert records a verified grant, replacing a previous one for the same tenant.
+	// Upsert records a verified grant, updating a previous one for the same tenant. An administrator's proof adds to its
+	// domains; without one, a grant that had stopped working no longer covers the tenant's later domains.
 	Upsert(ctx context.Context, g *models.DomainGrant, createdBy uuid.UUID) error
 	List(ctx context.Context, orgID uuid.UUID) ([]models.DomainGrant, error)
 	Get(ctx context.Context, orgID, id uuid.UUID) (*models.DomainGrant, error)
@@ -24,6 +25,8 @@ type DomainGrantRepository interface {
 	SetStatus(ctx context.Context, id uuid.UUID, status, lastError string) error
 	// AddDomains widens a grant that covers its whole tenant; any other grant is left as it is.
 	AddDomains(ctx context.Context, id uuid.UUID, domains []string) error
+	// SettleCoverage marks grants an older release recorded from an administrator's proof as covering their tenant.
+	SettleCoverage(ctx context.Context) error
 	// Delete removes the grant and returns the mailboxes it connected.
 	Delete(ctx context.Context, orgID, id uuid.UUID) ([]uuid.UUID, error)
 	// ForDomain is the workspace's active grant covering a domain for a provider, nil when none.
@@ -43,7 +46,7 @@ func NewDomainGrantRepository(database *db.DB) DomainGrantRepository {
 
 const grantColumns = `g.id, g.organization_id, g.provider, g.tenant, g.admin_email, g.domains, g.status, g.last_error,
 	g.verified_at, g.created_at,
-	(SELECT count(*) FROM email_accounts ea WHERE ea.domain_grant_id = g.id), g.purchased, g.covers_tenant`
+	(SELECT count(*) FROM email_accounts ea WHERE ea.domain_grant_id = g.id), g.purchased, COALESCE(g.covers_tenant, false)`
 
 func scanGrant(row pgx.Row, g *models.DomainGrant) error {
 	return row.Scan(&g.ID, &g.OrganizationID, &g.Provider, &g.Tenant, &g.AdminEmail, &g.Domains, &g.Status, &g.LastError,
@@ -59,9 +62,15 @@ func (r *domainGrantRepository) Upsert(ctx context.Context, g *models.DomainGran
 		INSERT INTO mailbox_domain_grants (id, organization_id, provider, tenant, admin_email, domains, status, last_error, verified_at, created_by, purchased, covers_tenant)
 		VALUES ($1, $2, $3, $4, $5, $6, 'active', '', now(), $7, $8, $9)
 		ON CONFLICT (organization_id, provider, tenant) DO UPDATE
-		SET admin_email = EXCLUDED.admin_email, domains = EXCLUDED.domains, status = 'active', last_error = '',
+		SET admin_email = EXCLUDED.admin_email,
+		    domains = CASE WHEN EXCLUDED.covers_tenant
+		        THEN ARRAY(SELECT DISTINCT d FROM unnest(mailbox_domain_grants.domains || EXCLUDED.domains) AS d ORDER BY d)
+		        ELSE EXCLUDED.domains END,
+		    status = 'active', last_error = '',
 		    verified_at = now(), updated_at = now(), purchased = EXCLUDED.purchased,
-		    covers_tenant = mailbox_domain_grants.covers_tenant OR EXCLUDED.covers_tenant
+		    covers_tenant = CASE WHEN EXCLUDED.covers_tenant THEN true
+		        WHEN mailbox_domain_grants.status <> 'active' THEN false
+		        ELSE mailbox_domain_grants.covers_tenant END
 		RETURNING id`
 	if err := r.DB.QueryRow(ctx, query, g.ID, g.OrganizationID, g.Provider, g.Tenant, g.AdminEmail, lowered, createdBy, g.Purchased, g.CoversTenant).Scan(&g.ID); err != nil {
 		db.CaptureError(err, query, nil, "queryrow")
@@ -131,6 +140,18 @@ func (r *domainGrantRepository) AddDomains(ctx context.Context, id uuid.UUID, do
 		SET domains = ARRAY(SELECT DISTINCT d FROM unnest(domains || $2::text[]) AS d ORDER BY d), updated_at = now()
 		WHERE id = $1 AND covers_tenant`
 	if _, err := r.DB.Exec(ctx, query, id, domains); err != nil {
+		db.CaptureError(err, query, nil, "exec")
+		return err
+	}
+	return nil
+}
+
+func (r *domainGrantRepository) SettleCoverage(ctx context.Context) error {
+	query := `UPDATE mailbox_domain_grants g SET covers_tenant = true
+		WHERE g.covers_tenant IS NULL AND EXISTS (
+			SELECT 1 FROM audit_logs a WHERE a.organization_id = g.organization_id
+				AND a.entity_type = 'mailbox_grant' AND a.entity_id = g.id AND a.action = 'create')`
+	if _, err := r.DB.Exec(ctx, query); err != nil {
 		db.CaptureError(err, query, nil, "exec")
 		return err
 	}

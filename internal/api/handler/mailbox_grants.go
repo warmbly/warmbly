@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -109,13 +111,23 @@ func (h *Handler) FinishGoogleMailboxGrant(c *gin.Context) {
 	c.JSON(http.StatusCreated, g)
 }
 
-// StartMicrosoftMailboxGrant is POST /emails/grants/microsoft/start: the admin consent URL.
+type startMicrosoftGrantRequest struct {
+	GrantID *uuid.UUID `json:"grant_id"`
+}
+
+// StartMicrosoftMailboxGrant is POST /emails/grants/microsoft/start: the admin consent URL. An
+// optional grant_id approves that grant's organization again and refuses any other.
 func (h *Handler) StartMicrosoftMailboxGrant(c *gin.Context) {
 	orgID, userID, ok := h.grantsReady(c)
 	if !ok {
 		return
 	}
-	u, state, xerr := h.DelegationService.StartMicrosoft(nativeReturnContext(c), orgID, userID)
+	var req startMicrosoftGrantRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		errx.Handle(c, errx.InvalidBody(err))
+		return
+	}
+	u, state, xerr := h.DelegationService.StartMicrosoft(nativeReturnContext(c), orgID, userID, req.GrantID)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return

@@ -505,11 +505,14 @@ func (s *Service) googleProfile(ctx context.Context, subject string) (string, er
 	return p.EmailAddress, nil
 }
 
+// directoryLimit is how many of a directory's accounts are read, for the domains it covers and for picking mailboxes alike.
+const directoryLimit = 10000
+
 func (s *Service) verifyGoogle(ctx context.Context, domain, admin string) (*models.DomainGrant, *errx.Error) {
 	if _, err := s.googleProfile(ctx, admin); err != nil {
 		return nil, s.googleErr(err)
 	}
-	users, err := s.googleDirectory(ctx, admin, 500)
+	users, err := s.googleDirectory(ctx, admin, directoryLimit)
 	if err != nil {
 		return nil, s.googleErr(err)
 	}
@@ -566,7 +569,7 @@ func (s *Service) googleErr(err error) *errx.Error {
 func (s *Service) verifyMicrosoft(ctx context.Context, tenant string) (*models.DomainGrant, *errx.Error) {
 	// The domains come from the users themselves: reading the organization
 	// would need a permission beyond Mail.ReadWrite, Mail.Send and User.Read.All.
-	users, err := s.microsoftUsers(ctx, tenant, 5000)
+	users, err := s.microsoftUsers(ctx, tenant, directoryLimit)
 	if err != nil {
 		return nil, s.microsoftErr(err)
 	}
@@ -740,8 +743,10 @@ func (s *Service) check(ctx context.Context, g *models.DomainGrant) *errx.Error 
 		return xerr
 	}
 	_ = s.repo.SetStatus(ctx, g.ID, "active", "")
+	// The grant works either way, so its mailboxes restart below before a failed write is reported.
+	var widened *errx.Error
 	if seen != nil {
-		s.widen(ctx, g, seen.Domains)
+		widened = s.widen(ctx, g, seen.Domains)
 	}
 	ids, err := s.repo.InactiveMailboxes(ctx, g.ID)
 	if err == nil {
@@ -754,14 +759,14 @@ func (s *Service) check(ctx context.Context, g *models.DomainGrant) *errx.Error 
 			}
 		}
 	}
-	return nil
+	return widened
 }
 
 // widen adds domains the directory now holds to a grant its administrator proved.
 // Any other grant was scoped to the domains the workspace showed are its own, and keeps them.
-func (s *Service) widen(ctx context.Context, g *models.DomainGrant, seen []string) {
+func (s *Service) widen(ctx context.Context, g *models.DomainGrant, seen []string) *errx.Error {
 	if !g.CoversTenant {
-		return
+		return nil
 	}
 	var added []string
 	for _, d := range seen {
@@ -770,14 +775,15 @@ func (s *Service) widen(ctx context.Context, g *models.DomainGrant, seen []strin
 		}
 	}
 	if len(added) == 0 {
-		return
+		return nil
 	}
 	if err := s.repo.AddDomains(ctx, g.ID, added); err != nil {
 		log.Warn().Err(err).Str("grant_id", g.ID.String()).Msg("delegation: recording a grant's new domains failed")
-		return
+		return errx.InternalError()
 	}
 	g.Domains = append(slices.Clone(g.Domains), added...)
 	slices.Sort(g.Domains)
+	return nil
 }
 
 // brokerReaches reports whether the broker mints a token for a purchased grant's mailbox right now.
@@ -822,20 +828,24 @@ func (s *Service) Users(ctx context.Context, orgID, id uuid.UUID) ([]models.Dire
 	var out []models.DirectoryUser
 	switch g.Provider {
 	case models.GrantProviderGoogle:
-		users, err := s.googleDirectory(ctx, g.AdminEmail, 10000)
+		users, err := s.googleDirectory(ctx, g.AdminEmail, directoryLimit)
 		if err != nil {
 			return nil, s.googleErr(err)
 		}
-		s.widen(ctx, g, sortedKeys(googleDomains(users)))
+		if xerr := s.widen(ctx, g, sortedKeys(googleDomains(users))); xerr != nil {
+			return nil, xerr
+		}
 		for _, u := range users {
 			out = append(out, models.DirectoryUser{ID: strings.ToLower(u.PrimaryEmail), Email: u.PrimaryEmail, Name: u.Name.FullName, Enabled: !u.Suspended})
 		}
 	case models.GrantProviderMicrosoft:
-		users, err := s.microsoftUsers(ctx, g.Tenant, 10000)
+		users, err := s.microsoftUsers(ctx, g.Tenant, directoryLimit)
 		if err != nil {
 			return nil, s.microsoftErr(err)
 		}
-		s.widen(ctx, g, sortedKeys(microsoftDomains(users)))
+		if xerr := s.widen(ctx, g, sortedKeys(microsoftDomains(users))); xerr != nil {
+			return nil, xerr
+		}
 		for _, u := range users {
 			if u.Mail == "" || strings.EqualFold(u.UserType, "Guest") {
 				continue
@@ -1020,12 +1030,14 @@ func (s *Service) accessToken(ctx context.Context, accountID uuid.UUID, imap boo
 // StartHealth re-verifies every grant hourly, so a revoked one is noticed and a restored one revives its mailboxes.
 func (s *Service) StartHealth(ctx context.Context) {
 	jobrun.Loop(ctx, "mailbox_grant_health", time.Hour, false, func(ctx context.Context) error {
+		// Its failure is already captured, and says nothing about the grants.
+		_ = s.repo.SettleCoverage(ctx)
 		grants, err := s.repo.ListActive(ctx)
 		if err != nil {
 			return err
 		}
 		for i := range grants {
-			cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			cctx, cancel := context.WithTimeout(ctx, time.Minute)
 			_ = s.check(cctx, &grants[i])
 			cancel()
 		}

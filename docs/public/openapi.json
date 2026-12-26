@@ -28762,7 +28762,7 @@
       "post": {
         "operationId": "mailbox_grants_microsoft_start",
         "summary": "Start a Microsoft 365 grant",
-        "description": "The admin consent URL a Global Administrator opens, and its state, valid for 15 minutes. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The admin consent URL a Global Administrator opens, and its state, valid for 15 minutes. With grant_id, only that grant's organization can approve, which updates the grant. Requires a user session token (not an API key) and the manage_emails organization permission.",
         "tags": [
           "mailboxes"
         ],
@@ -28771,6 +28771,23 @@
             "bearerAuth": []
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "grant_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "A Microsoft 365 grant of this workspace to approve again."
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "The consent URL.",
@@ -28812,6 +28829,16 @@
           },
           "403": {
             "description": "Missing manage_emails permission, or called with an API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "grant_id is not a Microsoft 365 grant of this workspace.",
             "content": {
               "application/json": {
                 "schema": {

@@ -51,6 +51,7 @@ export default function GrantAdminStep({
     selectedId,
     onSelect,
     onAddNew,
+    onApproveAgain,
 }: {
     provider: GrantProvider;
     config: GrantConfig | undefined;
@@ -61,6 +62,8 @@ export default function GrantAdminStep({
     onSelect: (grant: DomainGrant | null, advance: boolean) => void;
     /** Starts the guided setup of another grant; absent when the instance takes no new Google grants. */
     onAddNew?: () => void;
+    /** Microsoft: opens the admin approval of an organization already connected. */
+    onApproveAgain?: (grant: DomainGrant) => void;
 }) {
     const enabled = provider === "google" ? config?.google_enabled === true : config?.microsoft_enabled === true;
     const noun = provider === "google" ? "domain" : "organization";
@@ -87,7 +90,7 @@ export default function GrantAdminStep({
                                 grant={g}
                                 active={g.id === selectedId}
                                 onOpen={() => onSelect(g, g.status === "active")}
-                                onApproveAgain={provider === "microsoft" && enabled ? onAddNew : undefined}
+                                onApproveAgain={enabled && onApproveAgain ? () => onApproveAgain(g) : undefined}
                                 onRemoved={() => {
                                     if (g.id === selectedId) onSelect(null, false);
                                 }}

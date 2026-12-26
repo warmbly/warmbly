@@ -42,7 +42,8 @@ type ConsentState struct {
 	Verifier     string `json:"verifier,omitempty"`
 	Nonce        string `json:"nonce,omitempty"`
 	ReturnOrigin string `json:"return_origin,omitempty"`
-	// Tenant and ReturnURL belong to a purchased mailbox's tenant consent: who must consent, and where its owner goes back to.
+	// Tenant is the only organization that may consent, when one is named. ReturnURL is where a purchased mailbox's
+	// tenant consent goes back to.
 	Tenant    string `json:"tenant,omitempty"`
 	ReturnURL string `json:"return_url,omitempty"`
 	// Owned marks a tenant consent the workspace started for its own tenant, recorded as not purchased.
@@ -366,8 +367,9 @@ func (s *Service) MicrosoftSigninURL(ctx context.Context, state string) string {
 }
 
 // StartMicrosoft opens Microsoft's admin consent page, the only v2.0 route
-// that grants application permissions; the callback chains the sign-in.
-func (s *Service) StartMicrosoft(ctx context.Context, orgID, userID uuid.UUID) (string, string, *errx.Error) {
+// that grants application permissions; the callback chains the sign-in. With
+// grantID it approves that grant's organization again and no other.
+func (s *Service) StartMicrosoft(ctx context.Context, orgID, userID uuid.UUID, grantID *uuid.UUID) (string, string, *errx.Error) {
 	if !s.microsoftEnabled() {
 		return "", "", notConfigured("Microsoft 365")
 	}
@@ -383,6 +385,16 @@ func (s *Service) StartMicrosoft(ctx context.Context, orgID, userID uuid.UUID) (
 		return "", "", errx.InternalError()
 	}
 	st.ReturnOrigin = config.DashboardOriginFromContext(ctx)
+	if grantID != nil {
+		g, xerr := s.get(ctx, orgID, *grantID)
+		if xerr != nil {
+			return "", "", xerr
+		}
+		if g.Provider != models.GrantProviderMicrosoft {
+			return "", "", errx.ErrNotFound
+		}
+		st.Tenant = g.Tenant
+	}
 	if err := s.states.Put(ctx, "mailbox_grant_state:"+state, st, stateTTL); err != nil {
 		return "", "", errx.InternalError()
 	}
@@ -408,6 +420,10 @@ func (s *Service) FinishMicrosoft(ctx context.Context, orgID, userID uuid.UUID, 
 	tenant, xerr := s.microsoftAdminTenant(ctx, code, st)
 	if xerr != nil {
 		return nil, xerr
+	}
+	if st.Tenant != "" && !strings.EqualFold(tenant, st.Tenant) {
+		return nil, errx.NewWithIdentifier(errx.BadRequest, ErrIDNotCovered,
+			"That administrator belongs to another organization. Sign in as an administrator of the one you chose, or use Connect another organization.")
 	}
 	s.forget("m\x00" + tenant)
 	g, xerr := s.verifyMicrosoft(ctx, tenant)

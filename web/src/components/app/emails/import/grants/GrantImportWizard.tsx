@@ -74,6 +74,8 @@ export default function GrantImportWizard({
 
     const draft = useGoogleDraft(initialDomain ?? "");
     const [msError, setMsError] = React.useState<string | null>(null);
+    // The connected organization being approved again; null approves a new one.
+    const [approving, setApproving] = React.useState<DomainGrant | null>(null);
 
     const granted = React.useCallback((g: DomainGrant) => {
         setGrantId(g.id);
@@ -131,7 +133,9 @@ export default function GrantImportWizard({
                 key: "consent",
                 label: "Admin approval",
                 issue: grant ? grantIssue : "A Global Administrator has to approve Warmbly first.",
-                render: () => <MicrosoftConsentStep consent={msConsent} error={msError} granted={grant} onCancel={cancelSetup} />,
+                render: () => (
+                    <MicrosoftConsentStep consent={msConsent} error={msError} granted={grant} approving={approving} onCancel={cancelSetup} />
+                ),
             },
         ];
     } else {
@@ -157,6 +161,18 @@ export default function GrantImportWizard({
                             canAdd
                                 ? () => {
                                       setGrantId(null);
+                                      setApproving(null);
+                                      setMsError(null);
+                                      setAdding(true);
+                                  }
+                                : undefined
+                        }
+                        onApproveAgain={
+                            provider === "microsoft"
+                                ? (g) => {
+                                      setGrantId(null);
+                                      setApproving(g);
+                                      setMsError(null);
                                       setAdding(true);
                                   }
                                 : undefined
