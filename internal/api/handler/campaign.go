@@ -359,6 +359,8 @@ func (h *Handler) campaignStatusAllowed(c *gin.Context, orgID uuid.UUID, id stri
 	}
 	data.Status = nil
 	if reflect.ValueOf(*data).IsZero() {
+		// An update answers with the tags and folders it wrote, which is none here.
+		current.EmailTags, current.Folders = []string{}, []string{}
 		return current, nil
 	}
 	return nil, nil
