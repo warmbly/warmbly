@@ -18,12 +18,15 @@ type DomainGrantRepository interface {
 	// Upsert records a verified grant, updating a previous one for the same tenant. An administrator's proof adds to its
 	// domains; without one, a grant that had stopped working no longer covers the tenant's later domains.
 	Upsert(ctx context.Context, g *models.DomainGrant, createdBy uuid.UUID) error
+	// Reapprove records an administrator's new proof on the grant g.ID names. It reports false, and creates nothing, when
+	// that grant is gone.
+	Reapprove(ctx context.Context, g *models.DomainGrant) (bool, error)
 	List(ctx context.Context, orgID uuid.UUID) ([]models.DomainGrant, error)
 	Get(ctx context.Context, orgID, id uuid.UUID) (*models.DomainGrant, error)
 	// GetByID skips the organization; the caller checks it against the mailbox.
 	GetByID(ctx context.Context, id uuid.UUID) (*models.DomainGrant, error)
 	SetStatus(ctx context.Context, id uuid.UUID, status, lastError string) error
-	// AddDomains widens a grant that covers its whole tenant. It reports false, and changes nothing, for any other
+	// AddDomains widens an active grant that covers its whole tenant. It reports false, and changes nothing, for any other
 	// grant and for one deleted meanwhile.
 	AddDomains(ctx context.Context, id uuid.UUID, domains []string) (bool, error)
 	// SettleCoverage marks grants an older release recorded from an administrator's proof as covering their tenant.
@@ -78,6 +81,19 @@ func (r *domainGrantRepository) Upsert(ctx context.Context, g *models.DomainGran
 		return err
 	}
 	return nil
+}
+
+func (r *domainGrantRepository) Reapprove(ctx context.Context, g *models.DomainGrant) (bool, error) {
+	query := `UPDATE mailbox_domain_grants
+		SET domains = ARRAY(SELECT DISTINCT d FROM unnest(domains || $5::text[]) AS d ORDER BY d),
+		    status = 'active', last_error = '', verified_at = now(), updated_at = now(), covers_tenant = true
+		WHERE id = $1 AND organization_id = $2 AND provider = $3 AND lower(tenant) = lower($4)`
+	tag, err := r.DB.Exec(ctx, query, g.ID, g.OrganizationID, g.Provider, g.Tenant, g.Domains)
+	if err != nil {
+		db.CaptureError(err, query, nil, "exec")
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 func (r *domainGrantRepository) List(ctx context.Context, orgID uuid.UUID) ([]models.DomainGrant, error) {
@@ -139,7 +155,7 @@ func (r *domainGrantRepository) SetStatus(ctx context.Context, id uuid.UUID, sta
 func (r *domainGrantRepository) AddDomains(ctx context.Context, id uuid.UUID, domains []string) (bool, error) {
 	query := `UPDATE mailbox_domain_grants
 		SET domains = ARRAY(SELECT DISTINCT d FROM unnest(domains || $2::text[]) AS d ORDER BY d), updated_at = now()
-		WHERE id = $1 AND covers_tenant`
+		WHERE id = $1 AND covers_tenant AND status = 'active'`
 	tag, err := r.DB.Exec(ctx, query, id, domains)
 	if err != nil {
 		db.CaptureError(err, query, nil, "exec")

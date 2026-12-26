@@ -419,11 +419,6 @@ func (s *Service) FinishMicrosoft(ctx context.Context, orgID, userID uuid.UUID, 
 	if xerr != nil {
 		return nil, xerr
 	}
-	if st.GrantID != nil {
-		if _, xerr := s.get(ctx, orgID, *st.GrantID); xerr != nil {
-			return nil, xerr
-		}
-	}
 	tenant, xerr := s.microsoftAdminTenant(ctx, code, st)
 	if xerr != nil {
 		return nil, xerr
@@ -436,6 +431,17 @@ func (s *Service) FinishMicrosoft(ctx context.Context, orgID, userID uuid.UUID, 
 	g, xerr := s.verifyMicrosoft(ctx, tenant)
 	if xerr != nil {
 		return nil, xerr
+	}
+	if st.GrantID != nil {
+		g.ID, g.OrganizationID = *st.GrantID, orgID
+		found, err := s.repo.Reapprove(ctx, g)
+		if err != nil {
+			return nil, errx.InternalError()
+		}
+		if !found {
+			return nil, errx.ErrNotFound
+		}
+		return s.get(ctx, orgID, g.ID)
 	}
 	g.ID, g.OrganizationID, g.CoversTenant = uuid.New(), orgID, true
 	if err := s.repo.Upsert(ctx, g, userID); err != nil {

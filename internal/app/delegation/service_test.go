@@ -80,10 +80,18 @@ func (m *memGrants) SetStatus(_ context.Context, id uuid.UUID, status, last stri
 }
 func (m *memGrants) AddDomains(_ context.Context, id uuid.UUID, domains []string) (bool, error) {
 	g, ok := m.grants[id]
-	if !ok || !g.CoversTenant {
+	if !ok || !g.CoversTenant || g.Status != "active" {
 		return false, nil
 	}
 	g.Domains = append(append([]string(nil), g.Domains...), domains...)
+	return true, nil
+}
+func (m *memGrants) Reapprove(_ context.Context, g *models.DomainGrant) (bool, error) {
+	e, ok := m.grants[g.ID]
+	if !ok || e.OrganizationID != g.OrganizationID || e.Tenant != g.Tenant {
+		return false, nil
+	}
+	e.Domains, e.Status, e.CoversTenant = g.Domains, "active", true
 	return true, nil
 }
 func (m *memGrants) SettleCoverage(context.Context) error { return nil }
