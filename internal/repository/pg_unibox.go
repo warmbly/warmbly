@@ -37,6 +37,9 @@ type UpdateUniboxEntry struct {
 }
 
 type UniboxRepository interface {
+	QueueSenderVerification(ctx context.Context, accountID, id uuid.UUID) error
+	PendingVerifications(ctx context.Context, orgID uuid.UUID, allowed []uuid.UUID, after time.Time, afterID uuid.UUID, limit int) (*models.MailSearchResult, error)
+	ResolveVerification(ctx context.Context, orgID, id uuid.UUID) (campaignID *uuid.UUID, changed bool, err error)
 	CreateEntry(ctx context.Context, userID uuid.UUID, e *models.EmailMessageStoreData) error
 	UpdateEntry(ctx context.Context, userID, emailID, id uuid.UUID, e *UpdateUniboxEntry) error
 	GetIncoming(ctx context.Context, userID uuid.UUID, limit int, cursor string) (*models.MailSearchResult, error)
@@ -635,7 +638,7 @@ func (r *uniboxRepository) ContactSentMessageID(ctx context.Context, orgID uuid.
 // behind it, and it belongs to the service.
 func (r *uniboxRepository) GetByIDForOrg(ctx context.Context, orgID, id uuid.UUID) (*models.EmailMessageStoreData, uuid.UUID, error) {
 	query := fmt.Sprintf(`
-		SELECT user_id, %s
+		SELECT user_id, %s, (SELECT resolved_at IS NULL FROM unibox_sender_verifications WHERE unibox_email_id=unibox_emails.id)
 		FROM unibox_emails
 		WHERE id = $2 AND email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
 	`, strings.Join(mailFieldsFull, ", "))
@@ -648,7 +651,7 @@ func (r *uniboxRepository) GetByIDForOrg(ctx context.Context, orgID, id uuid.UUI
 		&e.GmailID, &e.ParentID, &e.UID, &e.ModSeq,
 		&e.Flags, &e.BCC, &e.CC, &e.FromAddr, &e.InReplyTo, &e.ReplyTo,
 		&e.ToAddr, &e.Subject, &e.Size, &e.InternalDate, &e.SentDate,
-		&e.Snippet, &e.Seen, &e.UpdatedAt, &e.CreatedAt, &e.Folder, &e.ProviderFolder,
+		&e.Snippet, &e.Seen, &e.UpdatedAt, &e.CreatedAt, &e.Folder, &e.ProviderFolder, &e.VerificationPending,
 	)
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -1633,11 +1636,81 @@ func (r *uniboxRepository) Delete(ctx context.Context, userID, id uuid.UUID) err
 		  AND NOT EXISTS (SELECT 1 FROM sync_arrival_outbox o WHERE o.user_id=a.user_id AND o.email_id=b.email_id AND o.id=b.id AND o.stage=0)`, userID, id); err != nil {
 		return err
 	}
+	heldCampaigns, err := r.pendingVerificationCampaignsForEmail(ctx, tx, userID, id)
+	if err != nil {
+		return err
+	}
 	// Take a fresh snapshot after waiting for any pending-to-visible transition.
 	if _, err := tx.Exec(ctx, `DELETE FROM unibox_emails WHERE user_id=$1 AND id=$2`, userID, id); err != nil {
 		return err
 	}
+	if err := wakeDeferredCampaignTasksTx(ctx, tx, heldCampaigns); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
+}
+
+func (r *uniboxRepository) pendingVerificationCampaignsForEmail(ctx context.Context, tx pgx.Tx, userID, id uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT DISTINCT v.campaign_id
+		FROM unibox_sender_verifications v
+		JOIN unibox_emails u ON u.id = v.unibox_email_id
+		JOIN campaigns c ON c.id = v.campaign_id
+		WHERE u.user_id = $1 AND u.id = $2
+		  AND v.resolved_at IS NULL AND v.campaign_id IS NOT NULL AND c.status = 'active'`, userID, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var cid uuid.UUID
+		if err := rows.Scan(&cid); err != nil {
+			return nil, err
+		}
+		ids = append(ids, cid)
+	}
+	return ids, rows.Err()
+}
+
+func (r *uniboxRepository) pendingVerificationCampaignsForFolders(ctx context.Context, tx pgx.Tx, emailID uuid.UUID, folderPaths []string) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT DISTINCT v.campaign_id
+		FROM unibox_sender_verifications v
+		JOIN unibox_emails u ON u.id = v.unibox_email_id
+		JOIN campaigns c ON c.id = v.campaign_id
+		WHERE u.email_id = $1 AND u.folder_path = ANY($2)
+		  AND v.resolved_at IS NULL AND v.campaign_id IS NOT NULL AND c.status = 'active'`, emailID, folderPaths)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var cid uuid.UUID
+		if err := rows.Scan(&cid); err != nil {
+			return nil, err
+		}
+		ids = append(ids, cid)
+	}
+	return ids, rows.Err()
+}
+
+// wakeDeferredCampaignTasksTx pulls forward deferred pending campaign tasks after a deleted notice drops a hold.
+func wakeDeferredCampaignTasksTx(ctx context.Context, tx pgx.Tx, campaignIDs []uuid.UUID) error {
+	if len(campaignIDs) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `
+		UPDATE tasks t
+		SET scheduled_at = NOW(), updated_at = NOW()
+		FROM campaign_tasks ct
+		WHERE ct.task_id = t.id
+		  AND ct.campaign_id = ANY($1)
+		  AND t.task_type = 'campaign'
+		  AND t.status = 'pending'
+		  AND t.scheduled_at > NOW() + interval '5 seconds'`, campaignIDs)
+	return err
 }
 
 // DeleteByFolderPaths removes the mirror rows for whole source folders. The
@@ -1656,6 +1729,10 @@ func (r *uniboxRepository) DeleteByFolderPaths(ctx context.Context, emailID uuid
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	heldCampaigns, err := r.pendingVerificationCampaignsForFolders(ctx, tx, emailID, folderPaths)
+	if err != nil {
+		return 0, err
+	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM email_message_map m
 		USING unibox_emails u
@@ -1681,6 +1758,9 @@ func (r *uniboxRepository) DeleteByFolderPaths(ctx context.Context, emailID uuid
 	}
 	tag, err := tx.Exec(ctx, `DELETE FROM unibox_emails WHERE email_id = $1 AND folder_path = ANY($2)`, emailID, folderPaths)
 	if err != nil {
+		return 0, err
+	}
+	if err := wakeDeferredCampaignTasksTx(ctx, tx, heldCampaigns); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -2210,6 +2290,9 @@ func overviewSQL(limited bool) string {
 			(SELECT COUNT(*) FROM ai_thread_drafts d
 				WHERE d.organization_id = $1 AND d.status = 'pending' AND d.email_account_id IN (SELECT id FROM mb)),
 			COUNT(*) FILTER (WHERE t.has_draft),
+			(SELECT COUNT(*) FROM unibox_sender_verifications v
+				JOIN raw r ON r.id = v.unibox_email_id
+				WHERE v.resolved_at IS NULL),
 			(SELECT COALESCE(json_agg(json_build_object('folder', f.folder, 'unread', f.unread, 'total', f.total)), '[]')
 				FROM (SELECT folder, COUNT(*) FILTER (WHERE unread) AS unread, COUNT(*) AS total
 					FROM folder_threads GROUP BY folder) f),
@@ -2287,6 +2370,7 @@ func (r *uniboxRepository) overview(ctx context.Context, orgID uuid.UUID, accoun
 		&overview.AwaitingReply,
 		&overview.AwaitingAgentDraft,
 		&overview.Drafts,
+		&overview.PendingVerifications,
 		&folders, &mailboxes, &tags, &categories,
 	)
 	if err != nil {

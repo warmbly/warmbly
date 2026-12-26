@@ -13,6 +13,7 @@ const TAG_MEANINGS: Record<string, string> = {
     bounced: "The email was not delivered: the address does not exist, or the server refused it for now.",
     "out of office": "An automatic out-of-office or vacation reply, not a person.",
     "auto-reply": "An automatic \"we got your message\" or ticket receipt, not a person.",
+    "verify sender": "An anti-spam gateway held your email and asks you to verify yourself once so the recipient receives it.",
     notification: "An automatic message from a service: security alerts, sign-in codes, receipts, newsletters.",
     "action required":
         "An automatic message saying something needs your action: a failed payment, a suspended or restricted account, a suspicious sign-in, a sending limit, or a service about to expire. Kept in the inbox so it is not missed.",

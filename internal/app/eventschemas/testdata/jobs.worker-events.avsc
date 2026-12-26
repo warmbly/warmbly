@@ -630,6 +630,11 @@
                     },
                     {
                       "default": "",
+                      "name": "verification_text",
+                      "type": "string"
+                    },
+                    {
+                      "default": "",
                       "name": "body_text",
                       "type": "string"
                     },

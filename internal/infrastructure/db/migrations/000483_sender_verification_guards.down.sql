@@ -1,0 +1,4 @@
+DROP TRIGGER campaign_verification_executor_guard ON tasks;
+DROP FUNCTION campaign_verification_executor_guard();
+DROP TRIGGER campaign_verification_dispatch_guard ON campaign_contact_progress;
+DROP FUNCTION campaign_verification_dispatch_guard();

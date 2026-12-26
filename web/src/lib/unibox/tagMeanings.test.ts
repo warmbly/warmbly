@@ -12,7 +12,7 @@ const EVERY_AUTOMATIC_LABEL = [
     "Action required", "Auto-reply", "Bounced", "Follow up", "Gone quiet", "Interested",
     "Legal threat", "Meeting", "Needs reply", "Needs review", "Not interested",
     "Not now", "Notification", "Out of office", "Pricing", "Question",
-    "Sales pitch", "Unsubscribe", "Update", "Wrong person",
+    "Sales pitch", "Unsubscribe", "Update", "Verify sender", "Wrong person",
 ];
 
 describe("tag meanings", () => {

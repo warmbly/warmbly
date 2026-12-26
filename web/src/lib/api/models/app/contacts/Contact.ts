@@ -62,6 +62,7 @@ export function leadCCName(cc: Pick<LeadCC, "first_name" | "last_name" | "email"
 // the flow is parked and when it lifts. One function so the Leads row and the
 // contact drawer cannot word the same hold two different ways.
 export function holdSummary(hold: LeadHold): string {
+    if (hold.source === "sender_verification") return "Waiting for sender verification in Unibox";
     if (hold.source === "review") return "Waiting for review · their first email goes out once someone approves it";
     if (hold.source === "cc") {
         return hold.reason

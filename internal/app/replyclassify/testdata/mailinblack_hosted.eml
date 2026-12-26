@@ -1,0 +1,43 @@
+From: Recipient <relay@antispam5.example.org>
+To: Sender <sender@example.com>
+Message-ID: <notice@example.org>
+Subject: Re: Example
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mixed"
+X-MIB: fixture-only
+
+--mixed
+Content-Type: multipart/related; boundary="related"
+
+--related
+Content-Type: multipart/alternative; boundary="alternative"
+
+--alternative
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 7bit
+
+
+--alternative
+Content-Type: text/html;charset=UTF-8
+Content-Transfer-Encoding: quoted-printable
+
+<!DOCTYPE html>
+<html><body>
+<table><tbody><tr><td>
+Bonjour,<br>
+Vous venez de me contacter par email pour la premi=C3=A8re fois.
+Ma messagerie est prot=C3=A9g=C3=A9e par la solution Protect de Mailinblack.
+Il ne vous reste plus qu'=C3=A0 cliquer sur le bouton ci-dessous pour le
+d=C3=A9livrer.
+<table><tbody><tr><th>
+<a href=3D"https://antispam5.example.org/invit=
+ation?lang=3Dfr&amp;id=3D42&amp;utm_medium=3Demail"
+ class=3D"button_link">D=C3=A9livrer mon email</a>
+</th></tr></tbody></table>
+<a href=3D"https://www.example.org/products/">
+<img alt=3D"banner" src=3D"https://www.example.org/banner.png"></a>
+</td></tr></tbody></table>
+</body></html>
+--alternative--
+--related--
+--mixed--

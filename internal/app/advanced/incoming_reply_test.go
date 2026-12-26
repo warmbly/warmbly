@@ -196,23 +196,33 @@ func (r incomingReplyContactRepo) GetByIDsAndOrganization(_ context.Context, _ u
 
 type incomingReplyProgressRepo struct {
 	repository.CampaignProgressRepository
-	replied       int
-	classified    int
-	class         string
-	intent        string
-	claims        int
-	completed     int
-	latest        *repository.CampaignSequencePair
-	latestBefore  time.Time
-	sourceInbound bool
-	sourceClaimed bool
-	replyAccepted bool
-	receivingSent bool
-	completeErr   error
-	advanced      *incomingReplyAdvancedRepo
-	copies        []models.CampaignLeadCC
-	copiedLead    *repository.CopiedLeadRef
-	copiesErr     error
+	verificationID  uuid.UUID
+	verificationErr error
+	replied         int
+	classified      int
+	class           string
+	intent          string
+	claims          int
+	completed       int
+	latest          *repository.CampaignSequencePair
+	latestBefore    time.Time
+	sourceInbound   bool
+	sourceClaimed   bool
+	replyAccepted   bool
+	receivingSent   bool
+	completeErr     error
+	advanced        *incomingReplyAdvancedRepo
+	copies          []models.CampaignLeadCC
+	copiedLead      *repository.CopiedLeadRef
+	copiesErr       error
+}
+
+func (r *incomingReplyProgressRepo) HoldForVerification(_ context.Context, org, id, claim, campaign, contact uuid.UUID) error {
+	if org == uuid.Nil || claim == uuid.Nil || campaign == uuid.Nil || contact == uuid.Nil || r.completed != 0 {
+		return errors.New("invalid or already completed verification claim")
+	}
+	r.verificationID = id
+	return r.verificationErr
 }
 
 func (r *incomingReplyProgressRepo) ListLeadCC(context.Context, uuid.UUID, uuid.UUID) ([]models.CampaignLeadCC, error) {
@@ -308,7 +318,7 @@ func newIncomingReplyService(account *models.Email, senderContact *models.Contac
 		}},
 		emailRepo: incomingReplyEmailRepo{account: account},
 		taskRepo: incomingReplyTaskRepo{
-			task:     &repository.Task{ID: taskID, TaskType: "campaign", EmailAccountID: account.ID},
+			task:     &repository.Task{ID: taskID, TaskType: "campaign", EmailAccountID: account.ID, SendRecipients: []string{taskContactRecord.Email}},
 			campaign: &repository.CampaignTask{TaskID: taskID, CampaignID: &campaignID, ContactID: &taskContact, SequenceID: &sequenceID},
 		},
 		contactRepo: incomingReplyContactRepo{

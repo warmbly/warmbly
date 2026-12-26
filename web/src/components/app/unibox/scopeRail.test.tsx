@@ -35,6 +35,7 @@ const overview = vi.hoisted(() => ({
     automated_unread: 0,
     awaiting_agent_draft: 0,
     drafts: undefined as number | undefined,
+    pending_verifications: undefined as number | undefined,
     scheduled_pending: 0,
     scheduled_pending_max: 100,
     folders: [
@@ -137,7 +138,7 @@ describe("ScopeRail sections", () => {
     mountRail();
     expect(screen.getByRole("button", { name: "Mail", expanded: true })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Views", expanded: true })).toBeTruthy();
-    for (const label of ["All mail", "Inbox", "Spam", "Trash", "Scheduled"]) {
+    for (const label of ["All mail", "Inbox", "Verify sender", "Spam", "Trash", "Scheduled"]) {
       expect(screen.getByText(label)).toBeTruthy();
     }
   });
@@ -439,11 +440,11 @@ describe("row order", () => {
 
     const order = useAppStore.getState().uniboxRailOrder.mail;
     expect(order.indexOf("folder:spam")).toBe(order.indexOf("folder:archive") - 1);
-    expect(screen.getByText("Spam moved to position 10 of 12")).toBeTruthy();
 
     // Checkboxes follow the new order.
     const names = screen.getAllByRole("checkbox").map((c) => c.textContent);
     expect(names.indexOf("Spam")).toBeLessThan(names.indexOf("Archive"));
+    expect(screen.getByText(`Spam moved to position ${names.indexOf("Spam") + 1} of ${names.length}`)).toBeTruthy();
   });
 
   it("moves a row with Alt+arrow outside edit mode, stepping over a hidden neighbour", () => {
@@ -1165,6 +1166,24 @@ it("keeps the mailbox Drafts count when connected to an older backend", () => {
     mountRail();
     const rows = Array.from(document.querySelectorAll("[data-rail-row]")).map((r) => r.textContent ?? "");
     expect(rows.find((r) => r.startsWith("Drafts"))).toBe("Drafts1");
+  } finally {
+    overview.data = saved;
+  }
+});
+
+it("shows the pending sender verifications badge and omits it when absent or zero", () => {
+  const saved = overview.data;
+  try {
+    overview.data = { ...saved, pending_verifications: 4 };
+    const { unmount } = mountRail();
+    let rows = Array.from(document.querySelectorAll("[data-rail-row]")).map((r) => r.textContent ?? "");
+    expect(rows.find((r) => r.startsWith("Verify sender"))).toBe("Verify sender4");
+    unmount();
+
+    overview.data = { ...saved, pending_verifications: undefined };
+    mountRail();
+    rows = Array.from(document.querySelectorAll("[data-rail-row]")).map((r) => r.textContent ?? "");
+    expect(rows.find((r) => r.startsWith("Verify sender"))).toBe("Verify sender");
   } finally {
     overview.data = saved;
   }

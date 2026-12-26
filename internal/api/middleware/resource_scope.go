@@ -70,6 +70,7 @@ var scopeAwareRoutes = map[string]bool{
 	"GET /v1/unibox/overview":                true,
 	"GET /v1/unibox/thread":                  true,
 	"GET /v1/unibox/thread/labels":           true,
+	"GET /v1/unibox/verifications":           true,
 	"GET /v1/unibox/scheduled":               true,
 	"GET /v1/unibox/:id":                     true,
 	"GET /v1/unibox/:id/reply-history":       true,

@@ -48,6 +48,8 @@ export default interface UniboxOverview {
   awaiting_agent_draft: number;
   /** Distinct conversations across mailbox drafts and visible pending agent replies; absent on older servers. */
   drafts?: number;
+  /** Unresolved sender verification notices across accessible mailboxes; absent on older servers. */
+  pending_verifications?: number;
   /** Pending outbound email tasks queued from the workspace's mailboxes. */
   scheduled_pending: number;
   /**

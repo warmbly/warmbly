@@ -30,6 +30,8 @@ type State struct {
 	// ReturnPhrase is the words an out-of-office return date was parsed from,
 	// set only when the return-date question is asked.
 	ReturnPhrase string `json:"return_phrase,omitempty"`
+	// When a return date shares the call, Body stays the text the date parser read.
+	VerificationText string `json:"verification_text,omitempty"`
 }
 
 // BuildState assembles the state for one inbound message.

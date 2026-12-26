@@ -586,6 +586,8 @@ func TestInboxCardReadsTheCampaignVerdict(t *testing.T) {
 			"Not interested. Please remove me from your list.", "Unsubscribe", true},
 		{"unsure verdict carries no keyword tag", replyclassify.Result{Class: replyclassify.ClassUnknown, Source: replyclassify.SourceModel},
 			"No need for a long deck, just the numbers.", "", true},
+		{"sender verification stays out of human replies", replyclassify.Result{Class: replyclassify.ClassSenderVerification, Source: replyclassify.SourceModel},
+			"Review https://gateway.example.org/verify?id=7", "Verify sender", false},
 		{"filed as automated is not a reply", replyclassify.Result{Class: replyclassify.ClassAutoReply, Source: replyclassify.SourceModel},
 			"Thanks for reaching out, we will get back to you.", "", false},
 	} {
@@ -596,7 +598,11 @@ func TestInboxCardReadsTheCampaignVerdict(t *testing.T) {
 			if got := inboxWants(models.SlackInboxScopeReplies, acct, msg, verdict); got != tc.mirrors {
 				t.Fatalf("mirrored = %v, want %v (verdict %s)", got, tc.mirrors, verdict.Class)
 			}
-			if got := p.describe(context.Background(), org, acct, msg, verdict).Intent; got != tc.tag {
+			card := p.describe(context.Background(), org, acct, msg, verdict)
+			if verdict.Class == replyclassify.ClassSenderVerification && strings.Contains(card.Excerpt, "https://") {
+				t.Fatal("Slack included a verification link")
+			}
+			if got := card.Intent; got != tc.tag {
 				t.Fatalf("card tag = %q, want %q", got, tc.tag)
 			}
 		})

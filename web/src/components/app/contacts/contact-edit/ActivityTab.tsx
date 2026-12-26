@@ -472,7 +472,7 @@ function HoldBar({
                 {holdSummary(hold)}
             </span>
             <div className="ml-auto flex items-center gap-1 shrink-0">
-                {(hold.source === "review" ? canSend : write.allowed) && (
+                {hold.source !== "sender_verification" && (hold.source === "review" ? canSend : write.allowed) && (
                     <ResumeLeadButton
                         campaignId={campaignId}
                         contactId={contactId}

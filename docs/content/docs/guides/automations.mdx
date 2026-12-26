@@ -161,7 +161,7 @@ With [inbox tagging](./inbox-tagging.mdx) on, **Reply received** also carries th
 | `ai_labels` | The labels on the message (Interested, Meeting, Pricing, Question, Wrong person, and your own question labels) |
 | `ai_intent` | What a human reply wants: `agreed`, `scheduling`, `wants_pricing`, `wants_info`, `wrong_person`, `not_now`, `not_interested`, `opt_out`, and the rest. Empty when tagging could not read it confidently |
 | `ai_intent_confidence` | How sure tagging was of `ai_intent`, 0 to 1 |
-| `ai_kind` | What the message is: `human_reply`, `auto_reply_ooo`, `auto_reply_ticket`, `cold_inbound`, `internal`. Empty when tagging was not sure |
+| `ai_kind` | What the message is: `human_reply`, `auto_reply_ooo`, `auto_reply_ticket`, `sender_verification`, `cold_inbound`, `internal`. Empty when tagging was not sure |
 | `ai_relevance` | The 0 to 100 relevance score |
 | `ai_needs_review` | Tagging flagged the message for a person to check |
 
