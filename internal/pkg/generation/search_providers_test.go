@@ -50,6 +50,12 @@ func TestEachSearchProviderReadsItsAnswer(t *testing.T) {
 				return
 			}
 			_, _ = w.Write([]byte(`{"success":true,"data":{"web":[{"title":"Acme","url":"https://acme.com/","description":"Plumbing"}]}}`))
+		case "/tinyfish/":
+			if r.Method != http.MethodGet || r.Header.Get("X-API-Key") != "k" || r.Header.Get("X-TF-Client-Name") != "warmbly" || r.URL.Query().Get("query") != "acme boise" || len(r.URL.Query()) != 1 {
+				http.Error(w, "auth", http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"query":"acme boise","results":[{"position":1,"site_name":"acme.com","title":"Acme","snippet":"Plumbing","url":"https://acme.com/"}],"total_results":1,"page":0}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -61,6 +67,7 @@ func TestEachSearchProviderReadsItsAnswer(t *testing.T) {
 		{Provider: "brave", URL: srv.URL + "/brave", Key: "k"},
 		{Provider: "tavily", URL: srv.URL + "/tavily", Key: "k"},
 		{Provider: "firecrawl", URL: srv.URL + "/firecrawl", Key: "k"},
+		{Provider: "tinyfish", URL: srv.URL + "/tinyfish", Key: "k"},
 	} {
 		c := NewSearchClient(b.Provider, b.URL, b.Key)
 		if c == nil {
