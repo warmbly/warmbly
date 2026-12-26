@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -313,6 +314,16 @@ func (h *Handler) UpdateCampaign(c *gin.Context) {
 		return
 	}
 
+	unchanged, xerr := h.campaignStatusAllowed(c, *orgID, id, &data)
+	if xerr != nil {
+		errx.JSON(c, xerr)
+		return
+	}
+	if unchanged != nil {
+		c.JSON(http.StatusOK, unchanged)
+		return
+	}
+
 	resp, err := h.CampaignService.Update(c.Request.Context(), orgID.String(), id, &data)
 	if err != nil {
 		errx.JSON(c, err)
@@ -325,6 +336,32 @@ func (h *Handler) UpdateCampaign(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, resp)
+}
+
+// campaignStatusAllowed holds a status write to the start route's permission unless it only stops the campaign:
+// the platform restarts some of the other states by itself, so they count as starting too.
+// It returns the campaign when the request only repeats its status, which leaves nothing to write.
+func (h *Handler) campaignStatusAllowed(c *gin.Context, orgID uuid.UUID, id string, data *models.UpdateCampaign) (*models.Campaign, *errx.Error) {
+	if data.Status == nil || *data.Status == "paused" || *data.Status == "draft" {
+		return nil, nil
+	}
+	denied := h.hasAccess(c, models.PermSendCampaigns, models.APIPermSendCampaigns)
+	if denied == nil {
+		return nil, nil
+	}
+	// A client sending the whole campaign back repeats its status; that is not a change, so it is dropped.
+	current, xerr := h.CampaignService.Get(c.Request.Context(), orgID.String(), id)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if current.Status != *data.Status {
+		return nil, denied
+	}
+	data.Status = nil
+	if reflect.ValueOf(*data).IsZero() {
+		return current, nil
+	}
+	return nil, nil
 }
 
 // DeleteCampaign permanently removes a campaign of the current organization.
