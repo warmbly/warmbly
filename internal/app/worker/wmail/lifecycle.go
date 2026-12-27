@@ -74,6 +74,7 @@ func (w *WMail) rememberExecution(data *models.AddWorkerEmail) {
 	w.executionData = &copyData
 	w.initialExecutionKey = ExecutionKey(data)
 	w.executionKeys = map[[32]byte]struct{}{w.initialExecutionKey: {}}
+	w.grant = grantState{loaded: accessTokenOf(data)}
 }
 
 func (w *WMail) SameExecution(data *models.AddWorkerEmail) bool {
@@ -167,6 +168,7 @@ func (w *WMail) ResumeInto(data *models.AddWorkerEmail) {
 		}
 		data.SmtpImap = &s
 	}
+	w.carryGrant(data)
 }
 
 // PreservePending retains session-local retry work during same-worker replacement.
@@ -174,6 +176,7 @@ func (w *WMail) PreservePending(old *WMail) {
 	if old == nil || old.UserID != w.UserID || old.EmailType != w.EmailType {
 		return
 	}
+	w.inheritGrantState(old)
 	w.unmapPending = old.unmapPending
 	w.diagnosticRetries = old.diagnosticRetries
 	if old.tracker != nil && w.tracker != nil {

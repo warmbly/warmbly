@@ -178,6 +178,7 @@ export function NewCampaignDialog({ open, onClose, draftId = null }: Props) {
     const at = scheduledDate(draft);
     const estimateQuery = useCampaignEstimate(
         {
+            ...draft.allocation,
             segment_ids: draft.segmentIds,
             email_tag_ids: draft.emailTagIds,
             daily_limit: Math.min(5000, Math.max(3, draft.dailyLimit || 3)),

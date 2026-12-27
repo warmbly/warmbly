@@ -88,6 +88,7 @@ interface ConversationListProps {
   /** Identity of the current scope. */
   scopeKey: string;
   scopeLabel: string;
+  campaignNames?: ReadonlyMap<string, string>;
   params: UniboxSearchParams;
   /** What the scope alone queries; anything beyond it is a user filter. */
   baseParams: UniboxSearchParams;
@@ -107,6 +108,7 @@ interface ConversationListProps {
 export function ConversationList({
   scopeKey,
   scopeLabel,
+  campaignNames,
   params,
   baseParams,
   setParams,
@@ -610,6 +612,7 @@ export function ConversationList({
           </button>
         )}
         <UniboxFilterButton
+          campaignNames={campaignNames}
           params={params}
           base={baseParams}
           setParams={setParams}
@@ -659,6 +662,7 @@ export function ConversationList({
           </label>
         )}
         <UniboxFilterChips
+          campaignNames={campaignNames}
           params={params}
           base={baseParams}
           setParams={setParams}
@@ -756,6 +760,7 @@ export function ConversationList({
                         }}
                       >
                         <ConversationItem
+                          campaignName={item.row.campaign_id ? campaignNames?.get(item.row.campaign_id) : undefined}
                           // The row's actions read the scope: Archive and Trash
                           // offer the way back rather than the way out.
                           scope={rowScope}

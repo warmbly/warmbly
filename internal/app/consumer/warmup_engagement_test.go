@@ -12,15 +12,19 @@ import (
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
+// pendingEngagementStub leases like the repository: a claimed row comes back until it is completed.
 type pendingEngagementStub struct {
 	repository.WarmupEngagementRepository
 	due []repository.PendingEngagement
 }
 
 func (r *pendingEngagementStub) ClaimDuePendingEngagements(context.Context, int) ([]repository.PendingEngagement, error) {
-	due := r.due
-	r.due = nil
-	return due, nil
+	return slices.Clone(r.due), nil
+}
+
+func (r *pendingEngagementStub) CompletePendingEngagement(_ context.Context, id uuid.UUID) error {
+	r.due = slices.DeleteFunc(r.due, func(p repository.PendingEngagement) bool { return p.ID == id })
+	return nil
 }
 
 func TestDelayedWarmupEngagementRechecksReceivingAndAssignment(t *testing.T) {

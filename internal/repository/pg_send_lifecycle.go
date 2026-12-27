@@ -59,7 +59,8 @@ func (r *sendLifecycleRepository) GetSendLifecycles(ctx context.Context, account
 		return out, nil
 	}
 	rows, err := r.DB.Pool.Query(ctx, `
-		SELECT id, send_lifecycle, send_lifecycle_since, send_lifecycle_reason
+		SELECT id, send_lifecycle, send_lifecycle_since, send_lifecycle_reason,
+		       advisor_cold_cap, COALESCE(advisor_cold_reason, ''), advisor_cold_since
 		  FROM email_accounts WHERE id = ANY($1::uuid[])
 	`, accountIDs)
 	if err != nil {
@@ -71,12 +72,21 @@ func (r *sendLifecycleRepository) GetSendLifecycles(ctx context.Context, account
 		var state string
 		var since *time.Time
 		var reason *string
-		if err := rows.Scan(&id, &state, &since, &reason); err != nil {
+		var cap *int
+		var why string
+		var changed *time.Time
+		if err := rows.Scan(&id, &state, &since, &reason, &cap, &why, &changed); err != nil {
 			return nil, err
 		}
 		s := models.SendLifecycleState{State: models.SendLifecycle(state), Since: since}
 		if reason != nil {
 			s.Reason = *reason
+		}
+		if s.State.SendsCold() && cap != nil {
+			s.AdvisorCap, s.AdvisorReason, s.Since, s.Reason = cap, why, changed, ""
+			if *cap == 0 {
+				s.State = models.SendLifecycleResting
+			}
 		}
 		out[id] = s
 	}
@@ -90,9 +100,12 @@ func (r *sendLifecycleRepository) SetSendLifecycle(ctx context.Context, accountI
 		UPDATE email_accounts
 		   SET send_lifecycle = $2,
 		       send_lifecycle_since = NOW(),
-		       send_lifecycle_reason = NULLIF($3, '')
+		       send_lifecycle_reason = NULLIF($3, ''),
+		       advisor_cold_cap = CASE WHEN $4 AND $2 <> 'reserve' THEN NULL ELSE advisor_cold_cap END,
+		       advisor_cold_since = CASE WHEN $4 AND $2 <> 'reserve' THEN NULL ELSE advisor_cold_since END,
+		       advisor_cold_reason = CASE WHEN $4 AND $2 <> 'reserve' THEN NULL ELSE advisor_cold_reason END
 		 WHERE id = $1
-		   AND send_lifecycle <> $2
+		   AND (send_lifecycle <> $2 OR ($4 AND advisor_cold_cap IS NOT NULL AND $2 <> 'reserve'))
 		   AND ($4 OR send_lifecycle <> 'reserve')
 	`, accountID, string(state), reason, force)
 	if err != nil {

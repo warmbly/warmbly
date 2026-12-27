@@ -11,7 +11,16 @@ struct AnalyticsSidebar: View {
     let revealed: Bool
     let onSelect: (AnalyticsScope) -> Void
 
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.drawerPinned) private var drawerPinned
     @Namespace private var activeNS
+    /// The page a "More" row opened; held here so closing the drawer does not dismiss it.
+    @State private var destination: MoreDestination?
+
+    private enum MoreDestination: String, Identifiable {
+        case compare, reports, advisor
+        var id: String { rawValue }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -20,6 +29,8 @@ struct AnalyticsSidebar: View {
                 VStack(alignment: .leading, spacing: 2) {
                     sectionLabel("Sections")
                     scopeRows
+                    sectionLabel("More")
+                    moreRows
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
@@ -27,6 +38,17 @@ struct AnalyticsSidebar: View {
             }
         }
         .background(WTheme.canvas)
+        .navigationDestination(item: $destination) { page in
+            switch page {
+            case .compare:
+                WorkspaceAnalyticsView(openDeliverability: {
+                    destination = nil
+                    onSelect(.deliverability)
+                })
+            case .reports: if !env.session.restricted { ClientReportsView() }
+            case .advisor: if !env.session.restricted { AdvisorView() }
+            }
+        }
     }
 
     // MARK: Hero
@@ -44,9 +66,45 @@ struct AnalyticsSidebar: View {
 
     // MARK: Rows
 
+    /// Restricted members reach campaign comparisons only; reports and the Advisor read the whole workspace.
+    @ViewBuilder
+    private var moreRows: some View {
+        moreLink("Compare and trends", icon: "chart.xyaxis.line", tone: .sky, to: .compare)
+        if !env.session.restricted {
+            moreLink("Client reports", icon: "doc.text.fill", tone: .orange, to: .reports)
+            moreLink("Advisor", icon: "lightbulb.fill", tone: .emerald, to: .advisor)
+        }
+    }
+
+    private func moreLink(_ title: String, icon: String, tone: Tone, to page: MoreDestination) -> some View {
+        Button {
+            destination = page
+            // The phone drawer folds away behind the pushed page (re-selecting the current section closes it); a pinned one stays.
+            if !drawerPinned { onSelect(selection) }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(tone.color)
+                    .frame(width: 28, height: 28)
+                    .accessibilityHidden(true)
+                Text(title).font(.body).foregroundStyle(WTheme.ink)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(WTheme.inkTertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isLink)
+    }
+
     @ViewBuilder
     private var scopeRows: some View {
-        ForEach(Array(AnalyticsScope.allCases.enumerated()), id: \.element) { index, scope in
+        let scopes = AnalyticsScope.available(restricted: env.session.restricted)
+        ForEach(Array(scopes.enumerated()), id: \.element) { index, scope in
             row(index: index, scope: scope)
         }
     }
@@ -70,7 +128,7 @@ struct AnalyticsSidebar: View {
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 if count > 0 {
-                    Text(WFormat.compact(count))
+                    Text(WFormat.compact(count) + (scope == .accounts && !store.accountsExtent.isComplete ? "+" : ""))
                         .font(WFont.meta(12, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(countColor ?? (selected ? WTheme.ink : WTheme.inkTertiary))
@@ -90,7 +148,7 @@ struct AnalyticsSidebar: View {
         }
         .buttonStyle(TapScaleStyle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(count > 0 ? "\(scope.title), \(count)" : scope.title)
+        .accessibilityLabel(count > 0 ? "\(scope.title), \(count)\(store.accountsExtent.isComplete ? "" : " or more")" : scope.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .opacity(revealed ? 1 : 0)
         .offset(x: revealed ? 0 : -18)

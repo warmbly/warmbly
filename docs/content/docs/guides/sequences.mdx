@@ -7,6 +7,8 @@ A sequence is the series of emails a campaign sends each contact: the first emai
 
 ![The Steps canvas: the first email, then follow-ups that reply in the same thread, each with its wait on the line](/guides/campaign-steps.webp)
 
+On iPhone or iPad, open a campaign and tap **Sequence** to [edit steps and routes](./mobile.mdx#edit-a-sequence). A route's conditions there use the same signals as the canvas, grouped as engagement, reply intent, social and switch case. A route with no conditions catches everyone who reaches it, so the app warns you unless it is last. The app shows a condition it doesn't recognise without letting you edit it, and sends it back unchanged when you save. The server still decides what it accepts. A route saved in a form the app can't read can't be changed in the app. Tests of a saved email step are covered in [Campaigns](./campaigns.mdx#estimate-and-test).
+
 ## Build a sequence
 
 <Steps>
@@ -310,6 +312,7 @@ Each email step has a **Reply in thread** switch, on by default. Turn it off for
 - The switch does nothing on a contact's first email. There is nothing to reply to, so it opens the thread.
 - A/B variants on a threading step vary the body only, for the same reason.
 - The subject is repeated as it was sent, with no `Re:` added: the contact has not replied, so the follow-up does not claim they did.
+- The follow-up quotes the email it replies to underneath, the way a mail client quotes it: an `On <date> <sender> wrote:` line, then that email as the contact received it, read from your mailbox's Sent folder (with the earlier emails it quoted in turn). The quote comes after the follow-up's signature and opt-out line, its links are not tracked again, and a plain-text campaign quotes in plain text with `>` lines. When that email has not reached your Sent folder yet, its body is not stored, one of its tracked links can no longer be turned back into its destination, or the follow-up goes to an address that email did not (the contact changed address, or a new copy recipient), the follow-up goes out without the quote. The preview and test send show the follow-up's own copy only.
 - When the campaign [rotates follow-ups](./campaigns.mdx#follow-ups-from-other-mailboxes), a follow-up from another mailbox carries the same headers and subject. Most mail apps use those to keep it in the conversation, but how a thread is grouped is up to the recipient's app. The Gmail thread in your own Sent folder is only joined when the same mailbox sent the previous email.
 
 <Callout type="info" title="A follow-up waits for the email it replies to">

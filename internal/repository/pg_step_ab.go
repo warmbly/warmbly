@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/models"
@@ -87,15 +88,28 @@ func (r *advancedOutreachRepository) ListABAutoPromoteCandidates(ctx context.Con
 }
 
 func (r *advancedOutreachRepository) PromoteStepWinner(ctx context.Context, campaignID, stepID uuid.UUID, winner *uuid.UUID) (bool, error) {
+	return r.PromoteReviewedStep(ctx, uuid.Nil, campaignID, stepID, winner, nil)
+}
+
+// PromoteReviewedStep compares every reviewed arm under the promotion locks.
+// The background auto-promoter passes no review and retains its own policy.
+func (r *advancedOutreachRepository) PromoteReviewedStep(ctx context.Context, orgID, campaignID, stepID uuid.UUID, winner *uuid.UUID, versions map[uuid.UUID]time.Time) (bool, error) {
 	tx, err := beginResultTx(ctx, r.db)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if versions != nil {
+		var active bool
+		if err := tx.QueryRow(ctx, `SELECT status = 'active' FROM campaigns WHERE id = $1 AND organization_id = $2 FOR UPDATE`, campaignID, orgID).Scan(&active); err != nil || !active {
+			return false, err
+		}
+	}
+
 	// The row locks serialize two promoters and a teammate's edit to the same step.
 	rows, err := tx.Query(ctx, `
-		SELECT id, name, is_control, is_active, promoted_at IS NOT NULL
+		SELECT id, name, is_control, is_active, promoted_at IS NOT NULL, updated_at
 		FROM campaign_ab_variants
 		WHERE campaign_id = $1 AND sequence_id = $2
 		FOR UPDATE
@@ -105,16 +119,19 @@ func (r *advancedOutreachRepository) PromoteStepWinner(ctx context.Context, camp
 	}
 	var controlID *uuid.UUID
 	names := map[string]bool{}
+	reviewed := 0
 	winnerActive, running := false, false
 	for rows.Next() {
 		var id uuid.UUID
 		var name string
 		var isControl, isActive, promoted bool
-		if err := rows.Scan(&id, &name, &isControl, &isActive, &promoted); err != nil {
+		var updatedAt time.Time
+		if err := rows.Scan(&id, &name, &isControl, &isActive, &promoted, &updatedAt); err != nil {
 			rows.Close()
 			return false, err
 		}
-		if promoted {
+		reviewed++
+		if promoted || (versions != nil && (!isActive || !versions[id].Equal(updatedAt))) {
 			rows.Close()
 			return false, nil
 		}
@@ -133,7 +150,7 @@ func (r *advancedOutreachRepository) PromoteStepWinner(ctx context.Context, camp
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
-	if !running || (winner != nil && !winnerActive) {
+	if !running || (winner != nil && !winnerActive) || (versions != nil && reviewed != len(versions)) {
 		return false, nil
 	}
 

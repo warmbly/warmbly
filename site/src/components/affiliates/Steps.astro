@@ -1,0 +1,72 @@
+---
+import Icon from '../Icon.astro';
+import Logo from '../Logo.astro';
+import ScaledStage from '../ScaledStage.astro';
+import { FLOAT, WINDOW } from '../../lib/scene';
+import { affiliatePlans, earnings } from '../../lib/affiliateCalc';
+
+const copy = 'mt-2 max-w-md text-[16px] leading-[1.55] text-slate-500 md:text-[17px]';
+const heading = 'mt-6 text-[21px] tracking-[-0.025em] text-slate-900 md:text-[23px]';
+---
+<section class="container-page py-20 md:py-28">
+  <h2 class="max-w-4xl text-[36px] font-medium leading-[1.04] tracking-[-0.045em] md:text-[58px]">
+    <span class="text-slate-400">How it works.</span> From your first link to your first commission.
+  </h2>
+  <div class="mt-12 grid gap-x-3 gap-y-12 md:mt-16 md:grid-cols-3">
+    <article>
+      <ScaledStage w={440} h={335} photo="sheer-peach">
+        <div class={`${WINDOW} left-[54px] top-[44px] w-[405px] p-6`}>
+          <div class="flex items-center gap-2 text-[17px] font-semibold"><Logo class="size-6" /> Affiliate application</div>
+          {['What do you do?', 'Website or social profile', 'Where will you share Warmbly?'].map((q, i) => (
+            <div class="mt-5 text-[13px] font-medium">{q}
+              <div class="mt-2 flex h-10 items-center rounded-lg border border-slate-200 px-3 text-[14px] font-normal text-slate-600">
+                {['Newsletter writer', 'outboundweekly.example', 'Weekly tutorials'][i]}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div class={`${FLOAT} enter-fade left-[24px] top-[241px] flex items-center gap-2 px-4 py-3 text-[14px] font-medium`}>
+          <span class="grid size-6 place-items-center rounded-full bg-emerald-100 text-emerald-700"><Icon name="check" size={14} /></span> Application approved
+        </div>
+      </ScaledStage>
+      <h3 class={heading}>01. Tell us about your audience</h3>
+      <p class={copy}>Send us a link to your work and tell us who you reach. We review every application, whether you write a newsletter, teach sales or advise clients.</p>
+    </article>
+    <article>
+      <ScaledStage w={440} h={335} photo="sheer-lavender">
+        <div class={`${WINDOW} left-[54px] top-[44px] w-[408px] p-6`}>
+          <div class="flex items-center gap-2 text-[13px] text-slate-500"><Icon name="mail" size={15} /> Newsletter draft</div>
+          <div class="mt-5 text-[19px] font-medium tracking-tight">My cold email setup</div>
+          <p class="mt-3 max-w-[295px] text-[14px] leading-relaxed text-slate-600">I use <span class="text-sky-700 underline underline-offset-2">Warmbly</span> to see replies from all my mailboxes in one inbox.</p>
+          <p class="mt-4 max-w-[295px] text-[12px] leading-relaxed text-slate-500">I earn a commission if you subscribe through my link.</p>
+          <div class="mt-5 h-2 w-72 rounded bg-slate-100"></div>
+          <div class="mt-3 h-2 w-52 rounded bg-slate-100"></div>
+        </div>
+        <div class={`${FLOAT} enter-fade left-[23px] top-[223px] flex items-center gap-3 px-4 py-3 text-[15px] font-medium`}>
+          <span class="grid size-8 place-items-center rounded-lg bg-sky-50 text-sky-700"><Icon name="link" size={16} /></span>
+          <span>warmbly.com/<span class="text-sky-700">?ref=alex</span></span>
+        </div>
+      </ScaledStage>
+      <h3 class={heading}>02. Share your referral link</h3>
+      <p class={copy}>Once approved, copy your link from the partner dashboard. Put it next to your recommendation and let readers know you earn a commission.</p>
+    </article>
+    <article>
+      <ScaledStage w={440} h={335} photo="paint-aqua">
+        <div class={`${WINDOW} left-[54px] top-[44px] w-[400px] p-6`}>
+          <div class="flex items-center gap-2 text-[17px] font-semibold"><Icon name="chart" /> Commissions</div>
+          <div class="mt-4 flex max-w-[306px] justify-between text-[12px] text-slate-500"><span>Monthly plan</span><span>Commission</span></div>
+          {affiliatePlans.map((plan, i) => (
+            <div class="enter-fade mt-3 flex max-w-[306px] items-center gap-3 border-t border-slate-100 pt-4 text-[14px]" style={`--d:${i * 160}ms`}>
+              <span class="grid size-8 place-items-center rounded-full bg-emerald-50 text-emerald-700"><Icon name="check" size={16} /></span>
+              {plan.name}
+              <span class="ml-auto font-medium tabular-nums text-emerald-700">+{earnings(plan, 1, false).amount}</span>
+            </div>
+          ))}
+          <div class="mt-5 h-2 w-72 rounded bg-slate-100"></div>
+        </div>
+      </ScaledStage>
+      <h3 class={heading}>03. Follow each payment</h3>
+      <p class={copy}>Check your dashboard for signups and earnings. A free trial becomes a paying referral when the customer makes their first eligible payment.</p>
+    </article>
+  </div>
+</section>

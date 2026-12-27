@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -36,13 +37,15 @@ type SealedColumn struct {
 	Column string `json:"column"`
 	Domain Domain `json:"domain"`
 	guard  string
+	// mailbox marks a mailbox credential, which may be bound to the row's email_account_id.
+	mailbox bool
 }
 
 // instanceOnlyColumns are sealed under an instance-wide key on tables that never travel in a workspace archive.
 var instanceOnlyColumns = []SealedColumn{
 	{Table: "agency_vendor_connections", Column: "credentials", Domain: DomainInstance},
 	{Table: "cloud_link", Column: "token", Domain: DomainInstance},
-	{Table: "mailbox_erasures", Column: "refresh_token", Domain: DomainInstance},
+	{Table: "mailbox_erasures", Column: "refresh_token", Domain: DomainInstance, mailbox: true},
 	{Table: "store_graphkit_connect_attempts", Column: "code_verifier", Domain: DomainInstance},
 	{Table: "store_graphkit_connection", Column: "api_key", Domain: DomainInstance},
 	{Table: "store_graphkit_connection", Column: "webhook_secret", Domain: DomainInstance},
@@ -56,7 +59,7 @@ func Columns() []SealedColumn {
 	for _, t := range orgtransfer.Tables {
 		for _, s := range t.Secrets {
 			if s.Domain == orgtransfer.KeyDomainInstance || s.Domain == orgtransfer.KeyDomainMailbox {
-				out = append(out, SealedColumn{Table: t.Name, Column: s.Column, Domain: DomainInstance, guard: s.Guard})
+				out = append(out, SealedColumn{Table: t.Name, Column: s.Column, Domain: DomainInstance, guard: s.Guard, mailbox: s.Domain == orgtransfer.KeyDomainMailbox})
 			}
 		}
 	}
@@ -66,14 +69,16 @@ func Columns() []SealedColumn {
 // Count is where one column's values stand against the configured keys.
 type Count struct {
 	SealedColumn
-	Primary    int  `json:"primary"`
-	ReadKey    int  `json:"read_key"`
-	Workspace  int  `json:"workspace"`
-	Unsealed   int  `json:"unsealed"`
-	Unreadable int  `json:"unreadable"`
-	Resealed   int  `json:"resealed,omitempty"`
-	Raced      int  `json:"changed_meanwhile,omitempty"`
-	Missing    bool `json:"missing,omitempty"`
+	Primary    int `json:"primary"`
+	ReadKey    int `json:"read_key"`
+	Workspace  int `json:"workspace"`
+	Unsealed   int `json:"unsealed"`
+	Unreadable int `json:"unreadable"`
+	// Bound is how many mailbox credentials are bound to their mailbox and field; each is also counted above.
+	Bound    int  `json:"bound,omitempty"`
+	Resealed int  `json:"resealed,omitempty"`
+	Raced    int  `json:"changed_meanwhile,omitempty"`
+	Missing  bool `json:"missing,omitempty"`
 }
 
 // Report is the whole answer, shaped for JSON as much as for a terminal.
@@ -222,7 +227,11 @@ func scanColumn(ctx context.Context, db DB, keys *Keyring, col SealedColumn, siz
 	if col.guard != "" {
 		filter = " AND " + pgx.Identifier{col.guard}.Sanitize()
 	}
-	query := fmt.Sprintf(`SELECT ctid::text AS row_tid, %[2]s::text FROM %[1]s WHERE %[2]s IS NOT NULL AND %[2]s::text <> ''%[3]s AND ctid > $1::tid ORDER BY ctid LIMIT $2`, table, column, filter)
+	mailbox := `''`
+	if col.mailbox {
+		mailbox = `email_account_id::text`
+	}
+	query := fmt.Sprintf(`SELECT ctid::text AS row_tid, %[2]s::text, %[4]s FROM %[1]s WHERE %[2]s IS NOT NULL AND %[2]s::text <> ''%[3]s AND ctid > $1::tid ORDER BY ctid LIMIT $2`, table, column, filter, mailbox)
 	// The ctid and the old value together are the compare: a row rewritten meanwhile matches neither.
 	update := fmt.Sprintf(`UPDATE %[1]s SET %[2]s = $1 WHERE ctid = $2::tid AND %[2]s::text = $3`, table, column)
 
@@ -239,11 +248,11 @@ func scanColumn(ctx context.Context, db DB, keys *Keyring, col SealedColumn, siz
 		if err != nil {
 			return out, fmt.Errorf("reading %s.%s: %w", col.Table, col.Column, err)
 		}
-		type row struct{ ctid, value string }
+		type row struct{ ctid, value, mailbox string }
 		var page []row
 		for rows.Next() {
 			var r row
-			if err := rows.Scan(&r.ctid, &r.value); err != nil {
+			if err := rows.Scan(&r.ctid, &r.value, &r.mailbox); err != nil {
 				rows.Close()
 				return out, fmt.Errorf("reading %s.%s: %w", col.Table, col.Column, err)
 			}
@@ -254,7 +263,10 @@ func scanColumn(ctx context.Context, db DB, keys *Keyring, col SealedColumn, siz
 			return out, fmt.Errorf("reading %s.%s: %w", col.Table, col.Column, err)
 		}
 		for _, r := range page {
-			resealed, changed, err := resealValue(keys, col, r.value)
+			if col.mailbox && mailcred.IsBound(r.value) {
+				out.Bound++
+			}
+			resealed, changed, err := resealValue(keys, col, r.mailbox, r.value)
 			switch {
 			case errors.Is(err, errUnsealed):
 				out.Unsealed++
@@ -295,13 +307,20 @@ var (
 	errWorkspaceSealed = errors.New("value is sealed under its workspace key")
 )
 
-func resealValue(keys *Keyring, col SealedColumn, value string) (string, bool, error) {
+func resealValue(keys *Keyring, col SealedColumn, mailbox, value string) (string, bool, error) {
 	if col.Domain == DomainMFA {
 		return twofa.Reseal(*keys.mfa, keys.mfaRead, value)
 	}
 	// A workspace-sealed value needs no instance key, so a rotation leaves it alone.
 	if mailcred.IsOrgSealed(value) {
 		return "", false, errWorkspaceSealed
+	}
+	if mailcred.IsInstanceBound(value) {
+		id, err := uuid.Parse(mailbox)
+		if err != nil {
+			return "", false, encrypt.ErrUnreadable
+		}
+		return mailcred.ResealInstanceBound(keys.instance, mailcred.Slot{Mailbox: id, Field: mailcred.Field(col.Column)}, value)
 	}
 	if !encrypt.LooksSealed(value) {
 		return "", false, errUnsealed

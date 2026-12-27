@@ -96,7 +96,7 @@ func (r GraphKitWorkspaces) Save(ctx context.Context, c GraphKitWorkspace) error
 		return ErrGraphKitWorkspaceConflict
 	}
 	if c.Mailboxes {
-		if _, err = saveGraphKitLink(ctx, tx, c.OrgID, c.UserID, c.Name); err != nil {
+		if _, err = saveGraphKitLink(ctx, tx, c.OrgID, c.UserID, c.Name, true); err != nil {
 			return err
 		}
 	}

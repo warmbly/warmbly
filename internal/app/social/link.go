@@ -15,7 +15,9 @@ import (
 
 // LinkStart is POST /v1/social/link: GraphKit's approval page.
 type LinkStart struct {
-	URL       string    `json:"url"`
+	URL string `json:"url"`
+	// SessionID lets a client that cannot receive GraphKit's return complete the link it started.
+	SessionID string    `json:"session_id"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
@@ -33,7 +35,7 @@ func (s *Service) StartLink(ctx context.Context, orgID uuid.UUID) (*LinkStart, e
 	if err := s.Repo.SetLinkSession(ctx, orgID, &ls.ID); err != nil {
 		return nil, err
 	}
-	return &LinkStart{URL: ls.URL, ExpiresAt: ls.ExpiresAt}, nil
+	return &LinkStart{URL: ls.URL, SessionID: ls.ID, ExpiresAt: ls.ExpiresAt}, nil
 }
 
 // CompleteLink reads the link session back from GraphKit and records the mode it left; repeating it changes nothing.

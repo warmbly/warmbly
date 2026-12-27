@@ -5,6 +5,8 @@ description: "Share a live, branded report of a client's campaigns by link, embe
 
 A client report is a saved view of the results you get for one client: the campaigns, campaign folders and mailboxes it covers, which sections it shows, and the period it opens on. You share it with a link, and the client sees the same numbers your dashboard shows, without signing in and without seeing anything outside the report.
 
+On iPhone or iPad, see [Reports in the iOS app](#reports-in-the-ios-app).
+
 ## Share a report
 
 <Steps>
@@ -88,6 +90,24 @@ Each email carries its own link, valid for 90 days, so a client can open the rep
 Each scheduled run sends once. If the instance was down when a run was due, the next pass sends it once and the schedule moves on, rather than sending one email per missed week. A run that fails is retried a few times over the following half hour.
 
 Pause a schedule to stop emails without losing the recipients.
+
+</Fold>
+
+<Fold>
+
+## Reports in the iOS app
+
+In the [iOS app](./mobile.mdx#share-results-with-a-client), open **Workspace tools > Reports**, or choose **Share client report** from a campaign's actions menu to open or create a report limited to that campaign. If the app loses the answer while creating one, check the reports before trying again. The app looks for the report it asked for before it creates anything new.
+
+Under **Share link**, the three actions do different things.
+
+- **Rotate link** makes a new share link and stops the current one. Links in emails already sent keep working until they expire.
+- **Turn off all links** stops the share link and every link already sent in scheduled emails. Anyone holding one loses access. A running schedule keeps going, and its next email carries a new link.
+- **Stop scheduled email** ends further emails. Links in emails already sent keep working until they expire or you turn off all links.
+
+A new link is shown once, until you leave the report. Copy or share it then. **Copy embed code** copies the frame for your website while the full link is on screen.
+
+A report is live. To share one static picture instead, use **Share image** in [Analytics](./analytics.mdx) or a campaign's actions menu.
 
 </Fold>
 

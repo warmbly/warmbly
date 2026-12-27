@@ -168,10 +168,11 @@ warmblyctl fleet join-token
 # on each machine, as root
 curl -fsSL https://api.example.com/join.sh | sh -s -- \
   --url https://api.example.com \
-  --token <join-token> \
   --role worker \
   --region eu-central
 ```
+
+The script asks for the token on the terminal and does not show what you type, so the token stays out of shell history and the process list. For automation, pass [`--token-file`](./deployment-guide.mdx#joining-without-a-terminal).
 
 Nothing connects back to the machine, then or later. It needs no inbound port and no SSH key, and re-running the same command re-joins it under the same identity, keeping its mailboxes.
 

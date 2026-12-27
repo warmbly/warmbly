@@ -67,10 +67,13 @@ export interface StoreStatus {
     stripe_publishable_key?: string;
     /** The least a store charge puts on the card; the rest stays on the balance. */
     min_card_charge_micros?: number;
+    /** Terms for monthly mailbox bills when auto top-up is off. */
+    mailbox_renewal_without_auto_reload?: { lead_days: number; min_card_charge_micros: number };
     /** The day of the month every mailbox is billed together (1-28); null before the first mailbox. */
     billing_day?: number | null;
-    /** The next monthly mailbox charge, collected a few days before the billing day; null when nothing is due. */
-    next_bundle?: { charge_on: Date | string; mailboxes: number; amount_micros: number } | null;
+    /** A null forecast means nothing is due unless next_bundle_unavailable is true. */
+    next_bundle?: { charge_on: Date | string; mailboxes: number; social_seats?: number; amount_micros: number; auto_reload_enabled?: boolean } | null;
+    next_bundle_unavailable?: boolean;
     /** Where new domains forward unless the buyer changes it: the workspace's website, else the buyer's business domain; "" for none. */
     default_forwarding_url?: string;
     /** Whether mailbox profile photos can be uploaded on this instance. */

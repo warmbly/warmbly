@@ -328,7 +328,21 @@ func (h *Handler) AdminCancelStoreMailbox(c *gin.Context) {
 // AdminResumeStoreMailbox is POST /admin/store/mailboxes/:id/resume.
 func (h *Handler) AdminResumeStoreMailbox(c *gin.Context) {
 	adminStoreAction(h, c, "store_mailbox_resume", "store_mailbox", func(id uuid.UUID) (*store.AdminMailbox, error) {
-		return h.StoreService.AdminResumeMailbox(c.Request.Context(), id)
+		ctx := c.Request.Context()
+		return h.StoreService.AdminResumeMailbox(ctx, id, func(orgID uuid.UUID) *errx.Error {
+			userID, err := middleware.GetUserUUID(c)
+			if err != nil || h.OrgRepo == nil {
+				return errx.ErrForbidden
+			}
+			member, err := h.OrgRepo.GetMember(ctx, orgID, userID)
+			if err != nil {
+				return errx.InternalError()
+			}
+			if member == nil || member.IsRestricted() || !member.HasPermission(models.PermManageEmails|models.PermManageBilling) {
+				return errx.ErrForbidden
+			}
+			return nil
+		})
 	}, mailboxDetails)
 }
 

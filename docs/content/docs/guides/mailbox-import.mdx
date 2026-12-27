@@ -7,6 +7,8 @@ description: "Connect hundreds or thousands of mailboxes from a spreadsheet, a v
 
 Moving from Smartlead, Instantly or another outreach tool? [Migrate from another tool](./migrate-from-another-tool.mdx) brings the mailboxes over with your campaigns, leads and blocklist from an API key.
 
+On [iPhone and iPad](./mobile.mdx#connect-a-mailbox), open **Mailbox setup > Vendors, links and imports**. Choose **Connect a vendor account or import a file**. For a file, check the warmup settings in the preview. Choose **Use these next time** to keep those settings for your next import in this workspace. Open **All imports** to check progress or retry failed rows.
+
 ## Import a file
 
 <Steps>
@@ -109,6 +111,7 @@ Every column can be reassigned by hand, or set to be ignored. Password columns a
 | `min_wait` | Seconds between sends |
 | `warmup` | Warmup on or off (`yes`/`no`, `true`/`false`, `on`/`off`) |
 | `warmup_start`, `warmup_max`, `warmup_increase`, `warmup_reply_rate` | Warmup's first-day volume, daily ceiling, daily increase, and reply percentage |
+| `warmup_days` | Warmup sending days. Use `Every day`, `Weekdays`, `Follow sending plan` or a number from `0` to `127` as described [below](#settings-for-every-mailbox). |
 | `reply_to` | A reply-to address |
 | `signature` | The signature, as plain text |
 | `tags` | Tag names, separated by commas, semicolons or vertical bars, up to 20 per row |
@@ -259,7 +262,7 @@ The admin address is used only to read the directory, so you can pick which mail
 
 Pick users from the directory, or connect every active one not yet in the workspace. A user whose mailbox is already here on its own Google sign-in is marked as one to move: connecting it puts that mailbox onto the grant in place, keeping its history, campaigns and warmup, and connecting everyone includes it. Each mailbox is checked against Gmail as it connects and runs on Gmail's API, like a mailbox connected with Google sign-in. No token is stored for any of them: the backend mints a short-lived one each time a worker needs it.
 
-The grant is checked again every hour. When Google stops honoring it (the entry was removed in the Admin console, or a scope was dropped), the grant shows as invalid and its mailboxes stop. A check that gets no answer from Google changes nothing. When a later check succeeds, the mailboxes that stopped because of it are put back to work on their own; one you switched off stays off. **Check again** runs the check straight away. Deleting the grant stops every mailbox it connected.
+The grant is checked again every hour. When Google stops honoring it (the entry was removed in the Admin console, or a scope was dropped), the grant shows as invalid and its mailboxes stop. A check that gets no answer from Google changes nothing. When a later check succeeds, the mailboxes that stopped because of it are put back to work on their own; one you switched off stays off. **Check again** runs the check straight away. It is not needed to see new mailboxes: opening the domain reads its directory live, and a domain added to the Workspace later is covered from then on, once a user has an address on it. That holds for a domain its administrator proved to this workspace. A grant made another way, or an older one Warmbly has no record of an administrator proving, keeps the domains it was recorded with until the administrator proves it again. Deleting the grant stops every mailbox it connected.
 
 Connecting mailboxes through a grant and deleting a grant both reach a whole domain's mail, so like recording one they need a recent confirmation of your sign-in.
 
@@ -298,6 +301,14 @@ Test-ApplicationAccessPolicy -Identity alex@yourdomain.com -AppId <app id>
 Microsoft's newer RBAC for Applications does the same with a management scope and role assignments (`New-ManagementScope`, then `New-ManagementRoleAssignment -App <app id> -Role "Application Mail.ReadWrite"` and `"Application Mail.Send"` with `-CustomResourceScope`). Its scoped assignments add to what the consent grants, so remove the organization-wide `Mail.ReadWrite` and `Mail.Send` consent in Microsoft Entra when you move to it. A mailbox outside the policy is refused when it connects.
 
 Pick users from the directory, or connect every enabled one not yet in the workspace. Only users with a mail address are listed. A mailbox already here on its own Microsoft sign-in is marked as one to move, as with Google: connecting it puts it onto the grant in place, and connecting everyone includes it. Moving is optional for Microsoft mailboxes; their own sign-in keeps working. Each mailbox is checked against Microsoft Graph as it connects; a disabled account, or a user without an Exchange Online license, has no mailbox to connect and is refused. As with Google, no token is stored: the backend mints one each time a worker needs it. The grant is checked every hour, its mailboxes stop when the consent is withdrawn and restart when a check succeeds again, a check that gets no answer from Microsoft changes nothing, and deleting it stops every mailbox it connected.
+
+### See mailboxes added later
+
+Go to **Add account > Microsoft > Whole organization** and choose the organization in the list. Warmbly reads its users from Microsoft each time you open it, so new mailboxes are there to pick with no new approval and no sign-in. The reload button on the **Mailboxes** step reads them again. A new mailbox appears once Microsoft gives the user a mail address, which follows the license.
+
+A domain added to the organization later is covered too, once a user has an address on it. **Check again** tests the connection, looks for new domains and restarts mailboxes that stopped. Both read up to about 10,000 of the organization's accounts.
+
+The exception is an organization whose connection covers only certain domains, such as one an inbox vendor authorized, or an older one Warmbly has no record of an administrator approving. It keeps those domains, and the **Mailboxes** step says so. To cover the whole organization, open its **More** menu, choose **Approve again** and have a Global Administrator of that organization accept once more; an administrator of another one is refused. That updates the same connection, and its mailboxes keep running.
 
 ### From the API
 
@@ -368,14 +379,22 @@ The dialog sets these for every mailbox the import connects or updates. A mapped
 - tags
 - daily limit
 - time between sends (in minutes in the dialog; the `min_wait` column is in seconds)
-- warmup, with its start, maximum, daily increase and reply rate
+- warmup, with its start, maximum, daily increase, reply rate and sending days for new mailboxes
 - reply-to, signature and time zone
+
+Under **Warmup**, choose **Sending days for new mailboxes**. **Follow sending plan** is the default. Choose **Every day** to include Saturday and Sunday, **Weekdays** for Monday to Friday, or pick individual days. This sets the schedule without starting warmup or changing campaign days.
+
+Existing mailboxes keep their warmup days even when you choose **Update**. To replace them for this batch, check **Also apply these days to existing mailboxes in this import**. Warmbly never remembers that checkbox. A mapped `warmup_days` value explicitly sets the days for its row, including an existing mailbox you update. Leave the cell blank to use the batch rules.
+
+For a mailbox warmed by Warmbly Cloud, choose specific days. Cloud cannot follow a local sending plan. If an update asks it to do so, the import keeps the current warmup settings and explains why on that row.
+
+For custom days in a file, add the numbers for the days you want. Monday is `1`, Tuesday `2`, Wednesday `4`, Thursday `8`, Friday `16`, Saturday `32` and Sunday `64`. For example, `21` means Monday, Wednesday and Friday. Use `0` to follow the sending plan and `127` for every day.
 
 The first time you edit **Start**, **Max**, **Daily increase** or **Reply rate** in the dialog, Warmbly selects **On**. It saves your values and starts warmup as each mailbox connects, including mailboxes that need a later sign-in. Choose **Skip** for already connected mailboxes if you only want to warm up new ones.
 
 Warmbly shows your saved warmup choice and any custom values under **Settings for every mailbox** before you import. These preferences follow your account across devices in this workspace and apply to files, pasted lists, inbox vendors and administrator grants. A teammate's imports, individual rows and drafts you close do not change them.
 
-When you change warmup settings, Warmbly remembers them once the import starts. For a one-time change, uncheck **Remember these warmup settings**. To clear your preference, choose **Reset warmup** and leave the checkbox checked when you start the import. This keeps your other batch settings intact.
+When you change warmup settings, Warmbly remembers them once the import starts. The saved days also apply to new direct connections. Choosing **Off** for a batch leaves the saved days available for later connections. For a one-time change, uncheck **Remember these warmup settings**. To clear your preference, choose **Reset warmup** and leave the checkbox checked when you start the import. This keeps your other batch settings intact.
 
 - **On** starts or resumes warmup on each mailbox the import connects or updates, except rows whose warmup column says no.
 - **As each row says** (the file default) follows the warmup column, such as Instantly's `Warmup Enabled`. Without a value, new mailboxes start with warmup off and existing ones keep their current state. Vendor and administrator grant imports call this **Leave as it is**. You can switch back to this choice after editing the numbers to save them without starting warmup across the batch.
@@ -501,6 +520,32 @@ A retry is possible for 7 days after the import finishes. After that the row's c
 - An inbox vendor connection (its sealed key and IDs) is kept until you delete it. So is an admin grant, which holds the domains it covers, the tenant, and for Google the admin address; it holds no token.
 
 The saved column mappings and vendor connections travel with a [workspace export](./workspace-export-import.mdx). Imports themselves do not, and neither do admin grants: a grant is recorded only after the workspace proves the domain or organization on the instance it runs on, and an archive proves nothing. The mailboxes a grant connected do travel. On the destination, make the grant again, then pick those users in its directory (they are listed as already connected, so connecting every user not yet here skips them), or import a file of their addresses with **Update** for existing mailboxes. Each one relinks the mailbox that arrived, with its history and settings, rather than adding a second one.
+
+</Fold>
+
+<Fold>
+
+## On iPhone and iPad
+
+A file or pasted list opens a review before anything is imported.
+
+- **Columns.** Warmbly suggests a column for each field from the headers and values. Check them, or choose **Edit columns**. Password values are never shown, and addresses can be hidden in the samples. **Remember these columns for files with the same headers** reuses the mapping next time.
+- **Existing mailboxes.** Choose **Skip** to leave a mailbox that is already connected exactly as it is, or **Update** to replace its password, servers and sign-in with its row and apply the row's settings and your warmup choice.
+- **Warmup.** Choose **As each row says**, a warmup setting for every mailbox, or **Leave warmup as it is**. Warmup numbers are between 0 and 100. **Use these next time** keeps the choices for this workspace.
+- **Domains.** For file, paste, vendor and grant imports, the review can set an own tracking subdomain and a root redirect for up to 50 domains. Shared providers such as Gmail and domains whose DNS nobody can change get no choice. Tracking is the suggested default. When you turn on a redirect with no address typed, Warmbly may suggest the website most of your sending domains already use, for you to change or clear. A tracking host needs a CNAME you add after the import, and links use the shared host until it resolves.
+- **Allowance.** If the import would go past the workspace's [mailbox allowance](./mailboxes.mdx#mailbox-allowance), the review says how much room is left. The allowance is read-only in the app.
+
+Your selection and options are confirmed together. If you change a setting or something becomes invalid, review it again before importing. If you are signed out, change server or workspace, or the list changes after you confirm, nothing is sent and you review it again.
+
+If no clear answer arrives after you start, the app says it cannot confirm the import started. Check **All imports** before trying again. Trying again unchanged repeats the same request, which the server answers with the first result while it still remembers it. Closing the app or changing the request starts a new one, so check **All imports** first. A notice about this can stay after you close the sheet, but may be gone after you restart the app.
+
+When an import finishes, **Open Sending domains** shows any DNS record a new domain still needs. Nothing changes until you act there. In **All imports**, retrying sends only failed rows, so nothing connects twice.
+
+Choose **Link GraphKit** or **Link another workspace** to add a separate vendor account. To restore an existing link, tap the account marked **unlinked** or choose **Link the workspace again** in its details. This works for both separate links and the original workspace-wide link. Your agency restores links it manages.
+
+If the app cannot confirm which account was linked, refresh the vendor list before trying again. The app stops before making any further changes. On older servers, keep the approval sheet open until GraphKit returns you to the app. If the server does not support separate links, you can still restore the original workspace-wide link.
+
+Linking GraphKit offers **Add new mailboxes automatically**. On a new link it applies to mailboxes created there later, which then count toward the allowance. Relinking an account keeps its own setting, and the app says when it cannot confirm whether the setting is on. On an older server, check the setting on the vendor account afterwards.
 
 </Fold>
 

@@ -22,6 +22,7 @@ func (m *MailManager) AddWMail(
 	if old != nil {
 		if old.SameExecution(data) {
 			old.ApplySyncPolicy(data.Sync)
+			old.ApplyCredentialDelivery(data)
 			return nil
 		}
 		old.Stop()
@@ -72,6 +73,7 @@ func (m *MailManager) AddWMail(
 	newMail.PreservePending(old)
 	m.Emails[data.ID] = newMail
 	newMail.ExecutorID = m.ExecutorID
+	newMail.OnComplaint = m.OnComplaint
 	m.Unlock()
 
 	return nil

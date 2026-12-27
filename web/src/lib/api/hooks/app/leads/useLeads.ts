@@ -40,7 +40,7 @@ export const leadSearchesQuery = queryOptions({
 export const leadsListQuery = (filter: LeadFilter, sort: LeadSort) =>
     infiniteQueryOptions({
         queryKey: [...LEADS_KEY, "list", filter, sort],
-        queryFn: ({ pageParam }) => queryLeads({ filter, sort, limit: 50, cursor: pageParam || undefined }),
+        queryFn: ({ pageParam, signal }) => queryLeads({ filter, sort, limit: 50, cursor: pageParam || undefined }, signal),
         initialPageParam: "",
         getNextPageParam: (last) => last.pagination.next_cursor ?? undefined,
         staleTime: 10_000,
@@ -49,7 +49,7 @@ export const leadsListQuery = (filter: LeadFilter, sort: LeadSort) =>
 export const leadPointsQuery = (filter: LeadFilter) =>
     queryOptions({
         queryKey: [...LEADS_KEY, "points", filter],
-        queryFn: () => getLeadPoints(filter),
+        queryFn: ({ signal }) => getLeadPoints(filter, signal),
         staleTime: 10_000,
         placeholderData: (prev) => prev,
     });

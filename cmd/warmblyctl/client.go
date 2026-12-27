@@ -185,6 +185,9 @@ func (c *conn) orgTransferService(ctx context.Context) (orgtransfer.Service, err
 	if _, err := mailcred.ModeFromEnv(); err != nil {
 		return nil, err
 	}
+	if _, err := mailcred.BindingFromEnv(); err != nil {
+		return nil, err
+	}
 
 	settings.LoadMessageBodies(ctx, c.db)
 	return orgtransfer.NewService(

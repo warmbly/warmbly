@@ -18,6 +18,72 @@ struct CRMDeletedResponse: Decodable, Sendable {
     var deleted: Bool?
 }
 
+// MARK: - Connected CRM
+
+/// Where a record lives in a connected CRM (HubSpot, Pipedrive).
+struct CRMExternalRef: Codable, Sendable, Hashable {
+    var provider: String?
+    var externalID: String?
+    var url: String?
+    var syncedAt: Date?
+    /// The provider's owner when that owner is not a workspace member.
+    var ownerName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case provider, url
+        case externalID = "external_id"
+        case syncedAt = "synced_at"
+        case ownerName = "owner_name"
+    }
+
+    var providerName: String { CRMProviderName.label(provider) }
+
+    /// The record's page in the provider, when it is a web page.
+    var webURL: URL? { CRMMeeting.webURL(url) }
+}
+
+/// The workspace's CRM mode, from `GET /crm/settings`.
+enum CRMProviderName {
+    static func label(_ provider: String?) -> String {
+        switch provider {
+        case "hubspot": "HubSpot"
+        case "pipedrive": "Pipedrive"
+        default: "Warmbly"
+        }
+    }
+
+    static func isExternal(_ provider: String?) -> Bool { provider == "hubspot" || provider == "pipedrive" }
+
+    /// HubSpot closes a deal by moving it to a closed stage; Pipedrive keeps the stage and marks it.
+    static func wonLostAreStages(_ provider: String?) -> Bool { provider == "hubspot" }
+}
+
+/// The parts of `GET /crm/settings` the boards read.
+struct CRMSettingsSummary: Decodable, Sendable {
+    var provider: String?
+    var account: Account?
+
+    struct Account: Decodable, Sendable {
+        var status: String?
+        var missingScopes: [String]?
+        var appURL: String?
+
+        enum CodingKeys: String, CodingKey {
+            case status
+            case missingScopes = "missing_scopes"
+            case appURL = "app_url"
+        }
+    }
+
+    var isExternal: Bool { CRMProviderName.isExternal(provider) }
+
+    /// The connection lacks a permission CRM mode needs, or was revoked.
+    var needsReconnect: Bool {
+        guard isExternal, let account else { return false }
+        return !(account.missingScopes ?? []).isEmpty || account.status == "reauth_required" || account.status == "disconnected"
+    }
+}
+
 // MARK: - Pipelines
 
 struct CRMPipeline: Codable, Identifiable, Sendable, Hashable {
@@ -26,11 +92,13 @@ struct CRMPipeline: Codable, Identifiable, Sendable, Hashable {
     var name: String
     var position: Int?
     var stages: [CRMStage]?
+    /// Set when the pipeline lives in a connected CRM, which then owns its stages.
+    var external: CRMExternalRef?
     var createdAt: Date?
     var updatedAt: Date?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, position, stages
+        case id, name, position, stages, external
         case organizationID = "organization_id"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -49,11 +117,14 @@ struct CRMStage: Codable, Identifiable, Sendable, Hashable {
     var position: Int?
     /// Open deals in this stage (omitempty on the wire).
     var dealCount: Int?
+    /// HubSpot: a closed stage decides won (`won`) or lost.
+    var closed: Bool?
+    var won: Bool?
     var createdAt: Date?
     var updatedAt: Date?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, color, position
+        case id, name, color, position, closed, won
         case pipelineID = "pipeline_id"
         case dealCount = "deal_count"
         case createdAt = "created_at"
@@ -112,9 +183,10 @@ struct CRMDeal: Codable, Identifiable, Sendable, Hashable {
     var contact: CRMDealContact?
     var stage: CRMStage?
     var campaignName: String?
+    var external: CRMExternalRef?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, value, currency, status, contact, stage
+        case id, name, value, currency, status, contact, stage, external
         case organizationID = "organization_id"
         case pipelineID = "pipeline_id"
         case stageID = "stage_id"
@@ -194,12 +266,14 @@ struct CRMDealUpdateBody: Encodable, Sendable {
     var status: String? = nil
     var expectedCloseDate: Date? = nil
     var lostReason: String? = nil
+    var assignedTo: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case name, value, currency, status
         case stageID = "stage_id"
         case expectedCloseDate = "expected_close_date"
         case lostReason = "lost_reason"
+        case assignedTo = "assigned_to"
     }
 }
 
@@ -225,9 +299,10 @@ struct CRMTask: Codable, Identifiable, Sendable, Hashable {
     var completedAt: Date?
     var createdAt: Date?
     var updatedAt: Date?
+    var external: CRMExternalRef?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, description, priority, type, status
+        case id, title, description, priority, type, status, external
         case organizationID = "organization_id"
         case contactID = "contact_id"
         case dealID = "deal_id"
@@ -308,10 +383,16 @@ struct CRMTaskCreateBody: Encodable, Sendable {
     var dueDate: Date? = nil
     var priority: String? = nil
     var type: String? = nil
+    var assignedTo: String? = nil
+    var contactID: String? = nil
+    var dealID: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case title, description, priority, type
         case dueDate = "due_date"
+        case assignedTo = "assigned_to"
+        case contactID = "contact_id"
+        case dealID = "deal_id"
     }
 }
 

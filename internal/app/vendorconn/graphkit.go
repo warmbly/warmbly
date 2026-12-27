@@ -172,6 +172,9 @@ func graphKitErr(err error) error {
 type LinkStart struct {
 	URL       string    `json:"url"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// SessionID is GraphKit's id for this approval, so an app without a trusted return can complete it.
+	SessionID string     `json:"session_id,omitempty"`
+	AccountID *uuid.UUID `json:"mailbox_link_account,omitempty"`
 }
 
 func (s *Service) ensureGraphKitAccount(ctx context.Context, orgID uuid.UUID) *errx.Error {
@@ -204,7 +207,7 @@ func (s *Service) StartGraphKitAccount(ctx context.Context, orgID, id uuid.UUID)
 	if err := s.gk.EnsureMailboxAccount(ctx, orgID, id); err != nil {
 		return nil, vendorError(graphKitLabel, err)
 	}
-	return s.startLink(ctx, graphkit.MailboxAccount(orgID, id), "?mailbox_link_account="+id.String())
+	return s.startLink(ctx, graphkit.MailboxAccount(orgID, id), &id)
 }
 
 // StartGraphKitLink opens the original organization-wide link.
@@ -212,16 +215,19 @@ func (s *Service) StartGraphKitLink(ctx context.Context, orgID uuid.UUID) (*Link
 	if xerr := s.ensureGraphKitAccount(ctx, orgID); xerr != nil {
 		return nil, xerr
 	}
-	return s.startLink(ctx, orgID.String(), "")
+	return s.startLink(ctx, orgID.String(), nil)
 }
 
-func (s *Service) startLink(ctx context.Context, ext, query string) (*LinkStart, *errx.Error) {
-	back := strings.TrimRight(config.DashboardBaseURL(ctx), "/") + "/app/emails" + query
+func (s *Service) startLink(ctx context.Context, ext string, accountID *uuid.UUID) (*LinkStart, *errx.Error) {
+	back := strings.TrimRight(config.DashboardBaseURL(ctx), "/") + "/app/emails"
+	if accountID != nil {
+		back += "?mailbox_link_account=" + accountID.String()
+	}
 	ls, err := s.gk.API().CreateMailboxLinkSession(ctx, ext, back, graphKitKey("link"))
 	if err != nil {
 		return nil, vendorError(graphKitLabel, graphKitErr(err))
 	}
-	return &LinkStart{URL: ls.URL, ExpiresAt: ls.ExpiresAt}, nil
+	return &LinkStart{URL: ls.URL, ExpiresAt: ls.ExpiresAt, SessionID: ls.ID, AccountID: accountID}, nil
 }
 
 type PreparedLink struct {
@@ -272,7 +278,7 @@ func (s *Service) GraphKitLinkPrepared(ctx context.Context, digest string) bool 
 }
 
 // CompleteGraphKitLink only records a current link read under the caller's own partner account.
-func (s *Service) CompleteGraphKitLink(ctx context.Context, orgID, userID, accountID uuid.UUID, sessionID string) (*models.VendorConnection, *errx.Error) {
+func (s *Service) CompleteGraphKitLink(ctx context.Context, orgID, userID, accountID uuid.UUID, sessionID string, autoAdd *bool) (*models.VendorConnection, *errx.Error) {
 	if !strings.HasPrefix(sessionID, "mls_") || len(sessionID) > 100 {
 		return nil, errx.ErrNotFound
 	}
@@ -324,7 +330,7 @@ func (s *Service) CompleteGraphKitLink(ctx context.Context, orgID, userID, accou
 	if ls.Workspace != nil && strings.TrimSpace(ls.Workspace.Name) != "" {
 		label = ls.Workspace.Name
 	}
-	id, err := s.repo.SaveGraphKitLink(ctx, orgID, userID, accountID, pair, cleanLabel(label, mailvendor.VendorGraphKit))
+	id, err := s.repo.SaveGraphKitLink(ctx, orgID, userID, accountID, pair, cleanLabel(label, mailvendor.VendorGraphKit), autoAdd == nil || *autoAdd)
 	if errors.Is(err, repository.ErrGraphKitWorkspaceConflict) {
 		return nil, errx.New(errx.Conflict, "Check the current GraphKit link before linking again.")
 	}

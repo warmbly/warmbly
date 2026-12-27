@@ -35,6 +35,7 @@ const (
 	ImportFieldWarmupMax       MailboxImportField = "warmup_max"
 	ImportFieldWarmupIncrease  MailboxImportField = "warmup_increase"
 	ImportFieldWarmupReplyRate MailboxImportField = "warmup_reply_rate"
+	ImportFieldWarmupDays      MailboxImportField = "warmup_days"
 	ImportFieldReplyTo         MailboxImportField = "reply_to"
 	ImportFieldSignature       MailboxImportField = "signature"
 	ImportFieldTags            MailboxImportField = "tags"
@@ -72,17 +73,19 @@ const (
 // MailboxImportSettings are applied to every mailbox an import connects or
 // updates; a mapped column overrides them per row. Nil means "leave as is".
 type MailboxImportSettings struct {
-	TagIDs          []string `json:"tag_ids,omitempty"`
-	DailyLimit      *int     `json:"daily_limit,omitempty"`
-	MinWait         *int     `json:"min_wait,omitempty"`
-	Warmup          *bool    `json:"warmup,omitempty"`
-	WarmupStart     *int     `json:"warmup_start,omitempty"`
-	WarmupMax       *int     `json:"warmup_max,omitempty"`
-	WarmupIncrease  *int     `json:"warmup_increase,omitempty"`
-	WarmupReplyRate *int     `json:"warmup_reply_rate,omitempty"`
-	ReplyTo         *string  `json:"reply_to,omitempty"`
-	Signature       *string  `json:"signature,omitempty"`
-	Timezone        *string  `json:"timezone,omitempty"`
+	TagIDs                   []string `json:"tag_ids,omitempty"`
+	DailyLimit               *int     `json:"daily_limit,omitempty"`
+	MinWait                  *int     `json:"min_wait,omitempty"`
+	Warmup                   *bool    `json:"warmup,omitempty"`
+	WarmupStart              *int     `json:"warmup_start,omitempty"`
+	WarmupMax                *int     `json:"warmup_max,omitempty"`
+	WarmupIncrease           *int     `json:"warmup_increase,omitempty"`
+	WarmupReplyRate          *int     `json:"warmup_reply_rate,omitempty"`
+	WarmupDays               *int     `json:"warmup_days,omitempty"`
+	UpdateExistingWarmupDays bool     `json:"update_existing_warmup_days,omitempty"`
+	ReplyTo                  *string  `json:"reply_to,omitempty"`
+	Signature                *string  `json:"signature,omitempty"`
+	Timezone                 *string  `json:"timezone,omitempty"`
 }
 
 // MailboxImportOptions are the non-file inputs of a preview or an import.
@@ -237,6 +240,8 @@ type MailboxImport struct {
 }
 
 type MailboxImportRow struct {
+	WritesExistingDays bool `json:"-"`
+
 	Line           int               `json:"line"`
 	Email          string            `json:"email"`
 	Name           string            `json:"name"`
@@ -296,6 +301,8 @@ type DomainGrant struct {
 	Mailboxes      int        `json:"mailboxes"`
 	// Purchased is a grant GraphKit made in a domain bought in the store; AdminEmail then names one of its mailboxes.
 	Purchased bool `json:"purchased"`
+	// CoversTenant is a grant the tenant's administrator proved: it also covers domains added to the tenant later.
+	CoversTenant bool `json:"covers_tenant"`
 }
 
 // DirectoryUser is one account in a granted domain or tenant.
@@ -410,13 +417,16 @@ type GraphKitImportSource struct {
 	NewOnly         bool
 }
 
-// GraphKitImportRow identifies the lease that may create this mailbox.
+// MailboxImportClaim identifies the lease that may create this mailbox.
+type MailboxImportClaim struct {
+	ImportID uuid.UUID
+	Line     int
+	Attempt  int
+}
+
 type GraphKitImportRow struct {
 	GraphKitImportSource
 	MailboxID string
-	ImportID  uuid.UUID
-	Line      int
-	Attempt   int
 }
 
 // VendorConnection is an inbox vendor account the workspace imports from. Its credentials never leave the server.

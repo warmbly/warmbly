@@ -27,15 +27,19 @@ SPF answers the first. DKIM answers both. DMARC ties the answers to the visible 
 
 SPF is a TXT record on your sending domain that lists the servers and services allowed to send mail "on behalf" of you. Receivers check the SMTP envelope sender ("MAIL FROM") domain against your SPF record.
 
-An example for a domain that sends through Google Workspace and Warmbly:
+An example for a domain whose mailboxes are on Google Workspace:
 
 ```
-v=spf1 include:_spf.google.com include:spf.warmbly.com ~all
+v=spf1 include:_spf.google.com ~all
 ```
 
 - `v=spf1` is the version.
-- `include:` defers to another SPF record (Google's, ours).
+- `include:` defers to another SPF record, here Google's.
 - `~all` softfails anything not listed. Receivers downgrade reputation but may still deliver.
+
+Warmbly needs no entry of its own. It sends through your mailbox, so your mailbox provider is the server receivers check. An `include:` for a name that has no SPF record breaks the whole record.
+
+The free [SPF generator](https://warmbly.com/tools/spf-generator/) builds a record for the common mailbox providers, and the [SPF checker](https://warmbly.com/tools/spf-checker/) reads the one you have.
 
 <Callout type="warn" title="The 10 DNS lookup limit">
   Every `include:` counts toward SPF's 10 DNS lookup limit. Stack too many and SPF returns PermError, which DMARC treats as fail.
@@ -85,7 +89,7 @@ Most senders should use relaxed alignment. Strict only matters when you're tryin
 
 ## The right way to roll out DMARC
 
-1. Publish SPF and DKIM for every sending service. Verify with `mail-tester.com` or your provider's tool.
+1. Publish SPF and DKIM for every sending service. Verify with the free [domain checker](https://warmbly.com/tools/domain-checker/) or your provider's tool.
 2. Publish DMARC with `p=none; pct=100; rua=mailto:...`. Don't change anything else for two weeks.
 3. Read the aggregate reports. You'll discover services sending as you that you forgot about (the payroll provider, the newsletter from 2019).
 4. Bring every legitimate sender into SPF and DKIM alignment.

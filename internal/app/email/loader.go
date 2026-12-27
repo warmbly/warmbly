@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/warmbly/warmbly/internal/app/mailpush"
+	"maps"
 	"math/rand"
 	"strings"
 	"time"
@@ -102,6 +103,12 @@ func (s *emailService) reconcileWorkerAccounts(ctx context.Context, seen map[uui
 	for _, r := range reconcileDue(rows, seen, now, isLive) {
 		if err := s.LoadAccountOntoWorker(ctx, r.ID); err != nil {
 			log.Warn().Err(err).Str("email_id", r.ID.String()).Msg("worker reconciler: load account failed")
+			// Remembered as due, or a mailbox the failed load placed is taken for shipped and waits for its spread turn.
+			entry := reconcileEntry{next: now}
+			if r.WorkerID != nil {
+				entry.worker = *r.WorkerID
+			}
+			seen[r.ID] = entry
 			continue
 		}
 		// The load may have placed or moved it; remember where it went, or the next tick ships it again.
@@ -148,11 +155,23 @@ func reconcileDue(rows []repository.MailboxAssignment, seen map[uuid.UUID]reconc
 // workerReloadTimeout bounds one reload pass; a full worker is a thousand or more mailboxes loaded one by one.
 const workerReloadTimeout = 10 * time.Minute
 
+// workerReloadRetries is how many times what a pass failed to ship is retried; then the reconciler's turn is the safety net.
+const workerReloadRetries = 3
+
+// workerReloadRetryWait is the pause before the first retry, doubling for each one after it.
+const workerReloadRetryWait = 15 * time.Second
+
 // workerReload is what one worker has asked for and not yet been given: everything, or the named mailboxes.
 type workerReload struct {
 	running bool
 	full    bool
 	ids     map[uuid.UUID]struct{}
+	// retryFull and retryIDs are what failed to ship and waits for the armed retry; fresh requests never wait with them.
+	retryFull bool
+	retryIDs  map[uuid.UUID]struct{}
+	armed     bool
+	// retries counts the retries armed since a pass last left nothing waiting.
+	retries int
 }
 
 // RequestWorkerReload re-ships a worker's mailboxes in the background: all of them when it booted, else the named ones.
@@ -168,7 +187,7 @@ func (s *emailService) RequestWorkerReload(workerID uuid.UUID, full bool, ids []
 	}
 	r := s.reloads[workerID]
 	if r == nil {
-		r = &workerReload{ids: make(map[uuid.UUID]struct{})}
+		r = &workerReload{ids: make(map[uuid.UUID]struct{}), retryIDs: make(map[uuid.UUID]struct{})}
 		s.reloads[workerID] = r
 	}
 	r.full = r.full || full
@@ -189,7 +208,9 @@ func (s *emailService) runWorkerReloads(workerID uuid.UUID, r *workerReload) {
 		full, ids := r.full, r.ids
 		if !full && len(ids) == 0 {
 			r.running = false
-			delete(s.reloads, workerID)
+			if !r.armed {
+				delete(s.reloads, workerID)
+			}
 			s.reloadMu.Unlock()
 			return
 		}
@@ -197,26 +218,84 @@ func (s *emailService) runWorkerReloads(workerID uuid.UUID, r *workerReload) {
 		s.reloadMu.Unlock()
 
 		ctx, cancel := context.WithTimeout(context.Background(), workerReloadTimeout)
-		unreached := s.reloadWorkerAccounts(ctx, workerID, full, ids)
+		unreached, failed, listed := s.reloadWorkerAccounts(ctx, workerID, full, ids)
 		cancel()
+		s.reloadMu.Lock()
 		// A pass that ran out of time leaves the rest for the next one.
-		if len(unreached) > 0 {
-			s.reloadMu.Lock()
-			for _, id := range unreached {
-				r.ids[id] = struct{}{}
-			}
-			s.reloadMu.Unlock()
+		for _, id := range unreached {
+			r.ids[id] = struct{}{}
 		}
+		r.settle(full, ids, failed, listed)
+		if wait, ok := r.armRetry(); ok {
+			time.AfterFunc(wait, func() { s.retryWorkerReload(workerID, r) })
+		}
+		s.reloadMu.Unlock()
 	}
 }
 
+// retryWorkerReload puts what waited for the retry back in line, joining a pass that is already running.
+func (s *emailService) retryWorkerReload(workerID uuid.UUID, r *workerReload) {
+	s.reloadMu.Lock()
+	r.armed = false
+	r.full = r.full || r.retryFull
+	maps.Copy(r.ids, r.retryIDs)
+	r.retryFull = false
+	clear(r.retryIDs)
+	start := !r.running
+	r.running = true
+	s.reloadMu.Unlock()
+	if start {
+		s.runWorkerReloads(workerID, r)
+	}
+}
+
+// settle records what a pass left to retry and forgets what it shipped. The caller holds reloadMu.
+func (r *workerReload) settle(full bool, ids map[uuid.UUID]struct{}, failed []uuid.UUID, listed bool) {
+	if !listed {
+		r.retryFull = r.retryFull || full
+		maps.Copy(r.retryIDs, ids)
+		return
+	}
+	if full {
+		r.retryFull = false
+		clear(r.retryIDs)
+	}
+	for id := range ids {
+		delete(r.retryIDs, id)
+	}
+	for _, id := range failed {
+		r.retryIDs[id] = struct{}{}
+	}
+}
+
+// armRetry returns the pause before the next retry, or false when nothing waits, one is armed or the retries ran out.
+// The caller holds reloadMu.
+func (r *workerReload) armRetry() (time.Duration, bool) {
+	if !r.retryFull && len(r.retryIDs) == 0 {
+		r.retries = 0
+		return 0, false
+	}
+	if r.armed {
+		return 0, false
+	}
+	if r.retries >= workerReloadRetries {
+		r.retryFull, r.retries = false, 0
+		clear(r.retryIDs)
+		return 0, false
+	}
+	wait := workerReloadRetryWait << r.retries
+	r.retries++
+	r.armed = true
+	return wait, true
+}
+
 // reloadWorkerAccounts publishes the active mailboxes assigned to workerID back onto it: all of them, or those in only.
-// It returns the mailboxes it did not get to before ctx ran out.
-func (s *emailService) reloadWorkerAccounts(ctx context.Context, workerID uuid.UUID, full bool, only map[uuid.UUID]struct{}) []uuid.UUID {
+// It returns the mailboxes it did not get to before ctx ran out, those whose load failed, and whether the list was read.
+func (s *emailService) reloadWorkerAccounts(ctx context.Context, workerID uuid.UUID, full bool, only map[uuid.UUID]struct{}) (unreached, failed []uuid.UUID, listed bool) {
 	assigned, err := s.emailRepository.ListActiveAccountsByWorker(ctx, workerID)
 	if err != nil {
 		log.Warn().Err(err).Str("worker_id", workerID.String()).Msg("worker boot reload: list accounts failed")
-		return nil
+		return nil, nil, false
 	}
 	ids := assigned
 	if !full {
@@ -229,7 +308,6 @@ func (s *emailService) reloadWorkerAccounts(ctx context.Context, workerID uuid.U
 		}
 	}
 	loaded := 0
-	var unreached []uuid.UUID
 	for i, id := range ids {
 		if ctx.Err() != nil {
 			unreached = append(unreached, ids[i:]...)
@@ -241,14 +319,15 @@ func (s *emailService) reloadWorkerAccounts(ctx context.Context, workerID uuid.U
 				break
 			}
 			log.Warn().Err(err).Str("email_id", id.String()).Str("worker_id", workerID.String()).Msg("worker boot reload: load account failed")
+			failed = append(failed, id)
 			continue
 		}
 		loaded++
 	}
 	if len(ids) > 0 {
-		log.Info().Str("worker_id", workerID.String()).Bool("full", full).Int("loaded", loaded).Int("requested", len(ids)).Int("unreached", len(unreached)).Int("assigned", len(assigned)).Msg("worker boot reload: mailboxes re-shipped")
+		log.Info().Str("worker_id", workerID.String()).Bool("full", full).Int("loaded", loaded).Int("requested", len(ids)).Int("unreached", len(unreached)).Int("failed", len(failed)).Int("assigned", len(assigned)).Msg("worker boot reload: mailboxes re-shipped")
 	}
-	return unreached
+	return unreached, failed, true
 }
 
 // loadAccountBestEffort loads a freshly onboarded account onto its worker without
@@ -637,16 +716,20 @@ func (s *emailService) buildAddWorkerEmailSnapshot(ctx context.Context, acc *mod
 	return out, nil
 }
 
-// sealForWorker seals the payload's credentials under the organization key once every worker can open them.
+// sealForWorker seals the payload's credentials once every worker can open them. A key it cannot reach fails the publish; the reconciler retries.
 func (s *emailService) sealForWorker(ctx context.Context, out *models.AddWorkerEmail) error {
-	if !s.mailCreds.SealsForOrganizations() || out.OrganizationID == nil || *out.OrganizationID == uuid.Nil {
+	hasOrg := out.OrganizationID != nil && *out.OrganizationID != uuid.Nil
+	if s.mailDelivery != mailcred.DeliverySealed && (!hasOrg || !s.mailCreds.SealsForOrganizations()) {
 		return nil
 	}
-	c, err := s.mailCreds.Cipher(ctx, *out.OrganizationID)
-	if err != nil {
-		return fmt.Errorf("organization key for worker payload: %w", err)
+	if s.mailCreds == nil {
+		return mailcred.ErrNoKey
 	}
-	return mailcred.SealAddEmail(ctx, c, out)
+	key, err := mailcred.NewDeliveryKey(ctx, s.mailCreds.Orgs, out.OrganizationID, out.ID)
+	if err != nil {
+		return fmt.Errorf("delivery key for worker payload: %w", err)
+	}
+	return key.SealAddEmail(ctx, out)
 }
 
 func (s *emailService) workerHistoryID(ctx context.Context, userID uuid.UUID, acc *models.Email, preload *addWorkerEmailPreload) uint64 {

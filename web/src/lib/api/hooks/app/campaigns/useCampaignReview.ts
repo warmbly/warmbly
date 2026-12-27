@@ -52,7 +52,7 @@ export const campaignReviewQuery = (campaignId: string) =>
 export const reviewLeadsQuery = (campaignId: string, filter: ReviewLeadsFilter) =>
     infiniteQueryOptions<ReviewLeadsPage, Error, InfiniteData<ReviewLeadsPage, string | null>, readonly unknown[], string | null>({
         queryKey: [...reviewKey(campaignId), "leads", filter.status, filter.missing ?? "", filter.q ?? ""],
-        queryFn: ({ pageParam }) => getCampaignReviewLeads(campaignId, filter, pageParam),
+        queryFn: ({ pageParam, signal }) => getCampaignReviewLeads(campaignId, filter, pageParam, undefined, signal),
         initialPageParam: null,
         getNextPageParam: (last) => (last.pagination.has_more ? last.pagination.next_cursor : undefined),
         staleTime: 30_000,

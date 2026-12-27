@@ -32,8 +32,8 @@ export function StoreChargesLink({ className }: { className?: string }) {
     );
 }
 
-/** The Mailboxes page's way to the order history: shown while the store sells, or once the workspace has bought anything. */
-export function MailboxesOrdersLink() {
+/** Whether the order history has a place on the Mailboxes page: while the store sells, or once the workspace has bought anything. */
+export function useShowsOrders(): boolean {
     const canView = usePermission("MANAGE_EMAILS");
     const managed = usePartnerManaged() !== null;
     const status = useStoreStatus(canView && !managed);
@@ -43,8 +43,12 @@ export function MailboxesOrdersLink() {
     // Off for another reason: asked only then, to find orders placed while the store was on.
     const offOther = store.kind === "hidden" && !managed && status.data !== undefined;
     const orders = useStoreOrders(canView && offOther);
-    const has = store.kind === "on" || live || (offOther && (orders.data?.pages[0]?.data.length ?? 0) > 0);
-    if (!canView || !has) return null;
+    return canView && (store.kind === "on" || live || (offOther && (orders.data?.pages[0]?.data.length ?? 0) > 0));
+}
+
+/** The Mailboxes page's way to the order history. */
+export function MailboxesOrdersLink() {
+    if (!useShowsOrders()) return null;
     return (
         <Link
             to="/app/emails/buy/orders"

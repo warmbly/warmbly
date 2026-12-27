@@ -5,7 +5,9 @@ description: Use Warmbly's AI tool registry from any function-calling agent, no 
 
 Not every agent speaks MCP. Hermes-style models, OpenAI-compatible frameworks, LangChain agents, and plain scripts all do function calling over ordinary HTTP, so Warmbly exposes the same tool registry as the [MCP server](./mcp.mdx) through two REST endpoints: one that lists the tools your credentials allow (in the manifest format your agent framework expects), and one that executes a tool.
 
-Each tool checks its own permissions. The REST tool list excludes Warmbly's dedicated email and placement send tools, including for a credential that can launch campaigns. Campaigns, warmup and connected GraphKit tools can still send messages.
+Each tool checks its own permissions. Dedicated send tools require a workspace member API key or OAuth token, `SEND_CAMPAIGNS`, the tool’s own scope and the matching [agent permission](../guides/agent-autonomy.mdx). Campaigns, warmup and connected GraphKit tools can also send messages.
+
+Start with `workspace_context`, `get_agent_permissions` and `load_skill`. The manifest includes policy decisions. Check them again before each write. Use `agent_dry_run` for a permission check and `agent_request_id` for [retry protection](../guides/agent-autonomy.mdx#preview-and-retry-a-write).
 
 - **List**: `GET https://api.warmbly.com/v1/ai/tools`
 - **Execute**: `POST https://api.warmbly.com/v1/ai/tools/{name}/call`
@@ -17,7 +19,7 @@ Each tool checks its own permissions. The REST tool list excludes Warmbly's dedi
 
 | `format` | Shape |
 | --- | --- |
-| `warmbly` (default) | `{ name, description, input_schema }` per tool |
+| `warmbly` (default) | `{ name, description, input_schema, risk, execution }` per tool |
 | `openai` | OpenAI function-calling objects: `{ type: "function", function: { name, description, parameters } }` |
 | `hermes`, `functions` | Aliases of `openai`; the same JSON schemas drop into a Hermes `<tools>` block verbatim |
 
@@ -49,9 +51,9 @@ curl -s "https://api.warmbly.com/v1/ai/tools?format=openai" \
 }
 ```
 
-With a [two-way connection](./mcp.mdx#work-across-both-apps), the connecting member can use `get_graphkit_connection`, `find_graphkit_tools` and `call_graphkit_tool`. Use a workspace-wide member credential with `GRAPHKIT` and `AI_AGENT`. For example, `POST /ai/tools/call_graphkit_tool/call` with `{"name":"workspace_context","arguments":{}}` identifies the linked workspace. Actions run directly, including writes. Ask the member in chat when a request is ambiguous.
+With a [two-way connection](./mcp.mdx#work-across-both-apps), the connecting member can use `get_graphkit_connection`, `find_graphkit_tools` and `call_graphkit_tool`. Use a workspace-wide member credential with `GRAPHKIT` and `AI_AGENT`. For example, `POST /ai/tools/call_graphkit_tool/call` with `{"name":"workspace_context","arguments":{}}` identifies the linked workspace. Actions run under both workspaces’ permissions. Ask the member in chat when a request is ambiguous.
 
-The list includes the docs and API tools described on the [MCP server](./mcp.mdx#docs-and-the-full-api) page: `search_docs` and `read_doc` for how a feature works, and `find_api`, `describe_api`, `api_read` and `api_write` for any documented endpoint without a dedicated tool. Those two call the endpoint with the credential that called them, so the endpoint's own scope applies and each call counts as a request of its own.
+The list includes the docs and API tools described on the [MCP server](./mcp.mdx#docs-and-the-full-api) page: `search_docs` and `read_doc` for how a feature works, and `find_api`, `describe_api`, `api_read` and `api_write` for any documented endpoint without a dedicated tool. In a new agent mode, arbitrary `api_write` calls are blocked over REST. When allowed, these tools call the endpoint with the credential that called them, so the endpoint's own scope applies and each call counts as a request of its own.
 
 ## Execute a tool
 

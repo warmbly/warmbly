@@ -12,6 +12,7 @@ The Go backend publishes events to Google Pub/Sub. The Elixir realtime service c
 - `campaign:{campaign_id}` - Campaign progress and status updates
 - `account:{account_id}` - Email account sync status and errors
 - `bulk:{operation_id}` - Bulk operation progress
+- `admin:platform` - Ids and states for the admin panel, limited to the event families the admin's role covers (`Realtime.AdminEvent`)
 
 ## Event Types
 

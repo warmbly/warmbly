@@ -4,8 +4,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertCircleIcon, Loader2Icon } from "lucide-react";
+import { Loader2Icon } from "lucide-react";
 
+import { AuthHeading } from "@/components/auth/fields";
 import exchangePartnerLogin from "@/lib/api/client/auth/exchangePartnerLogin";
 import getUser from "@/lib/api/client/auth/getUser";
 import { saveTokens } from "@/lib/auth";
@@ -61,27 +62,13 @@ export default function PartnerSignInPage() {
         })();
     }, [navigate, queryClient]);
 
+    if (!error) return <Loader2Icon aria-label="Signing you in" className="size-5 animate-spin text-slate-400" />;
     return (
-        <div className="min-h-screen grid place-items-center bg-slate-50 px-4">
-            <div className="w-full max-w-sm bg-white rounded-xl border border-slate-200 p-6 shadow-sm text-center">
-                {error ? (
-                    <>
-                        <div className="mx-auto w-12 h-12 rounded-xl bg-red-50 grid place-items-center mb-4">
-                            <AlertCircleIcon className="w-6 h-6 text-red-500" />
-                        </div>
-                        <h1 className="text-[18px] font-semibold text-slate-900">Sign-in failed</h1>
-                        <p className="text-sm text-slate-500 mt-2">{error}</p>
-                        <p className="text-[12px] text-slate-400 mt-3">
-                            Go back to the service that manages your workspace and open it from there again.
-                        </p>
-                    </>
-                ) : (
-                    <>
-                        <Loader2Icon className="w-5 h-5 animate-spin text-slate-400 mx-auto" />
-                        <p className="text-sm text-slate-500 mt-3">Signing you in…</p>
-                    </>
-                )}
-            </div>
-        </div>
+        <>
+            <AuthHeading title="Sign-in failed">{error}</AuthHeading>
+            <p className="mt-4 text-[13.5px] leading-5 text-slate-500">
+                Go back to the service that manages your workspace and open it from there again.
+            </p>
+        </>
     );
 }

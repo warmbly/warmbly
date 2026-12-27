@@ -60,6 +60,10 @@ export default function useAdminGrantPopup({
     const expiry = React.useRef<number | undefined>(undefined);
     React.useEffect(() => () => window.clearTimeout(expiry.current), []);
     const popupRef = React.useRef<Window | null>(null);
+    // The window the latest sign-in runs in, from the click on; the next one reuses it by name.
+    const windowRef = React.useRef<Window | null>(null);
+    // Counts resets: a sign-in begun before the latest one no longer drives the caller.
+    const epoch = React.useRef(0);
 
     const cb = React.useRef({ finish, onGranted, onError });
     React.useEffect(() => {
@@ -80,6 +84,7 @@ export default function useAdminGrantPopup({
             if (!pending.current || pending.current !== data.state) return;
             pending.current = null;
             popupRef.current = null;
+            const begun = epoch.current;
 
             if (data.error || !data.code) {
                 setBusy(false);
@@ -94,7 +99,7 @@ export default function useAdminGrantPopup({
                 .promise(
                     finishAsync({ state: data.state, code: data.code }).then((grant) => {
                         store(grant);
-                        cb.current.onGranted?.(grant);
+                        if (epoch.current === begun) cb.current.onGranted?.(grant);
                         return grant;
                     }),
                     {
@@ -102,13 +107,15 @@ export default function useAdminGrantPopup({
                         success: (g: DomainGrant) => `${g.provider === "google" ? g.tenant : "Microsoft 365 organization"} connected`,
                         error: (e: AppError) => {
                             const msg = grantErrorText(e, provider);
-                            cb.current.onError?.(msg, e?.code);
+                            if (epoch.current === begun) cb.current.onError?.(msg, e?.code);
                             return msg;
                         },
                     },
                 )
                 .catch(() => undefined)
-                .finally(() => setBusy(false));
+                .finally(() => {
+                    if (epoch.current === begun) setBusy(false);
+                });
         }
         window.addEventListener("message", onMessage);
         return () => window.removeEventListener("message", onMessage);
@@ -150,10 +157,13 @@ export default function useAdminGrantPopup({
                 return;
             }
             const win = reserved === undefined ? reservePopup(windowName) : reserved;
+            windowRef.current = win;
+            const begun = epoch.current;
             setBusy(true);
             pending.current = null;
             try {
                 const { url, state } = await begin();
+                if (epoch.current !== begun) return;
                 if (!url || !state) throw new Error("no sign-in");
                 pending.current = state;
                 window.clearTimeout(expiry.current);
@@ -162,7 +172,7 @@ export default function useAdminGrantPopup({
                 }, BLOCKED_WAIT_MS);
                 const opened = navigatePopup(win, url, windowName);
                 if (opened.status === "open") {
-                    popupRef.current = opened.window;
+                    popupRef.current = windowRef.current = opened.window;
                     return;
                 }
                 popupRef.current = null;
@@ -174,6 +184,7 @@ export default function useAdminGrantPopup({
                 // Still listening: a window allowed from the address bar finishes the grant.
                 notifyPopupBlocked();
             } catch (e) {
+                if (epoch.current !== begun) return;
                 closePopup(win);
                 pending.current = null;
                 setBusy(false);
@@ -185,7 +196,11 @@ export default function useAdminGrantPopup({
         [busy, provider, windowName],
     );
 
+    /** Drops the open sign-in and closes its window. A grant already being recorded is still stored, without calling back. */
     const reset = React.useCallback(() => {
+        epoch.current += 1;
+        closePopup(windowRef.current);
+        windowRef.current = null;
         pending.current = null;
         popupRef.current = null;
         setBusy(false);

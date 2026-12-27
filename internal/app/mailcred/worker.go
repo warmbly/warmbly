@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/warmbly/warmbly/internal/app/cipher"
 	"github.com/warmbly/warmbly/internal/models"
@@ -11,7 +12,7 @@ import (
 )
 
 // WorkerSecrets is what a worker needs to sign in to a mailbox. It crosses the
-// bus sealed under the mailbox's organization key, never in the clear.
+// bus sealed under the mailbox's delivery key (see DeliveryKey).
 type WorkerSecrets struct {
 	Token *oauth2.Token   `json:"token,omitempty"`
 	SMTP  *models.Service `json:"smtp,omitempty"`
@@ -35,7 +36,7 @@ func OpenWorkerSecrets(ctx context.Context, c *cipher.Cipher, sealed string) (*W
 	if c == nil {
 		return nil, errors.New("organization key unavailable")
 	}
-	raw, err := c.Decrypt(ctx, sealed)
+	raw, err := c.Decrypt(ctx, strings.TrimPrefix(sealed, MailboxKeyPrefix))
 	if err != nil {
 		return nil, err
 	}

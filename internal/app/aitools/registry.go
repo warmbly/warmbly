@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // Invocation is the identity + permission context a tool executes under. Tools
@@ -22,6 +23,11 @@ import (
 // caller) or API-key permission bits (developer / MCP caller) are enforced
 // before any handler runs.
 type Invocation struct {
+	Agent       string
+	Policy      models.AgentPolicy
+	Approved    bool
+	ToolSurface bool
+
 	OrgID    uuid.UUID
 	UserID   uuid.UUID
 	OrgPerms models.OrganizationPermission
@@ -139,9 +145,11 @@ type DynamicToolSource interface {
 // Registry holds the tool set. It is built once at startup with the service
 // dependencies bound into each handler, then queried per invocation.
 type Registry struct {
-	tools   map[string]Tool
-	order   []string
-	dynamic []DynamicToolSource
+	Autonomy *repository.AgentAutonomyRepository
+	skills   SkillLookup
+	tools    map[string]Tool
+	order    []string
+	dynamic  []DynamicToolSource
 }
 
 // NewRegistry returns an empty registry.
@@ -204,7 +212,7 @@ func (r *Registry) ToolDefs(ctx context.Context, inv Invocation) []generation.To
 			Deferred:    !CoreTools[t.Name],
 			DirectWrite: direct,
 			Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
-				return t.run(ctx, inv, args)
+				return r.run(ctx, inv, t, args)
 			},
 		})
 	}
@@ -220,6 +228,7 @@ func (r *Registry) ToolDefs(ctx context.Context, inv Invocation) []generation.To
 // CoreTools are always in front of the model; every other tool is found
 // through tool search, so the request stays small however large the registry grows.
 var CoreTools = map[string]bool{
+	"workspace_context": true, "get_agent_permissions": true,
 	"get_graphkit_connection": true, "find_graphkit_tools": true, "call_graphkit_tool": true,
 	"search_contacts": true, "get_contact": true,
 	"list_campaigns": true, "get_campaign": true, "get_campaign_stats": true, "get_dashboard_analytics": true,
@@ -273,7 +282,7 @@ func (r *Registry) bindNamed(inv Invocation, gate bool, names ...string) []gener
 			InputSchema: t.InputSchema,
 			Risk:        t.Risk,
 			Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
-				return t.run(ctx, inv, args)
+				return r.run(ctx, inv, t, args)
 			},
 		})
 	}
@@ -314,5 +323,5 @@ func (r *Registry) Call(ctx context.Context, inv Invocation, name string, args j
 	if !t.allowed(inv) {
 		return "", ErrToolForbidden
 	}
-	return t.run(ctx, inv, args)
+	return r.run(ctx, inv, t, args)
 }

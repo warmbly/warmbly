@@ -394,7 +394,7 @@ export function useCheckout({
         balance,
         short,
         plan,
-        autoReload: { view: reload, value: autoReload, set: setAutoReload },
+        autoReload: { view: reload, value: autoReload, set: setAutoReload, enabledAfterOrder: offerAutoReload ? autoReload : reloadNow },
         topUp: { offer: topUpOffer, chosen: topUp, choose: setTopUpTo },
         busy,
         error,

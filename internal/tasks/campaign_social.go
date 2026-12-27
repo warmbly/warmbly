@@ -136,8 +136,10 @@ func socialRenderer(campaignID, stepID uuid.UUID, contact models.Contact) func(t
 	return func(text, part, senderName string) (string, bool) {
 		first, last := splitSenderName(senderName)
 		extra := TemplateContext{Sender: TemplateSender{Name: strings.TrimSpace(senderName), FirstName: first, LastName: last}}
-		out := expandSpintaxWith(RenderTemplateWith(text, contact, extra), spintaxRand(campaignID, contact.ID, stepID, "social_"+part))
-		return out, len(missingFor(values, text)) > 0
+		var issues []string
+		extra.campaignID, extra.stepID, extra.problems = campaignID, stepID, &issues
+		out := extra.renderPart(text, contact, "social_"+part, false)
+		return out, len(issues) > 0 || len(missingFor(values, text)) > 0
 	}
 }
 

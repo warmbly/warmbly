@@ -21,6 +21,8 @@ import (
 const campaignCooldownSeconds = 60
 
 type CampaignService interface {
+	ChangeExternalReplies(ctx context.Context, change models.ExternalReplyChange) (int, *errx.Error)
+	SenderCapacity(ctx context.Context, org uuid.UUID, in models.CapacityQuery) (*models.SenderCapacity, *errx.Error)
 	Create(ctx context.Context, userID string, orgID *uuid.UUID, data *models.CreateCampaign) (*models.Campaign, *errx.Error)
 	// Get loads one of orgID's campaigns; any other id is not found.
 	Get(ctx context.Context, orgID, id string) (*models.Campaign, *errx.Error)
@@ -61,6 +63,9 @@ type CampaignService interface {
 	// userID. An empty name derives "<source name> (copy)".
 	Duplicate(ctx context.Context, orgID, userID uuid.UUID, campaignID, name string) (*models.Campaign, *errx.Error)
 
+	LaunchPlan(ctx context.Context, orgID uuid.UUID, campaignID string) (*models.CampaignSendPlan, *errx.Error)
+	ValidateLaunch(ctx context.Context, orgID uuid.UUID, campaignID string) *errx.Error
+
 	// Start/Stop
 	StartCampaign(ctx context.Context, orgID uuid.UUID, campaignID string, opts models.StartCampaignOptions) *errx.Error
 	// ResumeVerificationPaused restarts the org's campaigns parked at
@@ -88,6 +93,7 @@ type CampaignService interface {
 	KeepRunning(ctx context.Context, orgID, campaignID uuid.UUID, reason string) *errx.Error
 
 	// Explicit sender pool (feature 1).
+	ReweightSenders(ctx context.Context, orgID, campaignID uuid.UUID, version time.Time, weights map[uuid.UUID]int) *errx.Error
 	ListCampaignSenders(ctx context.Context, orgID uuid.UUID, campaignID string) ([]models.CampaignSender, *errx.Error)
 	ReplaceCampaignSenders(ctx context.Context, orgID uuid.UUID, campaignID string, in []models.CampaignSenderInput) ([]models.CampaignSender, *errx.Error)
 
@@ -100,11 +106,23 @@ type CampaignService interface {
 	// lead: this is the lever for "they are away for a week", which
 	// unsubscribing and suppressing both answer far too permanently.
 	PauseLead(ctx context.Context, orgID, campaignID, contactID uuid.UUID, until *time.Time, reason string) (*models.LeadHold, *errx.Error)
+	// PauseLeadIfUnheld is PauseLead that answers 409 lead_already_held rather than replace a live hold.
+	PauseLeadIfUnheld(ctx context.Context, orgID, campaignID, contactID uuid.UUID, until *time.Time, reason string) (*models.LeadHold, *errx.Error)
 	// ResumeLead lifts the hold now and wakes the campaign so the step goes
 	// out on the next pass rather than when the chain happens to be parked.
 	ResumeLead(ctx context.Context, orgID, campaignID, contactID uuid.UUID) *errx.Error
+	// ResumeLeadIfHeld lifts only the reviewed ordinary hold and reports whether it did (409 when the hold changed).
+	ResumeLeadIfHeld(ctx context.Context, orgID, campaignID, contactID uuid.UUID, expected models.LeadHold) (bool, *errx.Error)
 	// GetLeadHold reads the live hold on one lead (nil when it is not held).
 	GetLeadHold(ctx context.Context, orgID, campaignID, contactID uuid.UUID) (*models.LeadHold, *errx.Error)
+	// GetEffectiveLeadHold reads the hold routing enforces, send recovery and review included.
+	GetEffectiveLeadHold(ctx context.Context, orgID, campaignID, contactID uuid.UUID) (*models.LeadHold, *errx.Error)
+	// GetEffectiveLeadHolds reads the effective hold of many contacts in one query; a contact with no key is not a lead.
+	GetEffectiveLeadHolds(ctx context.Context, orgID, campaignID uuid.UUID, contactIDs []uuid.UUID) (map[uuid.UUID]*models.LeadHold, *errx.Error)
+	// PauseLeadIfHoldIs writes a manual hold only while the lead's effective hold is exactly expected (nil means none).
+	PauseLeadIfHoldIs(ctx context.Context, orgID, campaignID, contactID uuid.UUID, expected *models.LeadHold, until *time.Time, reason string) (*models.LeadHold, *errx.Error)
+	// ResumeLeadIfHoldIs lifts only the expected ordinary hold, and with nil expected refuses a lead that is now held.
+	ResumeLeadIfHoldIs(ctx context.Context, orgID, campaignID, contactID uuid.UUID, expected *models.LeadHold) (bool, *errx.Error)
 
 	// ListLeadCC reads the contacts copied on every email to one lead.
 	ListLeadCC(ctx context.Context, orgID, campaignID, contactID uuid.UUID) ([]models.CampaignLeadCC, *errx.Error)
@@ -124,18 +142,19 @@ const (
 )
 
 type campaignService struct {
-	customHosts        *customhost.Checker
-	campaignRepository repository.CampaignRepository
-	taskRepo           repository.TaskRepository
-	emailRepo          repository.EmailRepository
-	campaignLogRepo    repository.CampaignLogRepository
-	featureGate        feature.FeatureGateService
-	throttle           dailythrottle.Service
-	scheduler          scheduler.SchedulerService
-	tasksClient        tasksched.Scheduler
-	streamingPublisher *pubsub.StreamingPublisher
-	attachmentRepo     repository.AttachmentRepository
-	storage            storage.Store
+	refreshSocialDemand func(context.Context, uuid.UUID)
+	customHosts         *customhost.Checker
+	campaignRepository  repository.CampaignRepository
+	taskRepo            repository.TaskRepository
+	emailRepo           repository.EmailRepository
+	campaignLogRepo     repository.CampaignLogRepository
+	featureGate         feature.FeatureGateService
+	throttle            dailythrottle.Service
+	scheduler           scheduler.SchedulerService
+	tasksClient         tasksched.Scheduler
+	streamingPublisher  *pubsub.StreamingPublisher
+	attachmentRepo      repository.AttachmentRepository
+	storage             storage.Store
 	// audienceRepo measures the campaign's list at launch. Optional/nil-safe:
 	// without it no launch is ever refused on list quality.
 	audienceRepo repository.CampaignAudienceRepository
@@ -285,4 +304,13 @@ func NewService(
 		tasksClient:        tasksClient,
 		streamingPublisher: streamingPublisher,
 	}
+}
+
+// SocialDemandAware lets main attach the shared social sender planner after the store starts.
+type SocialDemandAware interface {
+	WireSocialDemand(func(context.Context, uuid.UUID))
+}
+
+func (s *campaignService) WireSocialDemand(refresh func(context.Context, uuid.UUID)) {
+	s.refreshSocialDemand = refresh
 }

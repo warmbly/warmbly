@@ -1,91 +1,59 @@
 import { Link } from "@tanstack/react-router";
-import { motion } from "motion/react";
 import { TurnstileModal } from "@/components/captcha/TurnstileModal";
 import AuthButton from "@/components/auth/button";
+import { AuthField, AuthHeading, PasswordStrength } from "@/components/auth/fields";
+import { AUTH_QUIET } from "@/components/auth/styles";
 import { useResetPasswordConfirmForm } from "../../hooks/useResetPasswordConfirmForm";
-import { AlertTriangle } from "lucide-react";
-
-const INPUT = "w-full h-11 rounded-lg border border-slate-200 bg-white px-4 text-[15px] text-slate-900 placeholder:text-slate-400 outline-none transition-colors duration-200 focus:border-sky-400 focus:ring-4 focus:ring-sky-400/15";
-
-const strengthConfig = [
-    { label: "Weak", color: "bg-red-400", width: "25%" },
-    { label: "Weak", color: "bg-red-400", width: "25%" },
-    { label: "Fair", color: "bg-amber-400", width: "50%" },
-    { label: "Good", color: "bg-sky-400", width: "75%" },
-    { label: "Strong", color: "bg-emerald-400", width: "100%" },
-] as const;
 
 export default function ResetPasswordConfirmPage() {
-    const { isValidToken, password, setPassword, password2, setPassword2, strength, captcha, pending, onSubmit, onToken } = useResetPasswordConfirmForm();
+    const { isValidToken, password, setPassword, password2, setPassword2, captcha, pending, onSubmit, onToken } = useResetPasswordConfirmForm();
+    const back = <Link to="/auth/login" className={AUTH_QUIET}>Back to sign in</Link>;
 
     if (!isValidToken) {
         return (
-            <div className="space-y-5 text-center py-4">
-                <div className="mx-auto w-14 h-14 rounded-2xl bg-rose-50 flex items-center justify-center">
-                    <AlertTriangle className="w-7 h-7 text-rose-500" />
+            <>
+                <AuthHeading title="This link has expired">
+                    Each reset link works once, for a limited time, and stops working when the password changes.
+                </AuthHeading>
+                <div className="mt-6 flex flex-wrap gap-x-[22px] gap-y-2">
+                    <Link to="/auth/reset-password" className={AUTH_QUIET}>Request a new link</Link>
+                    {back}
                 </div>
-                <div>
-                    <h2 className="text-[24px] font-bold text-slate-900 tracking-tight">Link expired</h2>
-                    <p className="text-sm text-slate-400 mt-1.5">
-                        This password reset link has expired or was already used. Each link works once, for a limited time, and stops working when the password changes. Request a new one to continue.
-                    </p>
-                </div>
-                <Link
-                    to="/auth/reset-password"
-                    className="inline-block text-sm text-sky-500 font-medium hover:text-sky-600 transition-colors pt-2"
-                >
-                    Request a new link
-                </Link>
-            </div>
+            </>
         );
     }
 
     return (
-        <div className="space-y-6">
-            <div className="text-center">
-                <h1 className="text-[28px] font-bold text-slate-900 tracking-tight leading-tight">New password</h1>
-                <p className="text-sm text-slate-400 mt-1.5">Choose a strong password for your account</p>
-            </div>
-
-            <form onSubmit={onSubmit} className="space-y-4">
-                <div className="space-y-1.5">
-                    <label className="text-sm font-medium text-slate-600 pl-0.5">New password</label>
-                    <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter new password" required autoComplete="new-password" className={INPUT} />
-                    {password && (() => {
-                        const cfg = strengthConfig[strength.score];
-                        return (
-                            <div className="space-y-1 mt-1.5">
-                                <div className="h-1 w-full bg-slate-100 rounded-full overflow-hidden">
-                                    <motion.div
-                                        className={`h-full rounded-full ${cfg.color}`}
-                                        initial={{ width: 0 }}
-                                        animate={{ width: cfg.width }}
-                                        transition={{ duration: 0.35, ease: "easeOut" }}
-                                    />
-                                </div>
-                                <p className="text-xs text-slate-400">{cfg.label} password</p>
-                                {strength.warning && <p className="text-xs text-rose-500">{strength.warning}</p>}
-                            </div>
-                        );
-                    })()}
+        <>
+            <AuthHeading title="Choose a new password">You'll sign in with it next, on every device.</AuthHeading>
+            <form onSubmit={onSubmit} className="mt-[30px]">
+                <div className="space-y-[18px]">
+                    <AuthField
+                        label="New password"
+                        type="password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Enter new password"
+                        autoComplete="new-password"
+                        autoFocus
+                        required
+                    >
+                        <PasswordStrength password={password} />
+                    </AuthField>
+                    <AuthField
+                        label="Confirm password"
+                        type="password"
+                        value={password2}
+                        onChange={(e) => setPassword2(e.target.value)}
+                        placeholder="Confirm new password"
+                        autoComplete="new-password"
+                        required
+                    />
                 </div>
-
-                <div className="space-y-1.5">
-                    <label className="text-sm font-medium text-slate-600 pl-0.5">Confirm password</label>
-                    <input type="password" value={password2} onChange={(e) => setPassword2(e.target.value)} placeholder="Confirm new password" required autoComplete="new-password" className={INPUT} />
-                </div>
-
-                <div className="pt-1">
-                    <AuthButton loading={pending}>Reset password</AuthButton>
-                </div>
-
+                <div className="mt-4"><AuthButton loading={pending}>Reset password</AuthButton></div>
                 <TurnstileModal visible={captcha} onToken={onToken} />
             </form>
-
-            <p className="text-center text-sm text-slate-400 pt-1">
-                Remember your password?{" "}
-                <Link to="/auth/login" className="text-sky-500 font-medium hover:text-sky-600 transition-colors">Sign in</Link>
-            </p>
-        </div>
+            <div className="mt-5">{back}</div>
+        </>
     );
 }

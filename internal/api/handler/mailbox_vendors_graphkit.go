@@ -88,12 +88,13 @@ func (h *Handler) CompleteGraphKitVendorLink(c *gin.Context) {
 	var req struct {
 		SessionID string    `json:"session_id"`
 		AccountID uuid.UUID `json:"mailbox_link_account"`
+		AutoAdd   *bool     `json:"auto_add"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.SessionID) == "" {
 		errx.Handle(c, errx.ErrInvalid)
 		return
 	}
-	conn, xerr := h.VendorConnService.CompleteGraphKitLink(c.Request.Context(), orgID, userID, req.AccountID, strings.TrimSpace(req.SessionID))
+	conn, xerr := h.VendorConnService.CompleteGraphKitLink(c.Request.Context(), orgID, userID, req.AccountID, strings.TrimSpace(req.SessionID), req.AutoAdd)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return

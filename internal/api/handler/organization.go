@@ -133,6 +133,7 @@ type scopedOrganizationCounts struct {
 }
 
 type scopedOrganizationWithLimits struct {
+	InboxReplyRules *models.InboxReplyRules `json:"inbox_reply_rules,omitempty"`
 	models.OrganizationWithLimits
 	// Shadow workspace-only fields so they are absent, not merely empty.
 	ProductDescription *string                  `json:"product_description,omitempty"`
@@ -221,6 +222,11 @@ func (h *Handler) UpdateOrganization(c *gin.Context) {
 	var req models.UpdateOrganizationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		errx.JSON(c, errx.InvalidBody(err))
+		return
+	}
+
+	if xerr := h.authorizeInboxReplies(c, *orgID, &req); xerr != nil {
+		errx.JSON(c, xerr)
 		return
 	}
 

@@ -10,6 +10,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/advisor"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/repository"
 	"github.com/warmbly/warmbly/internal/utils/paging"
 	"github.com/warmbly/warmbly/internal/utils/validate"
 )
@@ -87,7 +88,7 @@ func (h *Handler) GetAuditLogs(c *gin.Context) {
 		return
 	}
 
-	limit, xerr := validate.Limit(c.Query("limit"))
+	limit, xerr := validate.Limit(c.Query("limit"), repository.AuditPageMax)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return

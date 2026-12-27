@@ -606,11 +606,12 @@ func (s *Service) Pictures(ctx context.Context, orgID, id uuid.UUID) (map[string
 
 // ImportInput picks mailboxes from a vendor account.
 type ImportInput struct {
-	NewOnly     bool                        `json:"new_only"`
-	AllNonAdmin bool                        `json:"all_non_admin"`
-	MailboxIDs  []string                    `json:"mailbox_ids"`
-	All         bool                        `json:"all"`
-	Options     models.MailboxImportOptions `json:"options"`
+	CanWriteEmails bool                        `json:"-"`
+	NewOnly        bool                        `json:"new_only"`
+	AllNonAdmin    bool                        `json:"all_non_admin"`
+	MailboxIDs     []string                    `json:"mailbox_ids"`
+	All            bool                        `json:"all"`
+	Options        models.MailboxImportOptions `json:"options"`
 	// SkipConnected leaves out a mailbox already in the workspace even when it is named; set by a caller
 	// acting for someone who is not a member, never from a request body.
 	SkipConnected bool `json:"-"`
@@ -693,7 +694,8 @@ func (s *Service) ImportPicked(ctx context.Context, orgID, userID, id uuid.UUID,
 	}
 	imp, xerr := s.importer.CreateFromList(ctx, mailboximport.ListInput{
 		OrgID: orgID, UserID: userID, Source: "vendor", Vendor: c.Vendor, Label: c.Label, Rows: rows, Options: in.Options,
-		NewOnly: in.NewOnly || in.AllNonAdmin,
+		CanWriteEmails: in.CanWriteEmails,
+		NewOnly:        in.NewOnly || in.AllNonAdmin,
 	})
 	return imp, emails, xerr
 }

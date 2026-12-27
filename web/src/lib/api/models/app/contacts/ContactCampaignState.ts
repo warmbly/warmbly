@@ -1,4 +1,4 @@
-import type { LeadCC, LeadHold, LeadStatus } from "./Contact";
+import type { ExternalReply, LeadCC, LeadHold, LeadStatus } from "./Contact";
 import type { FollowUpSender } from "../campaigns/Campaign";
 
 // One campaign a contact belongs to, as the Activity tab's campaign panel
@@ -47,6 +47,7 @@ export interface ContactNextAction {
 }
 
 export default interface ContactCampaignState {
+    external_reply?: ExternalReply;
     campaign_id: string;
     campaign_name: string;
     campaign_status: string;

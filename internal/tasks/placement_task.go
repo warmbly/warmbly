@@ -325,9 +325,12 @@ func (s *tasksService) renderCopyBase(ctx context.Context, orgID uuid.UUID, camp
 		unsubscribeURL = s.mintUnsubscribeLink(ctx, resolveOptOutOrigin(account, campaign), orgID, campaign.ID, uuid.Nil)
 	}
 	extra := templateContext(account, unsubscribeURL)
-	subject := expandSpintax(RenderTemplateWith(rawSubject, contact, extra))
-	bodyHTML := expandSpintax(RenderHTMLTemplateWith(rawHTML, contact, extra))
-	bodyPlain := expandSpintax(RenderTemplateWith(rawPlain, contact, extra))
+	var issues []string
+	extra.problems = &issues
+	subject, bodyHTML, bodyPlain := renderLeadCopy(campaign.ID, sequenceID, contact, extra, rawSubject, rawHTML, rawPlain)
+	if len(issues) > 0 {
+		return placementBase{Refusal: "The campaign copy could not be rendered for this contact"}
+	}
 	if bodyPlain == "" && bodyHTML != "" {
 		bodyPlain = ExtractPlainTextFromHTML(bodyHTML)
 	}

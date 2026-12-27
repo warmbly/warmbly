@@ -26,6 +26,7 @@ type controlRepo struct {
 	insertErr  error
 }
 
+func (*controlRepo) CheckGenerationQuota(context.Context, time.Duration) error { return nil }
 func (*controlRepo) ExpireStaleScheduledJobs(context.Context, time.Time) (int64, error) {
 	return 0, nil
 }

@@ -40,10 +40,13 @@ Those accounts are your instance's accounts. Seeding therefore spends the first-
 Use `make dev SEED=false` on a database you intend to self-host from. Full detail in [first run](./first-run.mdx#if-the-instance-already-has-accounts).
 </Callout>
 
-The native dev stack keeps the emailed login code on (`AUTH_LOGIN_CODE=always`)
-so the flow stays exercised, and local mail goes to Mailpit rather than a real
-inbox. Open `http://localhost:18025`, read the newest "Your Login Code"
-message, and paste the code into the dashboard.
+The native dev stack keeps the emailed login code and email sign-in on
+(`AUTH_LOGIN_CODE=always`, `AUTH_EMAIL_SIGN_IN=true`) so both flows stay
+exercised. You don't need a mailbox for either: `AUTH_SHOW_CODES=true` puts the
+code, and the link when there is one, on the sign-in page itself, where one click
+uses it. It works only with `APP_ENV=dev` and a `localhost` `APP_URL`. The email is
+still sent, so open Mailpit at `http://localhost:18025` to see how it looks. The
+subject is "123456 is your Warmbly code".
 
 A self-hosted install behaves differently: there the code is off by default, so
 signing in never depends on mail. See [accounts and access](./accounts-and-access.mdx#login-codes).

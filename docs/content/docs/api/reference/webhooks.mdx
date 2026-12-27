@@ -396,7 +396,7 @@ Warmbly queues the event when it saves the move. If the backend restarts before 
 Every `email_account.*` event carries `email_account_id`, `email` and `provider`.
 
 - `email_account.disconnected` fires once when a working mailbox is paused because it can no longer be used, and adds `reason` (`auth_error` when the provider refused the sign-in, `account_disabled` when the provider disabled the account, `fair_use` when sync fair use stopped it, `unreachable` when its mail server refused every connection for three days, see [unreachable servers](../../guides/mailboxes.mdx#a-server-that-stops-answering)) and `error_code`. Reconnecting the mailbox and losing it again raises it again.
-- `email_account.error` fires when a new temporary sending or sync error is recorded for a mailbox, and adds `error_code` and `operation` (`send`, `sync` or `unknown`). A repeat of an error that is still unresolved, and a brief failure on a mailbox that worked moments ago, do not raise it.
+- `email_account.error` fires when a new temporary sending or sync error is recorded for a mailbox, and adds `error_code` and `operation` (`send`, `sync` or `unknown`). A repeat of an error that is still unresolved, and a brief failure on a mailbox that worked moments ago, do not raise it. An unresolved connection error raises it again if its cause becomes a Google Workspace administrator not allowing Warmbly.
 - `email_account.synced` fires when a mailbox finishes importing its existing mail after it connects, and adds `backfill_status` (`complete`). It does not fire for the ongoing sync that follows.
 
 ### Automation run payload

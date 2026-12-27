@@ -435,6 +435,8 @@ type Handler struct {
 	// the worker's priority lane over /api/v1/internal/sync/own-conversation.
 	EmailSyncState repository.EmailSyncStateRepository
 	WarmupDispatch repository.WarmupDispatchRepository
+	// GrantRecovery holds refreshed mailbox tokens, still sealed, that a worker could not put on the event bus.
+	GrantRecovery repository.GrantRecoveryRepository
 
 	// Click-link store, served to the tracking service over HTTPS at
 	// /api/v1/internal/tracked-links/:id (same no-direct-Postgres rule).
