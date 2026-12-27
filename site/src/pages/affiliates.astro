@@ -24,7 +24,7 @@ const example = earnings(grow, 1, false);
 const purchases = [
   { icon: 'layers', item: 'Grow subscription', price: grow.monthly, eligible: true },
   { icon: 'mail', item: '10 mailboxes', price: MAILBOX_PRICE * 10, eligible: false },
-  { icon: 'linkedin', item: '1 LinkedIn account', price: socialPrice.standard, eligible: false },
+  { icon: 'linkedin', item: '1 extra LinkedIn account', price: socialPrice.standard, eligible: false },
 ];
 const spend = purchases.reduce((sum, item) => sum + item.price, 0);
 const faq: [string, string][] = [
@@ -33,8 +33,9 @@ const faq: [string, string][] = [
   ['How do you track a referral?', 'We carry the referral ID from your link through signup in the URL, without cookies. If someone comes back later, they’ll need your link again or a URL that still includes the referral ID.'],
   ['Does a free trial count?', 'You can refer someone who starts a free trial. You start earning when they make an eligible payment. Free trials and self-hosted installations alone earn no commission.'],
   ['What happens if a customer pays yearly?', `The yearly price already includes a discount. For example, a customer who pays ${usd(grow.yearly)} for a year of Grow earns you ${earnings(grow, 1, true).amount} on that payment. The same payment doesn’t earn another commission each month.`],
+  ['Can I refer myself?', 'No. You can’t earn commission on your own purchases, including through another account, email or payment card. The purchase itself still goes through. Your customers can have more than one account.'],
   ['What if a customer upgrades?', 'If a customer pays extra to switch to a higher workspace plan during the first year, you earn commission on the additional base plan amount after credits and discounts.'],
-  ['What if someone cancels or gets a refund?', 'Commissions stop when payments stop. A full refund reverses the commission on that payment. We review partial refunds and disputes individually.'],
+  ['What if someone cancels or gets a refund?', 'Commissions stop when payments stop. A full refund, or a payment dispute lost for the full amount, reverses the commission on that payment. We hold the commission while a dispute is open and review partial refunds and partial losses individually.'],
 ];
 const featureTitle = 'mt-6 text-[21px] tracking-[-0.02em] md:text-[23px]';
 const featureText = 'mt-2 max-w-xl text-[16px] leading-[1.55] text-slate-500 md:text-[17px]';
@@ -84,7 +85,7 @@ const link = 'mt-4 inline-flex items-center gap-2 font-medium text-sky-700 hover
     <div>
       <SectionIntro lead="The commission." title="What counts when a team buys more than a plan?" />
       <p class="mt-6 max-w-xl text-[17px] leading-[1.6] text-slate-500 md:text-[19px]">
-        Say a customer on Grow buys ten mailboxes and connects a LinkedIn account. They spend {usd(spend)} that month before tax. You earn {commissionPercent}% of the {usd(grow.monthly)} subscription, or <strong class="font-medium text-slate-900">{example.amount}</strong>.
+        Say a customer on Grow buys ten mailboxes and adds a LinkedIn account beyond the one Grow includes. They spend {usd(spend)} that month before tax. You earn {commissionPercent}% of the {usd(grow.monthly)} subscription, or <strong class="font-medium text-slate-900">{example.amount}</strong>.
       </p>
       <p class="mt-4 max-w-xl text-[17px] leading-[1.6] text-slate-500 md:text-[19px]">
         If they keep Grow for a full year at that price, you earn {example.total}. They can add or remove mailboxes without changing your commission.

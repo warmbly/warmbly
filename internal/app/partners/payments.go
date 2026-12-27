@@ -27,6 +27,7 @@ func (s *Service) RefundPayment(ctx context.Context, orgID uuid.UUID, invoiceID 
 type transaction struct {
 	ID         string `json:"id"`
 	CustomerID string `json:"customer_id"`
+	PartnerID  string `json:"partner_id"`
 	ChargeID   string `json:"charge_id"`
 	Status     string `json:"status"`
 }
@@ -80,6 +81,18 @@ func (s *Service) sendPayment(ctx context.Context, p models.PartnerPayment) erro
 			return errors.New("tolt: transaction mismatch")
 		}
 		p.TransactionID = tx.ID
+		if !p.Refunded && p.DeclineReason == "" {
+			reason, err := s.declineReason(ctx, p, tx.PartnerID)
+			if err != nil {
+				return err
+			}
+			if reason != "" {
+				p.DeclineReason, p.DeclinePending = reason, true
+				if err := s.store.DeclinePartnerPayment(ctx, p); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	if p.Refunded {
 		path := "/transactions/" + url.PathEscape(p.TransactionID)
@@ -98,6 +111,10 @@ func (s *Service) sendPayment(ctx context.Context, p models.PartnerPayment) erro
 			if tx.Status != "refunded" {
 				return errors.New("tolt: refund unconfirmed")
 			}
+		}
+	} else if p.DeclinePending {
+		if err := s.declineCommission(ctx, p); err != nil {
+			return err
 		}
 	}
 	return s.store.MarkPartnerPaymentReported(ctx, p)

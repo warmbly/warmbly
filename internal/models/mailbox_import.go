@@ -301,6 +301,8 @@ type DomainGrant struct {
 	Mailboxes      int        `json:"mailboxes"`
 	// Purchased is a grant GraphKit made in a domain bought in the store; AdminEmail then names one of its mailboxes.
 	Purchased bool `json:"purchased"`
+	// CoversTenant is a grant the tenant's administrator proved: it also covers domains added to the tenant later.
+	CoversTenant bool `json:"covers_tenant"`
 }
 
 // DirectoryUser is one account in a granted domain or tenant.

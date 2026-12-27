@@ -3,7 +3,7 @@ title: 'How email warmup actually works, ramp curve and all'
 seoTitle: 'How Email Warmup Actually Works'
 description: 'Email warmup ramps a mailbox from 10 a day, plus one a day, to a 40 a day ceiling. The real mechanism: pools, partner selection, tokens and why we cap it.'
 pubDate: 2026-06-30
-updatedDate: 2026-11-30
+updatedDate: 2026-12-22
 tags: ['warmup', 'deliverability']
 ---
 import Callout from '../../components/blog/Callout.astro';
@@ -18,7 +18,7 @@ Gmail and Outlook decide inbox versus spam partly on history: how much this doma
 
 Warmbly starts a new mailbox at 10 warmup emails a day, adds 1 a day, and stops at 40. That's about a month of ramp: 10 on day one, 20 around day ten, 40 near day thirty. The steady +1 matters as much as the numbers. Providers watch for consistency, so a mailbox that sends 10, then 60, then 5 looks less trustworthy than one that climbs by one each day.
 
-We cap at 40, not 100, on purpose. The ceiling is a warmup ceiling, not your send limit. Warmup traffic is filler. Its job is to show that the mailbox handles a modest, steady flow, and past about 40 a day the extra volume adds reputation risk without adding much signal. Your cold campaign budget sits on top of this and is capped separately: Warmbly's default cold cap is 50 emails per mailbox per day (hard max 100), with a minimum 600 seconds (10 minutes) between sends from one mailbox so the pattern isn't bursty. Warmup and campaign budgets are tracked apart, which is why raising one doesn't touch the other. More on splitting volume across inboxes in [mailbox budgets, not server settings](/blog/mailbox-budgets-not-server-settings/).
+We cap at 40, not 100, on purpose. The ceiling is a warmup ceiling, not your send limit. Warmup traffic is filler. Its job is to show that the mailbox handles a modest, steady flow, and past about 40 a day the extra volume adds reputation risk without adding much signal. Your cold campaign budget sits on top of this and is capped separately: Warmbly's default cold cap is 50 emails per mailbox per day, with a warning above 100. Sends from one mailbox are always spaced out so the pattern isn't bursty: a random 90 to 420 seconds on the variable sending plan new mailboxes start with, or a fixed minimum of 600 seconds with that plan off. Warmup and campaign budgets are tracked apart, which is why raising one doesn't touch the other. More on splitting volume across inboxes in [mailbox budgets, not server settings](/blog/mailbox-budgets-not-server-settings/).
 
 | Setting | Value | Why |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ We cap at 40, not 100, on purpose. The ceiling is a warmup ceiling, not your sen
 | Ramp | +1 a day | steady climb reads as natural growth |
 | Warmup ceiling | 40 a day | past this, risk rises faster than signal |
 | Cold cap (default) | 50 a day | separate budget, on top of warmup |
-| Min gap between sends | 600 seconds | avoids bursty patterns from one mailbox |
+| Gap between cold sends | 90 to 420 seconds, or a fixed 600 | avoids bursty patterns from one mailbox |
 
 ## How a warmup pool picks partner mailboxes
 

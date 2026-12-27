@@ -64,6 +64,7 @@ export default function CampaignLayout() {
     const [launchOpen, setLaunchOpen] = useState(false);
     const [searchParams, setSearchParams] = useSearchParams();
     const canSend = usePermission("SEND_CAMPAIGNS");
+    const canManage = usePermission("MANAGE_CAMPAIGNS");
     const { writable } = useWorkspaceWritable();
     const restricted = useAccessRestricted();
     const onSteps = pathname.replace(/\/$/, "").endsWith("/steps");
@@ -196,7 +197,7 @@ export default function CampaignLayout() {
                     <div className="ml-auto shrink-0 flex items-center gap-1.5">
                         {canToggle && (
                             <PermissionButton
-                                permission="SEND_CAMPAIGNS"
+                                permission={isActive && canManage ? "MANAGE_CAMPAIGNS" : "SEND_CAMPAIGNS"}
                                 type="button"
                                 onClick={onToggle}
                                 disabled={pending}

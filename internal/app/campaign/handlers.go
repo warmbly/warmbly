@@ -105,7 +105,7 @@ func (s *campaignService) Search(ctx context.Context, orgID, query, cursor, fold
 	if err != nil {
 		return nil, err
 	}
-	limitN, err := validate.Limit(limit)
+	limitN, err := validate.Limit(limit, config.PageLimitMax)
 	if err != nil {
 		return nil, err
 	}
