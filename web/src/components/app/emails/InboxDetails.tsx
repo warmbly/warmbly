@@ -14,7 +14,7 @@ import { DashboardImage } from "@/components/ui/dashboard-image";
 // validation. Read data: /analytics/accounts/:id and /analytics/warmup?email_id=.
 
 import React, { useMemo, useState } from "react";
-import { signatureToPlain } from "@/lib/email/signaturePlain";
+import { signatureToPlain, tidyPlain } from "@/lib/email/signaturePlain";
 import useBrowseState from "@/hooks/useBrowseState";
 import { mailboxTab, type MailboxTab } from "@/lib/browse-accounts-analytics";
 import { diagnosticSendingAllowed, diagnosticWarmupActive, MANAGED_RECEIVING_NOTICE, START_WARMUP_NOTICE } from "@/lib/diagnosticParticipation";
@@ -2594,7 +2594,7 @@ function SettingsTab({ form, update, mailbox, onDisconnected }: { form: Inbox; u
     // Whether the plain version follows the HTML is the editor's business;
     // signature_sync is whether the signature is added to sends at all.
     const [plainFollowsHtml, setPlainFollowsHtml] = useState(
-        () => !form.signature_plain.trim() || signatureToPlain(form.signature_html) === form.signature_plain.trim(),
+        () => !form.signature_plain.trim() || signatureToPlain(form.signature_html) === tidyPlain(form.signature_plain),
     );
     return (
         <div className="divide-y divide-slate-200/60">

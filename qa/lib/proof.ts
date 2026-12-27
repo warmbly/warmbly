@@ -27,8 +27,8 @@ const GATES: [RegExp, string][] = [
   [/^\/select-org/, "the workspace picker: the account belongs to several workspaces; open the one the flow needs first"],
 ];
 
-// Dev-only chrome that would otherwise sit in every frame (the React Query devtools button).
-const HIDE_DEV_CHROME = `.tsqd-parent-container, .tsqd-open-btn-container { display: none !important; }`;
+// Dev-only chrome that would otherwise sit in every frame (React Query devtools, Astro's toolbar).
+const HIDE_DEV_CHROME = `.tsqd-parent-container, .tsqd-open-btn-container, astro-dev-toolbar { display: none !important; }`;
 
 export class Proof {
   readonly shots: Shot[] = [];

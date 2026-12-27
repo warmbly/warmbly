@@ -197,7 +197,7 @@ export default function MembersSettingsPage() {
             {access.canManage && (
                 <Section
                     eyebrow="Invite teammates"
-                    description="Paste any number of emails and they are separated automatically. Pick a role, or under Access make them a client with a client role; you can change either later."
+                    description="Paste any number of emails and they are separated automatically. Pick a role, or under Access limit them to selected mailboxes and campaigns; you can change either later."
                 >
                     <InviteFlow
                         pending={invite.isPending}
@@ -231,7 +231,7 @@ export default function MembersSettingsPage() {
                         currentRoles={editingAccess.roles}
                         onClose={() => setEditingAccess(null)}
                         onSave={async (next, preset) => {
-                            // Scope first, then the client role, so the member never holds more than either allows.
+                            // Scope first, then the role, so the member never holds more than either allows.
                             const save = async () => {
                                 await setAccess.mutateAsync({ userId: editingAccess.user_id, access: next });
                                 if (preset) {

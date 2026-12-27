@@ -47,6 +47,8 @@ export interface CampaignLeadCounts {
     paused: number;
     // Leads the campaign will never send to: address verification refused them.
     undeliverable: number;
+    // Leads on a provider the campaign skips. Absent from an older backend.
+    skipped?: number;
     // Engagement totals matching the `engagement` filter: leads sent at least
     // one step, and of those the ones with a human open, click, or reply.
     contacted: number;

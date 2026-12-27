@@ -462,9 +462,21 @@ var table = []Entry{
 	},
 	{
 		Key: "AUTH_LOGIN_CODE", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
-		Effect:     "always emails a code on every login, new_device only on an unrecognised device, off never. A transport that does not deliver demotes always to new_device.",
+		Effect:     "always emails a code on every login, new_device only on an unrecognised device, off never. An account with TOTP on is asked for that code instead. A transport that does not deliver demotes always to new_device.",
 		DocsAnchor: docsSignIn, WhenUnset: SourceDerived,
 		Resolve: func(rt *Runtime) string { return policy(rt).LoginCode },
+	},
+	{
+		Key: "AUTH_EMAIL_SIGN_IN", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "true lets an emailed link or code sign someone in without a password. Off whenever the transport does not deliver or DISABLE_PASSWORD_LOGIN is on.",
+		DocsAnchor: docsSignIn, WhenUnset: SourceDerived,
+		Resolve: func(rt *Runtime) string { return yesNo(policy(rt).EmailSignIn) },
+	},
+	{
+		Key: "AUTH_SHOW_CODES", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "true shows emailed sign-in codes and links on the sign-in page. Honoured only with APP_ENV=dev and a localhost APP_URL.",
+		DocsAnchor: docsSignIn, WhenUnset: SourceDerived,
+		Resolve: func(rt *Runtime) string { return yesNo(policy(rt).ShowCodes) },
 	},
 	{
 		Key: "DISABLE_REGISTRATION", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
@@ -491,10 +503,16 @@ var table = []Entry{
 		Resolve: func(rt *Runtime) string { return yesNo(policy(rt).SSOAutoProvision) },
 	},
 	{
-		Key: "AUTH_IP_RATE_LIMIT", Group: GroupAuth, RuntimeChangeable: ChangePerRequest,
+		Key: "AUTH_IP_RATE_LIMIT", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
 		Effect:     "Unauthenticated auth requests allowed per IP per 15 minutes.",
 		DocsAnchor: docsSignIn,
 		Resolve:    envOr("AUTH_IP_RATE_LIMIT", "60"),
+	},
+	{
+		Key: "AGENT_SIGN_IN_IP_RATE_LIMIT", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Agent sign-ins one IP may start per hour.",
+		DocsAnchor: docsSignIn,
+		Resolve:    envOr("AGENT_SIGN_IN_IP_RATE_LIMIT", "20"),
 	},
 	{
 		Key: "WEBAUTHN_RP_ID", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,

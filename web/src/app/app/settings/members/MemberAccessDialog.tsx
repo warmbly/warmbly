@@ -1,5 +1,5 @@
 // Which resources a member's roles apply to: the entire workspace, or only
-// the campaign folders, campaigns and mailboxes chosen here, for a client.
+// the campaign folders, campaigns and mailboxes chosen here, for a teammate or client.
 
 import React from "react";
 import { createPortal } from "react-dom";
@@ -96,9 +96,9 @@ export default function MemberAccessDialog({
     subject: string;
     initial?: MemberAccess | null;
     saveLabel?: string;
-    /** The roles held now; a client preset among them starts selected. */
+    /** The roles held now; a preset among them starts selected. */
     currentRoles?: { name: string }[];
-    /** preset is the client role to give them, or null to keep their roles. */
+    /** preset is the role to give them, or null to keep their roles. */
     onSave: (access: MemberAccess, preset: ClientRolePreset | null) => Promise<void>;
     onClose: () => void;
 }) {
@@ -228,7 +228,7 @@ function normalize(a?: MemberAccess | null): MemberAccess {
     };
 }
 
-/** The scope choice and, for a client, their role and the three resource pickers. */
+/** The scope choice and, when limited, their role and the three resource pickers. */
 export function AccessEditor({
     value,
     onChange,
@@ -273,7 +273,7 @@ export function AccessEditor({
                     {(
                         [
                             ["workspace", "Full workspace", "Everything the roles allow", GlobeIcon],
-                            ["restricted", "Client", "Only the campaigns and mailboxes you share", LockIcon],
+                            ["restricted", "Selected resources", "Only the campaigns and mailboxes you pick", LockIcon],
                         ] as const
                     ).map(([scope, label, sub, Icon]) => (
                         <button
@@ -305,9 +305,9 @@ export function AccessEditor({
                         className="flex flex-col gap-4"
                     >
                         <p className="text-[11.5px] leading-relaxed text-slate-500">
-                            A client reaches only the campaigns and mailboxes selected below, and their role decides what
-                            they can do there. Team, billing, settings, contacts, mailbox settings and the rest of the
-                            workspace stay hidden from them whatever the role.
+                            For a teammate or a client. They reach only the campaigns and mailboxes selected below, and
+                            their role decides what they can do there. Team, billing, settings, contacts, mailbox
+                            settings and the rest of the workspace stay hidden from them whatever the role.
                         </p>
 
                         <ClientRolePicker value={preset} onChange={onPreset} canKeepRoles={canKeepRoles} />
@@ -332,7 +332,8 @@ export function AccessEditor({
                             <ResourcePicker
                                 icon={MegaphoneIcon}
                                 items={campaignItems}
-                                loading={campaigns.isPending}
+                                loading={campaigns.isPending || campaigns.isLoadingRest}
+                                incomplete={campaigns.isIncomplete || campaigns.isLoadingError}
                                 value={value.campaign_ids}
                                 onChange={(ids) => set({ campaign_ids: ids })}
                                 placeholder="Choose individual campaigns…"
@@ -345,7 +346,8 @@ export function AccessEditor({
                             <ResourcePicker
                                 icon={InboxIcon}
                                 items={mailboxItems}
-                                loading={emails.isPending}
+                                loading={emails.isPending || emails.isLoadingRest}
+                                incomplete={emails.isIncomplete || emails.isLoadingError}
                                 value={value.email_account_ids}
                                 onChange={(ids) => set({ email_account_ids: ids })}
                                 placeholder="Choose mailboxes…"
@@ -370,7 +372,7 @@ export function AccessEditor({
     );
 }
 
-/** The client role presets, each with what it lets the client do. */
+/** The role presets for selected resources, each with what it allows. */
 function ClientRolePicker({
     value,
     onChange,
@@ -383,13 +385,13 @@ function ClientRolePicker({
     const options: { key: PresetKey | null; name: string; summary: string }[] = [
         ...CLIENT_ROLE_PRESETS.map((p) => ({ key: p.key, name: p.name, summary: p.summary })),
         ...(canKeepRoles
-            ? [{ key: null, name: "Keep their current roles", summary: "Their roles apply inside what you share. A role only lets a client act when it is set to." }]
-            : [{ key: null, name: "Use the roles picked above", summary: "They apply inside what you share. A role only lets a client act when it is set to." }]),
+            ? [{ key: null, name: "Keep their current roles", summary: "Their roles apply inside what you select. A role is read-only there unless it is set to allow changes." }]
+            : [{ key: null, name: "Use the roles picked above", summary: "They apply inside what you select. A role is read-only there unless it is set to allow changes." }]),
     ];
     return (
         <div>
-            <Label>Client role</Label>
-            <div className="flex flex-col gap-1" role="radiogroup" aria-label="Client role">
+            <Label>Role</Label>
+            <div className="flex flex-col gap-1" role="radiogroup" aria-label="Role">
                 {options.map((o) => {
                     const on = value === o.key;
                     return (
@@ -480,6 +482,7 @@ export function ResourcePicker({
     placeholder,
     empty,
     loading = false,
+    incomplete = false,
 }: {
     icon: React.ComponentType<{ className?: string }>;
     items: PickerItem[];
@@ -488,6 +491,8 @@ export function ResourcePicker({
     placeholder: string;
     empty: string;
     loading?: boolean;
+    /** A page of items failed, so an id missing from them may still exist. */
+    incomplete?: boolean;
 }) {
     const [open, setOpen] = React.useState(false);
     const [query, setQuery] = React.useState("");
@@ -528,7 +533,7 @@ export function ResourcePicker({
                             ) : (
                                 <Icon className="w-2.5 h-2.5 shrink-0 text-slate-400" />
                             )}
-                            <span className="truncate">{item?.label ?? (loading ? "Loading…" : "Removed")}</span>
+                            <span className="truncate">{item?.label ?? (loading ? "Loading…" : incomplete ? "Not loaded" : "Removed")}</span>
                             <button
                                 type="button"
                                 onClick={(e) => {
@@ -572,7 +577,7 @@ export function ResourcePicker({
                                 <div className="px-3 py-3 text-[11.5px] text-slate-400 text-center">Loading…</div>
                             ) : filtered.length === 0 ? (
                                 <div className="px-3 py-3 text-[11.5px] text-slate-400 text-center">
-                                    {items.length === 0 ? empty : "No matches."}
+                                    {items.length === 0 ? (incomplete ? "Not loaded." : empty) : "No matches."}
                                 </div>
                             ) : (
                                 filtered.map((item) => (

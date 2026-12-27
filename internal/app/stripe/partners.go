@@ -4,13 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/stripe/stripe-go/v86"
 	"github.com/stripe/stripe-go/v86/creditnote"
+	"github.com/stripe/stripe-go/v86/customer"
+	"github.com/stripe/stripe-go/v86/dispute"
 	"github.com/stripe/stripe-go/v86/invoice"
 	"github.com/stripe/stripe-go/v86/invoicepayment"
+	"github.com/stripe/stripe-go/v86/paymentmethod"
 	"github.com/warmbly/warmbly/internal/models"
 )
 
@@ -230,16 +235,200 @@ func (s *stripeService) partnerRefund(ctx context.Context, orgID uuid.UUID, ch *
 	if ch.PaymentIntent == nil || ch.PaymentIntent.ID == "" {
 		return nil
 	}
+	invoices, err := invoicesPaidBy(ctx, ch.PaymentIntent.ID)
+	if err != nil {
+		return err
+	}
+	for _, id := range invoices {
+		if err := s.partners.RefundPayment(ctx, orgID, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func invoicesPaidBy(ctx context.Context, paymentIntentID string) ([]string, error) {
 	it := invoicepayment.List(&stripe.InvoicePaymentListParams{
 		ListParams: stripe.ListParams{Context: ctx},
-		Payment:    &stripe.InvoicePaymentListPaymentParams{Type: stripe.String("payment_intent"), PaymentIntent: stripe.String(ch.PaymentIntent.ID)},
+		Payment:    &stripe.InvoicePaymentListPaymentParams{Type: stripe.String("payment_intent"), PaymentIntent: stripe.String(paymentIntentID)},
 	})
+	var ids []string
 	for it.Next() {
 		if inv := it.InvoicePayment().Invoice; inv != nil && inv.ID != "" {
-			if err := s.partners.RefundPayment(ctx, orgID, inv.ID); err != nil {
+			ids = append(ids, inv.ID)
+		}
+	}
+	return ids, it.Err()
+}
+
+// partnerDispute acts on the dispute's current state in Stripe, so the order events arrive in does not matter.
+func (s *stripeService) partnerDispute(ctx context.Context, disputeID string) error {
+	d, err := dispute.Get(disputeID, &stripe.DisputeParams{Params: stripe.Params{Context: ctx, Expand: []*string{stripe.String("charge")}}})
+	if err != nil {
+		return err
+	}
+	if d.PaymentIntent == nil || d.PaymentIntent.ID == "" || d.Charge == nil {
+		return nil
+	}
+	switch d.Status {
+	case stripe.DisputeStatusNeedsResponse, stripe.DisputeStatusUnderReview, stripe.DisputeStatusLost:
+	default:
+		// A won dispute returned the money and an inquiry never took it.
+		return nil
+	}
+	invoices, err := invoicesPaidBy(ctx, d.PaymentIntent.ID)
+	if err != nil || len(invoices) == 0 {
+		return err
+	}
+	// A partial loss stays with a person, like a partial refund.
+	reverse := d.Status == stripe.DisputeStatusLost && d.Amount+d.Charge.AmountRefunded >= d.Charge.Amount
+	var orgID uuid.UUID
+	if reverse && d.Charge.Customer != nil {
+		sub, err := s.subRepo.GetByStripeCustomerID(ctx, d.Charge.Customer.ID)
+		if err != nil {
+			return err
+		}
+		if sub != nil {
+			orgID = sub.OrganizationID
+		}
+	}
+	for _, id := range invoices {
+		if reverse {
+			if err := s.partners.RefundPayment(ctx, orgID, id); err != nil {
 				return err
+			}
+			continue
+		}
+		if err := s.partners.HoldPayment(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// MatchPayer compares the card, tax ID and full billing address on a paid invoice with the customers' own.
+func (s *stripeService) MatchPayer(ctx context.Context, invoiceID string, customerIDs []string) (models.PartnerDecline, error) {
+	paid, disputed, err := paidCards(ctx, invoiceID)
+	if err != nil {
+		return "", err
+	}
+	// A dispute can reach the webhook before the payment it holds is recorded.
+	if disputed {
+		return models.PartnerDeclineDispute, nil
+	}
+	if len(customerIDs) == 0 {
+		return "", nil
+	}
+	inv, err := invoice.Get(invoiceID, &stripe.InvoiceParams{Params: stripe.Params{Context: ctx}})
+	if err != nil {
+		return "", err
+	}
+	taxIDs := make(map[string]bool)
+	for _, id := range inv.CustomerTaxIDs {
+		if value := billingText(id.Value); value != "" {
+			taxIDs[value] = true
+		}
+	}
+	address := fullAddress(inv.CustomerAddress)
+	for _, customerID := range customerIDs {
+		reason, err := matchCustomer(ctx, customerID, paid, taxIDs, address)
+		var serr *stripe.Error
+		if errors.As(err, &serr) && serr.Code == stripe.ErrorCodeResourceMissing {
+			continue
+		}
+		if err != nil || reason != "" {
+			return reason, err
+		}
+	}
+	return "", nil
+}
+
+func matchCustomer(ctx context.Context, customerID string, paid, taxIDs map[string]bool, address string) (models.PartnerDecline, error) {
+	if len(paid) > 0 {
+		cards := paymentmethod.List(&stripe.PaymentMethodListParams{
+			ListParams: stripe.ListParams{Context: ctx},
+			Customer:   stripe.String(customerID),
+			Type:       stripe.String("card"),
+		})
+		for cards.Next() {
+			if card := cards.PaymentMethod().Card; card != nil && paid[card.Fingerprint] {
+				return models.PartnerDeclineCard, nil
+			}
+		}
+		if err := cards.Err(); err != nil {
+			return "", err
+		}
+	}
+	if len(taxIDs) == 0 && address == "" {
+		return "", nil
+	}
+	cust, err := customer.Get(customerID, &stripe.CustomerParams{
+		Params: stripe.Params{Context: ctx, Expand: []*string{stripe.String("tax_ids")}},
+	})
+	if err != nil {
+		return "", err
+	}
+	if cust.TaxIDs != nil {
+		for _, id := range cust.TaxIDs.Data {
+			if taxIDs[billingText(id.Value)] {
+				return models.PartnerDeclineTaxID, nil
 			}
 		}
 	}
-	return it.Err()
+	if address != "" && fullAddress(cust.Address) == address {
+		return models.PartnerDeclineAddress, nil
+	}
+	return "", nil
+}
+
+// paidCards returns Stripe's card fingerprints, which are the same for one card across customers, and whether a charge is disputed.
+func paidCards(ctx context.Context, invoiceID string) (paid map[string]bool, disputed bool, err error) {
+	payments := invoicepayment.List(&stripe.InvoicePaymentListParams{
+		ListParams: stripe.ListParams{Context: ctx},
+		Invoice:    stripe.String(invoiceID),
+		Status:     stripe.String("paid"),
+		Expand:     []*string{stripe.String("data.payment.payment_intent.latest_charge"), stripe.String("data.payment.charge")},
+	})
+	paid = make(map[string]bool)
+	for payments.Next() {
+		payment := payments.InvoicePayment().Payment
+		if payment == nil {
+			continue
+		}
+		ch := payment.Charge
+		if payment.PaymentIntent != nil {
+			ch = payment.PaymentIntent.LatestCharge
+		}
+		if ch == nil {
+			continue
+		}
+		disputed = disputed || ch.Disputed
+		if ch.PaymentMethodDetails != nil && ch.PaymentMethodDetails.Card != nil && ch.PaymentMethodDetails.Card.Fingerprint != "" {
+			paid[ch.PaymentMethodDetails.Card.Fingerprint] = true
+		}
+	}
+	return paid, disputed, payments.Err()
+}
+
+// fullAddress returns "" unless the address names a street and a town, so a bare country or postcode never matches.
+func fullAddress(a *stripe.Address) string {
+	if a == nil || a.Country == "" || billingText(a.Line1) == "" || billingText(a.City+a.PostalCode) == "" {
+		return ""
+	}
+	// Towns share names across states, and a postcode already settles which one.
+	area := billingText(a.PostalCode)
+	if area == "" {
+		area = billingText(a.State)
+	}
+	return strings.Join([]string{billingText(a.Line1 + a.Line2), billingText(a.City), area, billingText(a.Country)}, "|")
+}
+
+// billingText drops case, spacing and punctuation.
+func billingText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, s)
 }

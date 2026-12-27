@@ -110,24 +110,85 @@ func (r *PartnerReferralRepository) ClaimPartnerPayments(ctx context.Context, li
 			JOIN organization_tolt_referrals r USING (organization_id)
 			WHERE r.customer_id IS NOT NULL AND p.amount_cents > 0
 			  AND ((p.transaction_id IS NULL AND p.credits_checked)
-			       OR (p.transaction_id IS NOT NULL AND p.refunded AND NOT p.refund_reported))
+			       OR (p.transaction_id IS NOT NULL AND p.refunded AND NOT p.refund_reported)
+			       OR (p.transaction_id IS NOT NULL AND NOT p.refunded AND p.decline_by > now()))
 			  AND (p.attempted_at IS NULL OR p.attempted_at < now() - interval '5 minutes')
 			ORDER BY p.attempted_at NULLS FIRST, p.paid_at LIMIT $1 FOR UPDATE OF p SKIP LOCKED
 		)
 		UPDATE organization_tolt_payments p SET attempted_at = now() FROM pending q
 		WHERE p.organization_id = q.organization_id AND p.invoice_id = q.invoice_id
 		RETURNING p.organization_id, p.invoice_id, p.amount_cents, p.billing_interval, p.paid_at,
-		q.customer_id, COALESCE(p.transaction_id,''), p.refunded`, limit)
+		q.customer_id, COALESCE(p.transaction_id,''), p.refunded, COALESCE(p.decline_reason,''), p.decline_by IS NOT NULL`, limit)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[models.PartnerPayment])
 }
 
+// A pending decline keeps its lease, so it retries every five minutes for a day after the payment is reported.
 func (r *PartnerReferralRepository) MarkPartnerPaymentReported(ctx context.Context, p models.PartnerPayment) error {
 	_, err := r.db.Exec(ctx, `
-		UPDATE organization_tolt_payments SET transaction_id = $3, refund_reported = $4, attempted_at = NULL
+		UPDATE organization_tolt_payments SET transaction_id = $3, refund_reported = $4,
+		    attempted_at = CASE WHEN decline_by IS NULL THEN NULL ELSE attempted_at END,
+		    decline_by = CASE WHEN transaction_id IS NULL AND decline_by IS NOT NULL THEN now() + interval '1 day' ELSE decline_by END
 		WHERE organization_id = $1 AND invoice_id = $2`, p.OrganizationID, p.InvoiceID, p.TransactionID, p.Refunded)
+	return err
+}
+
+// MatchPartnerAccount compares the workspace owner with the affiliate, ignoring plus-tags, and lists the Stripe customers the affiliate owns.
+func (r *PartnerReferralRepository) MatchPartnerAccount(ctx context.Context, orgID uuid.UUID, partnerEmail string) (bool, []string, error) {
+	var sameEmail bool
+	var customers []string
+	err := r.db.QueryRow(ctx, `
+		WITH partner AS (
+			SELECT id FROM users
+			WHERE regexp_replace(lower(email), '\+[^@]*@', '@') = regexp_replace(lower(trim($2)), '\+[^@]*@', '@')
+		)
+		SELECT EXISTS (SELECT 1 FROM organizations WHERE id = $1 AND owner_user_id IN (SELECT id FROM partner)),
+		ARRAY(
+			SELECT s.stripe_customer_id::text FROM subscriptions s JOIN organizations o ON o.id = s.organization_id
+			WHERE o.owner_user_id IN (SELECT id FROM partner) AND s.stripe_customer_id LIKE 'cus\_%'
+			UNION
+			SELECT a.stripe_customer_id FROM agencies a
+			WHERE a.owner_user_id IN (SELECT id FROM partner) AND a.stripe_customer_id LIKE 'cus\_%'
+		)`, orgID, partnerEmail).Scan(&sameEmail, &customers)
+	return sameEmail, customers, err
+}
+
+// SelfReferralTransactions lists payments whose commission was declined because the payer looked like the affiliate.
+func (r *PartnerReferralRepository) SelfReferralTransactions(ctx context.Context, orgID uuid.UUID) ([]string, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT transaction_id FROM organization_tolt_payments
+		WHERE organization_id = $1 AND transaction_id IS NOT NULL AND decline_by IS NULL AND decline_reason <> 'dispute'`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+func (r *PartnerReferralRepository) DeclinePartnerPayment(ctx context.Context, p models.PartnerPayment) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE organization_tolt_payments SET decline_reason = $3, decline_by = now() + interval '1 day'
+		WHERE organization_id = $1 AND invoice_id = $2 AND decline_reason IS NULL`, p.OrganizationID, p.InvoiceID, p.DeclineReason)
+	return err
+}
+
+// FinishPartnerDecline fails when a dispute replaced the reason meanwhile, so the retry reports the current one.
+func (r *PartnerReferralRepository) FinishPartnerDecline(ctx context.Context, p models.PartnerPayment) error {
+	result, err := r.db.Exec(ctx, `
+		UPDATE organization_tolt_payments SET decline_by = NULL
+		WHERE organization_id = $1 AND invoice_id = $2 AND decline_reason = $3`, p.OrganizationID, p.InvoiceID, p.DeclineReason)
+	if err == nil && result.RowsAffected() == 0 {
+		return errors.New("partner decline reason changed")
+	}
+	return err
+}
+
+// HoldPartnerPayment takes an invoice id from a signed Stripe event. Like a refund, it outlives the workspace.
+func (r *PartnerReferralRepository) HoldPartnerPayment(ctx context.Context, invoiceID string) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE organization_tolt_payments SET decline_reason = 'dispute', decline_by = now() + interval '1 day'
+		WHERE invoice_id = $1 AND NOT refunded AND decline_reason IS DISTINCT FROM 'dispute'`, invoiceID)
 	return err
 }
 

@@ -15,6 +15,7 @@ export default function useMicrosoftAdminConsent(onGranted?: (grant: DomainGrant
         onError,
     });
     const { open } = popup;
-    const start = React.useCallback(() => open(startMicrosoftGrant), [open]);
+    /** `grantId` approves an organization already connected here again, and no other. */
+    const start = React.useCallback((grantId?: string) => open(() => startMicrosoftGrant(grantId)), [open]);
     return { busy: popup.busy, start, reset: popup.reset };
 }

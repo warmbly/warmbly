@@ -30,10 +30,14 @@ func (s *contactService) CampaignStates(ctx context.Context, orgID, contactID uu
 	return states, nil
 }
 
+const skippedProviderCopy = "This campaign skips leads on their email provider"
+
 // endedCopy says why a flow is over, keyed by lead status or route exclusion (they share values).
 var endedCopy = map[string]string{
 	"already_contacted":            "Another campaign has contacted this lead or reserved a send",
 	"company_limit":                "This campaign's limit for the company has been reached",
+	"provider_skipped":             skippedProviderCopy,
+	models.LeadStatusSkipped:       skippedProviderCopy,
 	models.LeadStatusUnsubscribed:  "Unsubscribed, sending stopped",
 	models.LeadStatusBounced:       "Bounced, sending stopped",
 	models.LeadStatusFailed:        "Dropped after every send attempt failed",
@@ -219,6 +223,12 @@ func constraintCopy(c scheduler.ContactSendConstraint, st *models.ContactCampaig
 		return "Today's new-lead limit is reached"
 	case scheduler.ConstraintCapacity:
 		return "No mailbox can take it right now (daily cap, spacing, or health)"
+	case scheduler.ConstraintProviderDetect:
+		return "Checking which email provider they use"
+	case scheduler.ConstraintProviderLimit:
+		return "Today's limit for their email provider is reached"
+	case scheduler.ConstraintProviderMatch:
+		return "Waiting for a mailbox this campaign allows for their email provider"
 	case scheduler.ConstraintSenderBusy:
 		// One mailbox is the gate, not the pool: this contact's whole sequence
 		// sends from the address they first heard from.

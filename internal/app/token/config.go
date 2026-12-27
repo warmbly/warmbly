@@ -44,6 +44,10 @@ const (
 	PurposeSSOLink = "sso_link"
 	// PurposeInitialPassword lets the holder of an issued initial password choose their own; it opens nothing else.
 	PurposeInitialPassword = "initial_password"
+	// PurposeEmailSignIn is a sign-in waiting on its emailed code or link; it opens nothing else.
+	PurposeEmailSignIn = "email_sign_in"
+	// PurposeAgentSignIn is an agent's sign-up waiting on its emailed code; it opens nothing else.
+	PurposeAgentSignIn = "agent_sign_in"
 	// PurposePartnerLogin is a reseller's one-time login link; it opens nothing but its own exchange.
 	PurposePartnerLogin = "partner_login"
 

@@ -74,6 +74,9 @@ func newAuthLoginCmd(f *Factory) *cobra.Command {
 		web       bool
 		scopeStr  string
 		force     bool
+		email     string
+		code      string
+		wait      bool
 	)
 	cmd := &cobra.Command{
 		Use:   "login",
@@ -81,14 +84,27 @@ func newAuthLoginCmd(f *Factory) *cobra.Command {
 		Long: `Sign in to a Warmbly instance.
 
 With no flags this asks which instance, then how: a browser approval that
-creates a key for this machine, or pasting a key you already have.`,
+creates a key for this machine, an emailed code, or a key you already have.
+
+--email sends a code to an address and prints an approval link. The code opens
+an account for an address that has none; the link connects one that does. With
+no terminal to ask at, as when an AI agent runs it, the command prints both and
+returns, and a second one finishes: --code with the code, or --wait after the
+link was approved. Without --scopes the key cannot send mail or buy anything.
+--scopes full asks for that too, and only approving the link grants it.`,
 		Example: `  $ warmbly auth login
+  $ warmbly auth login --email jane@example.com
+  $ warmbly auth login --email jane@example.com --scopes full
+  $ warmbly auth login --code 123456
   $ warmbly auth login --hostname warmbly.acme.com
   $ warmbly auth login --scopes read-only
   $ echo $KEY | warmbly auth login --with-token`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			return runAuthLogin(c.Context(), f, hostname, apiURL, withToken, web, scopeStr, force)
+			if code != "" || wait {
+				return finishPendingLogin(c.Context(), f, strings.TrimSpace(code))
+			}
+			return runAuthLogin(c.Context(), f, hostname, apiURL, withToken, web, email, scopeStr, force)
 		},
 	}
 	cmd.Flags().StringVar(&hostname, "hostname", "", "Instance to sign in to (default: warmbly.com)")
@@ -97,10 +113,14 @@ creates a key for this machine, or pasting a key you already have.`,
 	cmd.Flags().BoolVarP(&web, "web", "w", false, "Go straight to the browser approval")
 	cmd.Flags().StringVarP(&scopeStr, "scopes", "s", "", "Scopes to request: full, read-only, or a list of names")
 	cmd.Flags().BoolVar(&force, "force", false, "Replace an existing sign-in for this host without asking")
+	cmd.Flags().StringVar(&email, "email", "", "Email a code to this address, opening an account if it has none")
+	cmd.Flags().StringVar(&code, "code", "", "Finish an --email sign-in with the emailed code")
+	cmd.Flags().BoolVar(&wait, "wait", false, "Finish an --email sign-in once its link has been approved")
+	cmd.MarkFlagsMutuallyExclusive("with-token", "web", "email", "code", "wait")
 	return cmd
 }
 
-func runAuthLogin(ctx context.Context, f *Factory, hostname, apiURL string, withToken, web bool, scopeStr string, force bool) error {
+func runAuthLogin(ctx context.Context, f *Factory, hostname, apiURL string, withToken, web bool, email, scopeStr string, force bool) error {
 	io := f.IO
 	cfg, err := f.Config()
 	if err != nil {
@@ -163,15 +183,25 @@ func runAuthLogin(ctx context.Context, f *Factory, hostname, apiURL string, with
 
 	// 3. How to authenticate.
 	useToken := withToken
-	if !withToken && !web && io.IsStdinTTY() {
+	email = strings.TrimSpace(email)
+	if !withToken && !web && email == "" && io.IsStdinTTY() {
 		idx, serr := io.Select("How do you want to sign in?", []string{
 			"Approve in a browser (creates a key for this machine)",
 			"Paste an API key you already have",
+			"Email me a code (opens an account if you have none)",
 		})
 		if serr != nil {
 			return serr
 		}
 		useToken = idx == 1
+		if idx == 2 {
+			if email, err = io.Input("Email address", ""); err != nil {
+				return err
+			}
+			if email == "" {
+				return fmt.Errorf("an email address is required")
+			}
+		}
 	}
 
 	scopes, err := parseScopes(scopeStr)
@@ -180,7 +210,22 @@ func runAuthLogin(ctx context.Context, f *Factory, hostname, apiURL string, with
 	}
 
 	var entry *config.Host
-	if useToken {
+	if email != "" {
+		if strings.TrimSpace(scopeStr) == "" {
+			scopes = 0
+		}
+		pending, serr := startEmailLogin(ctx, f, host, base, email, scopes)
+		if serr != nil {
+			return serr
+		}
+		if !io.IsStdinTTY() {
+			if serr := pending.Save(); serr != nil {
+				return serr
+			}
+			return printPendingLogin(f, pending)
+		}
+		entry, err = loginWithEmail(ctx, f, pending)
+	} else if useToken {
 		entry, err = loginWithToken(ctx, f, base)
 	} else {
 		entry, err = loginWithBrowser(ctx, f, cfg, base, scopes)
@@ -188,7 +233,18 @@ func runAuthLogin(ctx context.Context, f *Factory, hostname, apiURL string, with
 	if err != nil {
 		return err
 	}
+	if err := saveSignIn(f, cfg, hosts, host, entry); err != nil {
+		return err
+	}
+	if email != "" {
+		noteSendingOff(io, entry)
+	}
+	return nil
+}
 
+// saveSignIn stores a finished sign-in and says who it is.
+func saveSignIn(f *Factory, cfg *config.Config, hosts config.Hosts, host string, entry *config.Host) error {
+	io := f.IO
 	hosts[host] = entry
 	if err := hosts.Save(); err != nil {
 		return err
@@ -202,11 +258,29 @@ func runAuthLogin(ctx context.Context, f *Factory, hostname, apiURL string, with
 		}
 	}
 
-	io.Errorf("%s Signed in to %s as %s\n", io.Tick(), io.Bold(host), io.Bold(entry.User))
+	who := ""
+	if entry.User != "" {
+		who = " as " + io.Bold(entry.User)
+	}
+	io.Errorf("%s Signed in to %s%s\n", io.Tick(), io.Bold(host), who)
 	if entry.Organization != "" {
 		io.Errorf("  Workspace %s\n", entry.Organization)
 	}
 	io.Errorf("  Credentials written to %s\n", config.HostsPath())
+	// This host is signed in, so its pending sign-in is done. Another host's still waits.
+	if p, perr := config.LoadPendingLogin(); perr == nil && p != nil && p.Host == host {
+		_ = config.ClearPendingLogin()
+	}
+	if f.JSONOut {
+		out, err := json.MarshalIndent(map[string]any{
+			"status": "signed_in", "host": host, "user": entry.User,
+			"organization": entry.Organization, "organization_id": entry.OrganizationID, "scopes": entry.Scopes,
+		}, "", "  ")
+		if err != nil {
+			return err
+		}
+		io.Println(string(out))
+	}
 	return nil
 }
 
@@ -299,21 +373,15 @@ func loginWithToken(ctx context.Context, f *Factory, base string) (*config.Host,
 
 func loginWithBrowser(ctx context.Context, f *Factory, cfg *config.Config, base string, scopes uint64) (*config.Host, error) {
 	io := f.IO
-	client := api.New(base, "", UserAgent())
-	if f.Debug {
-		client.Debug = io.ErrOut
-	}
+	client := anonymousClient(f, base)
 
 	machine, _ := os.Hostname()
-	start, err := startDeviceFlow(ctx, client, machine, scopes)
+	start, err := startDeviceFlow(ctx, client, "Warmbly CLI", machine, scopes)
 	if err != nil {
 		return nil, err
 	}
 
-	target := start.VerificationURLComplete
-	if target == "" {
-		target = start.VerificationURL
-	}
+	target := start.approvalURL()
 	io.Errorf("\n  %s %s\n", io.Gray("Your code:"), io.Bold(start.UserCode))
 	io.Errorf("  %s %s\n\n", io.Gray("Approve at:"), target)
 
@@ -326,14 +394,19 @@ func loginWithBrowser(ctx context.Context, f *Factory, cfg *config.Config, base 
 	}
 
 	io.Errorf("%s Waiting for approval (the code expires in %d minutes)\n", io.Gray("…"), start.ExpiresIn/60)
-	result, err := pollDeviceFlow(ctx, client, start)
+	result, err := pollDeviceFlow(ctx, client, start, 0)
 	if err != nil {
 		return nil, err
 	}
+	return hostEntry(ctx, f, base, appURLFromVerification(start.VerificationURL), result), nil
+}
 
+// hostEntry is what a finished handshake is stored as. The server hands the key
+// over once, so a failed identity lookup leaves the labels empty and keeps the key.
+func hostEntry(ctx context.Context, f *Factory, base, appURL string, result *devicePoll) *config.Host {
 	entry := &config.Host{
 		APIURL:         base,
-		AppURL:         appURLFromVerification(start.VerificationURL),
+		AppURL:         appURL,
 		Token:          result.Token,
 		User:           result.UserEmail,
 		UserID:         result.UserID,
@@ -345,11 +418,11 @@ func loginWithBrowser(ctx context.Context, f *Factory, cfg *config.Config, base 
 	}
 	if entry.User == "" {
 		// The approval did not carry an identity; ask the API who we are.
-		if err := fillIdentity(ctx, f, entry); err != nil {
-			return nil, err
+		if err := fillIdentity(ctx, f, entry); err != nil && f.Debug {
+			f.IO.Errorf("* could not look up the account: %v\n", err)
 		}
 	}
-	return entry, nil
+	return entry
 }
 
 // appURLFromVerification recovers the dashboard origin from the approval link
@@ -581,13 +654,17 @@ func newAuthSwitchCmd(f *Factory) *cobra.Command {
 
 func newAuthRefreshCmd(f *Factory) *cobra.Command {
 	var scopeStr string
+	var noWait bool
 	cmd := &cobra.Command{
 		Use:   "refresh",
 		Short: "Sign in again, usually to add scopes",
 		Long: `Run the browser sign-in again for the active host.
 
 A key's scopes are fixed when it is created, so widening what the CLI may do
-means a new key. The old one is revoked once the new one works.`,
+means a new key. The old one is revoked once the new one works.
+
+--no-wait prints the approval link and returns, for an AI agent that has to
+pass it on. ` + "`warmbly auth login --wait`" + ` finishes once it was approved.`,
 		Example: `  $ warmbly auth refresh --scopes full
   $ warmbly auth refresh --scopes read_campaigns,send_campaigns`,
 		Args: cobra.NoArgs,
@@ -596,21 +673,27 @@ means a new key. The old one is revoked once the new one works.`,
 			if err != nil {
 				return err
 			}
+			if noWait {
+				return startRefresh(c.Context(), f, r, scopeStr)
+			}
 			old := r.Entry
-			if err := runAuthLogin(c.Context(), f, r.Host, r.APIURL, false, true, scopeStr, true); err != nil {
+			if err := runAuthLogin(c.Context(), f, r.Host, r.APIURL, false, true, "", scopeStr, true); err != nil {
 				return err
 			}
 			// Revoke the key we replaced, so refreshing does not accumulate a
 			// key per run under Settings > API keys.
 			if old != nil && old.APIKeyID != "" {
-				if err := revokeKey(c.Context(), f, old.APIKeyID); err != nil && f.Debug {
-					f.IO.Errorf("* could not revoke the previous key: %v\n", err)
+				r, err := f.Resolved()
+				if err != nil {
+					return err
 				}
+				revokeReplaced(c.Context(), f, old, r.Entry, old.APIKeyID)
 			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&scopeStr, "scopes", "s", "", "Scopes to request: full, read-only, or a list of names")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Print the approval link and return; finish with `auth login --wait`")
 	return cmd
 }
 
@@ -702,12 +785,22 @@ func runAuthLogout(ctx context.Context, f *Factory, hostname string, keepKey boo
 	return nil
 }
 
-func revokeKey(ctx context.Context, f *Factory, keyID string) error {
-	r, err := f.Resolved()
-	if err != nil {
-		return err
+// revokeReplaced ends the key a refresh superseded and says so when it could not.
+// The old key revokes itself, since the new one may be too narrow to.
+func revokeReplaced(ctx context.Context, f *Factory, old, entry *config.Host, keyID string) {
+	if keyID == "" || (entry != nil && entry.APIKeyID == keyID) {
+		return
 	}
-	return revokeKeyWith(ctx, f, r.Entry, keyID)
+	itself := old != nil && old.APIKeyID == keyID
+	if itself {
+		entry = old
+	}
+	err := revokeKeyWith(ctx, f, entry, keyID)
+	if err == nil || (itself && api.StatusOf(err) == http.StatusUnauthorized) {
+		return
+	}
+	f.IO.Errorf("%s The previous key still works, because it could not be revoked: %v\n", f.IO.Yellow("!"), err)
+	f.IO.Errorln(f.IO.Gray("  Revoke it under Settings > API keys."))
 }
 
 // revokeKeyWith ends a key using the credential in entry.

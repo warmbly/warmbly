@@ -125,7 +125,7 @@ Move recovery history only to a destination with compatible recovery code and sc
 
 [Test workspace samples](../development/accounts-and-access.mdx#adding-sample-data) move as ordinary contacts, campaigns and CRM records in their corresponding groups; reply templates are in **Assistant**. Their instance-wide admin audit marker does not travel, and import does not grant managed Test access.
 
-A restricted member stays restricted on the destination, and each role keeps whether it [lets clients act](./team-roles.mdx#client-roles). Their campaign and folder grants travel with **Campaigns**, so an import without that group brings them in with no campaign access rather than more.
+A restricted member stays restricted on the destination, and each role keeps whether it [allows changes with selected resources](./team-roles.mdx#roles-for-selected-resources). Their campaign and folder grants travel with **Campaigns**, so an import without that group brings them in with no campaign access rather than more.
 
 <Callout type="info" title="Suppression always travels with contacts">
 The suppression list is part of the Contacts group and is never optional within it. The exporter reads contacts, suppressions and their removal history from one database snapshot. Each contact carries the ID of the team entry that switched off **Subscribed**, when known. If that ID differs from the entry kept at the destination, removing the entry leaves the contact off. Changes after that point require a fresh export. [Address repair](../development/warmblyctl.mdx#org-repair-suppressions) uses the latest removal time for each stored email value to flag entries for review. Both import modes keep the later removal time, even when you choose to keep existing records.
