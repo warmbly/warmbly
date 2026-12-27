@@ -9,7 +9,8 @@ import type { MailHost } from "../emails/MailboxImport";
 // "failed" = the mailbox could not send a step after every retry;
 // "paused" = the lead's flow is held (an out-of-office auto-reply, or a member
 // pausing it) and resumes where it stopped;
-// "undeliverable" = address verification refused it, so the campaign skips it.
+// "undeliverable" = address verification refused it, so the campaign skips it;
+// "skipped" = the campaign does not email this lead's inbox provider.
 export type LeadStatus =
     | "pending"
     | "active"
@@ -19,7 +20,8 @@ export type LeadStatus =
     | "failed"
     | "unsubscribed"
     | "paused"
-    | "undeliverable";
+    | "undeliverable"
+    | "skipped";
 
 // One contact's flow parked inside one campaign. source is "out_of_office"
 // when an auto-reply parked it, "manual" when a member did, "crm" when the

@@ -21,7 +21,6 @@ var (
 	ErrTimezone  = New(BadRequest, "Invalid timezone. Use an IANA name such as America/New_York or Europe/London.")
 	ErrTime      = New(BadRequest, "Invalid time format.")
 	ErrNotEnough = New(BadRequest, "Not enough data to perform this action.")
-	ErrLimit     = New(BadRequest, "Limit must be between 10 and 200.")
 
 	// Authorization
 	ErrToken = New(Unauthorized, "Invalid or expired token.")
@@ -380,4 +379,9 @@ func InvalidTemplate(err error) *Error {
 		msg = strings.ToUpper(msg[:1]) + msg[1:]
 	}
 	return NewWithIdentifier(BadRequest, "invalid_template", msg+".")
+}
+
+// PageLimit refuses a page size, naming the range the list accepts.
+func PageLimit(max int) *Error {
+	return New(BadRequest, fmt.Sprintf("Limit must be between 1 and %d.", max))
 }

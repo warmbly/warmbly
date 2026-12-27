@@ -36,7 +36,7 @@ vi.mock("@/hooks/context/user", async (original) => ({
 }));
 const confirmContext = vi.hoisted(() => ({ value: undefined as unknown }));
 vi.mock("@/hooks/context/confirm", () => ({ useConfirm: () => (confirmContext.value ??= { show: confirm }) }));
-vi.mock("@/hooks/usePermission", () => ({ usePermission: () => true }));
+vi.mock("@/hooks/usePermission", () => ({ usePermission: () => true, useAccessRestricted: () => false }));
 vi.mock("@/lib/api/hooks/app/emails/useEmails", () => ({
     default: ({ tag }: { tag: string }) => ({ emails: statusState.emailsLoading || statusState.emailsError ? [] : tag ? rows.filter((row) => row.tags.includes(tag)) : rows, isLoading: statusState.emailsLoading, isPending: statusState.emailsLoading, isError: statusState.emailsError || statusState.emailsIncomplete, isIncomplete: statusState.emailsIncomplete, refetch: vi.fn() }),
 }));
@@ -53,6 +53,7 @@ vi.mock("@/lib/api/hooks/app/advisor/useAdvisor", () => ({ useAdvisorEntityIndex
 vi.mock("@/hooks/useCloudPool", () => ({ default: () => ({ selfHosted: false, connected: statusState.cloudConnected, loading: statusState.cloudLoading, refreshing: statusState.cloudRefreshing, unavailable: statusState.cloudUnavailable, observedAt: 0, rowFor: stableHooks.rowFor, isEnrolled: stableHooks.isEnrolled }) }));
 vi.mock("@/lib/api/hooks/app/cloudlink/useCloudLink", () => ({
     useEnrollCloudLinkMailbox: () => ({}), useUnenrollCloudLinkMailbox: () => ({}), useCloudLinkMailboxLifecycle: () => ({}),
+    usePoolLinkInstances: () => ({ isLoading: false }),
 }));
 vi.mock("@/lib/api/hooks/app/emails/useWarmupLifecycle", () => ({ default: () => ({}), warmupLifecycleOptions: () => ({}) }));
 vi.mock("@/lib/api/hooks/app/emails/useRemoveEmail", () => ({ default: () => ({}), removeEmailOptions: () => ({}) }));

@@ -2,7 +2,7 @@
 // provider: pick one to connect its mailboxes, check or remove it, or start
 // the guided setup of another (GrantSetupSteps) where the instance takes one.
 import toast from "react-hot-toast/headless";
-import { ChevronRightIcon, MoreHorizontalIcon, PlusIcon, RefreshCwIcon, SettingsIcon, Trash2Icon } from "lucide-react";
+import { ChevronRightIcon, MoreHorizontalIcon, PlusIcon, RefreshCwIcon, SettingsIcon, ShieldCheckIcon, Trash2Icon } from "lucide-react";
 import {
     PopoverMenu,
     PopoverMenuContent,
@@ -51,6 +51,7 @@ export default function GrantAdminStep({
     selectedId,
     onSelect,
     onAddNew,
+    onApproveAgain,
 }: {
     provider: GrantProvider;
     config: GrantConfig | undefined;
@@ -61,6 +62,8 @@ export default function GrantAdminStep({
     onSelect: (grant: DomainGrant | null, advance: boolean) => void;
     /** Starts the guided setup of another grant; absent when the instance takes no new Google grants. */
     onAddNew?: () => void;
+    /** Microsoft: opens the admin approval of an organization already connected. */
+    onApproveAgain?: (grant: DomainGrant) => void;
 }) {
     const enabled = provider === "google" ? config?.google_enabled === true : config?.microsoft_enabled === true;
     const noun = provider === "google" ? "domain" : "organization";
@@ -87,12 +90,17 @@ export default function GrantAdminStep({
                                 grant={g}
                                 active={g.id === selectedId}
                                 onOpen={() => onSelect(g, g.status === "active")}
+                                onApproveAgain={enabled && onApproveAgain ? () => onApproveAgain(g) : undefined}
                                 onRemoved={() => {
                                     if (g.id === selectedId) onSelect(null, false);
                                 }}
                             />
                         ))}
                     </div>
+                    <p className="mt-1.5 text-[11.5px] text-slate-500 leading-relaxed">
+                        Open {noun === "domain" ? "a domain" : "an organization"} to see its current mailboxes, including ones added since
+                        you connected it. Nobody has to sign in again.
+                    </p>
                 </div>
             )}
 
@@ -128,11 +136,14 @@ function GrantRow({
     grant: g,
     active,
     onOpen,
+    onApproveAgain,
     onRemoved,
 }: {
     grant: DomainGrant;
     active: boolean;
     onOpen: () => void;
+    /** Microsoft: opens the admin approval, which updates this grant. */
+    onApproveAgain?: () => void;
     onRemoved: () => void;
 }) {
     const confirm = useConfirm();
@@ -144,8 +155,13 @@ function GrantRow({
     const runCheck = async () => {
         try {
             const out = await check.mutateAsync(g.id);
-            if (out.status === "active") toast.success(`${grantName(out)} is working`);
-            else toast.error(out.last_error || "The grant still fails its check.");
+            const added = out.domains.filter((d) => !g.domains.includes(d));
+            if (out.status === "active") {
+                const named = added.length <= 3 ? `: ${added.join(", ")}` : "";
+                toast.success(
+                    added.length > 0 ? `Working. Found ${plural(added.length, "new domain", "new domains")}${named}` : `${grantName(out)} is working`,
+                );
+            } else toast.error(out.last_error || "The grant still fails its check.");
         } catch (e) {
             toast.error(buildError(e as AppError));
         }
@@ -229,6 +245,11 @@ function GrantRow({
                             <PopoverMenuItem icon={<RefreshCwIcon className="w-3.5 h-3.5" />} onSelect={() => void runCheck()}>
                                 Check again
                             </PopoverMenuItem>
+                            {onApproveAgain && (
+                                <PopoverMenuItem icon={<ShieldCheckIcon className="w-3.5 h-3.5" />} onSelect={onApproveAgain}>
+                                    Approve again
+                                </PopoverMenuItem>
+                            )}
                             <PopoverMenuItem danger icon={<Trash2Icon className="w-3.5 h-3.5" />} onSelect={remove}>
                                 Remove grant
                             </PopoverMenuItem>

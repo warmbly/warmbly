@@ -722,7 +722,9 @@ export default function AgentPanel() {
                     isFloat
                         ? "rounded-xl border border-slate-200 shadow-2xl overflow-hidden"
                         : cn(
-                              "top-0 h-full shadow-[0_0_60px_-12px_rgba(15,23,42,0.3)]",
+                              "top-0 h-full transition-shadow duration-300",
+                              // Closed, it waits just off-screen, where a shadow would still show along the edge.
+                              visible && "shadow-[0_0_60px_-12px_rgba(15,23,42,0.3)]",
                               side === "right"
                                   ? "right-0 border-l border-slate-200"
                                   : "left-0 border-r border-slate-200",

@@ -317,6 +317,11 @@ export default function ContactsTable({
         [searchProps],
     );
     const contactsData = useSearchContacts({ options: searchOptions });
+    // A remembered Skipped filter is dropped when the backend is a release that does not know it.
+    const statusRefused = searchProps.lead_status === "skipped" && (contactsData.error as AppError | null)?.code === "invalid_lead_status";
+    React.useEffect(() => {
+        if (statusRefused) setSearchProps((s) => ({ ...s, lead_status: undefined }));
+    }, [statusRefused, setSearchProps]);
 
     function saveAsSegment() {
         const { conditions, dropped } = filtersToSegment(searchOptions, current_campaign?.id);
@@ -973,6 +978,7 @@ export default function ContactsTable({
                     activeCampaign={current_campaign}
                     resetToken={filterResetToken}
                     {...filterResults}
+                    skippedStatus={contactsData.data?.pages[0]?.lead_counts?.skipped !== undefined}
                     onSaveAsSegment={saveAsSegment}
                 />
                 <LeadProgressStrip
@@ -1564,7 +1570,8 @@ function ContactsTableBody({
                             (!!lead &&
                                 (lead.status === "failed" ||
                                     lead.status === "completed" ||
-                                    lead.status === "undeliverable"));
+                                    lead.status === "undeliverable" ||
+                                    lead.status === "skipped"));
                         const isActiveLead = embedded && lead?.status === "active";
                         return (
                             <tr
@@ -1737,6 +1744,7 @@ function LeadProgressStrip({
                 unsubscribed: serverCounts.unsubscribed,
                 paused: serverCounts.paused ?? 0,
                 undeliverable: serverCounts.undeliverable ?? 0,
+                skipped: serverCounts.skipped ?? 0,
             } satisfies Record<LeadStatus, number>;
         }
         const c: Record<LeadStatus, number> = {
@@ -1749,6 +1757,7 @@ function LeadProgressStrip({
             unsubscribed: 0,
             paused: 0,
             undeliverable: 0,
+            skipped: 0,
         };
         for (const ct of contacts ?? []) c[ct.campaign_lead?.status ?? "pending"]++;
         return c;
@@ -1792,6 +1801,7 @@ function LeadProgressStrip({
         { key: "paused", color: "bg-violet-400" },
         { key: "unsubscribed", color: "bg-slate-200" },
         { key: "undeliverable", color: "bg-amber-500" },
+        { key: "skipped", color: "bg-slate-200" },
     ];
 
     return (
@@ -1823,6 +1833,9 @@ function LeadProgressStrip({
                 )}
                 {(counts.undeliverable > 0 || leadStatus === "undeliverable") && (
                     <StripChip dot="bg-amber-500" label="Undeliverable" {...status("undeliverable")} />
+                )}
+                {(counts.skipped > 0 || leadStatus === "skipped") && (
+                    <StripChip dot="bg-slate-300" label="Skipped" {...status("skipped")} />
                 )}
                 <StripChip dot="bg-slate-300" label="Unsub" {...status("unsubscribed")} />
                 <span className="h-4 w-px bg-slate-200 mx-0.5" aria-hidden />

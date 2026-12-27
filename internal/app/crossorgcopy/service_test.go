@@ -36,13 +36,13 @@ func (f *fakeCampaigns) GetByID(_ context.Context, id uuid.UUID) (*models.Campai
 	return nil, errx.ErrResourceNotFound
 }
 
-func (f *fakeCampaigns) CopyToOrganization(_ context.Context, in repository.CopyCampaignAcrossInput) (*models.Campaign, []models.CopyReview, error) {
+func (f *fakeCampaigns) CopyToOrganization(_ context.Context, in repository.CopyCampaignAcrossInput) (*models.Campaign, []models.CopyReview, bool, error) {
 	f.copies = append(f.copies, in)
 	if f.copyErr != nil {
-		return nil, nil, f.copyErr
+		return nil, nil, false, f.copyErr
 	}
 	src := f.byID[in.SourceID]
-	return &models.Campaign{ID: in.NewID, Name: src.Name, OrganizationID: &in.DestOrgID, Status: "draft"}, nil, nil
+	return &models.Campaign{ID: in.NewID, Name: src.Name, OrganizationID: &in.DestOrgID, Status: "draft"}, nil, false, nil
 }
 
 type fakeTemplates struct {

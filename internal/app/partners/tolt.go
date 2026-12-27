@@ -36,6 +36,11 @@ type Store interface {
 	RefundPartnerPayment(context.Context, uuid.UUID, string) error
 	ClaimPartnerPayments(context.Context, int) ([]models.PartnerPayment, error)
 	MarkPartnerPaymentReported(context.Context, models.PartnerPayment) error
+	MatchPartnerAccount(ctx context.Context, orgID uuid.UUID, partnerEmail string) (sameEmail bool, stripeCustomers []string, err error)
+	SelfReferralTransactions(ctx context.Context, orgID uuid.UUID) ([]string, error)
+	DeclinePartnerPayment(context.Context, models.PartnerPayment) error
+	FinishPartnerDecline(context.Context, models.PartnerPayment) error
+	HoldPartnerPayment(ctx context.Context, invoiceID string) error
 	ClaimPartnerErasures(context.Context, int) ([]models.PartnerErasure, error)
 	FinishPartnerErasure(context.Context, uuid.UUID, string) error
 }
@@ -46,10 +51,12 @@ type Customer struct {
 }
 
 type Service struct {
-	apiKey  string
-	baseURL string
-	client  *http.Client
-	store   Store
+	apiKey   string
+	baseURL  string
+	client   *http.Client
+	store    Store
+	payers   PayerMatcher
+	notifier OperatorNotifier
 }
 
 func New(apiKey string, store Store) *Service {
@@ -186,7 +193,17 @@ func (s *Service) retryUnreported(ctx context.Context, now time.Time) {
 
 var errExists = errors.New("tolt: already exists")
 
-// Tolt responses can echo personal data. Only expose the status and error code.
+// statusError carries only the status and code, because Tolt responses can echo personal data.
+type statusError struct {
+	method string
+	status int
+	code   string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("tolt %s: status %d (%s)", e.method, e.status, e.code)
+}
+
 func (s *Service) request(ctx context.Context, path string, body, out any) error {
 	method := http.MethodGet
 	if body != nil {
@@ -228,7 +245,7 @@ func (s *Service) do(ctx context.Context, method, path string, body, out any) er
 		if !linkKey.MatchString(envelope.Code) {
 			envelope.Code = "unknown"
 		}
-		return fmt.Errorf("tolt %s: status %d (%s)", method, resp.StatusCode, envelope.Code)
+		return &statusError{method: method, status: resp.StatusCode, code: envelope.Code}
 	}
 	return json.Unmarshal(envelope.Data, out)
 }

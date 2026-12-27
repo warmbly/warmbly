@@ -233,12 +233,13 @@ func (s *Service) recordTenantConsent(ctx context.Context, st ConsentState, code
 	if !strings.EqualFold(tenant, st.Tenant) {
 		return errx.NewWithIdentifier(errx.Forbidden, ErrIDProof, "The administrator signed in to another organization than the one "+st.Domain+" belongs to.")
 	}
-	return s.finishTenantConsent(ctx, st.OrgID, st.UserID, st.Domain, st.Tenant, !st.Owned)
+	return s.finishTenantConsent(ctx, st.OrgID, st.UserID, st.Domain, st.Tenant, !st.Owned, true)
 }
 
 // finishTenantConsent follows an administrator's consent in tenant: it waits for the app to work there, records the
-// workspace's grant for the tenant and wakes the connects waiting on it. Both the callback and the automatic consent end here.
-func (s *Service) finishTenantConsent(ctx context.Context, orgID, userID uuid.UUID, domain, tenant string, purchased bool) *errx.Error {
+// workspace's grant for the tenant and wakes the connects waiting on it. Both the callback and the automatic consent end here;
+// adminProved says the tenant's administrator signed in for it.
+func (s *Service) finishTenantConsent(ctx context.Context, orgID, userID uuid.UUID, domain, tenant string, purchased, adminProved bool) *errx.Error {
 	if xerr := s.awaitTenantConsent(ctx, tenant); xerr != nil {
 		return xerr
 	}
@@ -250,7 +251,7 @@ func (s *Service) finishTenantConsent(ctx context.Context, orgID, userID uuid.UU
 	for _, d := range g.Domains {
 		domains[d] = true
 	}
-	g.Purchased = purchased
+	g.Purchased, g.CoversTenant = purchased, adminProved
 	if list, err := s.repo.List(ctx, orgID); err == nil {
 		for _, prev := range list {
 			if prev.Provider == models.GrantProviderMicrosoft && strings.EqualFold(prev.Tenant, tenant) {

@@ -35,6 +35,7 @@ const (
 const (
 	ActionLogin                = "login"
 	ActionRegister             = "register"
+	ActionEmailSignIn          = "email_sign_in"
 	ActionResetPassword        = "reset_password"
 	ActionResetPasswordConfirm = "reset_password_confirm"
 )

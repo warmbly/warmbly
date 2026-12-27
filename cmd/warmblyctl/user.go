@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/app/auth"
 	"github.com/warmbly/warmbly/internal/app/token"
+	"github.com/warmbly/warmbly/internal/app/user"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
@@ -167,6 +168,7 @@ func runUserCreate(ctx context.Context, args []string) error {
 		if aerr := c.admins.GrantBootstrapAdmin(ctx, created.ID, uint32(models.AllAdminPermissions)); aerr != nil {
 			return fmt.Errorf("the account %s was created, but the admin grant failed: %w\nRetry it with:\n  warmblyctl user grant-admin --email %s --role super", created.Email, aerr, created.Email)
 		}
+		forgetCachedUser(ctx, c, created.ID)
 		changed = append(changed, fmt.Sprintf("every platform admin permission (mask %d)", uint32(models.AllAdminPermissions)))
 	}
 
@@ -397,11 +399,16 @@ func runUserGrantAdmin(ctx context.Context, args []string) error {
 		return nil
 	}
 
+	if err := c.openCache(ctx, false, staleAdminCopy); err != nil {
+		return err
+	}
+
 	// GrantBootstrapAdmin, not UpdateUserAdminPermissions: admin_granted_by is
 	// a foreign key to users and a host-level grant has no admin behind it.
 	if aerr := c.admins.GrantBootstrapAdmin(ctx, u.ID, uint32(permissions)); aerr != nil {
 		return fmt.Errorf("granting admin permissions: %w", aerr)
 	}
+	forgetCachedUser(ctx, c, u.ID)
 
 	fmt.Printf("Granted %s the %s platform admin role (mask %d, was %s).\n", u.Email, name, uint32(permissions), roleLabel(u.AdminPermissions))
 	printSteps("Next", []string{"Sign out and back in: the admin panel reads the permissions from the session.", adminHint()})
@@ -448,9 +455,13 @@ func runUserRevokeAdmin(ctx context.Context, args []string) error {
 		return fmt.Errorf("%s is the only platform admin left, so removing it closes the admin panel for everyone and nothing else can reopen it from the dashboard.\nGrant someone else first:\n  warmblyctl user grant-admin --email other@example.com --role super\nOr accept that, and re-run with --force.", u.Email)
 	}
 
+	if err := c.openCache(ctx, false, staleAdminCopy); err != nil {
+		return err
+	}
 	if uerr := c.admins.UpdateUserAdminPermissions(ctx, u.ID, 0, uuid.Nil); uerr != nil {
 		return fmt.Errorf("revoking admin permissions: %w", uerr)
 	}
+	forgetCachedUser(ctx, c, u.ID)
 
 	fmt.Printf("Removed every platform admin permission from %s (was %s).\n", u.Email, roleLabel(u.AdminPermissions))
 	if last {
@@ -460,6 +471,19 @@ func runUserRevokeAdmin(ctx context.Context, args []string) error {
 		})
 	}
 	return nil
+}
+
+// staleAdminCopy is what an unreachable Redis costs an admin change.
+var staleAdminCopy = fmt.Sprintf("The dashboard and the admin panel may show the old admin permissions for up to %s.", user.UserTTL)
+
+// forgetCachedUser drops the account's cached /auth/me copy after an admin change, so the next read carries it.
+func forgetCachedUser(ctx context.Context, c *conn, id uuid.UUID) {
+	if c.cache == nil {
+		return
+	}
+	if xerr := c.userService().ForgetUser(ctx, id); xerr != nil {
+		warn("the admin change was made, but the cached copy of the account could not be dropped. %s", staleAdminCopy)
+	}
 }
 
 func runUserDisable2FA(ctx context.Context, args []string) error {
