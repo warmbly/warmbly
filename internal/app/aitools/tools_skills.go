@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/warmbly/warmbly/internal/app/skills"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
 )
@@ -54,7 +55,7 @@ func (d Deps) listSkills(ctx context.Context, inv Invocation, miss string) (stri
 		return "", fromErrx(xerr)
 	}
 	out := make([]map[string]string, 0, len(all))
-	for _, sk := range all {
+	for _, sk := range skills.WithDefaults(all) {
 		if sk.Enabled {
 			out = append(out, map[string]string{"name": sk.Name, "description": sk.Description})
 		}

@@ -17,6 +17,7 @@ import type { UniboxFolder, UniboxSearchParams } from "./lib/api/models/app/unib
 import { EMPTY_DEAL_SEARCH } from "./lib/api/models/app/crm/SearchDeals";
 import { EMPTY_TASK_SEARCH } from "./lib/api/models/app/crm/SearchTasks";
 
+import { skillsQuery } from "./lib/api/hooks/app/skills/useSkills";
 import { userQuery } from "./lib/api/hooks/auth/useUser";
 import {
     agenciesQuery,
@@ -469,6 +470,8 @@ export const membersLoader = pageLoader((qc) => [
     qc.prefetchQuery(pendingInvitationsQuery),
     qc.prefetchQuery(rolesQuery),
 ]);
+
+export const aiSkillsLoader = pageLoader((qc) => [can("MANAGE_SETTINGS") && qc.prefetchQuery(skillsQuery)]);
 
 export const brandingLoader = pageLoader((qc) => [
     can("MANAGE_SETTINGS") && qc.prefetchQuery(workspaceBrandQuery),

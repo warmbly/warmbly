@@ -62,7 +62,7 @@ export default function OverviewTab({
         const what = supp.kind === "domain" ? `the whole @${supp.value} domain` : contact.email;
         const text = own
             ? `${contact.email} ${SOURCE_LABEL[supp.source]?.toLowerCase() ?? "was suppressed"} on their own. Removing the entry lets campaigns email ${what} again, and that is recorded in the audit log. Continue?`
-            : `Remove ${what} from the suppression list? Campaigns can email them again.`;
+            : `Remove ${what} from the suppression list? Other blocks and contact opt-outs still apply.`;
         confirm.show(text, async () => {
             try {
                 await removeSuppression.mutateAsync(supp.id);

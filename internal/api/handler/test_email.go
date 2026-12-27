@@ -17,6 +17,8 @@ type sendTestEmailRequest struct {
 	// ContactID renders the copy for a real contact of the organization
 	// instead of the placeholder one.
 	ContactID *uuid.UUID `json:"contact_id"`
+	// ExpectedAttachmentIDs, when present (even empty), must be exactly the step's files or nothing is sent.
+	ExpectedAttachmentIDs *[]uuid.UUID `json:"expected_attachment_ids"`
 }
 
 // SendTestEmail sends a preview/test email for a campaign sequence
@@ -38,6 +40,16 @@ func (h *Handler) SendTestEmail(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		errx.JSON(c, errx.InvalidBody(err))
 		return
+	}
+	if req.ExpectedAttachmentIDs != nil {
+		seen := make(map[uuid.UUID]struct{}, len(*req.ExpectedAttachmentIDs))
+		for _, id := range *req.ExpectedAttachmentIDs {
+			if _, dup := seen[id]; dup || id == uuid.Nil {
+				errx.JSON(c, errx.New(errx.BadRequest, "expected_attachment_ids must list distinct attachment ids"))
+				return
+			}
+			seen[id] = struct{}{}
+		}
 	}
 
 	// Load campaign
@@ -101,7 +113,7 @@ func (h *Handler) SendTestEmail(c *gin.Context) {
 	}
 
 	// Send the test email
-	xerr = h.TasksService.SendTestEmail(c.Request.Context(), *orgID, req.AccountID, req.Recipient, campaign, sequence, contact)
+	xerr = h.TasksService.SendTestEmail(c.Request.Context(), *orgID, req.AccountID, req.Recipient, campaign, sequence, contact, req.ExpectedAttachmentIDs)
 	if xerr != nil {
 		errx.JSON(c, xerr)
 		return

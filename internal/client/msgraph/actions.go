@@ -208,7 +208,15 @@ const (
 // so a continuation can never send the bearer token anywhere else.
 func graphContinuation(raw json.RawMessage) (string, bool) {
 	var link string
-	if json.Unmarshal(raw, &link) != nil || link == "" || strings.TrimSpace(link) != link {
+	if json.Unmarshal(raw, &link) != nil {
+		return "", false
+	}
+	return pinnedGraphLink(link)
+}
+
+// pinnedGraphLink is the same rule for a link already decoded.
+func pinnedGraphLink(link string) (string, bool) {
+	if link == "" || strings.TrimSpace(link) != link {
 		return "", false
 	}
 	u, err := url.Parse(link)
@@ -217,6 +225,9 @@ func graphContinuation(raw json.RawMessage) (string, bool) {
 	}
 	return link, true
 }
+
+// errUnpinnedLink stops a walk whose next page is not on Graph's own root.
+var errUnpinnedLink = errors.New("msgraph: a page link does not point at Graph's own root")
 
 var errMessageLookupIncomplete = errx.MError(errx.MailErrorWarning, errx.MailErrorCodeServerUnreachable, "The message lookup could not establish a complete identity or confirmed absence. Retry later.", errx.MailErrorResolveMethodRetry)
 
@@ -279,22 +290,39 @@ func (c *Client) ensureFolder(ctx context.Context, name string) (string, error) 
 	}
 	c.mu.Unlock()
 
-	// Look for an existing folder with this display name.
-	listURL := c.root() + "/mailFolders?$select=id,displayName&$top=100"
-	var list struct {
-		Value []struct {
-			ID          string `json:"id"`
-			DisplayName string `json:"displayName"`
-		} `json:"value"`
-	}
-	if err := c.doJSON(ctx, "GET", listURL, nil, &list); err != nil {
-		return "", err
-	}
-	for _, f := range list.Value {
-		if f.DisplayName == name {
-			c.cacheFolder(name, f.ID)
-			return f.ID, nil
+	// Graph pages the folder list and treats display names as case-insensitive, so every page is read and matched that way.
+	next, complete := c.root()+"/mailFolders?$select=id,displayName&$top=100", false
+	for range folderListMaxPages {
+		var list struct {
+			Value []struct {
+				ID          string `json:"id"`
+				DisplayName string `json:"displayName"`
+			} `json:"value"`
+			NextLink string `json:"@odata.nextLink"`
 		}
+		if err := c.doJSON(ctx, "GET", next, nil, &list); err != nil {
+			return "", err
+		}
+		for _, f := range list.Value {
+			if strings.EqualFold(f.DisplayName, name) {
+				c.cacheFolder(name, f.ID)
+				return f.ID, nil
+			}
+		}
+		if list.NextLink == "" {
+			complete = true
+			break
+		}
+		link, ok := pinnedGraphLink(list.NextLink)
+		if !ok {
+			return "", errUnpinnedLink
+		}
+		next = link
+	}
+
+	// Only a list read to its end shows the folder is absent.
+	if !complete {
+		return "", errFolderLookupIncomplete
 	}
 
 	// Create it.
@@ -307,6 +335,11 @@ func (c *Client) ensureFolder(ctx context.Context, name string) (string, error) 
 	c.cacheFolder(name, created.ID)
 	return created.ID, nil
 }
+
+// folderListMaxPages bounds the folder listing at 50 pages of 100.
+const folderListMaxPages = 50
+
+var errFolderLookupIncomplete = errx.MError(errx.MailErrorWarning, errx.MailErrorCodeServerUnreachable, "The folder list could not be read to its end, so the folder was not created. Retry later.", errx.MailErrorResolveMethodRetry)
 
 func (c *Client) cacheFolder(name, id string) {
 	c.mu.Lock()

@@ -1,7 +1,14 @@
 // Shared visual tokens for the auth surfaces.
 
-// One equal-width alternative-sign-in cell (Passkey / Google / Apple). Kept
-// here so every cell is pixel-identical and Fast Refresh stays happy (no
-// non-component exports from the component files).
-export const AUTH_CELL =
-    "flex items-center justify-center gap-2 h-11 rounded-lg border border-sky-200/70 bg-white text-[13px] font-medium text-slate-600 hover:bg-sky-50/50 hover:border-sky-300 hover:text-slate-800 transition-colors duration-200 cursor-pointer disabled:opacity-50 disabled:pointer-events-none";
+export const AUTH_INPUT =
+    "h-12 w-full rounded-xl border border-slate-300 bg-white px-[15px] text-[16px] text-slate-900 placeholder:text-slate-400 outline-none transition-[border-color,box-shadow] duration-150 focus:border-sky-400 focus:ring-4 focus:ring-sky-400/20";
+
+export const AUTH_LABEL = "mb-2 block text-[13.5px] font-medium text-slate-900";
+
+const FOCUS = "outline-none rounded-sm focus-visible:ring-4 focus-visible:ring-sky-400/35";
+
+/** A secondary action under a form. */
+export const AUTH_QUIET = `cursor-pointer text-[13.5px] text-slate-500 transition-colors hover:text-slate-900 disabled:cursor-default disabled:text-slate-400 ${FOCUS}`;
+
+/** A link inside a sentence. */
+export const AUTH_LINK = `cursor-pointer font-medium text-slate-900 underline-offset-4 hover:underline ${FOCUS}`;

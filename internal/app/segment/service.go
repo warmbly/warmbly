@@ -46,7 +46,7 @@ type Service interface {
 	// SetCampaignSegments replaces a campaign's linked segments, enrols their
 	// current members immediately and withdraws the audience a detached link
 	// brought. Returns the links, how many leads were new, and what the
-	// detachment took back.
+	// detachment took back. InitialSegmentIDs links only a draft with no links.
 	SetCampaignSegments(ctx context.Context, orgID, campaignID uuid.UUID, in *models.CampaignSegmentsWrite) ([]models.CampaignSegmentLink, int, models.CampaignAudienceChange, *errx.Error)
 	// SyncOrgLinkedCampaigns re-enrols every linked campaign of the org after
 	// contacts changed. Best effort: the sweep is the backstop.
@@ -359,9 +359,16 @@ func (s *service) ListCampaignSegments(ctx context.Context, orgID, campaignID uu
 
 func (s *service) SetCampaignSegments(ctx context.Context, orgID, campaignID uuid.UUID, in *models.CampaignSegmentsWrite) ([]models.CampaignSegmentLink, int, models.CampaignAudienceChange, *errx.Error) {
 	var none models.CampaignAudienceChange
+	raws, initial := in.SegmentIDs, in.InitialSegmentIDs != nil
+	if initial {
+		if in.SegmentIDs != nil || len(in.InitialSegmentIDs) == 0 {
+			return nil, 0, none, errx.New(errx.BadRequest, "initial_segment_ids must name at least one segment and come alone")
+		}
+		raws = in.InitialSegmentIDs
+	}
 	seen := map[uuid.UUID]bool{}
-	ids := make([]uuid.UUID, 0, len(in.SegmentIDs))
-	for _, raw := range in.SegmentIDs {
+	ids := make([]uuid.UUID, 0, len(raws))
+	for _, raw := range raws {
 		id, err := uuid.Parse(raw)
 		if err != nil {
 			return nil, 0, none, errx.New(errx.BadRequest, "invalid segment id")
@@ -377,7 +384,11 @@ func (s *service) SetCampaignSegments(ctx context.Context, orgID, campaignID uui
 	}
 	// Links, withdrawal and enrolment commit together: the user is waiting on
 	// this one, and a failed enrolment must not answer 200 with "added 0".
-	added, change, status, xerr := s.repo.ReplaceForCampaign(ctx, orgID, campaignID, ids)
+	replace := s.repo.ReplaceForCampaign
+	if initial {
+		replace = s.repo.LinkInitialForCampaign
+	}
+	added, change, status, xerr := replace(ctx, orgID, campaignID, ids)
 	if xerr != nil {
 		return nil, 0, none, xerr
 	}

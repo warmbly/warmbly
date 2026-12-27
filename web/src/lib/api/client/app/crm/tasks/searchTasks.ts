@@ -6,6 +6,7 @@ export default async function searchTasks(
     filters: SearchTasks,
     cursor?: string | null,
     limit = 50,
+    signal?: AbortSignal,
 ): Promise<TasksSearchResult> {
     const qs = new URLSearchParams();
     if (cursor) qs.set("cursor", cursor);
@@ -17,5 +18,6 @@ export default async function searchTasks(
         url: `/crm/tasks/search${suffix}`,
         data: filters,
         authorization: true,
+        signal,
     });
 }

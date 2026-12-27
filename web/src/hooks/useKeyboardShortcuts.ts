@@ -209,6 +209,30 @@ export const globalShortcuts: GlobalShortcut[] = [
     match: plain('c'),
     run: () => shortcutAction('labelThread')?.(),
   },
+  {
+    keys: ['r'],
+    description: 'Reply',
+    group: 'list',
+    needs: 'replyThread',
+    match: plain('r'),
+    run: () => shortcutAction('replyThread')?.(),
+  },
+  {
+    keys: ['a'],
+    description: 'Reply all',
+    group: 'list',
+    needs: 'replyAllThread',
+    match: plain('a'),
+    run: () => shortcutAction('replyAllThread')?.(),
+  },
+  {
+    keys: ['f'],
+    description: 'Forward',
+    group: 'list',
+    needs: 'forwardThread',
+    match: plain('f'),
+    run: () => shortcutAction('forwardThread')?.(),
+  },
 
   // ── Actions ───────────────────────────────────────────────────────────────
   {

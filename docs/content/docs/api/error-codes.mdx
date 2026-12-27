@@ -33,6 +33,7 @@ These codes appear in campaign activity and task failure metadata, not as HTTP r
 | `MANUAL_SEND_LIMIT_REACHED` | A unibox send (reply, forward or compose, including `POST /unibox/*` and `POST /emails/:id/send`) would exceed the mailbox's fair-use allowance: recipients on one email, in an hour, in 24 hours, in new conversations over 24 hours, or, across all the workspace's mailboxes, the 24-hour allowance its plan gives. The failure message names which. Unibox sends never count toward campaign or warmup limits. See [sending controls](../guides/unibox.mdx#sending-controls). |
 | `RECIPIENT_SUPPRESSED` | A recipient is on the workspace suppression list, directly or through its domain. The failure message names the address. A unibox forward is never refused for this. |
 | `SEND_ADMISSION_DENIED` | Another current send-authority, recipient or mailbox capacity check denied admission. |
+| `PROVIDER_SKIPPED` | The campaign's [provider rules](../guides/campaigns.mdx#provider-rules) were changed to skip the recipient's email provider after the send was queued. Nothing was sent, and the lead shows as **Skipped**. |
 | `SEND_NOT_DUE` | The worker's start check held a campaign send back because it fell outside its mailbox's sending hours or inside its minimum gap. Nothing was sent; the step is retried without using one of the lead's attempts. |
 | `SEND_NOT_STARTED` | A campaign send was released before it started for a reason other than an admission rule, for example because its campaign or mailbox stopped being able to send, or because it never started within 30 minutes. Nothing was sent; the step is retried without using one of the lead's attempts. |
 
@@ -163,6 +164,7 @@ Resource IDs on email, campaign and contact routes must be UUIDs. Email `tags` a
 | `invalid_slug` | `PATCH /organization/current` was given a `slug` that is not 2 to 80 lowercase letters, numbers or dashes starting and ending with a letter or number |
 | `invalid_sync_folder` | `PUT /emails/:id/sync` was given a folder the sync always follows (`INBOX`, or a sent, drafts, spam, trash or archive folder by attribute or name), a name that is empty after trimming, longer than 255 characters or carrying a control character, more than 50 names, or a mailbox that is not IMAP. The `message` names the entry refused |
 | `invalid_tls_pin` | An SMTP/IMAP connect or reconnect carried a `tls_pin` that is not a SHA-256 fingerprint (64 hexadecimal characters; colons, spaces and a `sha256:` prefix are ignored), or `POST /emails/onboarding/smtp-imap/:id/certificates/confirm` was missing the fingerprint of a server the mailbox trusts on its own certificate |
+| `mailbox_credentials_missing` | A request that needs an SMTP/IMAP mailbox's stored credentials, such as `GET /emails/:id/certificates`, named one that has none, usually because it came from a [workspace import without credentials](../guides/workspace-export-import.mdx#credentials). Answered with `409`. Update the mailbox's credentials to connect it again |
 | `mailbox_certificate_not_pinned` | `POST /emails/onboarding/smtp-imap/:id/certificates/confirm` on a mailbox whose servers are both verified by a certificate authority, so there is no certificate to confirm |
 | `no_organization` | The request needs a workspace and the caller has none selected. Every entitlement, limit and suppression rule is scoped to a workspace, so a write that would run unscoped is refused rather than run without those checks. API keys always carry their workspace; a dashboard session picks one at sign-in, so this normally means the session predates the workspace being chosen. Select a workspace and retry |
 | `lead_cc_limit` | [Set a lead's CC](./reference/campaigns.mdx#set-a-leads-cc) was given more than `2` contacts |
@@ -170,10 +172,11 @@ Resource IDs on email, campaign and contact routes must be UUIDs. Email `tags` a
 | `invalid_recipient` | `POST /emails/:id/send`, `POST /unibox/reply` or `POST /unibox/compose` was given a `to`, `cc` or `bcc` entry that is not exactly one email address (`ana@example.com` or `Ana <ana@example.com>`), or no `to` address at all. Put each address in its own entry |
 | `recipient_suppressed` | `POST /emails/:id/send`, `POST /unibox/reply` or `POST /unibox/compose` named a `to`, `cc` or `bcc` address on the workspace [suppression list](../guides/unsubscribe.mdx#the-suppression-list), directly or through its domain. The `message` names the address and the entry. Nothing was queued. A forward (`POST /unibox/reply` with `forward_message_id`) is not checked against the list |
 | `invalid_message_id` | `POST /emails/:id/send` or `POST /unibox/reply` was given an `in_reply_to` entry that is not one Message-ID: printable characters with no spaces or line breaks, with or without the surrounding `<` and `>` |
-| `invalid_draft` | `PUT /unibox/ai-drafts/by-thread` was given a missing or oversized `thread_id`, a `body` that is empty or longer than 8000 characters, a `source` that is empty, longer than 40 characters or not letters, digits, dots, dashes and underscores, an `intent_class` longer than 40 characters, or a `confidence` outside 0 to 1 |
+| `invalid_draft` | `PUT /unibox/ai-drafts/by-thread` was given a missing or oversized `thread_id`, a `body` that is empty or longer than 8000 characters, a `source` that is empty, longer than 40 characters or not letters, digits, dots, dashes and underscores, an `intent_class` longer than 40 characters, or a `confidence` outside 0 to 1. Also `POST /unibox/agent-drafts/:id/approve` with an `expected_subject` that is not a string, is longer than 998 characters, or comes without a non-empty `body`. Nothing was sent |
 | `thread_not_found` | `PUT /unibox/ai-drafts/by-thread` named a thread with no inbound message in this workspace |
 | `already_sent` | `PUT /unibox/ai-drafts/by-thread` found an approved draft that already answers the newest inbound message on the thread. Nothing was changed |
 | `draft_discarded` | `PUT /unibox/ai-drafts/by-thread` found a discarded draft that already covers the newest inbound message on the thread. Nothing was changed |
+| `draft_send_uncertain` | `POST /unibox/agent-drafts/:id/approve` could not confirm cancellation of the saved send task. The draft stays claimed. Check Scheduled and Sent before sending another reply |
 
 #### Campaign step refusals
 
@@ -186,6 +189,14 @@ Resource IDs on email, campaign and contact routes must be UUIDs. Email `tags` a
 | `step_order_campaign_active` | 409 | The campaign is running, so a send may already be on its way to the current first step. Pause the campaign, reorder, then resume it |
 | `step_order_started` | 409 | The campaign has already sent a step, so a new order would change what contacts partway through receive next. Duplicate the campaign and reorder the copy |
 | `step_order_no_subject` | 400 | The order would put an email that replies in the thread, with no subject of its own, first. Give it a subject first |
+
+#### Test email refusals
+
+`POST /v1/campaigns/:id/test-email` answers this code when the request carries `expected_attachment_ids`. Nothing was sent when it comes back.
+
+| `code` | Status | Meaning |
+|--------|--------|---------|
+| `test_attachments_changed` | 409 | The files the step sends are no longer the ones in `expected_attachment_ids`. A file was added, replaced or removed after the review. Review the test again |
 
 #### Image upload refusals
 
@@ -224,7 +235,7 @@ Avatars, OAuth app logos, form logos, covers and backgrounds, and images placed 
 | `password_reused` | 400 | `POST /auth/login/initial-password` was given the issued initial password itself. Choose a password of your own |
 | `password_change_expired` | 400 | The pending token from a `password_change_required` sign-in is unknown, expired (ten minutes) or already used, or the issued password it was for has run out. Sign in again; an issued password past its 48 hours is refused like a wrong password, so ask whoever issued it for a new one |
 | `initial_password_web_only` | 403 | `POST /auth/login` was given a valid issued initial password by a Warmbly iOS app build that cannot choose a new password in the app. Nothing was opened. Finish the first sign-in on the web, where you choose your own password, then sign in to the app with it, or update the app. Clients that send `supports_password_change: true`, browsers and API clients get the `password_change_required` step instead |
-| `password_change_required` | 403 | `POST /auth/sso/link` was given an issued initial password. Sign in with email and password first, which asks you to choose your own, then link the provider |
+| `password_change_required` | 403 | `POST /auth/sso/link` was given an issued initial password, or `POST /auth/email/verify` was called for an account that still has one. Sign in with email and password first, which asks you to choose your own, then link the provider |
 | `reset_link_invalid` | 401 | `POST /auth/reset-password/session` or `/confirm` was given a reset link or reset session that expired, was already used, or was issued before the password last changed. Request a new link |
 | `api_credentials_revoke_unsupported` | 400 | `POST /auth/reset-password/confirm` or `POST /auth/me/password` asked to end connected apps and API keys (`revoke_api_credentials`) on a server that cannot. The password was not changed. Send it again without that option, then remove apps and keys from Settings |
 | `sessions_not_ended` | 503 | The same two routes could not sign out every device on the account, so the password was not changed. From `DELETE /auth/me/identities/:provider` it means the provider was removed but not every device that signed in with it was signed out; repeating the request finishes it. The response carries `Retry-After`; retry after it |
@@ -376,7 +387,7 @@ A mailbox warmed by Warmbly Cloud has its warmup settings changed through the cl
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
-| `cloud_warmup_value_unsupported` | 422 | Warmbly Cloud does not take 0 from an instance for the starting volume, maximum, daily increase or reply rate. Use 1 or more, or change it in Warmbly Cloud |
+| `cloud_warmup_value_unsupported` | 422 | Warmbly Cloud does not take 0 from an instance for the starting volume, maximum, daily increase or reply rate. Use 1 or more, or change it in Warmbly Cloud. Mailbox imports also report a row warning if a Cloud-warmed mailbox is asked to follow a local sending plan. Choose specific days instead |
 | `cloud_warmup_not_applied` | 409 | Warmbly Cloud answered but did not apply the named settings. The mailbox now shows the values Warmbly Cloud reported |
 | `cloud_warmup_managed` | 409 | Participation, the shared daily and recipient limits, and stopping warmup are changed with the mailbox's Warmbly Cloud controls, not on the mailbox |
 | `cloud_link_disconnecting` | 409 | The workspace is disconnecting from Warmbly Cloud. Retry once it has finished |
@@ -484,7 +495,7 @@ The [inbox vendor](../guides/mailbox-import.mdx#import-from-an-inbox-vendor) rou
 | `mailbox_grant_state_invalid` | 400 | The Google sign-in or Microsoft consent `state` expired (15 minutes), was already used, or was started by another member or workspace, or Google did not accept the sign-in. Start again |
 | `mailbox_grant_proof_missing` | 400 | The workspace has not proved it controls the Google Workspace domain: the `_warmbly.<domain>` `TXT` record does not hold this workspace's `warmbly-verify=` value yet, or the Google sign-in was not the admin address entered on that domain. Also returned when the directory does not list the admin address as a super administrator, and, with status `403`, for a Microsoft 365 consent signed in by someone without the Global Administrator or Privileged Role Administrator role. Publish the record (DNS can take a while to appear) or sign in as that administrator, then finish again |
 | `mailbox_grant_unavailable` | 503 | Google, Microsoft or the DNS lookup for the proof did not answer. Nothing was recorded or changed, and a grant's status is left as it was. Try again in a minute |
-| `mailbox_grant_domain_mismatch` | 400 | The admin address is not on the domain entered, or the mailbox is on a domain the grant does not cover. Also returned by `POST /emails/grants/microsoft/consent-links` when `domain` is not a domain name |
+| `mailbox_grant_domain_mismatch` | 400 | The admin address is not on the domain entered, or the mailbox is on a domain the grant does not cover. Also returned by `POST /emails/grants/microsoft/consent-links` when `domain` is not a domain name, and when an administrator of another Microsoft 365 organization approves the one chosen with **Approve again** |
 | `mailbox_grant_mailbox_unreachable` | 400 | Google or Microsoft has no mailbox for the account: it does not exist, is suspended or disabled, or has no Exchange Online license |
 | `mailbox_grant_inactive` | 400 | The grant failed its last check, so it connects nothing. Check the grant (`POST /emails/grants/:id/check`), then retry |
 | `mailbox_vendor_domain_not_found` | 404 | `PUT /emails/domains/:domain/vendor-forwarding` or `POST /emails/domains/:domain/vendor-tracking` on a domain none of the workspace's active vendor accounts holds |
@@ -895,14 +906,16 @@ The [Buy mailboxes](../guides/buy-mailboxes.mdx) routes (`/store/*`, see [domain
 | `graphkit_connect_rejected` | 400 | `POST /admin/store/connection/connect/complete` with a code GraphKit refuses, or none. Nothing was stored; connect again |
 | `quote_not_found` | 404 | `POST /store/orders` with a `quote_id` this workspace does not hold: never issued to it, or expired long enough ago to be cleared. Request a new quote |
 | `price_changed` | 409 | `POST /store/orders` when the total, priced again for an expired quote, differs from `expected_due_now_micros`. Nothing is charged. `details.quote` is a fresh quote at the current prices: show its total and, once the person confirms, order again with its `id` |
-| `payment_processing` | 409 | The card payment for the shortfall has not settled yet. Nothing was ordered; try again in a minute |
-| `charge_in_progress` | 409 | Another payment for this workspace is still going through, or `POST /store/mailboxes/:id/resume` while the mailbox's own monthly payment is. Try again in a minute |
+| `payment_processing` | 409 | The card payment for the shortfall has not settled yet. For a mailbox resume, Warmbly checks the original payment and retries the resume after it clears. For an order, try again in a minute |
+| `charge_in_progress` | 409 | Another payment for this workspace is still going through, or the mailbox has a pending resume payment when you try to cancel or resume it. Try again in a minute |
 | `store_purchases_active` | 409 | Deleting a workspace, or an account that owns one, while it still has purchased mailboxes that are not cancelled, purchased domains set to renew, or an order in progress. Cancel them first |
 | `domain_unavailable` | 409 | The domain was registered by someone else after the search, or cannot be registered. Pick another. From `POST /store/domains/connect`, the body carries a top-level `reason` when one is known: `already_added` (the domain is already in this workspace), `registered` (another workspace bought it here) or `connected_elsewhere` (another workspace is connecting it) |
 | `domain_registered_elsewhere` | 409 | Renewing, transferring out or changing `auto_renew` on a domain the workspace connected. It is registered elsewhere, so renew or transfer it at its registrar |
 | `domain_registered_here` | 409 | `DELETE /store/domains/:id` on a domain bought here. A purchased domain leaves by `POST /store/domains/:id/transfer-out` |
 | `domain_in_use` | 409 | `DELETE /store/domains/:id` on a connected domain that still has mailboxes or subdomains. Cancel the mailboxes and remove the subdomains first |
-| `dns_record_conflict` | 409 | From a DNS write: the record clashes with one Warmbly keeps for mail, so change its name or type. From a quote or order: the domain has records in the way of mail, listed in its `dns_conflicts`; remove them first |
+| `dns_record_conflict` | 409 | From a DNS write: the record clashes with another at the same name, such as one Warmbly keeps for mail or for the website forward, so change its name or type, or remove the other one. From a forwarding change: two of the domain's own records clash; remove one. From a quote or order: the domain has records in the way of mail, listed in its `dns_conflicts`; remove them first |
+| `dns_record_limit` | 409 | The domain has as many DNS records as it can hold, so a DNS or forwarding change was refused. Delete the ones it no longer needs, then retry |
+| `dns_root_cname` | 409 | `POST /store/domains/:id/dns` or `PATCH .../dns/:record_id` with a CNAME at `@`, where the domain's mail records are. Set `forwarding_url` on the domain to send visitors to a website |
 | `dns_record_managed` | 409 | Editing or deleting a `managed` DNS record, which Warmbly keeps for mail delivery and forwarding |
 | `dns_not_hosted` | 409 | A DNS write on a domain connected with `method` `manual`. Its DNS provider holds the records, so change them there |
 | `cloudflare_token_invalid` | 400 or 422 | `POST /store/cloudflare-accounts` without a token (400), or with one Cloudflare refused (422). Create one from the Edit zone DNS template with Zone: Read and DNS: Edit |
@@ -935,6 +948,7 @@ The [Buy mailboxes](../guides/buy-mailboxes.mdx) routes (`/store/*`, see [domain
 | `mailbox_orders_paused` | 503 | `POST /store/quotes` or `POST /store/orders` with mailboxes while new mailbox orders of every provider are paused for a while (one provider paused on its own is `provider_unavailable`). Nothing is charged. `GET /store/status` shows it in advance as `mailbox_orders_paused: true`. Domains without mailboxes can still be bought, and everything already bought keeps working. Try again later |
 | `provider_unavailable` | 422 | Mailboxes from a provider that is not offered right now, for example while its ordering is paused. Only the providers `GET /store/status` lists in `providers` can be ordered. Nothing is charged |
 | `mailbox_limit` | 422 | The order would put more mailboxes on one domain than `limits.mailboxes_per_domain_max` |
+| `store_change_refused` | 422 | The change was refused for a reason the workspace cannot act on. The instance operator finds the cause in the backend logs or the `store.change_refused` alert. Retrying the same request does not help; contact support |
 | `renewal_not_due` | 422 | `POST /store/domains/:id/renew` before the domain's renewal window opens |
 | `renewal_window_closed` | 422 | The domain can no longer be renewed. Any charge for the attempt was refunded to the balance |
 | `rate_limited` | 429 | The store is taking too many requests. Wait for `Retry-After` and try again |
@@ -962,12 +976,12 @@ The [social accounts](../guides/social.mdx) routes (`/social/*`, see [social](./
 | `invalid_social_handle` | 400 | A handle in a contact's `social` map does not fit its channel, or names a consent basis the channel does not take. Send a LinkedIn profile address or public id; an Instagram username, profile address or numeric id; a WhatsApp phone number in international format (`+` and the country code); a Telegram `@username`, `t.me` link or numeric id (not a phone number); or a Facebook numeric id, `profile.php?id=` address or `/people/…/<id>` address (not a vanity name). Also answered by contact create, update and import |
 | `social_plan_required` | 402 | Connecting an account Warmbly bills needs a Warmbly plan. Choose a plan, or link a GraphKit workspace |
 | `social_checkout_required` | 402 | The linked GraphKit workspace's plan has no free seat. `details.url` is GraphKit's billing page |
-| `social_unpaid` | 402 | `POST /social/accounts/:id/resume` on an account paused because its month went unpaid. Paying the month resumes it |
+| `social_unpaid` | 402 | `POST /social/accounts/:id/resume` or `/resume-invites` on an account paused because its month went unpaid. Paying the month resumes the account. Any separate invitation pause stays in place. |
 | `store_managed_by_partner` | 403 | The workspace's seats are bought through its partner |
 | `social_mode_conflict` | 409 | Linking a GraphKit workspace while accounts Warmbly bills are connected. Remove them first |
-| `social_accept_required` | 409 | The connection is charged and `accept` was not `true`. `details.quote` is what it costs: `{"monthly_micros", "currency", "billed_by"}`, `billed_by` being `warmbly` or `linked_workspace` |
+| `social_accept_required` | 409 | A paid connection requires `accept: true`. An account included in the plan needs no charge acceptance. `details.quote` gives the price in `{"monthly_micros", "currency", "billed_by"}`, `billed_by` being `warmbly` or `linked_workspace` |
 | `social_session_expired` | 409 | The connection expired or was never paid for. Start a new one |
-| `social_state_conflict` | 409 | The connection or account changed while the request was in flight. Read it again and retry |
+| `social_state_conflict` | 409 | For an account update, read the account again and retry the change. For a new connection, finish or cancel any sign-in using the plan's allowance and request a fresh quote before trying again |
 | `capability_unavailable` | 409 | The account cannot do that action on its channel (the provider has it switched off for the account, or a written voice note on an account with no voice). The `message` says why |
 | `licence_required` | 409 | The search needs an account with a Sales Navigator or Recruiter licence |
 | `search_limit_reached` | 409 | The account used its searches for the day; `usage.resets_at` says when they return |
@@ -1148,6 +1162,26 @@ A `403` whose `code` is `plan_offer_required` comes from `POST /subscription/che
 **How to fix:**
 - Pick a plan from `GET /plans`, or one listed by `GET /subscription/offers`. See [plans offered to a workspace](../guides/billing.mdx#plans-offered-to-a-workspace)
 
+#### Email sign-in refusals
+
+| `code` | Status | Meaning |
+|--------|--------|---------|
+| `email_sign_in_disabled` | 403 | `POST /auth/email/start` or `/verify` on a server that does not offer email sign-in. `GET /auth/config` reports it in `email_sign_in`. Use another sign-in method |
+| `no_account` | 404 | `POST /auth/email/verify` proved an address that has no account. Nothing was created and the attempt is still good: send the same code or secret with `create: true` to open one |
+
+The same call answers the [registration refusals](#registration-and-invitation-refusals) below when the address has no account and the deployment would not create one, and `password_change_required` for an account whose issued initial password has not been replaced.
+
+#### Agent sign-in refusals
+
+`POST /auth/agent/start` and `/auth/agent/verify` also answer `email_sign_in_disabled` and the [registration refusals](#registration-and-invitation-refusals). Someone who has an account can still approve in the browser, through `POST /auth/cli/code`. Where registration refused the address, its owner first needs an account: an invitation on an invite-only server, or one an administrator creates.
+
+| `code` | Status | Meaning |
+|--------|--------|---------|
+| `agent_sign_in_limit` | 429 | Too many codes were emailed to this address, or by this instance. Use the browser approval, or try again later |
+| `agent_code_invalid` | 400 | The code is wrong. Ask for it again; five wrong codes end the attempt |
+| `agent_approval_required` | 409 | The address already has an account, or the request was already decided in the browser. Send its owner `verification_uri_complete` and poll `/auth/cli/poll`. If the poll answers `denied`, that request is over: start a new one if they want to go ahead |
+| `agent_scopes_unavailable` | 400 | `scopes` named only permissions an emailed code cannot give. Ask for them through the browser approval |
+
 #### Registration and invitation refusals
 
 Signup and invitation refusals carry their own `code`, so a client can branch on the specific condition instead of matching on text. They describe the deployment's policy and never say anything about whether a given address exists.
@@ -1249,7 +1283,7 @@ Turning on two-factor authentication (`POST /auth/2fa/enroll/start` and `/confir
 
 #### Member access scope
 
-A member restricted to [selected resources](../guides/team-roles.mdx#access-scope), and any API key or OAuth app acting for one, reaches only the routes that filter to their grants, and writes only through a [client role](../guides/team-roles.mdx#client-roles) that acts in scope. The scope's own refusals:
+A member restricted to [selected resources](../guides/team-roles.mdx#access-scope), and any API key or OAuth app acting for one, reaches only the routes that filter to their grants, and writes only through a [role that allows changes there](../guides/team-roles.mdx#roles-for-selected-resources). The scope's own refusals:
 
 | `code` | Status | Meaning |
 |--------|--------|---------|
@@ -1371,6 +1405,13 @@ A few conflicts carry their own `code`. The mailbox import's are under [mailbox 
 | `idempotency_outcome_unknown` | 409 | The request that first used this `Idempotency-Key` ended in a server error, was abandoned by its caller (`499`) or never finished, so whether it took effect is unknown and it is not run again while the key is kept (24 hours). Retry with a new key only once you have established that the change did not happen. See [retry safety](./endpoints.mdx#retry-safety) |
 | `mailbox_cloud_unenroll_failed` | 409 | The mailbox is linked to [Warmbly Cloud](../guides/warmbly-cloud.mdx) and its link could not be released, so `DELETE /emails/{id}` would leave Warmbly Cloud holding its credential or its claim on it. The mailbox record remains, and restoration onto its worker is attempted |
 | `fleet_max_ceiling_missing` | 409 | `PATCH /admin/fleet/scale` on a worker Auto Scaling Group without a `warmbly:max-ceiling` tag. Apply the workers Terraform root, which sets it |
+| `lead_already_held` | 409 | [Pause a lead](./reference/campaigns.mdx#pause-a-lead) with `only_if_unheld: true`, or a guarded [bulk pause](./reference/campaigns.mdx#pause-or-resume-many-leads) row reviewed as free, on a lead that already has a hold, is waiting for review or has a send waiting for its outcome. The existing hold stays. Read the hold before changing it |
+| `lead_hold_changed` | 409 | A [resume](./reference/campaigns.mdx#resume-a-lead) with `expected_hold`, or a guarded bulk pause or resume row, found a different live hold from the one reviewed. Nothing was changed. Read the current hold and decide again |
+| `lead_hold_not_resumable` | 409 | A guarded resume or bulk row reached a lead waiting for review or for a send to be confirmed. Those clear on their own, by approving the lead or once the send outcome arrives |
+| `campaign_segments_not_initial` | 409 | [Replace linked segments](./reference/campaigns.mdx#replace-linked-segments) with `initial_segment_ids` on a campaign that is no longer a draft or already has linked segments. Nothing was changed. Open the campaign to review its lists |
+| `contact_import_draft_changed` | 409 | [Save a draft](./reference/contacts.mdx#save-a-draft) or [start an import](./reference/contacts.mdx#start-an-import) with `expected_updated_at`, after the import changed since that revision. Nothing was written. Reload the import before saving or starting |
+| `automation_changed` | 409 | [Test an automation](./reference/integrations.mdx#test-an-automation) with `expected_updated_at`, after the automation was saved again. No step ran and no AI allowance was used. Reload it and review the test |
+| `draft_changed` | 409 | `POST /unibox/agent-drafts/:id/approve` with `expected_subject`, while the pending draft carries a different subject. Nothing was sent. Review the current version and approve it again |
 
 `mailbox_cloud_unenroll_failed` is a self-hosted instance losing contact with Warmbly Cloud mid-delete. Deleting an enrolled mailbox has to revoke its enrollment before the record goes, because the pool holds the mailbox's own SMTP/IMAP credentials and that record is the only thing that knows the enrollment exists. The same call releases a cloud-managed mirror before the record goes, so the mailbox returns to the cloud workspace and can be adopted again instead of staying claimed by an instance that no longer keeps it. The mailbox record remains. Warmbly attempts to restore it onto its worker immediately, and the worker reconciler may restore it later if that attempt fails. Retry the delete once the instance can reach the cloud again. Unenrolling under **Settings > Warmbly Cloud** first does not help: it makes the same call.
 

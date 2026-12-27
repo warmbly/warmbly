@@ -32,11 +32,14 @@ import { preflightFailures } from "@/lib/api/models/app/campaigns/Preflight";
 import { isIdleCampaign } from "@/components/app/campaigns/status";
 import { entryDelayLabel } from "@/components/app/campaigns/schedule/entryDelay";
 import type { StartCampaignResult } from "@/lib/api/client/app/campaigns/startCampaign";
-import { useAccessRestricted } from "@/hooks/usePermission";
+import { useAccessRestricted, usePermission } from "@/hooks/usePermission";
 import { Link } from "@tanstack/react-router";
 import { isSocialAction } from "@/lib/api/models/app/campaigns/sequences/Action";
 import { useCampaignSocialAccounts, useSocialAccounts, useSocialChannels } from "@/lib/api/hooks/app/social/useSocial";
 import { channelLabel } from "@/lib/social/channels";
+import { CampaignCapacity } from "./SenderCapacity";
+import { allocationLabel } from "@/lib/api/models/app/campaigns/SenderCapacity";
+import { SocialLaunchForecast } from "@/components/app/social/SenderCapacity";
 
 type Phase = "idle" | "launching" | "done";
 
@@ -144,6 +147,7 @@ export default function LaunchCampaignDialog({
     // backend owns what actually blocks a start.
     // The checks read the workspace's mailboxes, so a restricted member launches without them.
     const restricted = useAccessRestricted();
+    const canManage = usePermission("MANAGE_CAMPAIGNS");
     const preflight = usePreflight(campaign?.id ?? "", !!campaign && !restricted);
     const issues = preflightFailures(preflight.data);
 
@@ -294,6 +298,27 @@ export default function LaunchCampaignDialog({
                                                         : `${stepCount} step${stepCount === 1 ? "" : "s"}`
                                             }
                                         />
+                                    </div>
+
+                                    <div className="mx-5 mt-3 space-y-2 rounded-md border border-slate-200 px-3 py-2.5">
+                                        <div className="flex flex-wrap items-baseline justify-between gap-1">
+                                            <span className="text-[12.5px] font-medium text-slate-900">{allocationLabel(c)}</span>
+                                            {canManage && !restricted && phase === "idle" && (
+                                                <Link to="/app/campaigns/$id/preferences" params={{ id: c.id }} hash="capacity"
+                                                    onClick={onClose} className="text-[11.5px] font-medium text-sky-700 hover:underline">
+                                                    Edit allocation
+                                                </Link>
+                                            )}
+                                        </div>
+                                        <p className="text-[11.5px] leading-relaxed text-slate-600">
+                                            Due follow-ups go first across campaigns. Higher priority breaks ties for new outreach.
+                                        </p>
+                                        {steps.data?.some((step) => (step.kind ?? "email") === "email") && (
+                                            <CampaignCapacity campaignId={c.id} />
+                                        )}
+                                        {hasSocialSteps && !!socialIds?.length && (
+                                            <SocialLaunchForecast campaignId={c.id} accountIds={socialIds} />
+                                        )}
                                     </div>
 
                                     {/* The entry delay makes a launch look like nothing happened:

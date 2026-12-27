@@ -1,0 +1,28 @@
+---
+import Logo from '../Logo.astro';
+import Icon from '../Icon.astro';
+import { affiliatePlans, earnings } from '../../lib/affiliateCalc';
+
+const styles = [
+  { position: 'left-[5%] top-[69%]', color: 'bg-amber-50 text-amber-700', icon: 'zap' },
+  { position: 'left-[39%] top-[40%]', color: 'bg-violet-50 text-violet-700', icon: 'layers' },
+  { position: 'left-[15%] top-[11%]', color: 'bg-sky-50 text-sky-700', icon: 'rocket' },
+];
+---
+<div class="relative mx-auto hidden aspect-[5/4] w-full max-w-[500px] lg:block" aria-hidden="true">
+  <div class="absolute inset-0 bg-dotgrid [mask-image:radial-gradient(ellipse,black_32%,transparent_73%)]"></div>
+  <svg class="absolute inset-0 size-full" viewBox="0 0 500 400" fill="none">
+    <path d="M10 368C202 394 410 349 407 255S30 244 73 99C109 -21 311 148 433 46" stroke="#7dd3fc" stroke-width="1.7" stroke-dasharray="4 6" stroke-linecap="round" />
+    <circle cx="73" cy="144" r="5" fill="#38bdf8" stroke="white" stroke-width="2" />
+    <circle cx="356" cy="328" r="5" fill="#38bdf8" stroke="white" stroke-width="2" />
+    <circle cx="394" cy="65" r="4" fill="#38bdf8" stroke="white" stroke-width="2" />
+  </svg>
+  <Logo class="absolute right-[5%] top-[1%] w-[15%] rotate-[83deg] text-sky-500 drop-shadow-[0_6px_7px_rgba(2,132,199,0.22)]" />
+  {affiliatePlans.slice(0, styles.length).map((plan, i) => (
+    <div class={`absolute ${styles[i].position} flex w-[59%] items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-[0_15px_36px_-14px_rgba(15,23,42,0.18),0_2px_4px_rgba(15,23,42,0.03)] xl:p-4`}>
+      <span class={`grid size-9 shrink-0 place-items-center rounded-xl ${styles[i].color}`}><Icon name={styles[i].icon} size={19} /></span>
+      <span class="text-sm font-medium leading-tight">{plan.name}<span class="mt-1 block text-xs font-normal text-slate-500">Monthly</span></span>
+      <span class="ml-auto text-[15px] font-medium tracking-tight text-emerald-700">+{earnings(plan, 1, false).amount}</span>
+    </div>
+  ))}
+</div>

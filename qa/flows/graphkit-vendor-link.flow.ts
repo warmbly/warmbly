@@ -13,14 +13,15 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function openVendorImport(page: Page) {
-  await page.getByRole("button", { name: /^Add account/ }).first().click();
+  await expect(page.getByRole("row", { name: /dev\.outbound@warmbly\.test/ })).toBeVisible({ timeout: 45_000 });
+  await page.getByRole("button", { name: "Add account", exact: true }).first().click();
   const connect = page.getByRole("menuitem", { name: /Connect a mailbox you have/ });
   if (await connect.isVisible().catch(() => false)) await connect.click();
-  await page.getByRole("button", { name: /Inbox vendor/ }).click();
+  await page.getByRole("button", { name: /Inbox vendor/ }).click({ timeout: 30_000 });
 }
 
 test("link a GraphKit workspace and import its mailboxes with no API key", async ({ page, proof }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   await page.goto("/app/emails");
   await openVendorImport(page);
 
@@ -28,24 +29,28 @@ test("link a GraphKit workspace and import its mailboxes with no API key", async
   await expect(link).toBeVisible({ timeout: 20_000 });
   await proof.chapter("Link GraphKit", "GraphKit sits above the key vendors and takes no API key");
   await proof.dwell(600);
-  await proof.shot("graphkit-vendor-picker", { caption: "The vendor picker: GraphKit is linked, the others take an API key" });
+  await proof.shot("graphkit-vendor-picker", { caption: "Link GraphKit directly from the vendor picker" });
 
   // The simulator's stand-in consent page is addressed on BACKEND_PUBLIC_URL's default, not this stack: approve it there.
   await page.route("**/v1/emails/vendors/graphkit/sandbox/link/**", (route) => route.abort());
   let session = "";
-  await page.route("**/v1/emails/vendors/graphkit/link", async (route) => {
+  await page.route("**/v1/emails/vendors/graphkit/link/account", async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as { url: string };
     session = body.url.split("/").pop() ?? "";
     await route.fulfill({ response, json: body });
   });
-  await link.click();
-  await expect.poll(() => session, { timeout: 20_000 }).not.toBe("");
-  const res = await page.request.post(`${env.apiURL}/v1/emails/vendors/graphkit/sandbox/link/${session}`, {
-    form: { decision: "allow" },
-    maxRedirects: 0,
-  });
-  await page.goto(res.headers()["location"] ?? "");
+  async function approveLink(button: typeof link) {
+    session = "";
+    await button.click();
+    await expect.poll(() => session, { timeout: 20_000 }).not.toBe("");
+    const res = await page.request.post(`${env.apiURL}/v1/emails/vendors/graphkit/sandbox/link/${session}`, {
+      form: { decision: "allow" },
+      maxRedirects: 0,
+    });
+    await page.goto(res.headers()["location"] ?? "");
+  }
+  await approveLink(link);
 
   // GraphKit returns to Mailboxes, and the wizard opens on the linked workspace's mailboxes.
   await expect(page.getByText("ada@acmeoutreach.co").first()).toBeVisible({ timeout: 30_000 });
@@ -70,10 +75,23 @@ test("link a GraphKit workspace and import its mailboxes with no API key", async
   await proof.chapter("Linked", "The workspace stays linked and adds new mailboxes on its own");
   await proof.dwell(600);
   await proof.shot("graphkit-linked-account", { caption: "Your vendor accounts: Acme Outreach, linked, auto-adding new mailboxes" });
-  await page.getByRole("button", { name: /^More for / }).first().click();
+  await page.getByRole("button", { name: "More for Acme Outreach", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: /Stop adding new mailboxes/ })).toBeVisible();
   await proof.shot("graphkit-linked-menu", { caption: "The account's menu: auto-add, link again, unlink" });
-  await page.keyboard.press("Escape");
+  await page.getByRole("menuitem", { name: /Stop adding new mailboxes/ }).click();
+  await expect(page.getByText(/connected · Auto-add off/)).toBeVisible();
+  await page.getByRole("button", { name: "Connect another vendor" }).click();
+  const another = page.getByRole("button", { name: "Link another workspace" });
+  await expect(another).toBeVisible();
+  await proof.shot("graphkit-link-another", { caption: "Keep the first workspace and add a separate mailbox link" });
+  await approveLink(another);
+  await expect(page.getByText("ada@acmeoutreach.co").first()).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Back", exact: true }).filter({ hasText: "Back" }).click();
+  // The simulator gives both links the same name and inventory.
+  await expect(page.getByRole("button", { name: "More for Acme Outreach", exact: true })).toHaveCount(2);
+  await expect(page.getByText(/connected · Auto-add off/)).toBeVisible();
+  await expect(page.getByText(/0 mailboxes connected · Auto-adds new mailboxes/)).toBeVisible();
+  await proof.shot("graphkit-two-accounts", { caption: "Two simulator links with separate mailbox counts and auto-add settings" });
   await page.keyboard.press("Escape");
 
   // A mailbox it brought in names the workspace and carries the auto-add switch.

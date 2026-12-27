@@ -124,7 +124,7 @@ func (s *emailService) ConnectWithGrant(ctx context.Context, userID string, orgI
 	if xerr != nil {
 		return nil, false, xerr
 	}
-	acc, xerr := s.createOAuthMailbox(ctx, userID, &orgID, allowance, g.Provider, tok, owner, appID)
+	acc, xerr := s.createOAuthMailbox(ctx, userID, &orgID, allowance, g.Provider, tok, owner, appID, 0)
 	// A concurrent hand-over for the same address connected it first; this one renews that mailbox.
 	if xerr == errx.ErrEmailOnboardAlreadyExists {
 		existing, ferr := s.findExisting(ctx, userID, &orgID, owner.Email)

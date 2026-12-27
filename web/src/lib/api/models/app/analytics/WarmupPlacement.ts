@@ -45,7 +45,7 @@ export interface PlacementCounts {
     rescue_confirmed?: number | null;
     /** Rescues whose message was no longer in the mailbox. */
     rescue_missing?: number;
-    /** Rescues the provider refused. */
+    /** Rescues that could not be completed or verified. */
     rescue_failed?: number;
     /** Rescues with no outcome reported. */
     rescue_unreported?: number;

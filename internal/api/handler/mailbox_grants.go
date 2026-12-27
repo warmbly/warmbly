@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -80,7 +82,7 @@ func (h *Handler) StartGoogleMailboxGrant(c *gin.Context) {
 		errx.Handle(c, errx.ErrInvalid)
 		return
 	}
-	start, xerr := h.DelegationService.StartGoogle(c.Request.Context(), orgID, userID, req.Domain, req.AdminEmail)
+	start, xerr := h.DelegationService.StartGoogle(nativeReturnContext(c), orgID, userID, req.Domain, req.AdminEmail)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
@@ -109,13 +111,23 @@ func (h *Handler) FinishGoogleMailboxGrant(c *gin.Context) {
 	c.JSON(http.StatusCreated, g)
 }
 
-// StartMicrosoftMailboxGrant is POST /emails/grants/microsoft/start: the admin consent URL.
+type startMicrosoftGrantRequest struct {
+	GrantID *uuid.UUID `json:"grant_id"`
+}
+
+// StartMicrosoftMailboxGrant is POST /emails/grants/microsoft/start: the admin consent URL. An
+// optional grant_id approves that grant's organization again and refuses any other.
 func (h *Handler) StartMicrosoftMailboxGrant(c *gin.Context) {
 	orgID, userID, ok := h.grantsReady(c)
 	if !ok {
 		return
 	}
-	u, state, xerr := h.DelegationService.StartMicrosoft(c.Request.Context(), orgID, userID)
+	var req startMicrosoftGrantRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		errx.Handle(c, errx.InvalidBody(err))
+		return
+	}
+	u, state, xerr := h.DelegationService.StartMicrosoft(nativeReturnContext(c), orgID, userID, req.GrantID)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
@@ -224,9 +236,15 @@ func (h *Handler) CheckMailboxGrant(c *gin.Context) {
 	}
 	g, xerr := h.DelegationService.Recheck(c.Request.Context(), orgID, id)
 	if xerr != nil {
+		// A refused check stops the grant's mailboxes, and one that passed but could not save its domains may have
+		// restarted them; every teammate's view has to show either.
+		if now, _ := h.DelegationService.Get(c.Request.Context(), orgID, id); now != nil && (now.Status == "invalid" || xerr.Code == errx.Internal) {
+			h.auditOrg(c, models.AuditActionTest, models.AuditEntityMailboxGrant, &id, nil, map[string]string{"status": now.Status})
+		}
 		errx.Handle(c, xerr)
 		return
 	}
+	h.auditOrg(c, models.AuditActionTest, models.AuditEntityMailboxGrant, &id, nil, map[string]string{"status": g.Status})
 	c.JSON(http.StatusOK, g)
 }
 
@@ -305,6 +323,7 @@ func (h *Handler) ConnectMailboxGrantUsers(c *gin.Context) {
 	}
 	imp, xerr := h.MailboxImportService.CreateFromList(c.Request.Context(), mailboximport.ListInput{
 		OrgID: orgID, UserID: userID, Source: "workspace", Vendor: g.Provider, Label: label, Rows: rows, Options: req.Options,
+		CanWriteEmails: canWriteMailboxSettings(c),
 	})
 	if xerr != nil {
 		errx.Handle(c, xerr)

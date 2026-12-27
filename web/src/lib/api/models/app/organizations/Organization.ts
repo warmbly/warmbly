@@ -1,3 +1,13 @@
+export interface AutomaticReplies {
+    interested?: string
+    details?: string
+    meeting?: string
+    booking_url?: string
+    other_conversations?: boolean
+    pipeline_id?: string
+    stage_id?: string
+}
+
 export default interface Organization {
     id: string
     name: string
@@ -23,9 +33,12 @@ export default interface Organization {
     product_description?: string
     icp_notes?: string
     voice_profile?: string
+    ai_language?: string
     // Inbox agent opt-in (manage_settings, paid). When on, an inbound human
     // reply gets an AI-drafted suggested reply awaiting review in the unibox.
     inbox_agent_enabled?: boolean
+    inbox_agent_all_replies?: boolean
+    inbox_reply_rules?: AutomaticReplies
     // Workspace-shared assistant history (manage_settings). When on, every
     // member with the Use AI permission sees and can continue every
     // assistant conversation in the workspace.

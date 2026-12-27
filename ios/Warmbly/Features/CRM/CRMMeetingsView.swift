@@ -2,20 +2,33 @@ import SwiftUI
 
 /// Meetings browser presented from the settings hub: a next-up hero with a
 /// live countdown and join button, today/upcoming/canceled tiles, and a
-/// day-grouped agenda. Cancel is gated behind manageContacts.
+/// day-grouped agenda that opens each meeting. Members who manage contacts
+/// log meetings by hand and delete the ones they logged; a booking from
+/// Calendly or Cal.com is canceled or moved on that service's own page.
 struct CRMMeetingsView: View {
+    @Environment(AppEnvironment.self) private var env
+
+    var body: some View {
+        // A workspace switch starts the agenda over instead of showing the last one's meetings.
+        CRMMeetingsBrowser().id(env.session.currentOrgID ?? "")
+    }
+}
+
+private struct CRMMeetingsBrowser: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @State private var store = CRMMeetingsStore()
-    @State private var pendingCancel: CRMMeeting?
-    @State private var cancelError: String?
+    @State private var pendingDelete: CRMMeeting?
+    @State private var deleteError: String?
+    @State private var opened: CRMMeeting?
+    @State private var recording = false
     @State private var sidebarOpen = false
     @State private var shown = false
     @State private var lastNext: CRMMeeting?
     @State private var wide = false
     @FocusState private var searchFocused: Bool
 
-    private var canWrite: Bool { env.session.can(.manageContacts) }
+    private var canWrite: Bool { env.session.canAct(.manageContacts) }
     private var isSearching: Bool { !store.query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
@@ -27,10 +40,24 @@ struct CRMMeetingsView: View {
                     store: store,
                     topInset: topInset,
                     revealed: sidebarOpen,
-                    onSelect: { select($0) }
+                    onSelect: { select($0) },
+                    onSelectStatus: { status in
+                        withAnimation(.snappy) { store.status = status }
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(280))
+                            withAnimation(CRMBrowser.spring) { sidebarOpen = false }
+                        }
+                    }
                 )
             }
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(item: $opened) { meeting in
+                CRMMeetingDetailView(meeting: meeting, onDeleted: { store.remove(meeting.id) },
+                                     latest: { store.meetings.first { $0.id == meeting.id } })
+            }
+        }
+        .sheet(isPresented: $recording) {
+            CRMMeetingRecordSheet { meeting in store.insert(meeting) }
         }
         .task(id: store.query) {
             if store.hasLoaded {
@@ -42,32 +69,35 @@ struct CRMMeetingsView: View {
         .onChange(of: store.scope) {
             Task { await store.load(env.api) }
         }
+        .onChange(of: store.status) {
+            Task { await store.load(env.api) }
+        }
         .onChange(of: env.realtime.pulse(for: .meetings)) {
             Task { await store.load(env.api) }
         }
         .sensoryFeedback(.selection, trigger: store.scope)
         .confirmationDialog(
-            "Cancel meeting?",
+            "Delete this meeting?",
             isPresented: Binding(
-                get: { pendingCancel != nil },
-                set: { if !$0 { pendingCancel = nil } }
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
             ),
             titleVisibility: .visible,
-            presenting: pendingCancel
+            presenting: pendingDelete
         ) { meeting in
-            Button("Cancel \(meeting.displayTitle)", role: .destructive) {
-                Task { await cancel(meeting) }
+            Button("Delete \(meeting.displayTitle)", role: .destructive) {
+                Task { await delete(meeting) }
             }
         } message: { _ in
-            Text("This removes it from your meetings.")
+            Text("This only removes it from Warmbly. Nobody is told and no calendar changes.")
         }
-        .alert("Couldn't cancel meeting", isPresented: Binding(
-            get: { cancelError != nil },
-            set: { if !$0 { cancelError = nil } }
+        .alert("Couldn't delete meeting", isPresented: Binding(
+            get: { deleteError != nil },
+            set: { if !$0 { deleteError = nil } }
         )) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(cancelError ?? "")
+            Text(deleteError ?? "")
         }
     }
 
@@ -94,13 +124,16 @@ struct CRMMeetingsView: View {
         return VStack(spacing: 0) {
             GlassHeaderBar(
                 title: "Meetings",
-                subtitle: store.hasLoaded ? Text("\(store.count(for: .upcoming) ?? 0) upcoming") : nil,
+                subtitle: store.hasLoaded ? Text(headerSubtitle) : nil,
                 query: $store.query,
                 searchPrompt: "Search meetings",
                 searchFocused: $searchFocused,
                 menuLabel: "Open meetings menu",
                 onMenu: openSidebar
             ) {
+                if canWrite {
+                    HeaderPrimaryButton(symbol: "plus", label: "Record a meeting") { recording = true }
+                }
                 CoverCloseButton(label: "Close meetings") { dismiss() }
             }
             list
@@ -281,8 +314,14 @@ struct CRMMeetingsView: View {
                     }
                 }
                 Section {
-                    CRMEndMarker(endCount, "meeting")
-                        .listRowBackground(Color.clear)
+                    if store.nextCursor != nil {
+                        CRMLoadMoreRow(loading: store.isLoadingMore, error: store.loadMoreError) {
+                            Task { await store.loadMore(env.api) }
+                        }
+                    } else {
+                        CRMEndMarker(endCount, "meeting")
+                            .listRowBackground(Color.clear)
+                    }
                 }
             }
         }
@@ -320,6 +359,8 @@ struct CRMMeetingsView: View {
                 CoverEmptyState(symbol: "sun.max.fill", color: WTheme.warning, title: "Nothing today", message: "A clear day. Good time to follow up on replies.")
             case .past:
                 CoverEmptyState(symbol: "clock.arrow.circlepath", color: WTheme.special, title: "No past meetings", message: "Meetings that already happened show up here.")
+            case .all:
+                CoverEmptyState(symbol: "calendar", title: "No meetings yet", message: "Meetings booked through Calendly, Cal.com or logged by hand show up here.")
             }
         }
     }
@@ -378,8 +419,7 @@ struct CRMMeetingsView: View {
                 }
             }
             Spacer(minLength: 6)
-            if let joinURL = meeting.joinURL, let url = URL(string: joinURL),
-               store.scope != .past, !canceled {
+            if let url = CRMMeeting.webURL(meeting.joinURL), store.scope != .past, !canceled {
                 Link(destination: url) {
                     Image(systemName: "video.fill")
                         .font(.system(size: 13, weight: .semibold))
@@ -393,44 +433,56 @@ struct CRMMeetingsView: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .onTapGesture { opened = meeting }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens the meeting")
         .listRowBackground(Rectangle().fill(GroupedSurface.card))
         .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 14))
         .alignmentGuide(.listRowSeparatorLeading) { _ in 90 }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if canWrite, !canceled {
+            if canWrite, meeting.isManual {
                 Button(role: .destructive) {
-                    pendingCancel = meeting
+                    pendingDelete = meeting
                 } label: {
-                    Label("Cancel", systemImage: "calendar.badge.minus")
+                    Label("Delete", systemImage: "trash")
                 }
             }
         }
         .contextMenu {
-            if let joinURL = meeting.joinURL, let url = URL(string: joinURL) {
-                Link(destination: url) {
-                    Label("Join", systemImage: "video")
+            Button { opened = meeting } label: { Label("Open", systemImage: "calendar") }
+            if let url = CRMMeeting.webURL(meeting.joinURL), !canceled {
+                Link(destination: url) { Label("Join", systemImage: "video") }
+            }
+            if !meeting.isManual, !canceled {
+                if let url = meeting.schedulerURL(meeting.rescheduleURL) {
+                    Link(destination: url) { Label("Reschedule on \(meeting.sourceLabel)", systemImage: "calendar") }
+                }
+                if let url = meeting.schedulerURL(meeting.cancelURL) {
+                    Link(destination: url) { Label("Cancel on \(meeting.sourceLabel)", systemImage: "calendar.badge.minus") }
                 }
             }
-            if let rescheduleURL = meeting.rescheduleURL, let url = URL(string: rescheduleURL) {
-                Link(destination: url) {
-                    Label("Reschedule", systemImage: "calendar")
-                }
-            }
-            if canWrite, !canceled {
+            if canWrite, meeting.isManual {
                 Button(role: .destructive) {
-                    pendingCancel = meeting
+                    pendingDelete = meeting
                 } label: {
-                    Label("Cancel", systemImage: "calendar.badge.minus")
+                    Label("Delete", systemImage: "trash")
                 }
             }
         }
     }
 
-    private func cancel(_ meeting: CRMMeeting) async {
+    private var headerSubtitle: String {
+        let upcoming = "\(store.count(for: .upcoming) ?? 0) upcoming"
+        guard let status = store.status else { return upcoming }
+        return "\(CRMMeeting.statusTitle(status)) only"
+    }
+
+    private func delete(_ meeting: CRMMeeting) async {
         do {
-            try await store.cancel(env.api, meeting: meeting)
+            try await store.delete(env.api, meeting: meeting)
         } catch {
-            cancelError = error.localizedDescription
+            deleteError = error.localizedDescription
         }
     }
 }
@@ -483,7 +535,7 @@ private struct NextMeetingCard: View {
                     }
                     Spacer(minLength: 0)
                 }
-                if let joinURL = meeting.joinURL, let url = URL(string: joinURL) {
+                if let url = CRMMeeting.webURL(meeting.joinURL) {
                     Link(destination: url) {
                         HStack(spacing: 8) {
                             Image(systemName: "video.fill")
@@ -598,6 +650,7 @@ private struct CRMMeetingsSidebar: View {
     let topInset: CGFloat
     let revealed: Bool
     let onSelect: (CRMMeetingScope) -> Void
+    let onSelectStatus: (String?) -> Void
 
     @Namespace private var activeNS
 
@@ -627,6 +680,21 @@ private struct CRMMeetingsSidebar: View {
                     namespace: activeNS
                 ) {
                     onSelect(scope)
+                }
+            }
+            CRMDrawerSectionLabel("Status")
+            let statuses: [String?] = [nil] + CRMMeeting.statuses.map { Optional($0) }
+            ForEach(Array(statuses.enumerated()), id: \.offset) { offset, status in
+                CRMDrawerRow(
+                    icon: status == nil ? "line.3.horizontal.decrease" : "circle.fill",
+                    title: status.map(CRMMeeting.statusTitle) ?? "Any status",
+                    selected: store.status == status,
+                    index: CRMMeetingScope.allCases.count + offset,
+                    revealed: revealed,
+                    namespace: activeNS,
+                    matchedID: "meetings-status"
+                ) {
+                    onSelectStatus(status)
                 }
             }
         }

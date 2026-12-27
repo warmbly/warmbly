@@ -125,7 +125,7 @@ function Notice({ icon, title, body, actions, onDismiss }: { icon: React.Compone
                     <span className="min-w-0 flex-1 leading-snug">
                         <span className="font-medium text-slate-900">{title}</span> <span className="text-slate-500">{body}</span>
                     </span>
-                    <div className="self-start sm:self-auto shrink-0 flex items-center gap-2">{actions}</div>
+                    <div className="self-start sm:self-auto sm:shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-2">{actions}</div>
                 </div>
                 {onDismiss && (
                     <button

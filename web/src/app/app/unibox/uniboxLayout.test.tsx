@@ -132,7 +132,7 @@ describe("unibox desktop layout (#473)", SUITE, () => {
         await openThread("Subject 4");
         const messages = screen.getByRole("region", { name: "Conversation messages" });
         expect(messages).toHaveAttribute("tabindex", "0");
-        expect(messages.className).toContain("min-h-0");
+        expect(messages.classList).toContain("min-h-[min(100px,25%)]");
         expect(messages.className).toContain("overflow-y-auto");
         expect(messages.className).toContain("overflow-x-hidden");
         expect(messages.parentElement?.className).toContain("@container/thread");
@@ -159,11 +159,13 @@ describe("unibox desktop layout (#473)", SUITE, () => {
     });
 
     it("does not forward a different message when the forwarded one is gone", async () => {
+        useAppStore.setState({ currentOrganization: { id: "org-1", name: "Org", role: "owner" } });
         await mount("/app/unibox/all");
         await settle();
         act(() => useOutboxStore.getState().setReplyRestore({
             threadId: "thread-4", messageId: "no-longer-here", mode: "forward",
-            to: ["x@example.com"], cc: [], bcc: [], subject: "Fwd: Subject 4", body: "FYI", emailAccountId: "mbox-1",
+            draftKey: replyDraftKey("u1", "org-1", "thread-4", "no-longer-here", "forward"),
+            draft: { to: ["x@example.com"], cc: [], bcc: [], subject: "Fwd: Subject 4", body: "FYI", email_account_id: "mbox-1" },
         }));
         await openThread("Subject 4");
         expect(screen.queryByPlaceholderText(/Add a note/)).toBeNull();

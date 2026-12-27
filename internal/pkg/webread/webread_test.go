@@ -50,6 +50,24 @@ func TestEachReaderReturnsThePageHTML(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"url": "https://acme.com/", "content": page})
+		case r.URL.Path == "/v2/scrape":
+			body, _ := io.ReadAll(r.Body)
+			var in map[string]any
+			_ = json.Unmarshal(body, &in)
+			if r.Header.Get("Authorization") != "Bearer fk" || in["url"] != "https://acme.com/" || in["origin"] != "warmbly" {
+				http.Error(w, "body", http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"data": map[string]any{
+					"rawHtml": page,
+					"metadata": map[string]any{
+						"url":        "https://www.acme.com/",
+						"statusCode": 200,
+					},
+				},
+			})
 		case r.URL.Path == "/read":
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write([]byte(page))
@@ -63,6 +81,7 @@ func TestEachReaderReturnsThePageHTML(t *testing.T) {
 		{Provider: "jina", URL: srv.URL, Key: "jk"},
 		{Provider: "crawl4ai", URL: srv.URL},
 		{Provider: "ddgs", URL: srv.URL},
+		{Provider: "firecrawl", URL: srv.URL, Key: "fk"},
 		{Provider: "custom", URL: srv.URL + "/read?u={url_encoded}"},
 	} {
 		r := New([]Backend{b})
@@ -177,6 +196,33 @@ func TestAnHTTPSReaderCannotRedirectToHTTP(t *testing.T) {
 	}
 	if err := c.CheckRedirect(&http.Request{URL: mustURL("https://reader.example/other")}, via); err != nil {
 		t.Fatalf("refused a same-host https redirect: %v", err)
+	}
+}
+
+func TestFirecrawlReaderRequiresKeyForHostedAndRejectsPrivateRedirect(t *testing.T) {
+	publicDNS(t)
+	if New([]Backend{{Provider: "firecrawl"}}) != nil {
+		t.Fatal("hosted firecrawl reader was built without an api key")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"success": true,
+			"data": map[string]any{
+				"rawHtml": page,
+				"metadata": map[string]any{
+					"url":        "http://intranet.example/secret",
+					"statusCode": 200,
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+	r := New([]Backend{{Provider: "firecrawl", URL: srv.URL}})
+	if r == nil {
+		t.Fatal("self-hosted firecrawl reader was not built")
+	}
+	if _, err := r.Read(context.Background(), "https://acme.com/"); err != ErrNotPublic {
+		t.Fatalf("err = %v, want ErrNotPublic", err)
 	}
 }
 

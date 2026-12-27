@@ -11,6 +11,7 @@
 import React from "react";
 import { ListFilterIcon, SearchIcon, XIcon } from "lucide-react";
 import { DatePicker } from "@/components/ui/DatePicker";
+import CampaignPicker from "@/components/app/campaigns/CampaignPicker";
 import { TextInput } from "@/components/ui/field";
 import { CheckSquare } from "@/components/ui/check-square";
 import {
@@ -93,6 +94,7 @@ export interface UserFilters {
   categoryIds?: string[];
   accountIds?: string[];
   tagId?: string;
+  campaignId?: string;
   oldest: boolean;
 }
 
@@ -106,6 +108,7 @@ export function userFilters(
   if (!sameDay(params.since, base.since)) out.since = params.since;
   if (!sameDay(params.until, base.until)) out.until = params.until;
   if ((params.from ?? "") !== (base.from ?? "")) out.from = params.from;
+  if (params.campaignId !== base.campaignId) out.campaignId = params.campaignId;
   if (!sameIds(params.categoryIds, base.categoryIds)) out.categoryIds = params.categoryIds;
   if (!sameIds(params.accountIds, base.accountIds) || params.tagId !== base.tagId) {
     out.accountIds = params.accountIds;
@@ -123,6 +126,7 @@ export function countUserFilters(
   if (u.unseen !== undefined) n++;
   if (u.since || u.until) n++;
   if (u.from) n++;
+  if (u.campaignId) n++;
   if (u.categoryIds && u.categoryIds.length > 0) n++;
   if (u.tagId || (u.accountIds && u.accountIds.length > 0)) n++;
   return n;
@@ -133,12 +137,14 @@ export function countUserFilters(
 export function UniboxFilterButton({
   params,
   base,
+  campaignNames,
   setParams,
   open,
   onOpenChange,
 }: {
   params: UniboxSearchParams;
   base: UniboxSearchParams;
+  campaignNames?: ReadonlyMap<string, string>;
   setParams: Setter;
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -167,7 +173,7 @@ export function UniboxFilterButton({
         </button>
       </PopoverMenuTrigger>
       <PopoverMenuContent role="dialog" aria-label="Filters" minWidth={300} className="p-0 w-[340px]">
-        <FilterPanel params={params} base={base} setParams={setParams} active={active} />
+        <FilterPanel params={params} base={base} campaignNames={campaignNames} setParams={setParams} active={active} />
       </PopoverMenuContent>
     </PopoverMenu>
   );
@@ -176,11 +182,13 @@ export function UniboxFilterButton({
 function FilterPanel({
   params,
   base,
+  campaignNames,
   setParams,
   active,
 }: {
   params: UniboxSearchParams;
   base: UniboxSearchParams;
+  campaignNames?: ReadonlyMap<string, string>;
   setParams: Setter;
   active: number;
 }) {
@@ -321,6 +329,18 @@ function FilterPanel({
           />
         </Row>
 
+        {campaignNames && !base.campaignId && (
+          <Row label="Campaign">
+            <CampaignPicker
+              campaignId={params.campaignId ?? null}
+              campaignName={campaignNames.get(params.campaignId ?? "") ?? ""}
+              noneLabel="All campaigns"
+              className="w-full justify-between"
+              onChange={(id) => setParams((s) => ({ ...s, campaignId: id ?? undefined }))}
+            />
+          </Row>
+        )}
+
         {canLabels && categories.length > 0 && (
           <Row label="Labels" top>
             <div className="flex flex-wrap gap-1">
@@ -378,11 +398,13 @@ function FilterPanel({
 export function UniboxFilterChips({
   params,
   base,
+  campaignNames,
   setParams,
   onOpen,
 }: {
   params: UniboxSearchParams;
   base: UniboxSearchParams;
+  campaignNames?: ReadonlyMap<string, string>;
   setParams: Setter;
   onOpen: () => void;
 }) {
@@ -433,6 +455,14 @@ export function UniboxFilterChips({
       remove: () => setParams((s) => ({ ...s, from: base.from })),
     });
   }
+  if (u.campaignId) {
+    const name = campaignNames?.get(u.campaignId);
+    chips.push({
+      key: "campaign",
+      label: name ? `Campaign · ${name}` : "Selected campaign",
+      remove: () => setParams((s) => ({ ...s, campaignId: base.campaignId })),
+    });
+  }
   if (u.categoryIds && u.categoryIds.length > 0) {
     const titles = u.categoryIds
       .map((id) => (user.categories ?? []).find((c) => c.id === id)?.title ?? "Unavailable label");
@@ -471,8 +501,8 @@ export function UniboxFilterChips({
           <button
             type="button"
             onClick={onOpen}
-            className="truncate max-w-[180px] hover:text-sky-900"
-            title="Edit filters"
+            className="min-w-0 truncate hover:text-sky-900"
+            title={`Edit filters · ${c.label}`}
           >
             {c.label}
           </button>
@@ -480,7 +510,7 @@ export function UniboxFilterChips({
             type="button"
             onClick={c.remove}
             aria-label={`Remove filter ${c.label}`}
-            className="ml-0.5 size-5 rounded inline-flex items-center justify-center text-sky-500 hover:text-sky-900 hover:bg-sky-100 transition-colors"
+            className="ml-0.5 size-5 shrink-0 rounded inline-flex items-center justify-center text-sky-500 hover:text-sky-900 hover:bg-sky-100 transition-colors"
           >
             <XIcon className="w-3 h-3" />
           </button>
@@ -512,7 +542,7 @@ function Row({
 }) {
   return (
     <div className={cn("flex gap-3 max-[360px]:flex-col max-[360px]:gap-1 max-[360px]:items-stretch", top ? "items-start" : "items-center")}>
-      <span className={cn("w-14 shrink-0 text-[11.5px] text-slate-400", top && "pt-1")}>
+      <span className={cn("w-[60px] shrink-0 text-[11.5px] text-slate-500", top && "pt-1")}>
         {label}
       </span>
       <div className="flex-1 min-w-0">{children}</div>

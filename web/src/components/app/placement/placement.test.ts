@@ -38,7 +38,7 @@ describe("spam rescue outcomes", () => {
         const day = { ...legacy, spam: 7, rescued: 7, rescue_confirmed: 4, rescue_missing: 1, rescue_failed: 1 };
         const t = totals(viewDays([day], "all", 1, 7));
         expect(t.rescueConfirmed).toBe(4);
-        expect(rescueSummary(t)).toBe("of 7 requested · 1 no longer there · 1 refused · 1 no outcome reported");
+        expect(rescueSummary(t)).toBe("of 7 requested · 1 no longer there · 1 not completed · 1 no outcome reported");
     });
 
     it("treats an older API's missing outcomes as unreported", () => {

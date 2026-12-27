@@ -6,6 +6,7 @@ export interface UniboxListRow {
   id: string;
   email_id: string;
   thread_id: string;
+  campaign_id?: string;
   from_addr: string[];
   to_addr: string[];
   subject: string;
@@ -47,6 +48,7 @@ export default async function searchIncoming(
   }
   // The server resolves a tag to the workspace's mailboxes carrying it.
   if (p.tagId) usp.set("tag_ids", p.tagId);
+  if (p.campaignId) usp.set("campaign_id", p.campaignId);
   if (p.folder) usp.set("folder", p.folder);
   if (p.includeArchived) usp.set("include_archived", "true");
   if (p.unseen === true) usp.set("unseen", "true");
@@ -66,10 +68,12 @@ export default async function searchIncoming(
   if (p.cursor) usp.set("cursor", p.cursor);
   if (p.limit) usp.set("limit", String(p.limit));
 
+  // Older servers must fail this view instead of silently ignoring the filter.
+  const path = p.waitingOnMe ? "/unibox/waiting-on-me" : "/unibox";
   const qs = usp.toString();
   return Request<UniboxListResponse>({
     method: "GET",
-    url: `/unibox${qs ? `?${qs}` : ""}`,
+    url: `${path}${qs ? `?${qs}` : ""}`,
     authorization: true,
     signal,
   });

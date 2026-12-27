@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/smtp"
-	"strings"
 	"time"
 
 	wsmtp "github.com/warmbly/warmbly/internal/client/smtpimap/smtp"
@@ -223,8 +222,5 @@ func (s *smtpEmailNotificationService) ehloName() string {
 	}
 	// Announce the sender domain rather than net/smtp's "localhost", which
 	// relays treat as a spam signal.
-	if at := strings.LastIndex(s.Address, "@"); at >= 0 && at+1 < len(s.Address) {
-		return s.Address[at+1:]
-	}
-	return ""
+	return wsmtp.EHLOName(s.Address)
 }

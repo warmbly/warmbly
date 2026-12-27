@@ -15,7 +15,21 @@ import (
 )
 
 func (s *sequenceService) Create(ctx context.Context, orgID, campaignID string) (*models.Sequence, *errx.Error) {
-	return s.sequenceRepository.Create(ctx, orgID, campaignID)
+	return s.sequenceRepository.Create(ctx, orgID, campaignID, nil, nil)
+}
+
+func (s *sequenceService) Append(ctx context.Context, orgID, campaignID string, data *models.UpdateSequence) (*models.Sequence, *errx.Error) {
+	if err := checkCopy(data); err != nil {
+		return nil, errx.InvalidTemplate(err)
+	}
+	if data != nil && data.BodyHTML == nil && data.BodyPlain != nil && strings.TrimSpace(*data.BodyPlain) != "" {
+		html := mailhtml.FromText(*data.BodyPlain)
+		data.BodyHTML = &html
+	}
+	return s.sequenceRepository.Create(ctx, orgID, campaignID, data, func(steps []models.Sequence) bool {
+		_, ok := linearChain(steps, true)
+		return ok
+	})
 }
 
 func (s *sequenceService) Get(ctx context.Context, orgID, campaignID string) ([]models.Sequence, *errx.Error) {
@@ -25,9 +39,6 @@ func (s *sequenceService) Get(ctx context.Context, orgID, campaignID string) ([]
 func (s *sequenceService) Update(ctx context.Context, orgID, campaignID, sequenceID string, data *models.UpdateSequence) (*models.Sequence, *errx.Error) {
 	if err := checkCopy(data); err != nil {
 		return nil, errx.InvalidTemplate(err)
-	}
-	if data != nil {
-		tmplvars.CanonicalizeAll(data.Subject, data.BodyHTML, data.BodyPlain)
 	}
 	s.deriveBodyHTML(ctx, orgID, campaignID, sequenceID, data)
 	// Branch routing is resolved (and made safe against deleted/dangling targets
@@ -51,7 +62,11 @@ func checkCopy(data *models.UpdateSequence) error {
 			parts = append(parts, tmplvars.Part{Name: f.name, Text: *f.val, HTML: f.val == data.BodyHTML})
 		}
 	}
-	return tmplvars.CheckCopy(parts...)
+	if err := tmplvars.CheckCopy(parts...); err != nil {
+		return err
+	}
+	tmplvars.CanonicalizeAll(data.Subject, data.BodyHTML, data.BodyPlain)
+	return nil
 }
 
 // deriveBodyHTML fills in the HTML part for a plain-only write.

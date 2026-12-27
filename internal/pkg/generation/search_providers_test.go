@@ -41,6 +41,15 @@ func TestEachSearchProviderReadsItsAnswer(t *testing.T) {
 				return
 			}
 			_, _ = w.Write([]byte(`{"results":[{"title":"Acme","url":"https://acme.com/","content":"Plumbing"}]}`))
+		case "/firecrawl/v2/search":
+			body, _ := io.ReadAll(r.Body)
+			var in map[string]any
+			_ = json.Unmarshal(body, &in)
+			if r.Header.Get("Authorization") != "Bearer k" || in["query"] != "acme boise" || in["origin"] != "warmbly" || in["limit"] != float64(3) {
+				http.Error(w, "auth", http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"success":true,"data":{"web":[{"title":"Acme","url":"https://acme.com/","description":"Plumbing"}]}}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -51,6 +60,7 @@ func TestEachSearchProviderReadsItsAnswer(t *testing.T) {
 		{Provider: "jina", URL: srv.URL + "/jina", Key: "k"},
 		{Provider: "brave", URL: srv.URL + "/brave", Key: "k"},
 		{Provider: "tavily", URL: srv.URL + "/tavily", Key: "k"},
+		{Provider: "firecrawl", URL: srv.URL + "/firecrawl", Key: "k"},
 	} {
 		c := NewSearchClient(b.Provider, b.URL, b.Key)
 		if c == nil {
@@ -103,5 +113,47 @@ func TestSingleProviderSettingsStillWork(t *testing.T) {
 	env := map[string]string{"SEARCH_PROVIDER": "serper", "SEARCH_API_KEY": "k"}
 	if c, ok := SearchFromConfig(func(k, _ string, _ bool) string { return env[k] }).(*serperClient); !ok || c.apiKey != "k" {
 		t.Fatalf("serper from the old settings: %#v", c)
+	}
+}
+
+func TestFirecrawlSearchConfigAndErrors(t *testing.T) {
+	if c := NewSearchClient("firecrawl", "", ""); c != nil {
+		t.Fatalf("expected nil client without api key, got %#v", c)
+	}
+
+	env := map[string]string{
+		"SEARCH_PROVIDER":          "firecrawl",
+		"SEARCH_FIRECRAWL_API_KEY": "fc-test-key",
+	}
+	c, ok := SearchFromConfig(func(k, _ string, _ bool) string { return env[k] }).(*firecrawlClient)
+	if !ok || c.apiKey != "fc-test-key" || c.endpoint != "https://api.firecrawl.dev/v2/search" {
+		t.Fatalf("unexpected firecrawl client from config: %#v", c)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/err/v2/search":
+			_, _ = w.Write([]byte(`{"success":false,"error":"Invalid API key"}`))
+		case "/md/v2/search":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"web":[{"title":"Doc","url":"https://acme.com/doc","markdown":"Line one\n\nLine two"},{"title":"Skip","url":""}]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	errClient := NewSearchClient("firecrawl", srv.URL+"/err", "fc-bad")
+	if _, err := errClient.Search(context.Background(), "acme", 3); err == nil || !strings.Contains(err.Error(), "Invalid API key") {
+		t.Fatalf("expected api error, got %v", err)
+	}
+
+	mdClient := NewSearchClient("firecrawl", srv.URL+"/md/v2/search", "")
+	res, err := mdClient.Search(context.Background(), "acme", 3)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(res) != 1 || res[0] != (SearchResult{Title: "Doc", URL: "https://acme.com/doc", Snippet: "Line one Line two"}) {
+		t.Fatalf("unexpected results: %+v", res)
 	}
 }

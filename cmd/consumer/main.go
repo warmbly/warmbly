@@ -6,6 +6,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/consumermetrics"
 	emailverifyapp "github.com/warmbly/warmbly/internal/app/emailverify"
 	"github.com/warmbly/warmbly/internal/app/mailpush"
+	"github.com/warmbly/warmbly/internal/app/skills"
 	"github.com/warmbly/warmbly/internal/app/slackapp"
 	"log"
 	"os"
@@ -313,7 +314,7 @@ func main() {
 	} else if p, perr := generation.NewProvider(cfgAI); perr == nil {
 		aiProviderC = p
 	}
-	integrationServiceC.SetAI(aiProviderC, creditServiceC)
+	integrationServiceC.SetAI(aiProviderC, creditServiceC, orgRepoConsumer)
 	integrationServiceC.SetAISearch(aiSearchC)
 	// One TypeSafe client for every typed judgment in this process. Nil when
 	// no key is configured, and every feature that reads it stays off.
@@ -500,7 +501,7 @@ func main() {
 		feature.NewService(subscriptionRepoConsumer, planRepoConsumer),
 		orgRepoConsumer,
 		uniboxRepo,
-		nil, // skills preamble optional; not constructed in the consumer
+		skills.NewService(repository.NewSkillRepository(primaryDB)),
 		contactRepo,
 		repository.NewAIDraftRepository(primaryDB.Pool),
 		streamingPublisher,
@@ -544,8 +545,9 @@ func main() {
 		// read the verdict the tagger stored moments earlier, so a reply is
 		// paid for once. Without tagging the classifier asks one question.
 		replyclassify.SetTypedClassifier(inboxtag.ReplyClassifier(typeSafeClient, inboxTagRepo))
-		inboxAgentServiceC.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepo))
 	}
+	inboxAgentServiceC.WireDraftGate(inboxtag.NewDraftGate(inboxTagRepo))
+	inboxAgentServiceC.WireAutomaticReplies(inboxTagRepo, repository.NewAgentAutonomyRepository(primaryDB))
 	advancedService.WireInboxTags(inboxTagRepo)
 
 	cloudLinkC := cloudlink.NewService(repository.NewCloudLinkRepository(primaryDB.Pool, credEncrypter, primaryDB.ConnectSession), emailRepo, nil)
@@ -561,6 +563,7 @@ func main() {
 		UniboxRepository:            uniboxRepo,
 		MailboxRepository:           mailboxRepo,
 		EmailRepository:             emailRepo,
+		GrantRecovery:               repository.NewGrantRecoveryRepository(primaryDB, mailboxCredentials),
 		EmailHistoryIDRepository:    emailHistoryIDRepo,
 		EmailGraphDeltaRepository:   emailGraphDeltaRepo,
 		EmailSyncStateRepository:    repository.NewEmailSyncStateRepository(primaryDB),
@@ -688,6 +691,9 @@ func main() {
 		}()
 		log.Println("Gmail push: reading watch notifications from " + subscription)
 	}
+
+	// Applies refreshed mailbox tokens that were parked sealed while a key or the event bus was unavailable.
+	go jobsService.StartGrantRecovery(ctx)
 
 	if mailboxCredentials.Reseals() {
 		// Moves credentials onto workspace keys, or seals legacy plaintext OAuth tokens under the instance key.

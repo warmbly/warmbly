@@ -65,7 +65,7 @@ func (s *schedulerService) CalculateNextCampaignTime(ctx context.Context, campai
 	}
 
 	// STEP 3: Get campaign progress - find next contact/sequence to send.
-	// Honor the new-lead-per-day cap and the prioritize-new-leads ordering.
+	// Honor the new-lead-per-day cap after due follow-ups.
 	orderField := ""
 	if campaign.ContactOrderField != nil {
 		orderField = *campaign.ContactOrderField
@@ -304,7 +304,7 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 
 	recipientProvider := ""
 	if campaign.ESPMatchMode != "off" && recipientContact != nil {
-		recipientProvider = recipientESP(recipientContact)
+		recipientProvider = recipientContact.RecipientESP()
 	}
 
 	// STEP 4: Calculate base time from sequence wait_after
@@ -390,22 +390,9 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 		return s.deferToNextDay(campaign, preview), nil, accounts[0].ID, ErrCampaignDeferred
 	}
 
-	// providerMatches reports whether a mailbox's provider satisfies the
-	// recipient ESP under the current match mode. An unknown recipient provider
-	// (non-Google/Outlook domain) is always a wildcard so matching never blocks
-	// first contact. An smtp_imap mailbox has no known ESP: under PREFER it acts
-	// as a wildcard so matching never starves, but under STRICT "same provider"
-	// means exactly that — an smtp_imap mailbox is NOT treated as a Gmail/Outlook
-	// match (it only carries unknown/other-domain recipients, handled above).
-	providerMatches := func(acctProvider string) bool {
-		if campaign.ESPMatchMode == "off" || recipientProvider == "" {
-			return true
-		}
-		if acctProvider == "smtp_imap" {
-			return campaign.ESPMatchMode != "strict"
-		}
-		return acctProvider == recipientProvider
-	}
+	// Which mailboxes may start this lead. An unknown recipient provider matches
+	// everyone, so matching never blocks first contact.
+	policy := campaignProviderPolicy(campaign, nextPair.ESPRule, recipientProvider)
 
 	// STEP 8: Build weighted account candidates. Each mailbox goes through the
 	// same two-part gate routing's availability pre-pass used: what it can do at
@@ -477,6 +464,20 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 		bound, prefer = nil, nil
 	}
 
+	if pass.shared == nil && campaign.OrganizationID != nil {
+		ids := make([]uuid.UUID, 0, len(accounts))
+		for _, acct := range accounts {
+			ids = append(ids, acct.ID)
+		}
+		books, err := s.senderBooks(ctx, *campaign.OrganizationID, ids, campaign, nil, -1, true)
+		if err != nil {
+			return time.Time{}, nil, uuid.Nil, err
+		}
+		pass.shared = books
+	}
+	denied := false
+	allowances := make(map[uuid.UUID]*repository.SenderAllowance)
+	recheck := time.Now().Add(time.Minute)
 	var candidates []AccountCandidate
 	for _, acct := range accounts {
 		sentToday, err := s.sentTodayFor(ctx, pass, acct.ID)
@@ -533,6 +534,16 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 			continue
 		}
 
+		if book, ok := pass.shared[acct.ID]; ok {
+			allowance, allowed := book.admission(campaign, nextPair.IsNewLead, remaining, time.Now())
+			if !allowed {
+				denied = true
+				gates[acct.ID] = mailboxGate{reason: "shared_sender", paced: true, reopensAt: recheck}
+				continue
+			}
+			allowances[acct.ID] = allowance
+		}
+
 		warmupAgeDays := 0
 		if acct.Warmup != nil {
 			warmupAgeDays = int(time.Since(*acct.Warmup).Hours() / 24)
@@ -543,7 +554,7 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 			RemainingToday: remaining,
 			WarmupAgeDays:  warmupAgeDays,
 			Weight:         computeWeight(remaining, warmupAgeDays),
-			ProviderMatch:  providerMatches(senderESP(acct)),
+			ProviderMatch:  policy.allows(acct),
 			Behavior:       pass.behaviors[acct.ID],
 			OpenAt:         openAt,
 			OpenLoc:        openLoc,
@@ -568,6 +579,10 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 		candidates = append(candidates, cand)
 	}
 
+	if denied && len(candidates) == 0 {
+		logDecisionOnce("shared_sender", "Waiting for follow-ups or another campaign's share of today's mailbox capacity", nil)
+		return recheck, nil, accounts[0].ID, ErrLeadDeferred
+	}
 	// Every mailbox in the pool was gated on authentication: say so, instead of
 	// falling through to a message about sending windows and daily caps.
 	//
@@ -721,42 +736,43 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 		}
 	}
 
-	// STEP 8.25: Apply ESP matching to the under-budget candidate set.
-	//   strict → only matching mailboxes are eligible; if none, DEFER (never
-	//            send cross-provider).
+	// STEP 8.25: Apply the lead's provider policy (a provider rule, or ESP
+	// matching) to the under-budget candidate set.
+	//   strict → only matching mailboxes are eligible; if none, DEFER.
 	//   prefer → restrict to matching mailboxes when at least one has capacity,
 	//            otherwise fall back to the full eligible set (never starves).
 	//
 	// Skipped for a lead that already has its mailbox: matching picks a sender
 	// for a first email, and re-applying it to a follow-up could only refuse
 	// the one address this contact is allowed to hear from.
-	if boundCand == nil && campaign.ESPMatchMode != "off" && recipientProvider != "" {
+	// policyWait: a strict policy ruled out mailboxes the leads behind may use, so waiting for one is this lead's own.
+	policyWait := false
+	if boundCand == nil && policy.match != nil {
 		matching := make([]AccountCandidate, 0, len(candidates))
 		for _, c := range candidates {
 			if c.ProviderMatch {
 				matching = append(matching, c)
 			}
 		}
-		switch campaign.ESPMatchMode {
-		case "strict":
-			if len(matching) == 0 {
-				// No matching mailbox under budget today: leave THIS lead for
-				// later rather than complete or send cross-provider. It is the
-				// recipient's own domain that has no mailbox, so the lead behind
-				// them may still be sendable; logged once a day, because the
-				// pass now re-finds this for every refused lead.
-				logDecisionOnce("provider_match_deferred",
-					"No same-provider mailbox available; those leads wait for one",
-					map[string]interface{}{"recipient_provider": recipientProvider})
-				// Deferral, not a send: nil pair + sentinel so the caller reschedules
-				// instead of sending this contact from a cross-provider mailbox.
-				return s.deferToNextDay(campaign, preview), nil, accounts[0].ID, ErrLeadDeferred
-			}
+		switch {
+		case len(matching) > 0:
+			policyWait = policy.strict && len(matching) < len(candidates)
 			candidates = matching
-		case "prefer":
-			if len(matching) > 0 {
-				candidates = matching
+		case policy.strict:
+			// No matching mailbox under budget today: leave THIS lead for later
+			// rather than complete or send from one the policy rules out. The
+			// lead behind them may still be sendable; logged once a day, because
+			// the pass now re-finds this for every refused lead.
+			message := "No same-provider mailbox available; those leads wait for one"
+			meta := map[string]interface{}{"recipient_provider": recipientProvider}
+			if campaign.ESPRules[nextPair.ESPRule].Action.SelectsSenders() {
+				message = "No mailbox allowed by the provider rule is available; those leads wait for one"
+				meta["recipient_provider"] = nextPair.ESPRule
 			}
+			logDecisionOnce("provider_match_deferred", message, meta)
+			// Deferral, not a send: nil pair + sentinel so the caller reschedules
+			// instead of sending this contact from another mailbox.
+			return s.deferToNextDay(campaign, preview), nil, accounts[0].ID, ErrProviderUnmatched
 		}
 	}
 
@@ -800,7 +816,7 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 			pick := candidates
 			if clear := s.gapClearCandidates(ctx, pass, candidates); len(clear) > 0 {
 				pick = clear
-			} else if campaign.ESPMatchMode == "prefer" && len(candidates) < len(wholePool) {
+			} else if !policy.strict && len(candidates) < len(wholePool) {
 				if clear := s.gapClearCandidates(ctx, pass, wholePool); len(clear) > 0 {
 					pick = clear
 				}
@@ -844,7 +860,7 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 		// Waiting for a mailbox to reopen is this lead's own wait only when the
 		// lead is BOUND to it, for the reason spelled out at the min-gap below:
 		// an unbound lead is one rotation places, and rotation gets another go.
-		leadFloor = leadFloor || (bound != nil && bound.ID == account.ID)
+		leadFloor = leadFloor || policyWait || (bound != nil && bound.ID == account.ID)
 	}
 
 	// hardFloor is the earliest moment this send is ALLOWED: wait_after,
@@ -920,7 +936,7 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 			// reaching here means none has. Skipping the lead would spend the
 			// whole candidate budget re-deriving one shared gap on a
 			// single-mailbox campaign, which is most of them.
-			if bound != nil && bound.ID == account.ID {
+			if policyWait || (bound != nil && bound.ID == account.ID) {
 				leadFloor = true
 			}
 		}
@@ -988,6 +1004,7 @@ func (s *schedulerService) placeCampaignSend(ctx context.Context, campaign *mode
 	}
 
 	// STEP 15: Randomise the sub-minute component so sends never land on :00.
+	nextPair.Allowance = allowances[account.ID]
 	return scheduledSlot(candidateTime, preview), nextPair, account.ID, nil
 }
 

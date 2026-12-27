@@ -25,6 +25,14 @@ interface GraphKitConnection {
     social: boolean;
 }
 
+const reasons = {
+    role: "Ask a workspace administrator with billing and full access to the requested services to connect GraphKit.",
+    other_member: "Ask the teammate who connected GraphKit to restore access.",
+    unavailable: "Your instance administrator has disabled GraphKit workspace connections.",
+    disconnecting: "Disconnecting GraphKit. Refresh in a minute to connect again.",
+    public_https_required: "Two-way access needs public HTTPS addresses for this dashboard and API. Ask your operator to check APP_URL and API_PUBLIC_URL.",
+};
+
 export const graphKitConnectionQuery = (orgId: string | undefined) => queryOptions({
     queryKey: ["graphkit-connection", orgId],
     queryFn: ({ signal }) => Request<GraphKitConnection>({ method: "GET", url: "/graphkit/connection", authorization: true, signal }),
@@ -79,5 +87,7 @@ export function useGraphKitConnection(onMailboxLink?: () => void) {
             expires: Date.now() + 10 * 60_000,
         });
     };
-    return { ...query, waiting, start, stop: () => setAttempt(undefined) };
+    const connectUrl = data?.can_connect && data.connect_url?.startsWith("https://app.graphkit.com/connect/warmbly?") ? data.connect_url : undefined;
+    const connectReason = data?.reason ? reasons[data.reason] : undefined;
+    return { ...query, connectUrl, connectReason, waiting, start, stop: () => setAttempt(undefined) };
 }

@@ -7,12 +7,29 @@ export const source = loader({
   source: docs.toFumadocsSource(),
 });
 
+const sections = [
+  { slug: 'guides', label: 'Guides', color: '#0867ca' },
+  { slug: 'learn', label: 'Learn', color: '#00786f' },
+  { slug: 'api', label: 'API reference', color: '#6941cb' },
+  { slug: 'development', label: 'Development', color: '#ba4618' },
+];
+
 export function getPageImage(page: InferPageType<typeof source>) {
   const segments = [...page.slugs, 'image.png'];
+  const section = sections.find((item) => item.slug === page.slugs[0]) ?? sections[0];
+  const { title } = page.data;
 
   return {
     segments,
-    url: `/og/docs/${segments.join('/')}`,
+    title,
+    section,
+    image: {
+      url: `/og/docs/${segments.join('/')}`,
+      width: 1200,
+      height: 630,
+      type: 'image/png',
+      alt: `${title} | Warmbly Docs · ${section.label}`,
+    },
   };
 }
 

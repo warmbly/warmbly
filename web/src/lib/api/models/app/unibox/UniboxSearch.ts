@@ -41,6 +41,8 @@ export interface UniboxSearchParams {
    * mailboxes carrying it, intersected with `accountIds` when both are set.
    */
   tagId?: string;
+  /** Conversations linked to a send from this campaign. */
+  campaignId?: string;
   unseen?: boolean; // true = unread, false = read, omitted = both
   /**
    * Snoozed scope. true = only snoozed threads; undefined = exclude
@@ -62,6 +64,8 @@ export interface UniboxSearchParams {
   includeArchived?: boolean;
   /** Awaiting reply: threads where the last message was from us. */
   awaitingReply?: boolean;
+  /** Inbox or a mailbox, with the most recent message sent by someone else. */
+  waitingOnMe?: boolean;
   /** Agent drafts: threads with a pending inbox-agent reply draft. */
   agentDrafts?: boolean;
   /**

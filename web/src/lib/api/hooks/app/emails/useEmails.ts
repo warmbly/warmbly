@@ -23,7 +23,7 @@ export const emailsListQuery = ({ query, tag, limit = EMAILS_PAGE_LIMIT }: Omit<
         string | null
     >({
         queryKey: ["emails", "list", query, tag, limit],
-        queryFn: async ({ pageParam }) => getEmails(query, pageParam, tag, limit),
+        queryFn: async ({ pageParam, signal }) => getEmails(query, pageParam, tag, limit, signal),
         initialPageParam: null,
         getNextPageParam: (lastPage) => {
             if (lastPage.pagination.has_more) {

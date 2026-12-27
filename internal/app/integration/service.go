@@ -117,7 +117,7 @@ type Service interface {
 	// (ai_step / ai_switch) use. Both may be nil (AI steps then fail with a clear
 	// "not available" error); the provider is nil when no AI_PROVIDER is
 	// configured.
-	SetAI(p generation.Provider, c credits.CreditService)
+	SetAI(p generation.Provider, c credits.CreditService, orgs generation.WorkspaceReader)
 	// SetAISearch wires the optional web-search backend an ai-mode AI switch may
 	// use to look up the event's company. Nil leaves web search unavailable (the
 	// node runs without it). Mirrors tasks.Service.SetAISearch.
@@ -178,6 +178,7 @@ type Service interface {
 	// sink. It forwards only map-shaped payloads (the common event shape) to
 	// Dispatch; struct payloads are ignored.
 	DispatchAny(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType, data any)
+	RunArchiveAction(ctx context.Context, job repository.ArchiveJob) error
 
 	// Slack app access for internal/app/slackapp. The bot token never leaves
 	// this package except through SlackBotToken.
@@ -275,6 +276,7 @@ type service struct {
 	native     NativeActions
 	publisher  *pubsub.StreamingPublisher
 	aiProvider generation.Provider
+	aiOrgs     generation.WorkspaceReader
 	credits    credits.CreditService
 	aiSearch   generation.SearchClient
 	salesforce SalesforceBridge
@@ -304,7 +306,8 @@ func NewService(repo repository.IntegrationRepository, cipherSvc cipher.CipherSe
 func (s *service) SetNativeActions(n NativeActions)          { s.native = n }
 func (s *service) SetPublisher(p *pubsub.StreamingPublisher) { s.publisher = p }
 func (s *service) SetEvents(e EventDispatcher)               { s.events = e }
-func (s *service) SetAI(p generation.Provider, c credits.CreditService) {
+func (s *service) SetAI(p generation.Provider, c credits.CreditService, orgs generation.WorkspaceReader) {
+	s.aiOrgs = orgs
 	s.aiProvider = p
 	s.credits = c
 }
@@ -543,6 +546,9 @@ func (s *service) OAuthStart(ctx context.Context, orgID, userID uuid.UUID, provi
 		}
 	}
 	state := randomURLToken(24)
+	if config.NativeReturnFromContext(ctx) {
+		state = config.NativeStateMarker + state
+	}
 	authURL, verifier, err := s.oauth.AuthCodeURL(provider, state, loginHost)
 	if err != nil {
 		return nil, err

@@ -13,6 +13,7 @@
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>webcredentials:app.warmbly.com</string>
+		<string>applinks:app.warmbly.com</string>
 	</array>
 </dict>
 </plist>

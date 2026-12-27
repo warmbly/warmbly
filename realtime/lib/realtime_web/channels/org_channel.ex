@@ -259,6 +259,7 @@ defmodule RealtimeWeb.OrgChannel do
   # Membership is read at join; a change to this member, to a role or to ownership re-reads it.
   defp refresh_membership(socket, %{"event_type" => "AUDIT_CREATED"} = event) do
     if affects_membership?(socket.assigns.user_id, event) or
+         affects_credential?(socket.assigns[:credential], event) or
          (restricted?(socket) and affects_scope?(event)),
        do: reread_membership(socket, true),
        else: reread_membership(socket)
@@ -275,6 +276,13 @@ defmodule RealtimeWeb.OrgChannel do
       _ -> false
     end
   end
+
+  # An edit to the API key this socket connected with.
+  defp affects_credential?(%{key_id: key_id}, %{"entity_type" => "api_key"} = event)
+       when is_binary(key_id),
+       do: event["entity_id"] == key_id
+
+  defp affects_credential?(_credential, _event), do: false
 
   # A restricted member's folder grants follow the folder's contents, so a
   # campaign or folder change can move what they reach.
@@ -537,7 +545,57 @@ defmodule RealtimeWeb.OrgChannel do
   defp can_see_event?(socket, event, event_type) do
     (not restricted?(socket) or
        scoped_event?(socket.assigns.member, socket.assigns.user_id, event_type, event)) and
+      within_mailboxes?(socket.assigns[:member], event_type, event) and
       permitted_event?(socket, event_type)
+  end
+
+  # A key held to some mailboxes sees an event that names a mailbox only when it is
+  # one of them, and mail activity that names none not at all. Workspace events with
+  # no mailbox behind them are unaffected.
+  defp within_mailboxes?(%{mailboxes: %MapSet{}} = member, event_type, event) do
+    case event_mailbox(event_type, event) do
+      nil -> not mailbox_event?(event_type, event)
+      id -> Auth.mailbox_allowed?(member, id)
+    end
+  end
+
+  defp within_mailboxes?(_member, _event_type, _event), do: true
+
+  defp event_mailbox("AUDIT_CREATED", %{"entity_type" => "email_account"} = event),
+    do: present(event["entity_id"])
+
+  defp event_mailbox(event_type, event) do
+    # Task, error and warning events call their mailbox email_id; elsewhere that is a message.
+    present(event["email_account_id"]) ||
+      if(event_type in ["ERROR", "WARNING"] or String.starts_with?(event_type, "TASK_"),
+        do: present(event["email_id"])
+      )
+  end
+
+  defp present(value) when is_binary(value) and value != "", do: value
+  defp present(_), do: nil
+
+  @mailbox_audit_entities ~w(email_account unibox mailbox_import mailbox_grant mailbox_vendor)
+
+  defp mailbox_event?("AUDIT_CREATED", event), do: event["entity_type"] in @mailbox_audit_entities
+
+  # Campaign totals name no contact; one contact's step is one message.
+  defp mailbox_event?("TASK_PROGRESS", event), do: present(event["contact_id"]) != nil
+
+  defp mailbox_event?(event_type, _event) do
+    inbox_event?(event_type) or
+      event_type in ["ERROR", "WARNING", "NOTIFICATION_CREATED"] or
+      String.starts_with?(event_type, [
+        "EMAIL_",
+        "DIRECT_EMAIL_",
+        "ANALYTICS_",
+        "ACCOUNT_",
+        "WARMUP_",
+        "SYNC_",
+        "MAILBOX_",
+        "STORE_MAILBOX_",
+        "TASK_"
+      ])
   end
 
   defp restricted?(socket), do: match?(%{scope: %{}}, socket.assigns[:member])
@@ -571,7 +629,7 @@ defmodule RealtimeWeb.OrgChannel do
 
   defp inbox_event?(event_type) do
     String.contains?(event_type, "INBOX") or String.contains?(event_type, "AI_DRAFT") or
-      event_type in ["EMAIL_RECEIVED", "EMAIL_UPDATED", "EMAIL_DELETED"]
+      event_type in ["EMAIL_RECEIVED", "EMAIL_UPDATED", "EMAIL_DELETED", "EMAIL_REPLY"]
   end
 
   defp permitted_event?(socket, event_type) do
@@ -613,12 +671,11 @@ defmodule RealtimeWeb.OrgChannel do
 
       # Unibox rows carry subject + preview snippets; AI reply drafts are unibox
       # content awaiting review, so they ride the same access_unibox gate.
-      String.contains?(event_type, "INBOX") or
-        String.contains?(event_type, "AI_DRAFT") or
-          event_type in ["EMAIL_RECEIVED", "EMAIL_UPDATED", "EMAIL_DELETED"] ->
+      inbox_event?(event_type) ->
         has.(:access_unibox)
 
-      String.contains?(event_type, "DIRECT_EMAIL_") ->
+      String.contains?(event_type, "DIRECT_EMAIL_") or
+        String.starts_with?(event_type, "ANALYTICS_") or event_type == "CAMPAIGN_STATS" ->
         has.(:view_analytics)
 
       # Inbox placement tests: results sit behind the analytics read endpoints.

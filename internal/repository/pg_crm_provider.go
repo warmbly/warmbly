@@ -631,7 +631,7 @@ func (r *crmProviderRepository) CampaignOptions(ctx context.Context, orgID uuid.
 	return out, rows.Err()
 }
 
-// ResumeHeldEverywhere lifts every hold on a contact's leads in the workspace.
+// Reply-owned pauses require a campaign-specific resume or an explicit undo.
 // Waiting for review is not a hold it lifts: only an approval does, so a waiting
 // lead gets its 'review' hold back for releases that read only the hold slot.
 func (r *crmProviderRepository) ResumeHeldEverywhere(ctx context.Context, orgID, contactID uuid.UUID) (int64, error) {
@@ -642,6 +642,7 @@ func (r *crmProviderRepository) ResumeHeldEverywhere(ctx context.Context, orgID,
 		    pause_source = CASE WHEN cl.review_pending_at IS NOT NULL THEN 'review' END
 		FROM campaigns c
 		WHERE cl.contact_id = $2 AND c.id = cl.campaign_id AND c.organization_id = $1 AND cl.paused_at IS NOT NULL
+		  AND cl.external_reply_stops IS NULL
 		  AND cl.pause_source IS DISTINCT FROM 'review'`,
 		orgID, contactID)
 	if err != nil {

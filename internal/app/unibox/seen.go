@@ -160,19 +160,15 @@ func (s *uniboxService) MoveFolderBulk(ctx context.Context, orgID uuid.UUID, dat
 	if !models.FilableFolder(data.Folder) {
 		return nil, errx.ErrUniboxFilableFolder
 	}
-	// Filing by conversation is what the list rows use; the reader still names
-	// the messages it has loaded.
-	byThread, err := s.uniboxRepository.MoveThreadsToFolder(ctx, orgID, data.ThreadIDs, data.Folder)
+	filed, err := s.uniboxRepository.MoveToFolderBulk(ctx, orgID, data)
+	if err == errx.ErrUniboxArchiveScope {
+		return nil, errx.ErrUniboxArchiveScope
+	}
 	if err != nil {
 		errs.CaptureException(err)
 		return nil, errx.InternalError()
 	}
-	byID, err := s.uniboxRepository.MoveToFolderBulk(ctx, orgID, data.EmailIDs, data.Folder)
-	if err != nil {
-		errs.CaptureException(err)
-		return nil, errx.InternalError()
-	}
-	s.relayFolder(ctx, orgID, append(byThread, byID...))
+	s.relayFolder(ctx, orgID, filed)
 	return data, nil
 }
 

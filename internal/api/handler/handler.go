@@ -73,6 +73,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/orgrisk"
 	"github.com/warmbly/warmbly/internal/app/orgtransfer"
 	"github.com/warmbly/warmbly/internal/app/partner"
+	"github.com/warmbly/warmbly/internal/app/partners"
 	"github.com/warmbly/warmbly/internal/app/passkey"
 	"github.com/warmbly/warmbly/internal/app/pipedrive"
 	"github.com/warmbly/warmbly/internal/app/placement"
@@ -129,6 +130,7 @@ import (
 
 type Handler struct {
 	AuthService         auth.AuthService
+	PartnerProgram      *partners.Service
 	TokenService        token.TokenService
 	AttachmentDownloads *attachmentdownload.Signer
 	PasskeyService      passkey.Service
@@ -433,6 +435,8 @@ type Handler struct {
 	// the worker's priority lane over /api/v1/internal/sync/own-conversation.
 	EmailSyncState repository.EmailSyncStateRepository
 	WarmupDispatch repository.WarmupDispatchRepository
+	// GrantRecovery holds refreshed mailbox tokens, still sealed, that a worker could not put on the event bus.
+	GrantRecovery repository.GrantRecoveryRepository
 
 	// Click-link store, served to the tracking service over HTTPS at
 	// /api/v1/internal/tracked-links/:id (same no-direct-Postgres rule).

@@ -1,6 +1,5 @@
 // Workspace-wide outreach controls, mirroring models.AdvancedOutreachSettings.
-// PATCH /outreach/settings replaces the whole object, so an edit must send the
-// blocks it is not changing back unmodified.
+// PATCH /outreach/settings preserves omitted fields, including nested fields.
 
 export interface SendTimeOptimizationSettings {
     enabled: boolean;

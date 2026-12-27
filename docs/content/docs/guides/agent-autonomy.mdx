@@ -1,0 +1,53 @@
+---
+title: Agent permissions and automation
+description: Choose what Remie, connected agents, the inbox agent and Advisor can do automatically. Preview writes, set a spending limit and check outcomes.
+---
+
+Open **Settings → Workspace → Agents & automation** with **Manage settings**. Choose a workspace mode, review the actions and budget, then choose **Save agent settings**. Changes apply to new requests. A pending approval stays pending.
+
+| Mode | What happens |
+| --- | --- |
+| Existing permissions | Default. Keeps Remie's existing approvals, individual tools, OAuth grants and API key behavior. |
+| Assistant | Remie asks before changes. External agent tools are read-only. |
+| Autonomous | Supported groups of actions run automatically within the caller's permissions. Automatic purchases require a positive budget. |
+| Custom | Only the groups you turn on run automatically. |
+
+In **Permissions for**, choose Remie, Slack, the dashboard REST tools, Advisor, the inbox agent, a workspace key or an OAuth grant. Turning a group off narrows that agent's access. **Use workspace defaults** removes the exception. New keys and grants inherit workspace defaults. A new authorization can have a different grant ID. Check it after reconnecting.
+
+In the three new modes, Remie asks for review on other writes and external tools block them. This includes arbitrary `api_write` calls, credential changes and deleting a campaign. Approval in Remie covers one action. Existing role, scope, billing, recent sign-in, recipient suppression and provider checks still apply. A client can also ask for its own confirmation.
+
+**Pause agents** stops new agent tool writes, including automatic replies and Advisor changes. Read access continues. It does not recall accepted sends, pause campaigns or stop existing automations. Use the campaign and queue controls for those. The policy covers Warmbly's agent tools, including calls to connected GraphKit tools. Direct REST endpoints and external services retain their own authorization. Limit credentials at the source, including the scopes of tools that can send, spend or delete in GraphKit.
+
+## Give an agent a job
+
+1. Connect through [MCP](../api/mcp.mdx) or the [REST tool registry](../api/agent-tools.mdx). Grant only the scopes required. For real email, grant sending access and enable the appropriate workspace action. A draft can stay under review while other actions run automatically.
+2. Start with `workspace_context`, then `get_agent_permissions`. Use `load_skill` with no arguments to list enabled [playbooks](./ai-skills.mdx), then supply a name such as `warmbly-outreach` for the full instructions. MCP advertises these during initialization. Clients decide how to use them.
+3. For a [campaign](../api/mcp.mdx#plan-and-launch-a-campaign), create a draft, add contacts, enroll them and check skipped contacts. Use `plan_campaign`, `validate_campaign` and `preview_campaign_batch` before `launch_campaign`. Launch checks run again before sending. Changes to live campaigns, contacts and segments can affect sending immediately.
+4. For ongoing action, configure [automatic replies](./inbox-agent.mdx#automatic-replies) or enable [Advisor Autopilot](./advisor.mdx) separately. Permissions alone do not start a recurring job.
+
+For example, tell an agent "Prepare one campaign for the founders list. Contact one person per company, skip people already reached and send weekdays from 9 to 5 in each contact's timezone. Show me three previews. Keep it in draft." To delegate launch too, enable campaign creation and launch and include launch in the request.
+
+## Preview and retry a write
+
+Use the following arguments with `launch_campaign` to check permission without starting a campaign. A dry run checks policy and applicable spending limits. Use `validate_campaign` for campaign readiness.
+
+```json
+{
+  "campaign_id": "d102bf42-1bcc-45a8-91cd-c2b44a067cd3",
+  "agent_dry_run": true
+}
+```
+
+For the real operation, remove `agent_dry_run` and supply a fresh UUID as `agent_request_id`. Reuse it only with the same workspace, actor, agent, tool and arguments. A repeat returns the operation receipt without executing again. Changed arguments are refused. A receipt omits message text, arguments and results.
+
+After a timeout, call `get_operation_status` with `{"request_id":"your-uuid"}`. A `started` operation is in progress. A `completed` tool may have queued work, so check the campaign, mailbox or order for the actual outcome. Investigate `failed` or `unknown` outcomes before submitting anything new. An unfinished receipt reads as `unknown` after 15 minutes. **Recent agent activity** shows the last 25 recorded writes. In Existing permissions mode, supply the request UUID to record a tool write.
+
+## Control spending
+
+The monthly agent budget starts at $0. It covers automatic store orders and paid placement tools across the workspace. A quote costs nothing. Supply the quoted `expected_due_now_micros` for an order or `max_spend_micros` for placement, which defaults to zero. Call `estimate_cost` with the tool name and `amount_micros` first. One dollar is 1,000,000 micros. An estimate reserves nothing.
+
+Warmbly reserves the full amount before execution, counting concurrent requests together. Reservations stay through the UTC calendar month even when a tool fails, spends less or has an uncertain outcome. A reservation is not a charge. Review the store or balance for actual charges. Card top-ups, recurring renewals, manually approved purchases, AI usage, direct API access and GraphKit spending have separate controls. Check those before allowing a purchase.
+
+## Upgrade notes
+
+Wait for all API servers and workers to upgrade before relying on new permissions, campaign limits or template syntax. Older versions do not enforce the new settings. Before rolling back, pause affected campaigns and revoke external credentials that depend on the new restrictions. Keep the additive schema in place to preserve settings and receipts.

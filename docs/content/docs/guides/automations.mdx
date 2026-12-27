@@ -7,6 +7,8 @@ An automation does work for you when something happens: a reply arrives or a mee
 
 ![An automation in the builder: a reply trigger, an If / else on intent, then a deal and a task on the Yes branch](/guides/automation-builder.webp)
 
+On iPhone or iPad, use the [touch canvas and step list](./mobile.mdx#arrange-an-automation) under **Workspace tools > Automations**.
+
 ## Build an automation
 
 <Steps>
@@ -101,6 +103,7 @@ Triggers, conditions, and actions only take effect after **Save**. **Test** save
 | Trigger | Fires when |
 | --- | --- |
 | Reply received | A contact replies to a campaign email |
+| Conversation archived | A conversation is archived in Unibox, or through provider sync for a single-mailbox conversation |
 | Contact created | A new contact is added by hand, through the API, by a form or by an automation (bulk file imports and sheet syncs stay quiet, see below) |
 | Form submitted | A hosted [form](./forms.mdx) receives a submission |
 | Meeting booked / rescheduled / canceled | A Calendly or Cal.com meeting changes |
@@ -112,6 +115,10 @@ Triggers, conditions, and actions only take effect after **Save**. **Test** save
 | Campaign action | A campaign sequence reaches a "Run automation" step |
 
 Each trigger carries its own event data (a reply carries contact email, reply intent, classifier confidence, and the inbox tagging verdict when tagging is on). Those are the values your conditions test and your action text inserts. Full per-trigger variable list: [Personalization & expressions](./expressions.mdx).
+
+**Conversation archived** fires once per conversation in a bulk archive. Filing an individual message while another message in the thread is still in Inbox keeps the conversation open. For conversations shared across mailboxes, archive in Unibox with access to all of them. You can use `thread_id`, `email_account_id` and `folder` in the flow.
+
+Warmbly queues the event with the folder change. Queued work resumes after a backend restart. Check run history for the outcome of an action that already started. Warmbly avoids automatically repeating it because it may already have reached the connected service.
 
 **Campaign action** never fires by itself; it runs only from a campaign step, still evaluating your conditions.
 
@@ -263,6 +270,12 @@ Unknown tokens render empty rather than failing.
 **Test** saves the canvas and dry-runs it against sample data: no messages sent, no records changed. It shows the exact path taken, on the canvas (each step it reached is marked, the rest fade back) and as a list with a preview of each action. AI steps are the exception, running for real so you see actual output, which charges the balance for what each AI step uses.
 
 **History** shows recent real runs: success or error, start time, and per-step results (error text on failure, a short summary on success). It updates live as the automation fires.
+
+If the backend restarts, queued **Conversation archived** actions can resume before execution starts. If an action may already have reached its destination and the result is unknown, the run shows an interruption error. Check the destination before retrying. Warmbly retries saving a known result without repeating the action.
+
+In the [iOS app](./mobile.mdx#arrange-an-automation), **Test run** always uses the version saved on the server, never unsaved builder changes. Edit the **Sample event**, choose the **Steps to include**, then confirm **Run test**. The footer warns when AI steps or AI conditions would call the model, and where the server meters AI they are charged to the workspace's balance. If the flow was saved again since the test opened, nothing runs and you choose **Load the saved version**. **Show the path on the flow** highlights the steps the test reached.
+
+If the app loses the answer, it doesn't retry by itself. Running the same test again unchanged sends the earlier request key, so the server can return the first result instead of running it again, as long as it still remembers that request. The app keeps that key only while it stays open and signed in. If the result is still unclear, or you want a different test, check AI usage in [Billing](./billing.mdx#billing-on-iphone-and-ipad) first, then choose **I've checked, start fresh**. **Turn on** asks for confirmation and turns on the saved flow.
 
 <Callout type="info" title="Best-effort by design">
 Runs are best-effort and bounded against loops, so one failing step won't block the rest. The run is still recorded as errored so you can see what went wrong.

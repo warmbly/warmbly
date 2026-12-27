@@ -21,6 +21,8 @@ import { useConversationActions } from "@/hooks/useConversationActions";
 import useUniboxSearch from "@/lib/api/hooks/app/unibox/useUniboxSearch";
 import { useShortcutActions } from "@/hooks/useShortcutActions";
 import { useScopeReadOnly } from "@/hooks/usePermission";
+import useBrowseState from "@/hooks/useBrowseState";
+import { inboxBooleanSchema } from "@/lib/browse-inbox";
 import useInboxDebouncedValue from "@/hooks/useBrowseDebouncedValue";
 import { useScrollMemory } from "@/hooks/useScrollMemory";
 import { useAppStore } from "@/stores";
@@ -86,6 +88,7 @@ interface ConversationListProps {
   /** Identity of the current scope. */
   scopeKey: string;
   scopeLabel: string;
+  campaignNames?: ReadonlyMap<string, string>;
   params: UniboxSearchParams;
   /** What the scope alone queries; anything beyond it is a user filter. */
   baseParams: UniboxSearchParams;
@@ -105,6 +108,7 @@ interface ConversationListProps {
 export function ConversationList({
   scopeKey,
   scopeLabel,
+  campaignNames,
   params,
   baseParams,
   setParams,
@@ -133,11 +137,16 @@ export function ConversationList({
   // keystroke.
   const debouncedSearch = useInboxDebouncedValue(search, scopeKey);
   const debouncedFrom = useInboxDebouncedValue(params.from, scopeKey);
+  const canWaitOnMe = scopeKey === "folder:inbox" || scopeKey.startsWith("mailbox:");
+  const [waitingOnMe, setWaitingOnMe] = useBrowseState(
+    `unibox.list.waiting.${canWaitOnMe ? scopeKey : "off"}`, false, inboxBooleanSchema,
+  );
   const merged: UniboxSearchParams = React.useMemo(() => {
     const next: UniboxSearchParams = { ...params, from: debouncedFrom?.trim() || undefined };
     if (debouncedSearch.trim()) next.query = debouncedSearch.trim();
+    if (canWaitOnMe && waitingOnMe && !next.query && !next.from) next.waitingOnMe = true;
     return next;
-  }, [params, debouncedSearch, debouncedFrom]);
+  }, [params, debouncedSearch, debouncedFrom, canWaitOnMe, waitingOnMe]);
 
   const emptyScope = params.accountIds?.length === 0 || params.categoryIds?.length === 0;
   const result = useUniboxSearch(merged, scopeKey, !emptyScope);
@@ -603,6 +612,7 @@ export function ConversationList({
           </button>
         )}
         <UniboxFilterButton
+          campaignNames={campaignNames}
           params={params}
           base={baseParams}
           setParams={setParams}
@@ -645,7 +655,14 @@ export function ConversationList({
             </kbd>
           )}
         </div>
+        {canWaitOnMe && !search.trim() && !params.from?.trim() && (
+          <label className="mt-2 flex w-fit cursor-pointer items-center gap-1.5 text-[11.5px] text-slate-600 hover:text-slate-900">
+            <Checkbox checked={waitingOnMe} onChange={(e) => setWaitingOnMe(e.target.checked)} />
+            Hide threads where we sent the last message
+          </label>
+        )}
         <UniboxFilterChips
+          campaignNames={campaignNames}
           params={params}
           base={baseParams}
           setParams={setParams}
@@ -743,6 +760,7 @@ export function ConversationList({
                         }}
                       >
                         <ConversationItem
+                          campaignName={item.row.campaign_id ? campaignNames?.get(item.row.campaign_id) : undefined}
                           // The row's actions read the scope: Archive and Trash
                           // offer the way back rather than the way out.
                           scope={rowScope}

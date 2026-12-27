@@ -139,6 +139,7 @@ export function billingLine(a: Pick<SocialAccount, "billing">): { text: string; 
     if (!b) return { text: "", tone: "muted" };
     if (b.mode === "linked") return { text: "Billed by GraphKit", tone: "muted" };
     if (b.unpaid_since) return { text: `Payment overdue since ${fmtDay(b.unpaid_since)}`, tone: "warn" };
+    if (b.included) return { text: "Included in your plan", tone: "muted" };
     if (!b.monthly_micros) return { text: "Not charged", tone: "muted" };
     const price = b.monthly_micros ? ` · ${fmtMonthly(b.monthly_micros)}` : "";
     return b.paid_through ? { text: `Paid through ${fmtDay(b.paid_through)}${price}`, tone: "muted" } : { text: price.replace(/^ · /, ""), tone: "muted" };
@@ -147,7 +148,15 @@ export function billingLine(a: Pick<SocialAccount, "billing">): { text: string; 
 export function BillingLine({ account, className }: { account: Pick<SocialAccount, "billing">; className?: string }) {
     const l = billingLine(account);
     if (!l.text) return null;
-    return <span className={cn("text-[11px] whitespace-nowrap", l.tone === "warn" ? "text-red-600 font-medium" : "text-slate-500", className)}>{l.text}</span>;
+    return (
+        <span className={cn("text-[11px] whitespace-nowrap", l.tone === "warn" ? "text-red-600 font-medium" : "text-slate-500", className)}>
+            {l.text}
+            {l.tone === "warn" && account.billing?.included && <span className="block font-normal text-slate-500">Included in your plan</span>}
+        </span>
+    );
 }
 
-export const TIER_LABEL: Record<string, string> = { standard: "Standard", agency: "Agency", agency_pro: "Agency Pro" };
+/** The plan's allowance by the name it is sold under; any channel can use it. */
+export const includedAccounts = (n: number) => `${n} LinkedIn ${n === 1 ? "account" : "accounts"}`;
+
+export const TIER_LABEL: Record<string, string> = { standard: "Standard", agency: "Agency", agency_pro: "Agency Pro", enterprise: "Enterprise" };

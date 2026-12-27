@@ -1,7 +1,7 @@
 import Request from "../../Request";
 
 // AIThreadDraft mirrors the backend models.AIThreadDraft: a suggested reply the
-// inbox agent drafted for an inbound human reply, awaiting human review.
+// inbox agent drafted for an inbound human reply. An automatic reply has a short cancellation window.
 export interface AIThreadDraft {
     id: string
     organization_id: string
@@ -16,6 +16,7 @@ export interface AIThreadDraft {
     in_reply_to: string
     body: string
     intent_class: string
+    automatic_reply?: "interested" | "details" | "meeting"
     confidence: number
     model: string
     status: "pending" | "approved" | "discarded"
@@ -23,18 +24,18 @@ export interface AIThreadDraft {
     updated_at: Date
 }
 
-// listAgentDrafts returns the org's pending inbox-agent drafts, newest first.
-export async function listAgentDrafts(signal?: AbortSignal): Promise<{ data: AIThreadDraft[] }> {
+// Fetch the open thread directly, even when the workspace has more than 100 pending drafts.
+export async function listAgentDrafts(threadId: string, signal?: AbortSignal): Promise<{ data: AIThreadDraft[] }> {
     return await Request<{ data: AIThreadDraft[] }>({
         method: "GET",
-        url: "/unibox/agent-drafts",
+        url: `/unibox/agent-drafts?thread_id=${encodeURIComponent(threadId)}`,
         authorization: true,
         signal,
     })
 }
 
 // approveAgentDraft sends the draft (optionally with an edited body) through the
-// normal reply path and marks it approved. Never sends until called.
+// normal reply path and marks it approved.
 export async function approveAgentDraft(id: string, body?: string): Promise<{ task_id: string }> {
     return await Request<{ task_id: string }>({
         method: "POST",

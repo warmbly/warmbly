@@ -28,7 +28,7 @@ type OrgAcquisition struct {
 	UTMContent     string    `json:"utm_content,omitempty"`
 	// PartnerClickID is the partner-program click the signup carried. It rides
 	// the signup to the new workspace and is stored apart from the channel
-	// (organization_partner_referrals), never in organization_acquisition.
+	// in the matching provider table, never in organization_acquisition.
 	PartnerClickID string `json:"partner_click_id,omitempty"`
 }
 
@@ -65,7 +65,7 @@ func (a OrgAcquisition) Normalize() OrgAcquisition {
 		UTMCampaign:    clampField(a.UTMCampaign),
 		UTMTerm:        clampField(a.UTMTerm),
 		UTMContent:     clampField(a.UTMContent),
-		PartnerClickID: NormalizeDubClickID(a.PartnerClickID),
+		PartnerClickID: NormalizePartnerClickID(a.PartnerClickID),
 	}
 }
 

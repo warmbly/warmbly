@@ -23,6 +23,8 @@ Use the editor's preview to see the block written for a built-in sample contact,
 
 A step's **Preview** shows each AI block as a marked slot for the sample contact. Pick one of the campaign's leads, or step through them with the arrows, to see the copy AI wrote for that lead with a soft highlight. A saved step writes a lead's blocks as soon as you preview them, the same as opening them on the step's [Review tab](./campaigns.mdx#review-before-sending), and costs the same as writing them at send time. That needs the **Use AI** and **Manage campaigns** permissions; without them each block stays a marked slot until the email sends. A lead with their own copy of the step is marked, with a link that opens it on the Review tab.
 
+On [iPhone and iPad](./mobile.mdx#edit-a-sequence), choose **Insert AI Block** from the email editor's insert menu to place a block at the cursor, and tap a block to edit its instruction. The editor shows each block as a marker. In the campaign's review, you can write the first email's AI copy ahead for the leads you choose. The app shows the server's estimate first, writes only the first email ahead, and keeps what it wrote if you stop.
+
 ## How it resolves at send time
 
 When the campaign sends to a contact, each AI variable in that email is generated for that contact just before tracking and signature are added, so the AI copy is tracked and styled like the rest of the email. The result is cached per contact and step: if a send is retried, the same snippet is reused instead of generating (and charging) again. Different contacts always get their own copy.

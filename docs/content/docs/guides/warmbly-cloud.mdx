@@ -9,6 +9,8 @@ description: "How a self-hosted instance already linked to Warmbly Cloud warms i
 
 This page is for a self-hosted instance that is already linked to Warmbly Cloud. A linked instance's enrolled mailboxes warm in the hosted pool, instead of only against the few other mailboxes on your server. Campaigns, contacts, the unibox, tracking and every stored message stay on your server. The cloud holds the credential of each SMTP/IMAP mailbox you enroll, the sign-in of any Google or Microsoft mailbox connected through it, and any redirect you choose to serve from it. It warms only mailboxes whose credential it holds.
 
+On [iPhone and iPad](./mobile.mdx#manage-domains-and-mailboxes), open **Mailbox setup > Store and cloud**. In the self-hosted workspace, choose **Warmbly Cloud** to review the link and manage mailbox participation. In the hosted workspace, **Linked instances** lists the self-hosted servers already using the pool.
+
 ## Good to know
 
 - Warmbly Cloud links no new self-hosted instances, on any plan. An instance asking for a connection code is refused with `pool_link_closed`, and approving a code on `app.warmbly.com/connect` is refused with the same code for every workspace.
@@ -223,7 +225,7 @@ The count can also hold below the target when the pool has fewer partners free f
 
 Paid workspaces are always served first. Borrowed partners are limited to mailboxes that have been healthy pool members for at least three days in a workspace in good standing, and only those may write back, so nothing unproven and nothing unsolicited ever reaches a paying mailbox. Every draw favours the inbox that has received the least for what it sent, so a paying mailbox in a thin tier is written to first rather than last. A linked mailbox that qualifies can also take one of the workspace's [Premium pool](./warmup.mdx#the-premium-pool) slots, on the same terms as a mailbox connected on the cloud. See [pools](./warmup.mdx#pools) for the full rule.
 
-Your instance shows which tier it is on in two places: the plan badge in the header reads **Cloud · Free** or, on a paid workspace, **Cloud · Regular** once the link is live, and **Settings > Warmbly Cloud** has a **Plan** section with how many mailboxes a free workspace keeps and what a paid plan adds: better deliverability, reputation protection, priority matching and no mailbox cap. On a free workspace its button opens the plan chooser on Warmbly Cloud's billing page for the workspace the instance is linked to; the instance itself bills nothing. On a paid workspace the same section links to that billing page to manage or cancel. On a free workspace the **Mailboxes** page says so only when the instance has mailboxes that are not in Cloud, which warm locally until the workspace subscribes.
+Your instance shows which tier it is on in two places: **Plan** in the workspace menu reads **Cloud · Free** or, on a paid workspace, **Cloud · Regular** once the link is live, and **Settings > Warmbly Cloud** has a **Plan** section with how many mailboxes a free workspace keeps and what a paid plan adds: better deliverability, reputation protection, priority matching and no mailbox cap. On a free workspace its button opens the plan chooser on Warmbly Cloud's billing page for the workspace the instance is linked to; the instance itself bills nothing. On a paid workspace the same section links to that billing page to manage or cancel. On a free workspace the **Mailboxes** page says so only when the instance has mailboxes that are not in Cloud, which warm locally until the workspace subscribes.
 
 The paid tier is the workspace's regular hosted plan, not a separate purchase: a workspace on Starter or above needs nothing extra, and its mailboxes can be connected on the cloud, through linked instances, or both. The Warmup plan is no longer sold; a workspace already on it keeps it, and counts as paid, for as long as it stays subscribed. See [billing](./billing.mdx#the-warmup-plan).
 
@@ -290,6 +292,21 @@ A [root redirect](./sending-domains.mdx#root-redirects) sends visitors to a send
 - Unlinking stops redirects using that connection, not redirects using another workspace's connection or a retained legacy link. Each one says so on your instance and can be moved back to it.
 
 See [serve it from Warmbly Cloud](./sending-domains.mdx#serve-it-from-warmbly-cloud) for how it looks on the sending domains page.
+
+</Fold>
+
+<Fold>
+
+## On iPhone and iPad
+
+On a self-hosted server, open **Mailbox setup > Store and cloud > Warmbly Cloud**.
+
+- **Enroll in Warmbly Cloud** moves a mailbox's warmup from your server to Cloud, after you confirm what Cloud will do with it. Campaigns keep sending from your server. Enrolling, changing Cloud warmup and bringing in mailboxes need the Manage mailboxes permission.
+- **Bring in mailboxes already connected there** lists mailboxes your Cloud workspace already warms. Search, select and review before connecting. **Stop after this one** stops a run between mailboxes. When no clear answer arrives, check **Mailboxes** before trying again. Bringing in mailboxes also needs an administrator of this server who can manage its settings and whose session verified a second factor.
+- **Disconnect this workspace** ends this workspace's link only. A connection shared by the whole server offers **Disconnect this server, all workspaces** instead, which ends it for every workspace on the server. Either one needs the same server administrator access. Warmbly Cloud no longer accepts new links, so neither can be connected again.
+- **Warmup settings** for a Cloud mailbox are sent to Cloud and kept there. See [warmup on iPhone and iPad](./warmup.mdx#mailboxes-warmbly-cloud-warms) for what Cloud accepts.
+
+The Cloud workspace's plan is shown read-only. If it has no room or no paid plan, Cloud may refuse new mailboxes, and plans are chosen on Warmbly Cloud, not in the app.
 
 </Fold>
 

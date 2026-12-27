@@ -35,6 +35,7 @@ type SocialAPI interface {
 	UpdateSocialAccount(ctx context.Context, externalID, id string, patch SocialAccountPatch, key string) (*SocialAccount, error)
 	PauseSocialAccount(ctx context.Context, externalID, id, key string) (*SocialAccount, error)
 	ResumeSocialAccount(ctx context.Context, externalID, id, key string) (*SocialAccount, error)
+	ResumeSocialInvites(ctx context.Context, externalID, id, key string) (*SocialAccount, error)
 	ResyncSocialAccount(ctx context.Context, externalID, id, key string) (*SocialAccount, error)
 	RemoveSocialAccount(ctx context.Context, externalID, id, key string) (*SocialAccount, error)
 
@@ -166,6 +167,10 @@ func (c *Client) ResumeSocialAccount(ctx context.Context, externalID, id, key st
 	return c.accountVerb(ctx, externalID, id, "resume", key)
 }
 
+func (c *Client) ResumeSocialInvites(ctx context.Context, externalID, id, key string) (*SocialAccount, error) {
+	return c.accountVerb(ctx, externalID, id, "resume-invites", key)
+}
+
 func (c *Client) ResyncSocialAccount(ctx context.Context, externalID, id, key string) (*SocialAccount, error) {
 	return c.accountVerb(ctx, externalID, id, "resync", key)
 }
@@ -241,8 +246,18 @@ func (c *Client) GetProfile(ctx context.Context, externalID, identifier, account
 }
 
 func (c *Client) CreateAction(ctx context.Context, externalID string, in ActionInput, key string) (*Action, error) {
+	// Older GraphKit versions ignore scheduling hints in the query but reject
+	// unknown JSON fields. Keep the action body and its single key compatible.
+	path := socialPath(externalID, "actions")
+	if in.SourceCampaignID != "" {
+		q := url.Values{"source_campaign_id": {in.SourceCampaignID}}
+		if in.FollowUp {
+			q.Set("follow_up", "true")
+		}
+		path += "?" + q.Encode()
+	}
 	var out Action
-	return ret(&out, c.send(ctx, http.MethodPost, socialPath(externalID, "actions"), in, key, &out))
+	return ret(&out, c.send(ctx, http.MethodPost, path, in, key, &out))
 }
 
 func (c *Client) GetAction(ctx context.Context, externalID, id string) (*Action, error) {

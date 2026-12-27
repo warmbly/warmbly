@@ -11,6 +11,9 @@ const (
 	LimitMin = 0
 	LimitMax = 5000
 
+	// PageLimitMax is the largest page a list serves when it has no lower maximum of its own.
+	PageLimitMax = 5000
+
 	CampaignDailyLimitMin = 3
 
 	// AppDirectoryPopularInstalls is how many workspaces must use a community
@@ -210,6 +213,10 @@ const (
 	// because a campaign whose every lead is refused must still end the pass
 	// rather than walk a million-row list.
 	CampaignPlacementCandidates = 200
+
+	// CampaignPlacementRuleShare bounds how much of that batch one provider
+	// rule's leads may take while they can be waiting for a mailbox: one part in this many.
+	CampaignPlacementRuleShare = 8
 
 	// CampaignRoutedCandidateChunk is how many ordered candidate leads one
 	// FindRoutedPairs pass hydrates and routes at a time. The ordered candidate

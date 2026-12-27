@@ -11,11 +11,39 @@ private extension ContactDetailTab {
     }
 }
 
-/// Contact 360 detail: a canvas header with avatar, hairline state chips and
-/// engagement tiles; swipeable section tabs below.
-/// Presence claim on `contact:<id>`; reloads on the contacts (and crm,
-/// for notes/deals) realtime pulse.
+/// Rebuilt per contact, member and workspace, so nothing loaded for one is shown under another.
 struct ContactDetailView: View {
+    @Environment(AppEnvironment.self) private var env
+    let contact: Contact
+    var listSubscribed: Bool?
+    var onUpdated: (Contact) -> Void = { _ in }
+    var onDeleted: (String) -> Void = { _ in }
+
+    init(
+        contact: Contact,
+        listSubscribed: Bool? = nil,
+        onUpdated: @escaping (Contact) -> Void = { _ in },
+        onDeleted: @escaping (String) -> Void = { _ in }
+    ) {
+        self.contact = contact
+        self.listSubscribed = listSubscribed
+        self.onUpdated = onUpdated
+        self.onDeleted = onDeleted
+    }
+
+    private var identity: String {
+        let owner = env.session.workspaceOwner
+        return "\(APIClient.originKey())|\(env.session.clientPreviewSignIn)|\(owner?.userID ?? "")|\(owner?.orgID ?? "")|\(contact.id)"
+    }
+
+    var body: some View {
+        ContactDetailContent(contact: contact, listSubscribed: listSubscribed, onUpdated: onUpdated, onDeleted: onDeleted)
+            .id(identity)
+    }
+}
+
+/// Header, tiles and section tabs; claims `contact:<id>` presence and reloads on the contacts (and crm) realtime pulse.
+private struct ContactDetailContent: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @Environment(\.closeDetail) private var closeDetail
@@ -23,8 +51,10 @@ struct ContactDetailView: View {
     @State private var store: ContactDetailStore
     @State private var categoryStore = ContactCategoryStore()
     @State private var tab: ContactDetailTab = .emails
+    @State private var showTools = false
     @State private var showEdit = false
     @State private var showOrganize = false
+    @State private var showResearch = false
     @State private var composing = false
     @State private var organizeCampaigns: [ContactMiniCampaign] = []
     @Environment(\.openURL) private var openURL
@@ -66,10 +96,14 @@ struct ContactDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarContent }
         .presenceResource(presenceKey)
-        .task { await store.refreshHeader(env.api) }
+        .task { await store.refreshHeader(env) }
         .task { await categoryStore.load(env.api) }
         .onChange(of: env.realtime.pulse(for: .contacts)) {
-            Task { await store.refreshHeader(env.api) }
+            Task { await store.refreshHeader(env) }
+        }
+        .onChange(of: ContactAccess.canView(env.session)) { _, allowed in
+            // A role change: what was loaded under the old role leaves the screen, and comes back on regaining it.
+            if allowed { store.accessRestored(); Task { await store.refreshHeader(env) } } else { store.clearForLostAccess() }
         }
         .onChange(of: listSubscribed) { _, subscribed in
             guard let subscribed, subscribed != (contact.subscribed != false) else { return }
@@ -77,6 +111,7 @@ struct ContactDetailView: View {
             updated.subscribed = subscribed
             store.applyLocal(updated)
         }
+        .navigationDestination(isPresented: $showTools) { ContactOperations(id: contact.id, contactName: contact.displayName) }
         .sheet(isPresented: $composing) {
             ComposeView(prefillTo: [contact.email ?? ""].filter { !$0.isEmpty })
         }
@@ -84,19 +119,22 @@ struct ContactDetailView: View {
             ContactBulkEditSheet(
                 ids: [contact.id],
                 categories: categoryStore.categories,
-                campaigns: organizeCampaigns,
+                campaigns: env.session.can(.viewCampaigns) ? organizeCampaigns : [],
                 loadCampaigns: {
-                    guard organizeCampaigns.isEmpty else { return }
-                    if let page: ListResponse<ContactMiniCampaign> = try? await env.api.get("campaigns", query: ["limit": "100"]) {
-                        organizeCampaigns = page.data
-                    }
+                    guard organizeCampaigns.isEmpty, env.session.can(.viewCampaigns) else { return }
+                    if let all = await ContactCampaignOptions.loadAll(env.api) { organizeCampaigns = all }
                 },
-                perform: { body in
-                    let _: [Contact] = try await env.api.patch("contacts", body: body)
-                    await store.refreshHeader(env.api)
+                count: 1,
+                onApplied: {
+                    // The sheet sent its own keyed PATCH; read the header back before telling the list.
+                    await store.refreshHeader(env)
+                    guard store.unavailable == nil else { return }
                     onUpdated(store.contact)
                 }
             )
+        }
+        .navigationDestination(isPresented: $showResearch) {
+            ContactResearchView(contactID: contact.id, contactName: contact.displayName)
         }
         .sheet(isPresented: $showEdit) {
             ContactEditSheet(
@@ -119,7 +157,30 @@ struct ContactDetailView: View {
 
     // MARK: Hero
 
+    @ViewBuilder
     private var hero: some View {
+        if let unavailable = store.unavailable
+            ?? (ContactAccess.canView(env.session) ? nil : "Your role can no longer see contacts in this workspace.") {
+            // Refused: nothing the list or an earlier read showed about this person stays on screen.
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Contact unavailable")
+                    .displayFont(24)
+                    .foregroundStyle(WTheme.ink)
+                Label(unavailable, systemImage: "lock")
+                    .font(.subheadline)
+                    .foregroundStyle(WTheme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.top, 6)
+            .padding(.bottom, 16)
+        } else {
+            readableHero
+        }
+    }
+
+    private var readableHero: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 14) {
                 avatar
@@ -160,10 +221,43 @@ struct ContactDetailView: View {
                 }
             }
             ResourceViewers(resource: presenceKey)
-            quickActions
+            if let issue = store.headerIssue {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(WTheme.warning)
+                    Text(issue)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(WTheme.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button("Retry") { Task { await store.refreshHeader(env) } }
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(minHeight: 44)
+                }
+            }
+            // Zero spacing here: the always-mounted booking loader adds its own gap only when a link shows.
+            VStack(alignment: .leading, spacing: 0) {
+                quickActions
+                // Hides itself until an eligible Calendly or Cal.com link is read; the sheet discloses what is sent before opening.
+                ContactBookingAction(contact: contact, topSpacing: 14)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if let engagement = contact.engagement {
                 ContactJourney(engagement: engagement)
                     .transition(.opacity.combined(with: .move(edge: .top)))
+                if let reads = engagement.readsOn, !reads.isEmpty {
+                    ContactReadsOnList(reads: reads)
+                }
+            }
+            if store.headerLoaded, contact.email?.isEmpty == false {
+                ContactVerificationCard(contact: contact) { await store.refreshHeader(env) }
+            }
+            // Shown once the detail read lands, so a list row without social fields never reads as "none".
+            if store.headerLoaded {
+                ContactSocialCard(store: store) { onUpdated($0) }
+                // First-touch attribution from the detail read only; a list row never stands in for it.
+                ContactAttributionCard(contact: contact)
             }
         }
         .padding(.horizontal, 20)
@@ -249,13 +343,13 @@ struct ContactDetailView: View {
 
     private var quickActions: some View {
         HStack(spacing: 8) {
-            if env.session.can(.accessUnibox), let email = contact.email, !email.isEmpty, contact.subscribed != false {
+            if env.session.canAct(.accessUnibox), !env.session.restricted, let email = contact.email, !email.isEmpty, contact.subscribed != false {
                 quickAction("Email", symbol: "envelope.fill") { composing = true }
             }
             if let phone = contact.phone?.filter({ $0.isNumber || $0 == "+" }), !phone.isEmpty, let url = URL(string: "tel:\(phone)") {
                 quickAction("Call", symbol: "phone.fill") { openURL(url) }
             }
-            if env.session.can(.manageContacts) {
+            if ContactAccess.canManage(env.session) {
                 quickAction("Campaign", symbol: "paperplane.fill") { showOrganize = true }
             }
             quickAction("Note", symbol: "square.and.pencil") {
@@ -289,12 +383,16 @@ struct ContactDetailView: View {
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
+                if ContactAccess.canView(env.session), store.unavailable == nil {
+                    Button("Contact tools", systemImage: "slider.horizontal.3") { showTools = true }
+                    Button("Research", systemImage: "sparkles") { showResearch = true }
+                }
                 Button {
-                    Task { await store.refreshHeader(env.api) }
+                    Task { await store.refreshHeader(env) }
                 } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
-                if env.session.can(.manageContacts) {
+                if ContactAccess.canManage(env.session), store.unavailable == nil {
                     Button {
                         showEdit = true
                     } label: {
@@ -323,6 +421,8 @@ struct ContactDetailView: View {
                 .tag(ContactDetailTab.deals)
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
+        // Regaining access reloads every section from scratch.
+        .id(ContactAccess.canView(env.session))
         .animation(.snappy, value: tab)
     }
 }

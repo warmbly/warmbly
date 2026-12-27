@@ -1,5 +1,5 @@
-// /events — the live platform event feed. Every realtime event pushed to
-// admin:platform lands here as it happens (fed by RealtimeManager through
+// /events: the live platform event feed. The server sends ids and states only,
+// for the event families the admin's role covers (fed by RealtimeManager through
 // the events ring buffer). Purely event-driven: no polling, no refetch.
 
 import { useMemo, useState } from "react";
@@ -194,7 +194,7 @@ export default function EventsPage() {
                         )}
                     </>
                 }
-                description="Every realtime event on the platform as it happens, mirrored from the org, user, and entity channels."
+                description="Platform activity your admin role covers, as it happens. Events carry ids and states, never mail content."
             >
                 <Button variant="outline" size="sm" onClick={() => setPaused(!paused)}>
                     {paused ? <Play /> : <Pause />}
@@ -253,7 +253,7 @@ export default function EventsPage() {
                             status === "refused"
                                 ? (refusalMessage(getRefusal()) ?? "The live event feed refused this session. Sign in again.")
                                 : events.length === 0
-                                  ? "Events appear here as platform activity happens. The connection status is shown above."
+                                  ? "Events appear here as activity your admin role covers happens. The connection status is shown above."
                                   : "Try a different filter or family chip."
                         }
                     />

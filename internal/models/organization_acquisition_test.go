@@ -113,8 +113,8 @@ func TestOrgAcquisitionEmpty(t *testing.T) {
 
 // The partner click rides the signup but never lands in the channel row.
 func TestOrgAcquisitionPartnerClick(t *testing.T) {
-	acq := OrgAcquisition{PartnerClickID: " cl1ck_ID-9 "}.Normalize()
-	if acq.PartnerClickID != "cl1ck_ID-9" || acq.Empty() {
+	acq := OrgAcquisition{PartnerClickID: " clk_cl1ck_ID-9 "}.Normalize()
+	if acq.PartnerClickID != "clk_cl1ck_ID-9" || acq.Empty() {
 		t.Fatalf("a valid click must survive and keep the signup non-empty: %+v", acq)
 	}
 	if !acq.Channel().Empty() {

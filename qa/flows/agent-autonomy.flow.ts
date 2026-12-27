@@ -1,0 +1,68 @@
+import { expect, test } from "../lib/proof.ts";
+
+test("workspace agent permissions and inbox rules", async ({ page, proof }) => {
+  await page.route("**/v1/auth/me", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), product_tour_completed_at: "2026-01-01T00:00:00Z" } });
+  });
+  await page.goto("/app/settings/workspace");
+  const mode = page.getByRole("button", { name: "Workspace mode" });
+  await expect(mode).toBeVisible();
+  await mode.scrollIntoViewIfNeeded();
+  await proof.chapter("Agent access", "Set a workspace policy, then narrow one agent’s access");
+  await mode.click();
+  await page.getByText("Autonomous", { exact: true }).click();
+  const compose = page.getByRole("switch", { name: "Send new messages" });
+  await expect(compose).toBeChecked();
+  await compose.click();
+  await expect(mode).toHaveText("Custom");
+  const save = page.getByRole("button", { name: "Save agent settings" });
+  await save.click();
+  await expect(page.getByText("Agent settings saved")).toBeVisible();
+  await page.reload();
+  await expect(compose).not.toBeChecked();
+  await expect(page.getByRole("switch", { name: "Reply to threads" })).toBeChecked();
+  await compose.scrollIntoViewIfNeeded();
+  await proof.shot("workspace-agent-permissions", { caption: "Saved permissions allow replies and keep new conversations under review" });
+  await page.getByRole("button", { name: "Permissions for" }).click();
+  await page.getByRole("menuitem", { name: "Inbox agent" }).click();
+  const crm = page.getByRole("switch", { name: "Organize inbox and CRM" });
+  if (!(await crm.isChecked())) await page.getByRole("button", { name: "Use workspace defaults" }).click();
+  await crm.click();
+  await save.click();
+  await expect(page.getByText("Agent settings saved")).toBeVisible();
+  await page.getByRole("button", { name: "Pause agents" }).click();
+  const resume = page.getByRole("button", { name: "Resume agents" });
+  await expect(resume).toBeVisible();
+  await proof.shot("agent-paused", { caption: "Emergency pause with saved permissions intact" });
+  await resume.click();
+  await expect(page.getByRole("button", { name: "Pause agents" })).toBeVisible();
+  const drafts = page.getByRole("switch", { name: "Draft replies for me" });
+  if (!(await drafts.isChecked())) await drafts.click();
+  await page.getByRole("button", { name: "Set up rules" }).click();
+  await page.getByRole("textbox", { name: "Booking link", exact: true }).scrollIntoViewIfNeeded();
+  await proof.shot("inbox-reply-rules", { caption: "Separate reply rules for interest, details and booking requests" });
+
+  await page.goto("/app/settings/ai-skills");
+  const outreach = page.getByRole("button", { name: /Campaign outreach/ });
+  await expect(outreach).toBeVisible();
+  await proof.chapter("Workspace skills", "Choose a built-in playbook and adapt its instructions");
+  await outreach.click();
+  const editor = page.getByRole("dialog", { name: "Skill editor" });
+  await expect(editor.getByRole("textbox", { name: "Playbook" })).toHaveValue(/validate_campaign/);
+  await proof.shot("outreach-playbook", { caption: "Editable outreach instructions shared with agents" });
+  await editor.getByRole("button", { name: "Close skill editor" }).click();
+  await expect(editor).not.toBeVisible();
+
+  await page.goto("/app/campaigns/dddd0d00-0000-0000-0000-000000000001/preferences");
+  const limit = page.getByLabel("Maximum leads per company", { exact: true });
+  await limit.scrollIntoViewIfNeeded();
+  await proof.chapter("Campaign limits", "Set a company limit and skip earlier outreach");
+  await limit.fill("1");
+  await limit.blur();
+  await expect(limit).toHaveValue("1");
+  const skip = page.getByRole("switch", { name: "Skip leads contacted by other campaigns" });
+  if (!(await skip.isChecked())) await skip.click();
+  await expect(skip).toBeChecked();
+  await proof.shot("campaign-company-limit", { caption: "One person per company and prior outreach excluded" });
+});

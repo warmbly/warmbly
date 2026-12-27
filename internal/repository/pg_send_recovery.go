@@ -354,7 +354,12 @@ func (r *taskRepository) ApplySendResult(ctx context.Context, result models.Send
 			return err
 		}
 	}
-	if _, err = tx.Exec(ctx, `UPDATE tasks SET send_result_state = $2, send_result_evidence = $3 WHERE id = $1`, result.TaskID, state, evidence); err != nil {
+	var sentAt *time.Time
+	if state == "sent" && !result.SentAt.IsZero() {
+		sentAt = &result.SentAt
+	}
+	if _, err = tx.Exec(ctx, `UPDATE tasks SET send_result_state = $2, send_result_evidence = $3,
+		confirmed_sent_at = COALESCE(confirmed_sent_at, $4) WHERE id = $1`, result.TaskID, state, evidence, sentAt); err != nil {
 		return err
 	}
 	var effects []func(context.Context)

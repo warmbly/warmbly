@@ -26,6 +26,7 @@ struct AppSidebar: View {
     let onCollapse: () -> Void
 
     @Environment(AppEnvironment.self) private var env
+    @Environment(\.commandShell) private var commandShell
     @Namespace private var activeNS
 
     var body: some View {
@@ -48,6 +49,9 @@ struct AppSidebar: View {
                 }
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
+                    if let openSearch = commandShell.openSearch {
+                        searchRow(openSearch)
+                    }
                     ForEach(sections) { section in
                         if let title = section.title {
                             Text(title)
@@ -72,6 +76,35 @@ struct AppSidebar: View {
         .background(WTheme.canvas.ignoresSafeArea())
         .animation(.spring(response: 0.32, dampingFraction: 0.82), value: selection)
         .sensoryFeedback(.selection, trigger: selection)
+    }
+
+    /// Search over pages, tools and settings, the touch twin of Command-K.
+    private func searchRow(_ open: @escaping @MainActor () -> Void) -> some View {
+        Button { open() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(WTheme.inkSecondary)
+                    .frame(width: 24)
+                Text("Search")
+                    .font(.system(size: 15))
+                    .foregroundStyle(WTheme.inkSecondary)
+                Spacer(minLength: 4)
+                Text("\u{2318}K")
+                    .font(.system(size: 12.5, weight: .medium).monospaced())
+                    .foregroundStyle(WTheme.inkTertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(WTheme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(TapScaleStyle())
+        .hoverEffect(.highlight)
+        .padding(.bottom, 6)
+        .accessibilityLabel("Search")
+        .accessibilityHint("Find a page, tool or setting")
     }
 
     private func row(_ item: AppSidebarItem) -> some View {

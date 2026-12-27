@@ -59,7 +59,7 @@ type Grants interface {
 	GrantFor(ctx context.Context, orgID uuid.UUID, provider, domain string) (*models.DomainGrant, error)
 	GrantFromVendor(ctx context.Context, orgID, userID uuid.UUID, provider, domain, admin string, owned []string) (*models.DomainGrant, *errx.Error)
 	// BrokeredGrant records the grant a mailbox connects through once its vendor mints its tokens or consented the app.
-	BrokeredGrant(ctx context.Context, orgID, userID uuid.UUID, provider, address string) (*models.DomainGrant, *errx.Error)
+	BrokeredGrant(ctx context.Context, orgID, userID, connectionID uuid.UUID, provider, address string) (*models.DomainGrant, *errx.Error)
 }
 
 // Importer starts a background import of picked mailboxes.
@@ -338,18 +338,23 @@ func (s *Service) List(ctx context.Context, orgID uuid.UUID) ([]models.VendorCon
 
 // Delete forgets the key. Mailboxes it brought in stay, without automatic reconnects.
 func (s *Service) Delete(ctx context.Context, orgID, id uuid.UUID) *errx.Error {
-	if c, xerr := s.get(ctx, orgID, id); xerr != nil {
+	c, xerr := s.get(ctx, orgID, id)
+	if xerr != nil {
 		return xerr
-	} else if c.Vendor == mailvendor.VendorGraphKit {
-		if xerr := s.unlinkGraphKit(ctx, orgID); xerr != nil {
+	}
+	if c.Vendor == mailvendor.VendorGraphKit {
+		if xerr := s.unlinkGraphKit(ctx, c); xerr != nil {
 			return xerr
 		}
 	}
-	ok, err := s.repo.Delete(ctx, orgID, id)
+	ok, err := s.repo.Delete(ctx, c)
 	if err != nil {
 		return errx.InternalError()
 	}
 	if !ok {
+		if c.GraphKitAccount {
+			return errx.New(errx.Conflict, "The GraphKit connection changed. Refresh your vendor accounts before unlinking it.")
+		}
 		return errx.ErrNotFound
 	}
 	s.forget(id)
@@ -393,11 +398,11 @@ func (s *Service) client(ctx context.Context, c *models.VendorConnection) (mailv
 		if c.Status != "active" {
 			return nil, vendorError(graphKitLabel, mailvendor.ErrUnauthorized)
 		}
-		api, err := s.linkedAPI(ctx, c.OrganizationID)
-		if err != nil || api == nil {
+		client, err := s.linkedClient(ctx, c)
+		if err != nil {
 			return nil, errGraphKitUnavailable
 		}
-		return linkedClient{api: api, ext: graphKitExt(c.OrganizationID)}, nil
+		return client, nil
 	}
 	sealed, open, xerr := s.keyOf(ctx, c)
 	if xerr != nil {
@@ -601,11 +606,12 @@ func (s *Service) Pictures(ctx context.Context, orgID, id uuid.UUID) (map[string
 
 // ImportInput picks mailboxes from a vendor account.
 type ImportInput struct {
-	NewOnly     bool                        `json:"new_only"`
-	AllNonAdmin bool                        `json:"all_non_admin"`
-	MailboxIDs  []string                    `json:"mailbox_ids"`
-	All         bool                        `json:"all"`
-	Options     models.MailboxImportOptions `json:"options"`
+	CanWriteEmails bool                        `json:"-"`
+	NewOnly        bool                        `json:"new_only"`
+	AllNonAdmin    bool                        `json:"all_non_admin"`
+	MailboxIDs     []string                    `json:"mailbox_ids"`
+	All            bool                        `json:"all"`
+	Options        models.MailboxImportOptions `json:"options"`
 	// SkipConnected leaves out a mailbox already in the workspace even when it is named; set by a caller
 	// acting for someone who is not a member, never from a request body.
 	SkipConnected bool `json:"-"`
@@ -688,7 +694,8 @@ func (s *Service) ImportPicked(ctx context.Context, orgID, userID, id uuid.UUID,
 	}
 	imp, xerr := s.importer.CreateFromList(ctx, mailboximport.ListInput{
 		OrgID: orgID, UserID: userID, Source: "vendor", Vendor: c.Vendor, Label: c.Label, Rows: rows, Options: in.Options,
-		NewOnly: in.NewOnly || in.AllNonAdmin,
+		CanWriteEmails: in.CanWriteEmails,
+		NewOnly:        in.NewOnly || in.AllNonAdmin,
 	})
 	return imp, emails, xerr
 }

@@ -11,6 +11,8 @@ export interface DateRange {
 }
 
 export interface CampaignSummary {
+    external_replies?: number
+    total_responses?: number
     total_contacts: number
     emails_sent: number
     emails_pending: number

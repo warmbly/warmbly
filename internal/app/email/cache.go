@@ -61,7 +61,7 @@ func (s *emailService) takeOnboardingState(ctx context.Context, state string) (*
 
 // OAuthReturnOrigin reads routing metadata without consuming the single-use state.
 func (s *emailService) OAuthReturnOrigin(ctx context.Context, state string) string {
-	if s.r == nil || !IsWebState(state) {
+	if s.r == nil || (!IsWebState(state) && !IsNativeState(state)) {
 		return ""
 	}
 	raw, err := s.r.Get(ctx, onboardingStateKey(state)).Bytes()

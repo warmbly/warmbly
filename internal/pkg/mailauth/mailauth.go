@@ -49,6 +49,13 @@ var revokedGrantCodes = map[string]bool{
 	"login_required":       true,
 }
 
+// adminApprovalCodes are Google's refusals while a Workspace administrator has not allowed the app, or has blocked it.
+// The grant is intact, so the refresh works again once they do.
+var adminApprovalCodes = map[string]bool{
+	"access_not_configured": true,
+	"admin_policy_enforced": true,
+}
+
 // TokenFailure is a classified token-endpoint refusal, carrying the provider's
 // own words so the caller can log why a mailbox was disconnected.
 type TokenFailure struct {
@@ -66,6 +73,11 @@ func (f TokenFailure) Refused() bool { return f.Verdict != TokenNotRefused }
 
 // Revoked reports whether the grant is finished and only re-consent restores it.
 func (f TokenFailure) Revoked() bool { return f.Verdict == TokenRevoked }
+
+// NeedsAdminApproval reports whether the refusal lasts until a Workspace administrator allows the app.
+func (f TokenFailure) NeedsAdminApproval() bool {
+	return f.Verdict == TokenRefusedNow && f.Status != http.StatusTooManyRequests && f.Status < 500 && adminApprovalCodes[f.ErrorCode]
+}
 
 // ClassifyTokenError inspects err and anything it wraps for a token endpoint
 // refusal. Anything it cannot positively read as a dead grant is transient:
