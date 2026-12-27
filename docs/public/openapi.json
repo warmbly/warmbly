@@ -4076,6 +4076,16 @@
               }
             }
           },
+          "409": {
+            "description": "mailbox_credentials_missing: the mailbox has no stored credentials. Update them to connect it again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limited.",
             "content": {
@@ -4859,6 +4869,155 @@
         }
       }
     },
+    "/campaigns/sender-capacity": {
+      "get": {
+        "operationId": "campaigns_sender_capacity",
+        "summary": "Get sender capacity",
+        "description": "Daily usage, competing campaigns and the next estimated sends for shared mailboxes. Pass account_id for one mailbox, campaign_id for a campaign's pool, or both for one mailbox in that pool. With campaign_id the forecast assumes the campaign is active. Nothing is saved. Scope READ_CAMPAIGNS, org permission view_campaigns.",
+        "tags": [
+          "campaigns"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": false,
+            "description": "A mailbox. Required unless campaign_id is sent.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "campaign_id",
+            "in": "query",
+            "required": false,
+            "description": "A campaign. Required to preview a settings change.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "required": false,
+            "description": "Preview this value without saving it. Needs campaign_id.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "high",
+                "normal",
+                "low"
+              ]
+            }
+          },
+          {
+            "name": "allocation_mode",
+            "in": "query",
+            "required": false,
+            "description": "Preview this value without saving it. Needs campaign_id.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "smart",
+                "weighted",
+                "reserved"
+              ]
+            }
+          },
+          {
+            "name": "allocation_weight",
+            "in": "query",
+            "required": false,
+            "description": "Preview this value without saving it. Needs campaign_id.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "reserved_slots",
+            "in": "query",
+            "required": false,
+            "description": "Preview this value without saving it. Needs campaign_id.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Capacity per mailbox.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SenderCapacity"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Neither account_id nor campaign_id was sent, a preview has no campaign_id, or an allocation value is out of range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The mailbox or campaign is not in the caller's workspace or grants, or the mailbox is not in the campaign's pool.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/campaigns/{id}": {
       "get": {
         "operationId": "campaigns_get",
@@ -4960,7 +5119,7 @@
       "patch": {
         "operationId": "campaigns_update",
         "summary": "Update a campaign",
-        "description": "Patch any subset of campaign fields. Omitted fields are unchanged. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
+        "description": "Patch any subset of campaign fields. Omitted fields are unchanged. Scope WRITE_CAMPAIGNS, org permission manage_campaigns. A status other than paused or draft also needs scope SEND_CAMPAIGNS and org permission send_campaigns, unless it repeats the campaign's current status. When that repeat is the only field sent, nothing is written and the campaign is returned.",
         "tags": [
           "campaigns"
         ],
@@ -5025,7 +5184,7 @@
             }
           },
           "403": {
-            "description": "Forbidden.",
+            "description": "Forbidden, including a status change that needs SEND_CAMPAIGNS or send_campaigns.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7070,6 +7229,326 @@
           },
           "409": {
             "description": "expected_hold no longer matches: a different live hold (lead_hold_changed), or the lead is waiting for review or a send outcome (lead_hold_not_resumable). Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/campaigns/{id}/leads/bulk/external-reply": {
+      "post": {
+        "operationId": "campaigns_bulk_mark_external_reply",
+        "summary": "Record external replies in bulk",
+        "description": "Record that up to 500 leads of one campaign replied outside Warmbly. The whole selection is checked first, so an invalid one writes nothing. A lead holds one current external reply per campaign, so a retry changes nothing. Scopes WRITE_CAMPAIGNS and BULK_CAMPAIGNS, org permission manage_campaigns.",
+        "tags": [
+          "campaigns"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkExternalReplyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Records written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalReplyChangeResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden, including stop_scope all_active from a member restricted to selected resources.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The campaign is not the caller's, or a contact is not a lead of it. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/campaigns/{id}/leads/{contactId}/external-reply": {
+      "post": {
+        "operationId": "campaigns_mark_external_reply",
+        "summary": "Record an external reply",
+        "description": "Record that a lead replied outside Warmbly, and optionally stop their follow-ups. Only this campaign is credited, and the email reply workflow does not run. A lead holds one current external reply per campaign, so a retry changes nothing. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
+        "tags": [
+          "campaigns"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "contactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalReplyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Records written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalReplyChangeResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden, including stop_scope all_active from a member restricted to selected resources.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The campaign is not the caller's, or a contact is not a lead of it. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/campaigns/{id}/leads/{contactId}/external-reply/{replyId}": {
+      "delete": {
+        "operationId": "campaigns_undo_external_reply",
+        "summary": "Undo an external reply",
+        "description": "Undo a recorded reply and lift only the pauses it still owns. Repeating it changes zero records. Scope WRITE_CAMPAIGNS, org permission manage_campaigns.",
+        "tags": [
+          "campaigns"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "contactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "replyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Records undone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalReplyChangeResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden, including undoing an all_active reply from a member restricted to selected resources.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The campaign is not the caller's, or a contact is not a lead of it. Nothing was written.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9902,6 +10381,15 @@
                     "expires_at": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "session_id": {
+                      "type": "string",
+                      "description": "The link session, for a client that completes the link without the browser return."
+                    },
+                    "mailbox_link_account": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Present for a mailbox-only link. Send it with session_id to POST /emails/vendors/graphkit/link/complete."
                     }
                   }
                 }
@@ -27456,7 +27944,7 @@
       "get": {
         "operationId": "ai_tools_list",
         "summary": "List agent tools",
-        "description": "The AI tool registry filtered to what the caller's credentials allow. Needs `AI_AGENT` for keys and OAuth tokens, or `use_ai` for dashboard members. `format=openai` (aliases `hermes`, `functions`) returns OpenAI function-calling objects; the default returns `{name, description, input_schema}` per tool. Send-class tools are never listed.",
+        "description": "The AI tool registry filtered to what the caller's credentials allow. Needs `AI_AGENT` for keys and OAuth tokens, or `use_ai` for dashboard members. `format=openai` (aliases `hermes`, `functions`) returns OpenAI function-calling objects; the default returns `{name, description, input_schema, execution, risk}` per tool. Dedicated send tools are listed only for a workspace member's API key or OAuth token with `SEND_CAMPAIGNS` that the workspace's agent permissions allow. Write tools accept `agent_request_id` and `agent_dry_run`.",
         "tags": [
           "ai"
         ],
@@ -27498,7 +27986,7 @@
                       "type": "array",
                       "items": {
                         "type": "object",
-                        "description": "One tool, shaped by `format`."
+                        "description": "One tool, shaped by `format`. In the default format `execution` is `automatic`, `paused` or `blocked`, the workspace's current decision for this caller, and `risk` is `read`, `write` or `send`."
                       }
                     }
                   }
@@ -27553,7 +28041,7 @@
       "post": {
         "operationId": "ai_tools_call",
         "summary": "Execute an agent tool",
-        "description": "Runs one registry tool. The request body is the tool's JSON argument object (empty body = no arguments). Needs `AI_AGENT` for keys and OAuth tokens, or `use_ai` for dashboard members, and each tool enforces its own permission; send-class tools are never callable here.",
+        "description": "Runs one registry tool. The request body is the tool's JSON argument object (empty body = no arguments). Needs `AI_AGENT` for keys and OAuth tokens, or `use_ai` for dashboard members, and each tool enforces its own permission; a dedicated send tool the caller may not use answers 404. A write also accepts `agent_request_id`, a UUID that protects a retry, and `agent_dry_run` to check permission without executing.",
         "tags": [
           "ai"
         ],
@@ -27649,7 +28137,7 @@
             }
           },
           "404": {
-            "description": "Unknown tool.",
+            "description": "Unknown tool, or a send tool this caller may not use.",
             "content": {
               "application/json": {
                 "schema": {
@@ -30000,6 +30488,15 @@
                     "expires_at": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "session_id": {
+                      "type": "string",
+                      "description": "The link session, for a client that completes the link without the browser return."
+                    },
+                    "mailbox_link_account": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "Present for a mailbox-only link. Send it with session_id to POST /emails/vendors/graphkit/link/complete."
                     }
                   }
                 }
@@ -41773,7 +42270,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ContactCampaignState"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -46601,7 +47109,7 @@
       "get": {
         "operationId": "unibox_list_agent_drafts",
         "summary": "List agent drafts",
-        "description": "List agent drafts. Scope READ_UNIBOX, org permission access_unibox.",
+        "description": "The workspace's pending inbox agent drafts, newest first, at most 100. Scope READ_UNIBOX, org permission access_unibox.",
         "tags": [
           "unibox"
         ],
@@ -46616,7 +47124,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AIThreadDraft"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -46671,7 +47190,18 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "query",
+            "required": false,
+            "description": "Only drafts on this conversation.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/unibox/compose/candidates": {
@@ -48200,6 +48730,36 @@
                   },
                   "ramp_ceiling": {
                     "type": "integer"
+                  },
+                  "priority": {
+                    "type": "string",
+                    "description": "The campaign's claim on mailboxes it shares with other campaigns. Breaks ties and sets automatic weights. Defaults to normal. Unsent comes from campaign_id's campaign.",
+                    "enum": [
+                      "high",
+                      "normal",
+                      "low"
+                    ]
+                  },
+                  "allocation_mode": {
+                    "type": "string",
+                    "description": "How each shared mailbox's day is split between campaigns. Defaults to smart. Unsent comes from campaign_id's campaign.",
+                    "enum": [
+                      "smart",
+                      "weighted",
+                      "reserved"
+                    ]
+                  },
+                  "allocation_weight": {
+                    "type": "integer",
+                    "description": "Weight for weighted sharing. 0, the default, picks 20, 10 or 5 from a high, normal or low priority. Unsent comes from campaign_id's campaign.",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "reserved_slots": {
+                    "type": "integer",
+                    "description": "Sends a day held for this campaign on each mailbox when capacity allows. Defaults to 0. Unsent comes from campaign_id's campaign.",
+                    "minimum": 0,
+                    "maximum": 1000
                   }
                 }
               }
@@ -66212,6 +66772,114 @@
         }
       }
     },
+    "/social/accounts/{id}/capacity": {
+      "get": {
+        "operationId": "social_account_capacity",
+        "summary": "Get a social account's capacity",
+        "description": "Limits and usage per action, estimates per campaign and upcoming actions. Pass campaign_id for a saved campaign attached to the account to compare today's split with and without launching it; the live queue is unchanged. A preview returns empty lists when the account is unavailable, or when the campaign has no saved steps on its channel and no outstanding actions. Scopes READ_SOCIAL and READ_CAMPAIGNS, org permissions manage_emails and view_campaigns.",
+        "tags": [
+          "social"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "campaign_id",
+            "in": "query",
+            "required": false,
+            "description": "A saved campaign to preview.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account's capacity.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialCapacity"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed id or campaign_id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: missing scope or member permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "social_unavailable: the instance has no GraphKit connection, or social accounts are unavailable right now (Retry-After when sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/social/accounts/{id}/pause": {
       "post": {
         "operationId": "social_pause_account",
@@ -69472,7 +70140,7 @@
       "post": {
         "operationId": "campaigns_bulk_start",
         "summary": "Bulk start campaigns",
-        "description": "Starts up to 100 campaigns, each through the same checks as starting one. A campaign that cannot start (for example `list_bounce_risk`, `social_step_incomplete`, or the workspace's active campaign limit) answers in its own row and the others still start. Each started campaign is audited and fires its webhook as a single start does. Scope SEND_CAMPAIGNS or BULK_CAMPAIGNS, org permission send_campaigns.",
+        "description": "Starts up to 100 campaigns, each through the same checks as starting one. A campaign that cannot start (for example `list_bounce_risk`, `social_step_incomplete`, or the workspace's active campaign limit) answers in its own row and the others still start. Each started campaign is audited and fires its webhook as a single start does. Scope SEND_CAMPAIGNS and BULK_CAMPAIGNS, org permission send_campaigns.",
         "tags": [
           "campaigns"
         ],
@@ -69584,7 +70252,7 @@
       "post": {
         "operationId": "campaigns_bulk_stop",
         "summary": "Bulk stop campaigns",
-        "description": "Stops up to 100 campaigns, each through the same path as stopping one. Stopping sets a state, so a retry converges on the same result. Scope SEND_CAMPAIGNS or BULK_CAMPAIGNS, org permission send_campaigns.",
+        "description": "Stops up to 100 campaigns, each through the same path as stopping one. Stopping sets a state, so a retry converges on the same result. Scopes SEND_CAMPAIGNS and BULK_CAMPAIGNS with org permission send_campaigns, or WRITE_CAMPAIGNS and BULK_CAMPAIGNS with org permission manage_campaigns.",
         "tags": [
           "campaigns"
         ],
@@ -69691,7 +70359,7 @@
       "post": {
         "operationId": "campaigns_bulk_delete",
         "summary": "Bulk delete campaigns",
-        "description": "Permanently deletes up to 100 campaigns, each through the same path as deleting one. A campaign already deleted answers `not_found` in its row, so a retry is safe. Scope WRITE_CAMPAIGNS or BULK_CAMPAIGNS, org permission manage_campaigns.",
+        "description": "Permanently deletes up to 100 campaigns, each through the same path as deleting one. A campaign already deleted answers `not_found` in its row, so a retry is safe. Scope WRITE_CAMPAIGNS and BULK_CAMPAIGNS, org permission manage_campaigns.",
         "tags": [
           "campaigns"
         ],
@@ -72165,6 +72833,16 @@
             "type": "boolean",
             "description": "When someone on a company domain replies, stop the leads on that domain that already received an email from the receiving mailbox, or one whose Reply-To names it, before the reply arrived. A lead not yet emailed that way keeps going. Shared freemail domains never count as a company. Defaults to false."
           },
+          "exclude_contacted": {
+            "type": "boolean",
+            "description": "Skip contacts reached or reserved in another campaign in this workspace. Defaults to false."
+          },
+          "max_per_company": {
+            "type": "integer",
+            "description": "Most distinct people reached per company, across this workspace's campaign email and social history. 0, the default, is off.",
+            "minimum": 0,
+            "maximum": 10000
+          },
           "open_tracking": {
             "type": "boolean"
           },
@@ -72182,6 +72860,16 @@
           },
           "risky_emails": {
             "type": "boolean"
+          },
+          "unsubscribe_mode": {
+            "type": "string",
+            "description": "The opt-out line in the email body: inherit (the default) follows the workspace setting, text or link sets its form, off leaves it out.",
+            "enum": [
+              "inherit",
+              "text",
+              "link",
+              "off"
+            ]
           },
           "cc": {
             "type": "array",
@@ -72311,6 +72999,11 @@
             "type": "integer",
             "description": "Server-managed current ramp level."
           },
+          "ramp_level_date": {
+            "type": "string",
+            "description": "When ramp_level was last set. Server-managed.",
+            "format": "date-time"
+          },
           "esp_match_mode": {
             "type": "string",
             "enum": [
@@ -72319,12 +73012,35 @@
               "strict"
             ]
           },
+          "esp_rules": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CampaignESPRules"
+              }
+            ],
+            "description": "Rules per recipient provider, over esp_match_mode. An empty object when none are set."
+          },
           "max_new_leads_per_day": {
             "type": "integer",
             "description": "0 = unlimited."
           },
           "prioritize_new_leads": {
             "type": "boolean"
+          },
+          "entry_delay_minutes": {
+            "type": "integer",
+            "description": "Holds a contact's first email this long after they entered the campaign. 0, the default, sends as soon as the schedule and mailbox limits allow. Follow-up spacing is each step's wait_after.",
+            "minimum": 0,
+            "maximum": 129600
+          },
+          "continuous": {
+            "type": "boolean",
+            "description": "Keep the campaign active when it runs out of leads, waiting for new ones instead of finishing. Defaults to false."
+          },
+          "idle_since": {
+            "type": "string",
+            "description": "When a continuous campaign ran out of leads. Present only while it waits for more.",
+            "format": "date-time"
           },
           "tracking_domain": {
             "type": "string"
@@ -72361,6 +73077,98 @@
           "step_order_locked": {
             "type": "boolean",
             "description": "Present only on GET /campaigns/{id}, and left out when it could not be read: true while any step has a sent or reserved send, when PATCH /campaigns/{id}/steps/reorder refuses with step_order_started. A reservation walked back after a failed send no longer counts. While the campaign status is active, reorder refuses with step_order_campaign_active whatever this flag says."
+          },
+          "utm_tracking": {
+            "type": "boolean",
+            "description": "Tag every link with utm_source, utm_medium, utm_campaign and a per-link utm_content at send time. Values already on a link are kept. Defaults to false."
+          },
+          "utm_source": {
+            "type": "string",
+            "description": "Empty means the default, warmbly.",
+            "maxLength": 128
+          },
+          "utm_medium": {
+            "type": "string",
+            "description": "Empty means the default, email.",
+            "maxLength": 128
+          },
+          "utm_campaign": {
+            "type": "string",
+            "description": "Empty means the default, the campaign name as a slug.",
+            "maxLength": 128
+          },
+          "priority": {
+            "type": "string",
+            "description": "The campaign's claim on mailboxes it shares with other campaigns. Breaks ties and sets automatic weights. Defaults to normal.",
+            "enum": [
+              "high",
+              "normal",
+              "low"
+            ]
+          },
+          "allocation_mode": {
+            "type": "string",
+            "description": "How each shared mailbox's day is split between campaigns. Defaults to smart.",
+            "enum": [
+              "smart",
+              "weighted",
+              "reserved"
+            ]
+          },
+          "allocation_weight": {
+            "type": "integer",
+            "description": "Weight for weighted sharing. 0, the default, picks 20, 10 or 5 from a high, normal or low priority.",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "reserved_slots": {
+            "type": "integer",
+            "description": "Sends a day held for this campaign on each mailbox when capacity allows. Defaults to 0.",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "guardrail_enabled": {
+            "type": "boolean",
+            "description": "Pause the campaign automatically when a guardrail rate is breached."
+          },
+          "guardrail_bounce_rate_max": {
+            "type": "number",
+            "description": "Pause at or above this bounce rate, as a percentage. 0 turns the rule off.",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "guardrail_complaint_rate_max": {
+            "type": "number",
+            "description": "Pause at or above this complaint rate, as a percentage. 0 turns the rule off.",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "guardrail_reply_rate_min": {
+            "type": "number",
+            "description": "Pause below this reply rate, as a percentage. 0 turns the rule off.",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "guardrail_min_sample": {
+            "type": "integer",
+            "description": "Sends needed before a rate is judged.",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "guardrail_window_days": {
+            "type": "integer",
+            "description": "Days the rates are measured over.",
+            "minimum": 0,
+            "maximum": 365
+          },
+          "guardrail_tripped_at": {
+            "type": "string",
+            "description": "When a guardrail last paused the campaign. Cleared when it is started again.",
+            "format": "date-time"
+          },
+          "guardrail_reason": {
+            "type": "string",
+            "description": "Why the guardrail paused the campaign. Absent when none did."
           }
         }
       },
@@ -72406,6 +73214,16 @@
             "type": "boolean",
             "description": "When someone on a company domain replies, stop the leads on that domain that already received an email from the receiving mailbox, or one whose Reply-To names it, before the reply arrived. A lead not yet emailed that way keeps going. Shared freemail domains never count as a company. Defaults to false."
           },
+          "exclude_contacted": {
+            "type": "boolean",
+            "description": "Skip contacts reached or reserved in another campaign in this workspace. Defaults to false."
+          },
+          "max_per_company": {
+            "type": "integer",
+            "description": "Most distinct people reached per company, across this workspace's campaign email and social history. 0, the default, is off.",
+            "minimum": 0,
+            "maximum": 10000
+          },
           "open_tracking": {
             "type": "boolean"
           },
@@ -72423,6 +73241,16 @@
           },
           "risky_emails": {
             "type": "boolean"
+          },
+          "unsubscribe_mode": {
+            "type": "string",
+            "description": "The opt-out line in the email body: inherit (the default) follows the workspace setting, text or link sets its form, off leaves it out.",
+            "enum": [
+              "inherit",
+              "text",
+              "link",
+              "off"
+            ]
           },
           "cc": {
             "type": "array",
@@ -72534,12 +73362,30 @@
               "strict"
             ]
           },
+          "esp_rules": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CampaignESPRules"
+              }
+            ],
+            "description": "Rules per recipient provider, over esp_match_mode. Defaults to {}."
+          },
           "max_new_leads_per_day": {
             "type": "integer",
             "description": "0 = unlimited."
           },
           "prioritize_new_leads": {
             "type": "boolean"
+          },
+          "entry_delay_minutes": {
+            "type": "integer",
+            "description": "Holds a contact's first email this long after they entered the campaign. 0, the default, sends as soon as the schedule and mailbox limits allow. Follow-up spacing is each step's wait_after.",
+            "minimum": 0,
+            "maximum": 129600
+          },
+          "continuous": {
+            "type": "boolean",
+            "description": "Keep the campaign active when it runs out of leads, waiting for new ones instead of finishing. Defaults to false."
           },
           "tracking_domain": {
             "type": "string"
@@ -72560,6 +73406,55 @@
           },
           "advanced_overrides": {
             "$ref": "#/components/schemas/AdvancedOutreachSettings"
+          },
+          "utm_tracking": {
+            "type": "boolean",
+            "description": "Tag every link with utm_source, utm_medium, utm_campaign and a per-link utm_content at send time. Values already on a link are kept. Defaults to false."
+          },
+          "utm_source": {
+            "type": "string",
+            "description": "Empty means the default, warmbly.",
+            "maxLength": 128
+          },
+          "utm_medium": {
+            "type": "string",
+            "description": "Empty means the default, email.",
+            "maxLength": 128
+          },
+          "utm_campaign": {
+            "type": "string",
+            "description": "Empty means the default, the campaign name as a slug.",
+            "maxLength": 128
+          },
+          "priority": {
+            "type": "string",
+            "description": "The campaign's claim on mailboxes it shares with other campaigns. Breaks ties and sets automatic weights. Defaults to normal.",
+            "enum": [
+              "high",
+              "normal",
+              "low"
+            ]
+          },
+          "allocation_mode": {
+            "type": "string",
+            "description": "How each shared mailbox's day is split between campaigns. Defaults to smart.",
+            "enum": [
+              "smart",
+              "weighted",
+              "reserved"
+            ]
+          },
+          "allocation_weight": {
+            "type": "integer",
+            "description": "Weight for weighted sharing. 0, the default, picks 20, 10 or 5 from a high, normal or low priority.",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "reserved_slots": {
+            "type": "integer",
+            "description": "Sends a day held for this campaign on each mailbox when capacity allows. Defaults to 0.",
+            "minimum": 0,
+            "maximum": 1000
           }
         }
       },
@@ -72587,6 +73482,16 @@
             "type": "boolean",
             "description": "When someone on a company domain replies, stop the leads on that domain that already received an email from the receiving mailbox, or one whose Reply-To names it, before the reply arrived. A lead not yet emailed that way keeps going. Shared freemail domains never count as a company. Defaults to false."
           },
+          "exclude_contacted": {
+            "type": "boolean",
+            "description": "Skip contacts reached or reserved in another campaign in this workspace. Defaults to false."
+          },
+          "max_per_company": {
+            "type": "integer",
+            "description": "Most distinct people reached per company, across this workspace's campaign email and social history. 0, the default, is off.",
+            "minimum": 0,
+            "maximum": 10000
+          },
           "open_tracking": {
             "type": "boolean"
           },
@@ -72604,6 +73509,16 @@
           },
           "risky_emails": {
             "type": "boolean"
+          },
+          "unsubscribe_mode": {
+            "type": "string",
+            "description": "The opt-out line in the email body: inherit (the default) follows the workspace setting, text or link sets its form, off leaves it out.",
+            "enum": [
+              "inherit",
+              "text",
+              "link",
+              "off"
+            ]
           },
           "cc": {
             "type": "array",
@@ -72723,14 +73638,115 @@
               "strict"
             ]
           },
+          "esp_rules": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CampaignESPRules"
+              }
+            ],
+            "description": "Replaces every stored provider rule; {} removes them."
+          },
           "max_new_leads_per_day": {
             "type": "integer"
           },
           "prioritize_new_leads": {
             "type": "boolean"
           },
+          "entry_delay_minutes": {
+            "type": "integer",
+            "description": "Holds a contact's first email this long after they entered the campaign. 0, the default, sends as soon as the schedule and mailbox limits allow. Follow-up spacing is each step's wait_after.",
+            "minimum": 0,
+            "maximum": 129600
+          },
+          "continuous": {
+            "type": "boolean",
+            "description": "Keep the campaign active when it runs out of leads, waiting for new ones instead of finishing. Defaults to false."
+          },
           "tracking_domain": {
             "type": "string"
+          },
+          "utm_tracking": {
+            "type": "boolean",
+            "description": "Tag every link with utm_source, utm_medium, utm_campaign and a per-link utm_content at send time. Values already on a link are kept. Defaults to false."
+          },
+          "utm_source": {
+            "type": "string",
+            "description": "Empty means the default, warmbly.",
+            "maxLength": 128
+          },
+          "utm_medium": {
+            "type": "string",
+            "description": "Empty means the default, email.",
+            "maxLength": 128
+          },
+          "utm_campaign": {
+            "type": "string",
+            "description": "Empty means the default, the campaign name as a slug.",
+            "maxLength": 128
+          },
+          "priority": {
+            "type": "string",
+            "description": "The campaign's claim on mailboxes it shares with other campaigns. Breaks ties and sets automatic weights. Defaults to normal.",
+            "enum": [
+              "high",
+              "normal",
+              "low"
+            ]
+          },
+          "allocation_mode": {
+            "type": "string",
+            "description": "How each shared mailbox's day is split between campaigns. Defaults to smart.",
+            "enum": [
+              "smart",
+              "weighted",
+              "reserved"
+            ]
+          },
+          "allocation_weight": {
+            "type": "integer",
+            "description": "Weight for weighted sharing. 0, the default, picks 20, 10 or 5 from a high, normal or low priority.",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "reserved_slots": {
+            "type": "integer",
+            "description": "Sends a day held for this campaign on each mailbox when capacity allows. Defaults to 0.",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "guardrail_enabled": {
+            "type": "boolean",
+            "description": "Pause the campaign automatically when a guardrail rate is breached."
+          },
+          "guardrail_bounce_rate_max": {
+            "type": "number",
+            "description": "Pause at or above this bounce rate, as a percentage. 0 turns the rule off.",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "guardrail_complaint_rate_max": {
+            "type": "number",
+            "description": "Pause at or above this complaint rate, as a percentage. 0 turns the rule off.",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "guardrail_reply_rate_min": {
+            "type": "number",
+            "description": "Pause below this reply rate, as a percentage. 0 turns the rule off.",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "guardrail_min_sample": {
+            "type": "integer",
+            "description": "Sends needed before a rate is judged.",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "guardrail_window_days": {
+            "type": "integer",
+            "description": "Days the rates are measured over.",
+            "minimum": 0,
+            "maximum": 365
           }
         }
       },
@@ -72884,7 +73900,7 @@
       },
       "CampaignStepCreate": {
         "type": "object",
-        "description": "Initial step shape used inside campaign create (sequences[]).",
+        "description": "Initial step shape used inside campaign create (steps[]).",
         "properties": {
           "name": {
             "type": "string"
@@ -72897,6 +73913,12 @@
           },
           "body_html": {
             "type": "string"
+          },
+          "body_sync": {
+            "type": "boolean"
+          },
+          "body_code": {
+            "type": "boolean"
           },
           "wait_after": {
             "type": "integer"
@@ -72917,6 +73939,13 @@
             "type": "object",
             "additionalProperties": true,
             "description": "With kind action or wait: the node's config, as on CampaignStep.action. Empty kind is an email."
+          },
+          "variants": {
+            "type": "array",
+            "description": "A/B variants stored with this step. Leave out step_id. Each needs a name unique in the step and a weight from 1 to 100. One optional is_control row sets the original's weight, 100 by default.",
+            "items": {
+              "$ref": "#/components/schemas/CampaignABVariantCreate"
+            }
           }
         }
       },
@@ -73515,6 +74544,7 @@
           "waiting_on_condition",
           "held",
           "waiting_on_sender",
+          "waiting_on_provider_limit",
           "new_leads_started_today",
           "max_new_leads_per_day"
         ],
@@ -73546,6 +74576,10 @@
           "waiting_on_sender": {
             "type": "integer",
             "description": "Due steps whose own mailbox has nothing left today; each contact keeps the address they first heard from."
+          },
+          "waiting_on_provider_limit": {
+            "type": "integer",
+            "description": "Leads past today's daily_limit for their email provider."
           },
           "new_leads_started_today": {
             "type": "integer"
@@ -73649,6 +74683,74 @@
           },
           "graduation": {
             "$ref": "#/components/schemas/ColdRampInfo"
+          },
+          "demand": {
+            "type": "object",
+            "description": "What the campaign could send from the mailbox before other campaigns' shares are taken out.",
+            "required": [
+              "room",
+              "follow_ups",
+              "new_leads"
+            ],
+            "properties": {
+              "room": {
+                "type": "integer"
+              },
+              "follow_ups": {
+                "type": "integer"
+              },
+              "new_leads": {
+                "type": "integer"
+              },
+              "follow_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "new_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "follow_schedule": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "at",
+                    "through"
+                  ],
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "through": {
+                      "type": "integer",
+                      "description": "Steps due by at, cumulative."
+                    }
+                  }
+                }
+              },
+              "new_schedule": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "at",
+                    "through"
+                  ],
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "through": {
+                      "type": "integer",
+                      "description": "Steps due by at, cumulative."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -74535,6 +75637,10 @@
                 }
               }
             }
+          },
+          "saved_copy": {
+            "type": "boolean",
+            "description": "Render the saved step with the contact's own copy or A/B arm. Needs campaign_id, step_id and contact_id, without contact overrides."
           }
         }
       },
@@ -74625,6 +75731,22 @@
           "personalized": {
             "type": "boolean",
             "description": "The lead has their own copy of this step, which they get instead."
+          },
+          "saved_copy": {
+            "type": "boolean",
+            "description": "True when the saved step was rendered."
+          },
+          "variant_id": {
+            "type": "string",
+            "description": "With saved_copy, the A/B variant that applies.",
+            "format": "uuid"
+          },
+          "missing": {
+            "type": "array",
+            "description": "With saved_copy, standard contact fields the copy uses that this contact lacks.",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -74704,6 +75826,7 @@
           "status",
           "sent",
           "opened",
+          "machine_opened",
           "clicked",
           "replied",
           "bounced"
@@ -74720,15 +75843,21 @@
               "failed",
               "unsubscribed",
               "paused",
-              "undeliverable"
+              "undeliverable",
+              "skipped"
             ],
-            "description": "The lead's derived state in this campaign, highest priority first: unsubscribed, bounced, replied, failed, completed, paused (the flow is held by an out-of-office auto-reply or by hand; see the hold object), active, undeliverable (address verification refused the address, so the campaign never sends to it), pending."
+            "description": "The lead's derived state in this campaign, highest priority first: unsubscribed, bounced, replied, failed, completed, paused (the flow is held by an out-of-office auto-reply or by hand; see the hold object), skipped (the campaign does not email this lead's inbox provider), active, undeliverable (address verification refused the address, so the campaign never sends to it), pending."
           },
           "sent": {
             "type": "integer"
           },
           "opened": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Steps opened by a person."
+          },
+          "machine_opened": {
+            "type": "integer",
+            "description": "Steps fetched automatically by a mail client or gateway, which opened leaves out."
           },
           "clicked": {
             "type": "integer"
@@ -74746,6 +75875,18 @@
           "failure_reason": {
             "type": "string",
             "description": "Why the last send failed, as reported by the sending worker. Present only when status is failed."
+          },
+          "sender": {
+            "type": "string",
+            "description": "The mailbox address the lead's sequence sends from. Absent until its first email went out."
+          },
+          "external_reply": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ExternalReply"
+              }
+            ],
+            "description": "The current manually recorded reply. Absent when none."
           },
           "last_activity_at": {
             "type": [
@@ -74939,6 +76080,14 @@
           },
           "pagination": {
             "$ref": "#/components/schemas/Pagination"
+          },
+          "lead_counts": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CampaignLeadCounts"
+              }
+            ],
+            "description": "Present on the first page when the search filters by exactly one campaign."
           }
         }
       },
@@ -75096,12 +76245,59 @@
             },
             "description": "Contact must be in ALL of these campaigns."
           },
+          "lead_status": {
+            "type": "string",
+            "description": "Derived lead status inside the campaign. Needs exactly one campaign_ids entry (lead_filter_requires_campaign).",
+            "enum": [
+              "pending",
+              "active",
+              "completed",
+              "replied",
+              "bounced",
+              "failed",
+              "paused",
+              "undeliverable",
+              "skipped",
+              "unsubscribed"
+            ]
+          },
+          "engagement": {
+            "type": "string",
+            "description": "Engagement inside the campaign, combined with lead_status as AND. opened means a human open, and the not_ values match only leads sent at least one step. Needs exactly one campaign_ids entry (lead_filter_requires_campaign).",
+            "enum": [
+              "opened",
+              "not_opened",
+              "clicked",
+              "not_clicked",
+              "replied",
+              "not_replied",
+              "bounced"
+            ]
+          },
           "category_ids": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "description": "Contact must have ALL of these categories."
+          },
+          "segment_ids": {
+            "type": "array",
+            "description": "Contact must be a member of ALL of these segments.",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "verification_status": {
+            "type": "string",
+            "description": "Filter by verification verdict.",
+            "enum": [
+              "valid",
+              "risky",
+              "invalid",
+              "unknown"
+            ]
           },
           "min_campaigns": {
             "type": "integer",
@@ -76255,7 +77451,9 @@
               "category_added",
               "category_removed",
               "form_submitted",
-              "page_hit"
+              "page_hit",
+              "external_reply",
+              "external_reply_undone"
             ]
           },
           "at": {
@@ -76300,7 +77498,7 @@
           },
           "source": {
             "type": "string",
-            "description": "Suppression: bounce/complaint/unsubscribe; meeting: calendly/cal_com."
+            "description": "Suppression: bounce/complaint/unsubscribe; meeting: calendly/cal_com. external_reply: the channel the lead replied on."
           },
           "provider": {
             "type": "string"
@@ -76311,7 +77509,7 @@
           },
           "content": {
             "type": "string",
-            "description": "Note body."
+            "description": "Note body, or the optional note on an external_reply."
           },
           "scheduled_for": {
             "type": "string",
@@ -76390,7 +77588,7 @@
               "string",
               "null"
             ],
-            "description": "contact_created: the file, campaign, sheet or API key name behind `source`."
+            "description": "contact_created: the file, campaign, sheet or API key name behind `source`. external_reply: the recording member's name."
           },
           "form_id": {
             "type": [
@@ -76968,6 +78166,10 @@
             "type": "string",
             "format": "uuid",
             "description": "Thread reads only: the workspace mailbox that sent the email this message replies to, when another mailbox holds it (a shared reply inbox). Absent otherwise."
+          },
+          "sent_copy": {
+            "type": "boolean",
+            "description": "Thread reads only: whether the message is a sent copy in this mailbox. For display; it does not establish who wrote it."
           },
           "body_plain": {
             "type": "string"
@@ -80504,6 +81706,14 @@
             "type": "integer",
             "description": "Human replies, one per step a contact answered. Automated replies are never counted."
           },
+          "external_replies": {
+            "type": "integer",
+            "description": "Manually recorded replies in the period that are still active. Not part of replies or the reply rates."
+          },
+          "total_responses": {
+            "type": "integer",
+            "description": "Distinct contacts across external replies and detected replies to email and social steps sent in the period."
+          },
           "positive_replies": {
             "type": "integer",
             "description": "Subset of replies the reply classifier judged positive."
@@ -83833,7 +85043,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Values that were neither a valid address nor a valid domain."
+            "description": "Values that were neither one valid address nor a valid domain."
           }
         }
       },
@@ -84478,6 +85688,968 @@
           "failed",
           "results"
         ]
+      },
+      "CampaignESPRule": {
+        "type": "object",
+        "description": "What a campaign does with leads on one recipient provider.",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "default follows esp_match_mode; any lets every mailbox send; prefer uses the selected senders first; only waits for a selected sender; never keeps the selected senders away; skip leaves the leads out.",
+            "enum": [
+              "default",
+              "any",
+              "prefer",
+              "only",
+              "never",
+              "skip"
+            ],
+            "default": "default"
+          },
+          "senders": {
+            "type": "array",
+            "description": "Sending providers for prefer, only and never, using the same values as the keys. Refused with another action.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mailboxes": {
+            "type": "array",
+            "description": "Mailboxes of this workspace, added to senders. Refused unless the action is prefer, only or never.",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 500
+          },
+          "daily_limit": {
+            "type": "integer",
+            "description": "Most emails a day this campaign sends to the provider. The day starts at midnight UTC. 0 or absent is no limit. Refused with skip.",
+            "minimum": 0,
+            "maximum": 5000
+          }
+        }
+      },
+      "CampaignESPRules": {
+        "type": "object",
+        "description": "Rules per recipient provider, over esp_match_mode. A key is google, microsoft or other (everyone else), or one mail_host value such as gmail, google_workspace, outlook or yahoo. A mail_host rule replaces its group's rule for those leads, and leads with neither follow esp_match_mode. prefer, only and never need at least one entry in senders or mailboxes. Rules that together skip every provider are refused.",
+        "additionalProperties": {
+          "$ref": "#/components/schemas/CampaignESPRule"
+        }
+      },
+      "SenderCapacity": {
+        "type": "object",
+        "description": "Today's use and forecast per mailbox. Only mailboxes and campaigns the caller can see are listed.",
+        "required": [
+          "senders"
+        ],
+        "properties": {
+          "senders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SenderDay"
+            }
+          }
+        }
+      },
+      "SenderDay": {
+        "type": "object",
+        "required": [
+          "account_id",
+          "email",
+          "daily_cap",
+          "sent_today",
+          "remaining",
+          "warmup_sent",
+          "reason",
+          "campaigns",
+          "queue"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "The mailbox.",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string"
+          },
+          "daily_cap": {
+            "type": "integer",
+            "description": "The mailbox's configured daily cold cap."
+          },
+          "sent_today": {
+            "type": "integer",
+            "description": "Sends counted against the cap today, including in-flight reservations and placement sends."
+          },
+          "remaining": {
+            "type": "integer"
+          },
+          "warmup_sent": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why nothing more is expected from the mailbox today. Empty when it does not apply."
+          },
+          "campaigns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SenderCampaign"
+            }
+          },
+          "queue": {
+            "type": "array",
+            "description": "The next estimated sends.",
+            "items": {
+              "$ref": "#/components/schemas/SenderAction"
+            },
+            "maxItems": 10
+          }
+        }
+      },
+      "SenderCampaign": {
+        "type": "object",
+        "description": "One campaign's share of a mailbox's day.",
+        "required": [
+          "campaign_id",
+          "name",
+          "priority",
+          "allocation_mode",
+          "allocation_weight",
+          "reserved_slots",
+          "sent_today",
+          "expected_today",
+          "previous_expected_today",
+          "remaining",
+          "follow_ups",
+          "reason"
+        ],
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "high",
+              "normal",
+              "low"
+            ]
+          },
+          "allocation_mode": {
+            "type": "string",
+            "enum": [
+              "smart",
+              "weighted",
+              "reserved"
+            ]
+          },
+          "allocation_weight": {
+            "type": "integer"
+          },
+          "reserved_slots": {
+            "type": "integer"
+          },
+          "sent_today": {
+            "type": "integer"
+          },
+          "expected_today": {
+            "type": "integer",
+            "description": "Expected total for the day with the previewed settings."
+          },
+          "previous_expected_today": {
+            "type": "integer",
+            "description": "Expected total for the day without the preview."
+          },
+          "remaining": {
+            "type": "integer"
+          },
+          "follow_ups": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string",
+            "description": "What limits the campaign on this mailbox. Empty when nothing does."
+          },
+          "next_at": {
+            "type": "string",
+            "description": "The next estimated send. Absent when none is expected.",
+            "format": "date-time"
+          }
+        }
+      },
+      "SenderAction": {
+        "type": "object",
+        "required": [
+          "campaign_id",
+          "name",
+          "action",
+          "at"
+        ],
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "follow_up",
+              "new_lead"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ExternalReply": {
+        "type": "object",
+        "description": "A reply that reached the team outside Warmbly, recorded by a member.",
+        "required": [
+          "id",
+          "source",
+          "stop_scope",
+          "recorded_by",
+          "recorded_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Send this in the DELETE path to undo the reply.",
+            "format": "uuid"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "email",
+              "phone",
+              "sms",
+              "linkedin",
+              "whatsapp",
+              "in_person",
+              "other"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "description": "Absent when none was given."
+          },
+          "stop_scope": {
+            "type": "string",
+            "enum": [
+              "campaign",
+              "all_active",
+              "none"
+            ]
+          },
+          "recorded_by": {
+            "type": "string",
+            "description": "The recording member's name."
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ExternalReplyRequest": {
+        "type": "object",
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "How the lead replied.",
+            "enum": [
+              "email",
+              "phone",
+              "sms",
+              "linkedin",
+              "whatsapp",
+              "in_person",
+              "other"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "description": "Shown on the contact's timeline.",
+            "maxLength": 500
+          },
+          "stop_scope": {
+            "type": "string",
+            "description": "campaign pauses the lead here with no end. all_active also pauses the contact in every other active campaign, and only a member with workspace-wide access can use it. none leaves scheduling alone.",
+            "enum": [
+              "campaign",
+              "all_active",
+              "none"
+            ],
+            "default": "campaign"
+          }
+        }
+      },
+      "BulkExternalReplyRequest": {
+        "type": "object",
+        "required": [
+          "contact_ids",
+          "source"
+        ],
+        "properties": {
+          "contact_ids": {
+            "type": "array",
+            "description": "Every contact must be a lead of the campaign.",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 500
+          },
+          "source": {
+            "type": "string",
+            "description": "How the lead replied.",
+            "enum": [
+              "email",
+              "phone",
+              "sms",
+              "linkedin",
+              "whatsapp",
+              "in_person",
+              "other"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "description": "Shown on the contact's timeline.",
+            "maxLength": 500
+          },
+          "stop_scope": {
+            "type": "string",
+            "description": "campaign pauses the lead here with no end. all_active also pauses the contact in every other active campaign, and only a member with workspace-wide access can use it. none leaves scheduling alone.",
+            "enum": [
+              "campaign",
+              "all_active",
+              "none"
+            ],
+            "default": "campaign"
+          }
+        }
+      },
+      "ExternalReplyChangeResult": {
+        "type": "object",
+        "required": [
+          "changed"
+        ],
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "description": "Records written or undone. Leads already in the requested state are not counted."
+          }
+        }
+      },
+      "SocialCapacity": {
+        "type": "object",
+        "description": "A social account's limits, usage and forecast for its day.",
+        "required": [
+          "accountId",
+          "timezone",
+          "asOf",
+          "status",
+          "actions",
+          "campaigns",
+          "queue"
+        ],
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "The Warmbly account id.",
+            "format": "uuid"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "type",
+                "dailyLimit",
+                "used",
+                "remaining",
+                "weeklyLimit",
+                "weeklyUsed"
+              ],
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "dailyLimit": {
+                  "type": "integer"
+                },
+                "used": {
+                  "type": "integer"
+                },
+                "remaining": {
+                  "type": "integer"
+                },
+                "weeklyLimit": {
+                  "type": "integer"
+                },
+                "weeklyUsed": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "campaigns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "campaignId",
+                "name",
+                "priority",
+                "allocationMode",
+                "allocationWeight",
+                "reservedSlots",
+                "action",
+                "used",
+                "expectedToday",
+                "previousExpectedToday",
+                "demand",
+                "nextAt",
+                "reason"
+              ],
+              "properties": {
+                "campaignId": {
+                  "type": "string",
+                  "description": "The campaign id, or other for campaigns outside this workspace."
+                },
+                "name": {
+                  "type": "string"
+                },
+                "priority": {
+                  "type": "string"
+                },
+                "allocationMode": {
+                  "type": "string"
+                },
+                "allocationWeight": {
+                  "type": "integer"
+                },
+                "reservedSlots": {
+                  "type": "integer"
+                },
+                "action": {
+                  "type": "string"
+                },
+                "used": {
+                  "type": "integer"
+                },
+                "expectedToday": {
+                  "type": "integer",
+                  "description": "Expected total for the day, including actions already used."
+                },
+                "previousExpectedToday": {
+                  "type": "integer",
+                  "description": "The same total without the previewed campaign."
+                },
+                "demand": {
+                  "type": "integer"
+                },
+                "nextAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "queue": {
+            "type": "array",
+            "description": "Upcoming estimated actions.",
+            "items": {
+              "type": "object",
+              "required": [
+                "campaignId",
+                "name",
+                "action",
+                "followUp",
+                "at"
+              ],
+              "properties": {
+                "campaignId": {
+                  "type": "string",
+                  "description": "The campaign id, or other."
+                },
+                "name": {
+                  "type": "string"
+                },
+                "action": {
+                  "type": "string"
+                },
+                "followUp": {
+                  "type": "boolean"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          }
+        }
+      },
+      "CampaignLeadCounts": {
+        "type": "object",
+        "description": "Per-status lead totals for one campaign, whatever lead_status and engagement filter the request carries.",
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "queued": {
+            "type": "integer",
+            "description": "Leads with status pending."
+          },
+          "processing": {
+            "type": "integer",
+            "description": "Leads with status active."
+          },
+          "completed": {
+            "type": "integer"
+          },
+          "replied": {
+            "type": "integer"
+          },
+          "bounced": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "unsubscribed": {
+            "type": "integer"
+          },
+          "paused": {
+            "type": "integer"
+          },
+          "undeliverable": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "integer",
+            "description": "Leads whose inbox provider the campaign does not email."
+          },
+          "contacted": {
+            "type": "integer",
+            "description": "Leads sent at least one step."
+          },
+          "opened": {
+            "type": "integer",
+            "description": "Leads with a human open on any step."
+          },
+          "clicked": {
+            "type": "integer"
+          },
+          "replied_any": {
+            "type": "integer",
+            "description": "Leads with a reply on any step, whatever their status."
+          },
+          "providers": {
+            "type": "object",
+            "description": "Leads by esp_provider family.",
+            "required": [
+              "gmail",
+              "outlook",
+              "other",
+              "undetected"
+            ],
+            "properties": {
+              "gmail": {
+                "type": "integer"
+              },
+              "outlook": {
+                "type": "integer"
+              },
+              "other": {
+                "type": "integer"
+              },
+              "undetected": {
+                "type": "integer",
+                "description": "Leads the provider check has not reached yet."
+              }
+            }
+          }
+        },
+        "required": [
+          "total",
+          "queued",
+          "processing",
+          "completed",
+          "replied",
+          "bounced",
+          "failed",
+          "unsubscribed",
+          "paused",
+          "undeliverable",
+          "skipped",
+          "contacted",
+          "opened",
+          "clicked",
+          "replied_any",
+          "providers"
+        ]
+      },
+      "ContactCampaignStep": {
+        "type": "object",
+        "description": "One step with this contact's progress on it.",
+        "required": [
+          "id",
+          "label",
+          "kind",
+          "position"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "sender_email": {
+            "type": "string",
+            "description": "The mailbox that sent this step. Absent until it is sent."
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "clicked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "replied_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "bounced_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attempts": {
+            "type": "integer",
+            "description": "Failed sends. Absent when zero."
+          },
+          "in_flight": {
+            "type": "boolean",
+            "description": "True while a send has no result yet."
+          }
+        }
+      },
+      "ContactCampaignState": {
+        "type": "object",
+        "description": "One campaign a contact is a lead of.",
+        "required": [
+          "campaign_id",
+          "campaign_name",
+          "campaign_status",
+          "lead_status",
+          "follow_up_sender",
+          "steps",
+          "completed_steps",
+          "total_steps",
+          "cc"
+        ],
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "campaign_name": {
+            "type": "string"
+          },
+          "campaign_status": {
+            "type": "string"
+          },
+          "lead_status": {
+            "type": "string",
+            "description": "Same values as ContactCampaignProgress.status.",
+            "enum": [
+              "pending",
+              "active",
+              "completed",
+              "replied",
+              "bounced",
+              "failed",
+              "unsubscribed",
+              "paused",
+              "undeliverable",
+              "skipped"
+            ]
+          },
+          "sender_id": {
+            "type": "string",
+            "description": "The mailbox that sent the latest step. Absent until the first email went out.",
+            "format": "uuid"
+          },
+          "sender_email": {
+            "type": "string"
+          },
+          "follow_up_sender": {
+            "type": "string",
+            "enum": [
+              "same",
+              "same_domain",
+              "rotate"
+            ]
+          },
+          "failure_reason": {
+            "type": "string"
+          },
+          "external_reply": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ExternalReply"
+              }
+            ],
+            "description": "The current manually recorded reply. Absent when none."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContactCampaignStep"
+            }
+          },
+          "completed_steps": {
+            "type": "integer"
+          },
+          "total_steps": {
+            "type": "integer"
+          },
+          "current_step": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ContactCampaignStep"
+              }
+            ],
+            "description": "The latest step sent."
+          },
+          "last_action": {
+            "type": "string"
+          },
+          "last_action_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "hold": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CampaignLeadHold"
+              }
+            ],
+            "description": "Present only while the lead is held."
+          },
+          "cc": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CampaignLeadCC"
+            }
+          },
+          "next": {
+            "type": "object",
+            "description": "What happens next. Absent once the flow has ended for the contact.",
+            "required": [
+              "step_label",
+              "state"
+            ],
+            "properties": {
+              "step_id": {
+                "type": "string",
+                "description": "Absent while a branch condition is undecided.",
+                "format": "uuid"
+              },
+              "step_label": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "due",
+                  "waiting",
+                  "paused",
+                  "blocked"
+                ]
+              },
+              "scheduled_at": {
+                "type": "string",
+                "description": "When the campaign next works its queue. Present only when due.",
+                "format": "date-time"
+              },
+              "not_before": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "constraint": {
+                "type": "string",
+                "description": "What the next step is waiting for."
+              }
+            }
+          },
+          "ended_reason": {
+            "type": "string",
+            "description": "Why the flow ended. Present only once it has."
+          }
+        }
+      },
+      "AIThreadDraft": {
+        "type": "object",
+        "description": "A reply the inbox agent drafted.",
+        "required": [
+          "id",
+          "organization_id",
+          "email_account_id",
+          "owner_user_id",
+          "thread_id",
+          "to_addr",
+          "subject",
+          "in_reply_to",
+          "body",
+          "intent_class",
+          "confidence",
+          "model",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email_account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "owner_user_id": {
+            "type": "string",
+            "description": "The mailbox owner.",
+            "format": "uuid"
+          },
+          "thread_id": {
+            "type": "string"
+          },
+          "source_message_id": {
+            "type": "string",
+            "description": "The inbound message this answers.",
+            "format": "uuid"
+          },
+          "contact_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "to_addr": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "in_reply_to": {
+            "type": "string",
+            "description": "RFC Message-ID of the inbound message."
+          },
+          "body": {
+            "type": "string"
+          },
+          "intent_class": {
+            "type": "string"
+          },
+          "automatic_reply": {
+            "type": "string",
+            "enum": [
+              "interested",
+              "details",
+              "meeting"
+            ],
+            "description": "The workspace's automatic reply rule the draft was written from. Absent for a draft that always waits for review."
+          },
+          "confidence": {
+            "type": "number"
+          },
+          "model": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "discarded"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       },
       "CampaignLeadPauseRequest": {
         "type": "object",
@@ -94087,6 +96259,23 @@
             "type": "integer",
             "description": "The least a store charge puts on the card."
           },
+          "mailbox_renewal_without_auto_reload": {
+            "type": "object",
+            "description": "Metered billing only: how mailbox renewals are collected with automatic reload off.",
+            "required": [
+              "lead_days",
+              "min_card_charge_micros"
+            ],
+            "properties": {
+              "lead_days": {
+                "type": "integer",
+                "description": "Days before the billing day the charge is made."
+              },
+              "min_card_charge_micros": {
+                "type": "integer"
+              }
+            }
+          },
           "billing_day": {
             "type": [
               "integer",
@@ -94115,15 +96304,24 @@
               "social_seats": {
                 "type": "integer",
                 "description": "Paid social accounts in this charge, excluding the account included with Business."
+              },
+              "auto_reload_enabled": {
+                "type": "boolean",
+                "description": "The automatic reload setting used to calculate charge_on."
               }
             },
             "required": [
               "charge_on",
               "mailboxes",
               "social_seats",
-              "amount_micros"
+              "amount_micros",
+              "auto_reload_enabled"
             ],
             "description": "The next monthly charge for mailboxes and social accounts, or null when nothing is due."
+          },
+          "next_bundle_unavailable": {
+            "type": "boolean",
+            "description": "True when the forecast could not be calculated, in which case next_bundle is null. Absent otherwise."
           },
           "default_forwarding_url": {
             "type": "string",
@@ -95583,6 +97781,10 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The link session, for a client that completes the link without the browser return."
           }
         },
         "required": [

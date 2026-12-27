@@ -21,7 +21,7 @@
     "org": {
       "address": "org:{org_id}",
       "title": "Organization channel",
-      "description": "Per-organization event stream + team presence. A subscriber receives every event the member/key is permitted to see, optionally narrowed by intents. Messages are Phoenix channel frames [join_ref, ref, topic, event, payload].",
+      "description": "Per-organization event stream + team presence. A subscriber receives every event the member/key is permitted to see, optionally narrowed by intents. Messages are Phoenix channel frames [join_ref, ref, topic, event, payload]. An API key restricted to some mailboxes receives an event that names a mailbox only when that mailbox is on its list, and no mail activity that names none (such as EMAIL_SENT or TASK_PROGRESS for one contact).",
       "parameters": {
         "org_id": { "description": "The organization id (UUID) to subscribe to." }
       },
