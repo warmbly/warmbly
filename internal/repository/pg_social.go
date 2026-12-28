@@ -802,7 +802,9 @@ func (r *socialRepository) UpsertConversation(ctx context.Context, c *models.Soc
 	return scanSocialConversation(r.db.QueryRow(ctx, `INSERT INTO social_conversations (id, organization_id, social_account_id,
 			graphkit_id, contact_id, participant, kind, unread_count, last_message_at, last_message_preview, channel)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		ON CONFLICT (graphkit_id) DO UPDATE SET participant = EXCLUDED.participant, kind = EXCLUDED.kind,
+		ON CONFLICT (graphkit_id) DO UPDATE SET
+			participant = CASE WHEN COALESCE(EXCLUDED.participant->>'full_name', '') = '' AND COALESCE(social_conversations.participant->>'full_name', '') <> ''
+				THEN social_conversations.participant ELSE EXCLUDED.participant END, kind = EXCLUDED.kind,
 			unread_count = EXCLUDED.unread_count, contact_id = COALESCE(EXCLUDED.contact_id, social_conversations.contact_id),
 			last_message_at = GREATEST(social_conversations.last_message_at, EXCLUDED.last_message_at),
 			last_message_preview = CASE WHEN EXCLUDED.last_message_at IS NOT NULL AND (social_conversations.last_message_at IS NULL
