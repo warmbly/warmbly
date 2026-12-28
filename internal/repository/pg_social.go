@@ -803,7 +803,7 @@ func (r *socialRepository) UpsertConversation(ctx context.Context, c *models.Soc
 			graphkit_id, contact_id, participant, kind, unread_count, last_message_at, last_message_preview, channel)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (graphkit_id) DO UPDATE SET
-			participant = CASE WHEN COALESCE(EXCLUDED.participant->>'full_name', '') = '' AND COALESCE(social_conversations.participant->>'full_name', '') <> ''
+			participant = CASE WHEN COALESCE(EXCLUDED.participant->>'full_name', '') = ''
 				THEN social_conversations.participant || COALESCE((SELECT jsonb_object_agg(p.key, p.value) FROM jsonb_each(EXCLUDED.participant) p
 					WHERE p.value NOT IN ('""', 'null')), '{}')
 				ELSE EXCLUDED.participant END, kind = EXCLUDED.kind,
