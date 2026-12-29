@@ -2454,7 +2454,7 @@ func (r *emailRepository) deleteOnce(ctx context.Context, orgID, emailAccountID 
 }
 
 // warmupHeldAcrossPauseSQL moves a hold's start past a pause the same resume takes out of the ramp, so each day is taken out once.
-const warmupHeldAcrossPauseSQL = `CASE WHEN warmup IS NULL THEN NULL WHEN warmup_paused_at IS NOT NULL THEN warmup_held_at + (now() - warmup_paused_at) ELSE warmup_held_at END`
+const warmupHeldAcrossPauseSQL = `CASE WHEN warmup IS NULL THEN NULL WHEN warmup_paused_at IS NOT NULL THEN warmup_held_at + (now() - GREATEST(warmup_paused_at, warmup_held_at)) ELSE warmup_held_at END`
 
 func (r *emailRepository) HoldWarmupRamp(ctx context.Context, emailAccountID uuid.UUID) error {
 	_, err := r.DB.Exec(ctx, `UPDATE email_accounts SET warmup_held_at = now()

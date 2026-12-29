@@ -5,7 +5,7 @@ SET LOCAL lock_timeout = '10s';
 ALTER TABLE public.email_accounts
     ADD COLUMN warmup_held_at timestamptz;
 
--- Holds already running. A mailbox that warms and may send is receive-only for no other reason; it last sent before the hold began.
+-- Holds already running, on a domain that still fails or whose gate has skipped a task; the mailbox last sent before its hold began.
 UPDATE public.email_accounts ea
    SET warmup_held_at = LEAST(now(), GREATEST(ea.warmup, (
          SELECT (max(ws.date) + 1)::timestamp AT TIME ZONE 'UTC'
@@ -17,4 +17,6 @@ UPDATE public.email_accounts ea
    AND ea.status = 'active'
    AND ea.warmup IS NOT NULL
    AND ea.warmup_paused_at IS NULL
-   AND (ea.test_mode IS NULL OR ea.test_mode = 'legacy' OR (ea.test_mode = 'diagnostic' AND ea.test_send_enabled));
+   AND (ea.test_mode IS NULL OR ea.test_mode = 'legacy' OR (ea.test_mode = 'diagnostic' AND ea.test_send_enabled))
+   AND (ea.auth_failing_since IS NOT NULL
+        OR ea.id IN (SELECT t.email_account_id FROM public.tasks t WHERE t.status = 'skipped_domain_auth'));

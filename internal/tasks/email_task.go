@@ -146,7 +146,7 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 			_ = s.warmupHealth.EnsurePoolMembershipWithRole(ctx, account.ID, poolType, "recipient_only")
 		}
 		if err := s.emailRepo.HoldWarmupRamp(ctx, account.ID); err != nil {
-			log.Warn().Err(err).Str("email_account_id", account.ID.String()).Msg("warmup ramp hold could not be recorded")
+			return errx.InternalError()
 		}
 		log.Warn().
 			Str("task_id", taskID.String()).
