@@ -35,7 +35,10 @@ func openDatabase(location string) (database, error) {
 	binErr := checkBIN(location)
 	if binErr == nil {
 		var bin *ip2location.DB
-		if bin, binErr = ip2location.OpenDB(location); binErr == nil {
+		binMu.Lock()
+		bin, binErr = ip2location.OpenDB(location)
+		binMu.Unlock()
+		if binErr == nil {
 			return &ip2locationDatabase{r: bin}, nil
 		}
 	}
@@ -47,8 +50,18 @@ func openDatabase(location string) (database, error) {
 	return nil, fmt.Errorf("%w (and not an IP2Location BIN database: %v)", mmdbErr, binErr)
 }
 
-// binDatabaseTypes is the highest BIN edition (DB26) the reader has field tables for.
-const binDatabaseTypes = 26
+// binColumns is how many columns the BIN reader reads fields from in each edition, DB1 to DB26.
+var binColumns = [...]uint64{0, 2, 3, 4, 5, 6, 7, 6, 8, 7, 9, 8, 10, 8, 11, 10, 13, 10, 15, 11, 18, 11, 19, 12, 20, 22, 28}
+
+const (
+	// binMaxColumns keeps a row's size inside the byte the reader computes it in.
+	binMaxColumns = 60
+	// binIndexBytes is one index: 65,536 entries of 8 bytes.
+	binIndexBytes = 65536 * 8
+)
+
+// binMu guards the reader's package-level state, which every open writes and IPv6 lookups read.
+var binMu sync.RWMutex
 
 // checkBIN refuses a file whose header the BIN reader cannot trust: it indexes its tables by the edition unchecked.
 func checkBIN(location string) error {
@@ -66,8 +79,8 @@ func checkBIN(location string) error {
 		return fmt.Errorf("header: %w", err)
 	}
 	at := func(i int) uint64 { return uint64(binary.LittleEndian.Uint32(h[i:])) }
-	edition, columns, year := h[0], uint64(h[1]), h[2]
-	if edition < 1 || edition > binDatabaseTypes || columns < 2 || (year >= 21 && h[29] != 1) {
+	edition, columns, year := int(h[0]), uint64(h[1]), h[2]
+	if edition < 1 || edition >= len(binColumns) || columns < binColumns[edition] || columns > binMaxColumns || (year >= 21 && h[29] != 1) {
 		return errors.New("unknown header")
 	}
 	v4, v4At, v6, v6At, size := at(5), at(9), at(13), at(17), uint64(st.Size())
@@ -77,6 +90,9 @@ func checkBIN(location string) error {
 	// Row addresses count from 1; a column is 4 bytes, and an IPv6 row's first is 16.
 	if (v4 > 0 && (v4At == 0 || v4At-1+v4*columns*4 > size)) || (v6 > 0 && (v6At == 0 || v6At-1+v6*(columns*4+12) > size)) {
 		return errors.New("rows past the end of the file")
+	}
+	if v4Index, v6Index := at(21), at(25); (v4Index > 0 && v4Index-1+binIndexBytes > size) || (v6 > 0 && v6Index > 0 && v6Index-1+binIndexBytes > size) {
+		return errors.New("index past the end of the file")
 	}
 	if year >= 21 && at(31) > size {
 		return errors.New("shorter than its header says")
@@ -128,8 +144,15 @@ func (d *ip2locationDatabase) Close() error {
 // for a field outside the database's edition, for an IPv6 address in an
 // IPv4-only file, or for a string that is not an address. Those become empty
 // fields, which is what the MaxMind reader returns in the same cases.
-func (d *ip2locationDatabase) lookup(ip netip.Addr) Info {
-	var info Info
+func (d *ip2locationDatabase) lookup(ip netip.Addr) (info Info) {
+	binMu.RLock()
+	defer binMu.RUnlock()
+	// The reader slices record bytes unchecked, so a damaged record reads as no answer.
+	defer func() {
+		if recover() != nil {
+			info = Info{}
+		}
+	}()
 	rec, err := d.r.Get_all(ip.String())
 	if err != nil {
 		return info
