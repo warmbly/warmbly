@@ -110,7 +110,7 @@ func (s blobKeyScope) plan(key string) (string, bool) {
 	}
 	parts := strings.Split(key, "/")
 	switch parts[0] + "/" {
-	case models.EmailImageKeyPrefix, "form-assets/", models.BrandAssetKeyPrefix:
+	case models.EmailImageKeyPrefix, "form-assets/", models.BrandAssetKeyPrefix, models.UniboxAttachmentKeyPrefix:
 		parts[1] = s.orgID.String()
 		return strings.Join(parts, "/"), true
 	}
@@ -163,6 +163,15 @@ func (s blobKeyScope) allows(key string) bool {
 			return false
 		}
 		return s.campaigns[campaignID]
+
+	case models.UniboxAttachmentKeyPrefix:
+		// unibox-attachments/<orgID>/<name>. Private like campaign attachments;
+		// the workspace segment is rewritten by plan, as for the public prefixes.
+		if len(parts) != 3 {
+			return false
+		}
+		_, err := uuid.Parse(parts[1])
+		return err == nil
 	}
 
 	return false

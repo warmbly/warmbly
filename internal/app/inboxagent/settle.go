@@ -16,7 +16,9 @@ type ActionLogger interface {
 }
 
 // DraftSettler resolves a thread's pending agent draft once a reply on the thread is queued
-// through any path: approved when the reply carries the draft's text, discarded otherwise.
+// through any path: approved when the reply carries the draft's text and files, discarded when
+// the text differs, and left pending when the text went without some of the draft's files or
+// the draft gained files after the sender's form was opened.
 type DraftSettler struct {
 	Drafts repository.AIDraftRepository
 	Audit  ActionLogger
@@ -24,11 +26,11 @@ type DraftSettler struct {
 
 // SettleThreadDraft implements emailsend.ThreadDraftSettler. A failure is logged, never returned:
 // the reply is already queued.
-func (s *DraftSettler) SettleThreadDraft(ctx context.Context, orgID, userID uuid.UUID, threadID, bodyPlain string) {
+func (s *DraftSettler) SettleThreadDraft(ctx context.Context, orgID, userID uuid.UUID, threadID, bodyPlain string, attachmentIDs []uuid.UUID, reviewed *uuid.UUID) {
 	if s == nil || s.Drafts == nil || orgID == uuid.Nil || threadID == "" {
 		return
 	}
-	d, err := s.Drafts.SettlePendingDraftForThread(ctx, orgID, threadID, bodyPlain)
+	d, err := s.Drafts.SettlePendingDraftForThread(ctx, orgID, threadID, bodyPlain, attachmentIDs, reviewed)
 	if err != nil {
 		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("inbox agent: could not resolve the thread's pending draft after a reply")
 		return

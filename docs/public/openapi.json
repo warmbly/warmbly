@@ -12328,7 +12328,7 @@
             }
           },
           "400": {
-            "description": "Invalid body, invalid mailbox UUID, missing future `scheduled_at`, or no organization selected.",
+            "description": "Invalid body, invalid mailbox UUID, missing future `scheduled_at`, no organization selected, `too_many_attachments` or `attachments_too_large`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12358,7 +12358,7 @@
             }
           },
           "404": {
-            "description": "The sending mailbox or the message named by `forward_message_id` is not in the organization.",
+            "description": "The sending mailbox or the message named by `forward_message_id` is not in the organization, or `attachment_not_found`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12369,6 +12369,118 @@
           },
           "429": {
             "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`attachments_unavailable`: this server's operator has not set `UNIBOX_ATTACHMENTS` and the reply names at least one id in `attachment_ids`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/unibox/attachments": {
+      "post": {
+        "operationId": "unibox_upload_attachment",
+        "summary": "Upload an attachment",
+        "description": "Stores one file for the workspace and returns its id, to name in `attachment_ids` on `POST /unibox/reply` or `PUT /unibox/ai-drafts/by-thread`. Takes the same formats, 15 MB per-file cap and storage quota as campaign attachments. Scope WRITE_UNIBOX, org permission access_unibox.",
+        "tags": [
+          "unibox"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "The file to upload (max 15 MB): PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, PNG, JPEG, GIF, WebP or ZIP."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The stored file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UniboxAttachment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No file, a file over 15 MB, `invalid_attachment` or `storage_limit_reached`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`attachments_unavailable`: this server's operator has not set `UNIBOX_ATTACHMENTS`, or object storage is not configured.",
             "content": {
               "application/json": {
                 "schema": {
@@ -43344,7 +43456,7 @@
       "get": {
         "operationId": "unibox_list_agent_drafts",
         "summary": "List agent drafts",
-        "description": "List agent drafts. Scope READ_UNIBOX, org permission access_unibox.",
+        "description": "List agent drafts. Scope READ_UNIBOX, org permission access_unibox. Each draft carries `attachment_ids` and, for the files still stored, `attachments` with each file's id, filename, size, mime_type and created_at.",
         "tags": [
           "unibox"
         ],
@@ -51688,6 +51800,15 @@
                     "type": "number",
                     "minimum": 0,
                     "maximum": 1
+                  },
+                  "attachment_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "maxItems": 5,
+                    "description": "Up to 5 files from `POST /unibox/attachments`, 15 MB together, that an approval sends with the reply. A list replaces the draft's files, `[]` removes them, and omitting the field keeps them."
                   }
                 },
                 "required": [
@@ -51711,7 +51832,7 @@
             }
           },
           "400": {
-            "description": "Validation error.",
+            "description": "Validation error, `too_many_attachments` or `attachments_too_large`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -51741,7 +51862,7 @@
             }
           },
           "404": {
-            "description": "Not found.",
+            "description": "`thread_not_found` or `attachment_not_found`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -51752,6 +51873,16 @@
           },
           "429": {
             "description": "Rate limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`attachments_unavailable`: this server's operator has not set `UNIBOX_ATTACHMENTS` and the request includes `attachment_ids`, even `[]`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -73988,6 +74119,45 @@
               "format": "uuid"
             },
             "description": "Ordered message IDs from GET /unibox/{id}/reply-history. Requires quote_message_id and its matching thread_id. A changed chain returns 400. Omit for a single quote. Ignored for a forward."
+          },
+          "attachment_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 5,
+            "description": "Up to 5 files from `POST /unibox/attachments`, sent with the reply in the order named. Together they may total at most 15 MB."
+          }
+        }
+      },
+      "UniboxAttachment": {
+        "type": "object",
+        "required": [
+          "id",
+          "filename",
+          "size",
+          "mime_type",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "description": "Size in bytes."
+          },
+          "mime_type": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },

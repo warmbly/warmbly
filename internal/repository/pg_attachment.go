@@ -45,17 +45,17 @@ type AttachmentRepository interface {
 type StorageLimitFunc func(ctx context.Context) (int64, error)
 
 // LockStorageQuota serialises quota checks for one organization inside the
-// calling transaction. Every writer that checks the quota (campaign_attachments
-// and email_images) takes it first, so the sum it reads cannot go stale before
+// calling transaction. Every writer that checks the quota (campaign_attachments,
+// unibox_attachments and email_images) takes it first, so the sum it reads cannot go stale before
 // its insert.
 func LockStorageQuota(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) error {
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('campaign_attachments'), hashtext($1::text))`, orgID.String())
 	return err
 }
 
-// storageUsedSQL totals every stored byte one organization owns. Attachments
-// and email-body images share one quota because they share one object store,
-// so they are summed together and taken under the same lock.
+// storageUsedSQL totals every stored byte one organization owns. Campaign and
+// unibox attachments and email-body images share one quota because they share
+// one object store, so they are summed together and taken under the same lock.
 const storageUsedSQL = `
 	SELECT
 		(SELECT COALESCE(SUM(ca.size), 0)
@@ -64,6 +64,8 @@ const storageUsedSQL = `
 		  WHERE c.organization_id = $1)
 		+
 		(SELECT COALESCE(SUM(size), 0) FROM email_images WHERE organization_id = $1)
+		+
+		(SELECT COALESCE(SUM(size), 0) FROM unibox_attachments WHERE organization_id = $1)
 `
 
 // storageUsedTx is SumStorageUsedByOrg inside a transaction.
