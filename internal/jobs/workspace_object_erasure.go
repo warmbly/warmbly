@@ -83,11 +83,13 @@ func (j *WorkspaceObjectErasureJob) Run(ctx context.Context) error {
 // erase deletes one object and clears its row, reporting whether it went.
 func (j *WorkspaceObjectErasureJob) erase(ctx context.Context, e *repository.WorkspaceObjectErasure) bool {
 	// Deleting a missing key is not an error, so a retry after a delete whose
-	// row could not be cleared is harmless. The batch context stays for Fail
-	// and Complete, so a delete that timed out is still recorded.
-	dctx, cancel := context.WithTimeout(ctx, objectDeleteTimeout)
-	err := j.blobs.Delete(dctx, e.ObjectKey)
-	cancel()
+	// row could not be cleared is harmless. The batch context stays for the row,
+	// so a delete that timed out is still recorded.
+	erased, err := j.repo.Erase(ctx, e.ID, func(ctx context.Context) error {
+		dctx, cancel := context.WithTimeout(ctx, objectDeleteTimeout)
+		defer cancel()
+		return j.blobs.Delete(dctx, e.ObjectKey)
+	})
 	if err != nil {
 		// A cancelled context is a shutdown, not a failed erasure: the lease
 		// returns the row, without spending an attempt.
@@ -109,11 +111,7 @@ func (j *WorkspaceObjectErasureJob) erase(ctx context.Context, e *repository.Wor
 		}
 		return false
 	}
-	if err := j.repo.Complete(ctx, e.ID); err != nil {
-		log.Error().Err(err).Str("organization_id", e.OrganizationID.String()).Msg("workspace object erased but the queue row could not be cleared")
-		return false
-	}
-	return true
+	return erased
 }
 
 // reportStale returns cause, or an error naming the erasures outstanding past
