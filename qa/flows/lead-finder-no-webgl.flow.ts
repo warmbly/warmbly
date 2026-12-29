@@ -34,6 +34,13 @@ test("the Lead finder works from the list in a browser without WebGL2", async ({
   await proof.dwell();
   await proof.shot("no-webgl-split", { caption: "A short explanation takes the map's place, and the saved search's leads stay in the list" });
 
+  await page.getByRole("button", { name: /^Filters/ }).click();
+  const filters = page.getByRole("dialog", { name: "Filters" });
+  await expect(filters.getByText("Hide chains and franchises")).toBeVisible();
+  await expect(filters.getByText("Only what's in the map view")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(filters).toHaveCount(0);
+
   await page.getByText("Bright Smiles Dental").first().click();
   const drawer = page.getByRole("complementary", { name: "Lead details" });
   await expect(drawer.getByRole("heading", { name: "Bright Smiles Dental" })).toBeVisible();

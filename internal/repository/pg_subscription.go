@@ -337,7 +337,8 @@ func (r *subscriptionRepository) lockPremiumPoolSession(ctx context.Context, org
 		conn.Release()
 	}()
 	return fn(func(size int, itemID *string) error {
-		return recordPremiumPoolSize(ctx, r.db, orgID, size, itemID)
+		// Written on the session that holds the lock, so a lost lock fails the write.
+		return recordPremiumPoolSize(ctx, conn, orgID, size, itemID)
 	})
 }
 

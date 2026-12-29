@@ -109,11 +109,16 @@ function boundsAt(v: MapView, center: LatLng, zoom: number): LeadBounds {
     return { south: center.lat - halfLat, north: center.lat + halfLat, west: center.lng - halfLng, east: center.lng + halfLng };
 }
 
-// The box reaching km from center on every side.
+// The box reaching km from center on every side, cut at the edges of the map's coordinates.
 function boxAround(center: LatLng, km: number): LeadBounds {
     const lat = km / 111.32;
     const lng = lat / Math.cos((center.lat * Math.PI) / 180);
-    return { south: center.lat - lat, north: center.lat + lat, west: center.lng - lng, east: center.lng + lng };
+    return {
+        south: Math.max(-90, center.lat - lat),
+        north: Math.min(90, center.lat + lat),
+        west: Math.max(-180, center.lng - lng),
+        east: Math.min(180, center.lng + lng),
+    };
 }
 
 function loadPrefs(): Prefs {
@@ -576,7 +581,7 @@ function Finder({ config, onLinkedIn }: { config: LeadFinderConfig; onLinkedIn?:
                 {sideOpen && <div className="md:hidden absolute inset-0 z-30 bg-white">{sidebar}</div>}
 
                 <div className="relative flex min-w-0 flex-1 flex-col">
-                    <LeadFilterBar text={text} onText={setText} value={refine} onChange={setRefine} facets={facets.data} />
+                    <LeadFilterBar text={text} onText={setText} value={refine} onChange={setRefine} facets={facets.data} hasMap={hasWebGL2()} />
                     {!showList && <EnrichmentProgress runs={runList} searching={searchingLabel} />}
                     {mapWanted && !showMap && <MapUnavailable fill={!showList} onList={() => patchPrefs({ mode: "list" })} />}
                     {showMap && (

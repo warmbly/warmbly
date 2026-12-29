@@ -211,8 +211,9 @@ export default function ContactRecipientField({
         setBrowsePicked([]);
     };
 
-    // Derived, not reset in an effect: an update per keystroke trips React's update limit on a held key.
+    // Reset while rendering, not in an effect: an update per keystroke trips React's update limit on a held key.
     const menu = JSON.stringify([query, catFilter?.id, suggestions.length]);
+    if (highlighted.menu !== menu) setHighlighted({ menu, row: 0 });
     const highlight = highlighted.menu === menu ? highlighted.row : 0;
     const setHighlight = (row: number) => setHighlighted({ menu, row });
 

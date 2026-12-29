@@ -602,12 +602,13 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	if err := s.taskRepo.UpdateCampaignTaskTracking(ctx, taskID, contact.ID, sequence.ID); err != nil {
 		if repository.IsForeignKeyViolation(err) {
 			// The contact or step was deleted during this pass; nothing is reserved, so the next one picks again.
-			if terr := s.createCampaignTask(ctx, campaign.ID, account.ID, scheduler.ClaimRetrySlot()); terr != nil {
-				log.Warn().Err(terr).Str("campaign_id", campaign.ID.String()).Str("task_id", taskID.String()).Msg("Failed to schedule the campaign's next pass after its contact or step was deleted")
+			terr := s.createCampaignTask(ctx, campaign.ID, account.ID, scheduler.ClaimRetrySlot())
+			if terr == nil {
+				s.taskRepo.UpdateTaskStatus(ctx, taskID, "completed")
+				executionStatus = "completed"
+				return nil
 			}
-			s.taskRepo.UpdateTaskStatus(ctx, taskID, "completed")
-			executionStatus = "completed"
-			return nil
+			err = fmt.Errorf("schedule the next pass after a contact or step was deleted: %w", terr)
 		}
 		errs.CaptureException(err)
 		s.retryCampaignTickLater(ctx, taskRecord)

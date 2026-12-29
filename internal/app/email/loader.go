@@ -543,9 +543,9 @@ func (s *emailService) preloadAddWorkerEmail(ctx context.Context, acc *models.Em
 		}
 	}
 	if acc.AuthMethod != models.MailAuthDelegated && !p.managed && acc.OrganizationID != nil && s.mailCreds.SealsForOrganizations() {
-		// Opening the credentials inside the snapshot then finds the key in memory.
+		// Opening the credentials inside the snapshot then finds the key in memory. Not every load needs it, so the step that does reports a failure.
 		if _, err := s.mailCreds.Cipher(ctx, *acc.OrganizationID); err != nil {
-			return nil, fmt.Errorf("organization key lookup: %w", err)
+			log.Warn().Err(err).Str("email_id", acc.ID.String()).Msg("mailbox load: organization key not ready ahead of the snapshot")
 		}
 	}
 	return p, nil
