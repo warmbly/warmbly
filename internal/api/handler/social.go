@@ -359,7 +359,7 @@ func (h *Handler) PatchSocialAccount(c *gin.Context) {
 // SocialAccountAction is POST /v1/social/accounts/:id/{pause,resume,resume-invites,resync}.
 func (h *Handler) SocialAccountAction(action string) gin.HandlerFunc {
 	audit := map[string]models.AuditAction{social.ActionPause: models.AuditActionPause, social.ActionResume: models.AuditActionResume,
-		social.ActionResumeInvites: models.AuditActionResume, social.ActionResync: models.AuditActionUpdate}[action]
+		social.ActionResync: models.AuditActionUpdate}[action]
 	return func(c *gin.Context) {
 		orgID, _, ok := h.socialCaller(c)
 		if !ok {
@@ -374,7 +374,9 @@ func (h *Handler) SocialAccountAction(action string) gin.HandlerFunc {
 			socialError(c, err)
 			return
 		}
-		h.auditOrg(c, audit, models.AuditEntitySocialAccount, &a.ID, nil, map[string]string{"name": a.DisplayName, "action": action})
+		if audit != "" {
+			h.auditOrg(c, audit, models.AuditEntitySocialAccount, &a.ID, nil, map[string]string{"name": a.DisplayName, "action": action})
+		}
 		c.JSON(http.StatusOK, a)
 	}
 }
