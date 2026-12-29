@@ -212,7 +212,7 @@ func TestZapmail(t *testing.T) {
 	srv := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v2/workspaces":
-			writeJSON(w, 200, `{"status":200,"message":"Workspaces fetched successfully","data":[{"id":"ws-123","name":"Main","domainCount":"15","mailboxCount":"8"}]}`)
+			writeJSON(w, 200, `{"status":200,"message":"Workspaces fetched successfully","data":{"totalSearchedCount":1,"currentPage":1,"nextPage":2,"totalPages":1,"totalWorkspacesCount":1,"currentWorkspace":{"id":"ws-123","name":"Main","domainCountGoogle":"15","role":"OWNER"},"workspaces":[]}}`)
 		case "/v2/mailboxes/list":
 			switch {
 			case r.Header.Get("x-service-provider") == "MICROSOFT":
@@ -297,7 +297,8 @@ func TestZapmailForbiddenEnvelope(t *testing.T) {
 func TestZapmailNoWorkspacesUsesPrimary(t *testing.T) {
 	srv := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v2/workspaces" {
-			writeJSON(w, 200, `{"status":200,"data":[]}`)
+			// Defensive: the docs always send currentWorkspace; without it the key's primary workspace is used.
+			writeJSON(w, 200, `{"status":200,"data":{"currentPage":1,"nextPage":2,"totalPages":1,"workspaces":[]}}`)
 			return
 		}
 		writeJSON(w, 200, `{"status":200,"data":{"currentPage":1,"totalPages":1,"domains":[]}}`)
