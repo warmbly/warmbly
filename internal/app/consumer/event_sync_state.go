@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -46,6 +47,10 @@ func (s *JobsService) HandleSyncState(ctx context.Context, e *models.JobEventSyn
 		if err == nil {
 			err = s.EmailSyncStateRepository.Put(ctx, e.UserID, e.EmailID, &e.State)
 		}
+	}
+	if errors.Is(err, repository.ErrSyncReportSuperseded) {
+		log.Info().Str("email_id", e.EmailID.String()).Msg("sync state report dropped: older than the stored one")
+		return nil
 	}
 	if err != nil {
 		if s.dropForDeletedMailbox(ctx, e.UserID, e.EmailID, err) {

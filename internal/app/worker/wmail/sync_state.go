@@ -107,12 +107,22 @@ func (t *syncTracker) flush(now time.Time) {
 	if !t.dirty && now.Sub(t.lastSent) < syncStateHeartbeat {
 		return
 	}
-	if err := t.emit(t.state); err != nil {
+	if err := t.relay(now); err != nil {
 		log.Warn().Err(err).Msg("sync state relay failed")
 		return
 	}
 	t.dirty = false
 	t.lastSent = now
+}
+
+// relay publishes the state stamped later than the last report, a previous worker's included, at the millisecond Avro keeps.
+func (t *syncTracker) relay(now time.Time) error {
+	stamp := now.UTC().Truncate(time.Millisecond)
+	if last := t.state.ReportedAt; last != nil && !stamp.After(*last) {
+		stamp = last.Truncate(time.Millisecond).Add(time.Millisecond)
+	}
+	t.state.ReportedAt = &stamp
+	return t.emit(t.state)
 }
 
 // startBackfill fixes the window when the import first runs, so an operator
