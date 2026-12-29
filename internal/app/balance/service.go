@@ -110,9 +110,14 @@ func (s *Service) OnBalanceChanged(orgID uuid.UUID, before, after models.Micro) 
 	s.publisher.PublishCreditsChanged(ctx, orgID, after)
 
 	cfg := s.config(ctx, orgID)
-	if cfg.AutoReloadEnabled && after < cfg.AutoReloadThreshold {
+	available, canReload := after, cfg.AutoReloadEnabled
+	if canReload && cfg.AutoReloadForMailboxes {
+		funds, paidAt, err := s.reloadBalance(ctx, orgID, cfg)
+		available, canReload = funds, err == nil && paidAt == nil
+	}
+	if canReload && available < cfg.AutoReloadThreshold {
 		used, err := s.charges.ReloadedSince(ctx, orgID, monthStart(time.Now()))
-		if err == nil && cfg.AutoReloadMonthlyMax-used >= credits.TopUpMin {
+		if err == nil && ReloadAmount(cfg, available, used) > 0 {
 			if s.card != nil {
 				if err := s.Reload(ctx, orgID); err != nil {
 					log.Warn().Err(err).Str("org_id", orgID.String()).Msg("automatic reload failed")
@@ -159,10 +164,61 @@ func (s *Service) lock(ctx context.Context, orgID uuid.UUID) (func(), bool) {
 	return func() { s.cache.Del(context.WithoutCancel(ctx), key) }, true
 }
 
-// Reload starts, or resumes, an automatic reload for a workspace whose
-// balance is under its threshold. A month near its limit reloads only what
-// the limit has left, and nothing under the minimum top-up.
+// ReloadMinimum also applies to the last top-up within the monthly limit.
+func ReloadMinimum(cfg *models.AISpendSettings) models.Micro {
+	if cfg.AutoReloadForMailboxes {
+		return max(cfg.AutoReloadAmount, credits.AutoReloadMin)
+	}
+	// Preserve existing manual settings below $10 until the customer edits them.
+	if cfg.AutoReloadAmount < credits.AutoReloadMin {
+		return credits.TopUpMin
+	}
+	return credits.AutoReloadMin
+}
+
+// ReloadAmount covers the shortfall in whole cents without exceeding the monthly limit.
+func ReloadAmount(cfg *models.AISpendSettings, available, used models.Micro) models.Micro {
+	if !cfg.AutoReloadEnabled || available >= cfg.AutoReloadThreshold {
+		return 0
+	}
+	floor := ReloadMinimum(cfg)
+	cent := models.MicroFromCents(1)
+	room := (cfg.AutoReloadMonthlyMax - used) / cent * cent
+	if room < floor {
+		return 0
+	}
+	gap := cfg.AutoReloadThreshold - max(available, 0)
+	wanted := max(cfg.AutoReloadAmount, gap, floor)
+	return min((wanted+cent-1)/cent*cent, room)
+}
+
+// Only added funds can pay for mailboxes. The plan's AI allowance cannot.
+func (s *Service) reloadBalance(ctx context.Context, orgID uuid.UUID, cfg *models.AISpendSettings) (available models.Micro, paidAt *time.Time, err error) {
+	if cfg.AutoReloadForMailboxes {
+		ledger, xerr := s.credits.GetLedger(ctx, orgID)
+		if xerr != nil {
+			return 0, nil, xerr
+		}
+		return ledger.Purchased, ledger.MailboxRenewalDebitedAt, nil
+	}
+	bal, xerr := s.credits.GetBalance(ctx, orgID)
+	if xerr != nil {
+		return 0, nil, xerr
+	}
+	return bal, nil, nil
+}
+
+// Reload starts or resumes one automatic top-up under the workspace's card lock.
 func (s *Service) Reload(ctx context.Context, orgID uuid.UUID) error {
+	return s.reload(ctx, orgID, false)
+}
+
+// ReloadForBundle shares the balance lock, pending invoice and budget with ordinary top-ups.
+func (s *Service) ReloadForBundle(ctx context.Context, orgID uuid.UUID) error {
+	return s.reload(ctx, orgID, true)
+}
+
+func (s *Service) reload(ctx context.Context, orgID uuid.UUID, beforeBundle bool) error {
 	if s.card == nil {
 		return nil
 	}
@@ -175,7 +231,7 @@ func (s *Service) Reload(ctx context.Context, orgID uuid.UUID) error {
 	if pending, err := s.charges.Pending(ctx, orgID); err != nil {
 		return err
 	} else if pending != nil {
-		if pending.Legacy || (pending.RetryAt != nil && pending.RetryAt.After(time.Now())) {
+		if pending.Legacy || pending.Kind != models.SavedCardAutoReload || (pending.RetryAt != nil && pending.RetryAt.After(time.Now())) {
 			return nil
 		}
 		return s.run(ctx, pending, true)
@@ -184,19 +240,20 @@ func (s *Service) Reload(ctx context.Context, orgID uuid.UUID) error {
 	if !cfg.AutoReloadEnabled {
 		return nil
 	}
-	bal, xerr := s.credits.GetBalance(ctx, orgID)
-	if xerr != nil {
-		return xerr
+	bal, paidAt, err := s.reloadBalance(ctx, orgID, cfg)
+	if err != nil {
+		return err
 	}
-	if bal >= cfg.AutoReloadThreshold {
+	// A paid bundle must not immediately trigger an advance for the following month.
+	if bal >= cfg.AutoReloadThreshold || (paidAt != nil && !beforeBundle) {
 		return nil
 	}
 	used, err := s.charges.ReloadedSince(ctx, orgID, monthStart(time.Now()))
 	if err != nil {
 		return err
 	}
-	amount := min(cfg.AutoReloadAmount, cfg.AutoReloadMonthlyMax-used)
-	if amount < credits.TopUpMin {
+	amount := ReloadAmount(cfg, bal, used)
+	if amount == 0 {
 		return nil
 	}
 	customerID, pm, err := s.paymentMethod(ctx, orgID)
@@ -245,7 +302,7 @@ func (s *Service) paymentMethod(ctx context.Context, orgID uuid.UUID) (string, *
 func (s *Service) run(ctx context.Context, c *models.SavedCardCharge, offSession bool) error {
 	if c.Kind == models.SavedCardAutoReload {
 		// An automatic reload is charged only while reload is on and the balance under its threshold.
-		if wanted, err := s.reloadWanted(ctx, c.OrgID); err != nil {
+		if wanted, err := s.reloadWanted(ctx, c); err != nil {
 			return err
 		} else if !wanted {
 			return s.cancel(ctx, c)
@@ -296,16 +353,38 @@ func (s *Service) run(ctx context.Context, c *models.SavedCardCharge, offSession
 	return nil
 }
 
-func (s *Service) reloadWanted(ctx context.Context, orgID uuid.UUID) (bool, error) {
-	cfg := s.config(ctx, orgID)
-	if !cfg.AutoReloadEnabled {
+func (s *Service) reloadWanted(ctx context.Context, c *models.SavedCardCharge) (bool, error) {
+	cfg, err := s.settings.Get(ctx, c.OrgID)
+	if err != nil {
+		return false, err
+	}
+	if cfg == nil || !cfg.AutoReloadEnabled {
 		return false, nil
 	}
-	bal, xerr := s.credits.GetBalance(ctx, orgID)
-	if xerr != nil {
-		return false, xerr
+	bal, paidAt, err := s.reloadBalance(ctx, c.OrgID, cfg)
+	if err != nil {
+		return false, err
 	}
-	return bal < cfg.AutoReloadThreshold, nil
+	if bal >= cfg.AutoReloadThreshold || c.Amount < ReloadMinimum(cfg) || (paidAt != nil && !paidAt.Before(c.CreatedAt)) {
+		return false, nil
+	}
+	// Pending charges already count towards the month in which they were created.
+	start := monthStart(time.Now())
+	used, err := s.charges.ReloadedSince(ctx, c.OrgID, start)
+	if err != nil {
+		return false, err
+	}
+	if !c.CreatedAt.Before(start) {
+		used -= c.Amount
+	}
+	if c.Amount > cfg.AutoReloadMonthlyMax-used {
+		return false, nil
+	}
+	// A new or declined invoice can be replaced if the shortfall changed.
+	if (c.Tries == 0 || c.RetryAt != nil) && c.Amount != ReloadAmount(cfg, bal, used) {
+		return false, nil
+	}
+	return true, nil
 }
 
 // cancel closes a pending charge nothing should collect any more.
@@ -347,8 +426,7 @@ func (s *Service) giveUp(ctx context.Context, c *models.SavedCardCharge, cause e
 	return fmt.Errorf("charge %s failed after %d tries: %w", c.ID, maxTries, cause)
 }
 
-// disable turns automatic reload off after a charge it cannot recover from,
-// so nothing else is charged, and tells whoever manages billing.
+// disable stops automatic reload after a permanent failure and alerts billing managers.
 func (s *Service) disable(ctx context.Context, orgID uuid.UUID, code string) {
 	s.cancelPendingReload(ctx, orgID)
 	turnedOff, err := s.settings.DisableAutoReload(ctx, orgID, code)
@@ -369,13 +447,13 @@ func (s *Service) disable(ctx context.Context, orgID uuid.UUID, code string) {
 func reloadFailureCopy(code string) string {
 	switch code {
 	case models.ReloadAuthenticationRequired:
-		return "Your bank asked to confirm the last automatic reload, which can't happen without you. Automatic reload is off, so nothing else is charged. Add money once to confirm the card, then turn it back on."
+		return "Your bank asked to confirm the last automatic reload, which can't happen without you. Automatic reload is off. Existing subscriptions still renew. Add money once to confirm the card, then turn it back on."
 	case models.ReloadNoPaymentMethod:
 		return "There is no saved card to charge. Automatic reload is off. Add a card, then turn it back on."
 	case models.ReloadCardDeclined:
-		return "The card on file was declined. Automatic reload is off, so nothing else is charged. Update the card, then turn it back on."
+		return "The card on file was declined. Automatic reload is off. Existing subscriptions still renew. Update the card, then turn it back on."
 	}
-	return "The last automatic reload could not be charged. Automatic reload is off, so nothing else is charged. Check the card, then turn it back on."
+	return "The last automatic reload could not be charged. Automatic reload is off. Existing subscriptions still renew. Check the card, then turn it back on."
 }
 
 // SettleChargeInvoice settles a charge whose invoice Stripe reports paid.
@@ -470,6 +548,15 @@ func (s *Service) ChargeStore(ctx context.Context, orgID uuid.UUID, amount model
 		ChargeKey: key, Description: description}, offSession)
 }
 
+// StoreChargeStatus reads an existing store payment without attempting another charge.
+func (s *Service) StoreChargeStatus(ctx context.Context, orgID uuid.UUID, key string) (string, error) {
+	c, err := s.charges.GetByKey(ctx, orgID, key)
+	if err != nil || c == nil || c.Kind != models.SavedCardStore {
+		return "", err
+	}
+	return c.Status, nil
+}
+
 // chargeCard runs one saved-card charge to the end it reaches now: paid, still
 // processing (the webhook or the sweep finishes it), or refused.
 func (s *Service) chargeCard(ctx context.Context, in *models.SavedCardCharge, offSession bool) (*TopUpResult, error) {
@@ -560,6 +647,16 @@ func (s *Service) supersedeSnoozedReload(ctx context.Context, orgID uuid.UUID) b
 // starts a reload right away when the balance is already under the threshold;
 // turning it off cancels a reload still pending.
 func (s *Service) SetAutoReload(ctx context.Context, orgID uuid.UUID, enabled bool, threshold, amount, monthlyLimit models.Micro) (*models.AISpendSettings, error) {
+	return s.setAutoReload(ctx, orgID, enabled, threshold, amount, monthlyLimit, false)
+}
+
+// SetMailboxReload tracks the mailbox bill until someone changes the settings by hand.
+func (s *Service) SetMailboxReload(ctx context.Context, orgID uuid.UUID, threshold, amount, monthlyLimit models.Micro) error {
+	_, err := s.setAutoReload(ctx, orgID, true, threshold, amount, monthlyLimit, true)
+	return err
+}
+
+func (s *Service) setAutoReload(ctx context.Context, orgID uuid.UUID, enabled bool, threshold, amount, monthlyLimit models.Micro, forMailboxes bool) (*models.AISpendSettings, error) {
 	if enabled && s.card != nil {
 		if _, pm, err := s.paymentMethod(ctx, orgID); err != nil {
 			return nil, err
@@ -567,8 +664,8 @@ func (s *Service) SetAutoReload(ctx context.Context, orgID uuid.UUID, enabled bo
 			return nil, ErrNoPaymentMethod
 		}
 	}
-	out, err := s.settings.UpsertAutoReload(ctx, orgID, enabled, threshold, amount, monthlyLimit)
-	if err != nil {
+	out, err := s.settings.UpsertAutoReload(ctx, orgID, enabled, threshold, amount, monthlyLimit, forMailboxes)
+	if err != nil || out == nil {
 		return nil, err
 	}
 	if !enabled {
@@ -665,13 +762,19 @@ type State struct {
 }
 
 func (s *Service) State(ctx context.Context, orgID uuid.UUID) (*State, error) {
-	out := &State{Settings: s.config(ctx, orgID)}
+	cfg, err := s.settings.Get(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	if cfg == nil {
+		cfg = credits.DefaultSpendSettings(orgID)
+	}
+	out := &State{Settings: cfg}
 	if s.card != nil {
 		if _, pm, err := s.paymentMethod(ctx, orgID); err == nil {
 			out.PaymentMethod = pm
 		}
 	}
-	var err error
 	if out.ReloadedThisMonth, err = s.charges.ReloadedSince(ctx, orgID, monthStart(time.Now())); err != nil {
 		return nil, err
 	}

@@ -40,6 +40,17 @@ const VERBS: Record<string, Tense> = {
 
 // Whole-name overrides where the verb + object reading would be clumsy.
 const NAMED: Record<string, Tense> = {
+    workspace_context: { active: "Checking the workspace", done: "Checked the workspace" },
+    get_agent_permissions: { active: "Checking permissions", done: "Checked permissions" },
+    plan_campaign: { active: "Estimating campaign capacity", done: "Estimated campaign capacity" },
+    validate_campaign: { active: "Checking campaign readiness", done: "Checked campaign readiness" },
+    preview_campaign_batch: { active: "Previewing campaign emails", done: "Previewed campaign emails" },
+    enroll_campaign_leads: { active: "Enrolling contacts", done: "Checked enrollment results" },
+    launch_campaign: { active: "Starting the campaign", done: "Requested campaign launch" },
+    diagnose_deliverability: { active: "Checking sender health", done: "Checked sender health" },
+    rebalance_senders: { active: "Reviewing sender weights", done: "Reviewed sender weights" },
+    optimize_campaign: { active: "Evaluating A/B variants", done: "Evaluated A/B variants" },
+    estimate_cost: { active: "Checking available budget", done: "Checked available budget" },
     search_web: { active: "Searching the web", done: "Searched the web" },
     fetch_url: { active: "Reading a web page", done: "Read a web page" },
     load_skill: { active: "Loading a skill", done: "Loaded a skill" },

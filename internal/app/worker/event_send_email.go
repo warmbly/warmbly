@@ -26,13 +26,25 @@ func (w *WorkerService) HandleSendEmail(ctx context.Context, sendEmail models.Se
 	workerID, workerIDErr := uuid.Parse(w.ID)
 	var dispatch repository.WorkerWarmupDispatch
 	var requiresNonce bool
+	var sealedBody []byte
+	postgres := emsg.IsDispatchKey(sendEmail.BodyS3Key)
 	{
 		if d, ok := w.SyncContextRepository.(repository.WorkerWarmupDispatch); ok {
 			if workerIDErr != nil || workerID == uuid.Nil {
 				return errors.New("invalid warmup worker identity")
 			}
 			dispatch = d
-			state, err := d.WarmupDispatch(ctx, sendEmail.TaskID, sendEmail.EmailID, workerID, uuid.Nil, false, nil)
+			var state *repository.WarmupDispatchState
+			var err error
+			if postgres && !hasPending {
+				reader, ok := d.(repository.WorkerBodyDispatch)
+				if !ok {
+					return errors.New("dispatch body authority unavailable")
+				}
+				state, err = reader.InspectBodyDispatch(ctx, sendEmail.TaskID, sendEmail.EmailID, workerID)
+			} else {
+				state, err = d.WarmupDispatch(ctx, sendEmail.TaskID, sendEmail.EmailID, workerID, uuid.Nil, false, nil)
+			}
 			if err != nil {
 				return err
 			}
@@ -40,7 +52,8 @@ func (w *WorkerService) HandleSendEmail(ctx context.Context, sendEmail models.Se
 				return errors.New("warmup dispatch authority unavailable")
 			}
 			requiresNonce = state.State == "authorized"
-			if requiresNonce && state.Recipients != nil {
+			sealedBody = state.Body
+			if requiresNonce && (postgres || state.Recipients != nil) {
 				recipients := append(append(append([]string{}, sendEmail.To...), sendEmail.Cc...), sendEmail.Bcc...)
 				if state.OrganizationID == nil || *state.OrganizationID != sendEmail.OrgID || !repository.MatchOutboundRecipients(state.Recipients, recipients) {
 					return errors.New("send envelope does not match durable authorization")
@@ -69,6 +82,13 @@ func (w *WorkerService) HandleSendEmail(ctx context.Context, sendEmail models.Se
 	if hasPending {
 		return w.replayPendingSend(ctx, sendEmail, workerID, pending.(pendingSendResult))
 	}
+	if postgres && (!requiresNonce || len(sealedBody) == 0) {
+		return errors.New("authorized dispatch body unavailable")
+	}
+	if postgres && emsg.DispatchKey(sealedBody) != sendEmail.BodyS3Key {
+		// A command for an earlier reservation cannot consume the current one.
+		return nil
+	}
 	if sendEmail.IsWarmup && dispatch == nil {
 		return errors.New("warmup dispatch authority unavailable")
 	}
@@ -82,6 +102,11 @@ func (w *WorkerService) HandleSendEmail(ctx context.Context, sendEmail models.Se
 	mail, exists := w.loadedMailbox(ctx, sendEmail.EmailID)
 
 	if !exists {
+		// Redelivery cannot approve a changed certificate. The mailbox stays disconnected until confirmed.
+		if refusal, ok := w.loadTLSFailures.Load(sendEmail.EmailID); ok {
+			mailErr := refusal.(*errx.MailError)
+			return w.sendEmailFailure(sendEmail.TaskID, mailErr.Code, mailErr.Message)
+		}
 		if w.OnMailboxMissing != nil {
 			w.OnMailboxMissing(sendEmail.EmailID)
 		}
@@ -103,13 +128,17 @@ func (w *WorkerService) HandleSendEmail(ctx context.Context, sendEmail models.Se
 		return w.failUnopenedSend(ctx, sendEmail, err)
 	}
 
-	// Fetch email body from S3 (attachment refs ride inside the emsg blob).
-	body, err := w.fetchEmailBody(ctx, sendEmail.OrgID, sendEmail.BodyS3Key)
+	var body *sendBody
+	if postgres {
+		body, err = w.openDispatchBody(ctx, sendEmail, workerID, sealedBody)
+	} else {
+		body, err = w.fetchEmailBody(ctx, sendEmail.OrgID, sendEmail.BodyS3Key)
+	}
 	if errors.Is(err, errSendKeyUnavailable) || errors.Is(err, errSendUndecryptable) {
 		return w.failUnopenedSend(ctx, sendEmail, err)
 	}
 	if err != nil {
-		log.Error().Err(err).Str("s3_key", sendEmail.BodyS3Key).Msg("Failed to fetch email body from S3")
+		log.Error().Err(err).Str("task_id", sendEmail.TaskID.String()).Msg("Failed to read dispatch body")
 		return w.failSend(ctx, sendEmail, fmt.Sprintf("failed to fetch email body: %v", err), true)
 	}
 
@@ -174,7 +203,7 @@ func (w *WorkerService) HandleSendEmail(ctx context.Context, sendEmail models.Se
 		stored.LegacyErrorMsg = result.Error.Message
 	}
 	p := pendingSendResult{result: stored, mailboxID: sendEmail.EmailID, orgID: sendEmail.OrgID, workerID: workerID,
-		nonce: body.DispatchNonce, recipients: append(append(append([]string{}, sendEmail.To...), sendEmail.Cc...), sendEmail.Bcc...)}
+		nonce: body.DispatchNonce, bodyKey: sendEmail.BodyS3Key, recipients: append(append(append([]string{}, sendEmail.To...), sendEmail.Cc...), sendEmail.Bcc...)}
 	if body.DispatchNonce != "" {
 		p.dispatch = dispatch
 	}
@@ -191,7 +220,9 @@ func (w *WorkerService) HandleSendEmail(ctx context.Context, sendEmail models.Se
 			Str("thread_id", result.ThreadID).
 			Msg("Email sent successfully")
 
-		w.deleteTransportEmailBody(ctx, sendEmail.TaskID, sendEmail.BodyS3Key)
+		if !postgres {
+			w.deleteTransportEmailBody(ctx, sendEmail.TaskID, sendEmail.BodyS3Key)
+		}
 
 	} else {
 		log.Error().
@@ -242,7 +273,26 @@ type sendBody struct {
 	ReplyTo       string
 }
 
-// fetchEmailBody fetches and decodes the email body from S3.
+func (w *WorkerService) openDispatchBody(ctx context.Context, command models.SendEmail, worker uuid.UUID, sealed []byte) (*sendBody, error) {
+	if w.CipherService == nil {
+		return nil, errSendKeyUnavailable
+	}
+	key, err := w.CipherService.Cipher(ctx, command.OrgID)
+	if err != nil {
+		return nil, errSendKeyUnavailable
+	}
+	data, err := key.OpenBytes(sealed, emsg.DispatchScope(command.TaskID, command.EmailID, worker))
+	if err != nil {
+		return nil, errSendUndecryptable
+	}
+	blob, err := emsg.DecodeBinary(bytes.NewReader(data))
+	if err != nil {
+		return nil, errSendUndecryptable
+	}
+	return decodedSendBody(blob, string(blob.PlainText), string(blob.HTMLBody)), nil
+}
+
+// fetchEmailBody reads legacy objects with individually sealed text parts.
 func (w *WorkerService) fetchEmailBody(ctx context.Context, orgID uuid.UUID, s3Key string) (*sendBody, error) {
 	if w.Storage == nil {
 		return nil, fmt.Errorf("storage client not configured")
@@ -277,6 +327,10 @@ func (w *WorkerService) fetchEmailBody(ctx context.Context, orgID uuid.UUID, s3K
 		return nil, err
 	}
 
+	return decodedSendBody(blob, bodyPlain, bodyHTML), nil
+}
+
+func decodedSendBody(blob *emsg.EmailBlob, bodyPlain, bodyHTML string) *sendBody {
 	return &sendBody{
 		Plain:         bodyPlain,
 		HTML:          bodyHTML,
@@ -286,7 +340,7 @@ func (w *WorkerService) fetchEmailBody(ctx context.Context, orgID uuid.UUID, s3K
 		ReplyTo:       blob.ReplyTo,
 		References:    blob.References,
 		DispatchNonce: blob.DispatchNonce,
-	}, nil
+	}
 }
 
 // fetchAttachments downloads each attachment's bytes from object storage by
@@ -356,7 +410,7 @@ func (w *WorkerService) failSend(ctx context.Context, sendEmail models.SendEmail
 	if d := deliveryOf(ctx); retryable && d.redelivers && d.attempt < sendNotLoadedRedeliveries {
 		return errors.New(reason)
 	}
-	return w.sendEmailFailure(sendEmail.TaskID, sendEmail.EmailID, nil, reason)
+	return w.sendEmailFailure(sendEmail.TaskID, errx.MailErrorCodeServerUnreachable, reason)
 }
 
 // Fixed reasons for a send the worker could not open; they never carry the underlying error.
@@ -434,15 +488,15 @@ func (w *WorkerService) sendMailboxError(taskID uuid.UUID, emailID uuid.UUID, ma
 	}
 }
 
-// sendEmailFailure sends a generic failure result (for non-MailError cases)
-func (w *WorkerService) sendEmailFailure(taskID uuid.UUID, emailID uuid.UUID, mail *wmail.WMail, errorMsg string) error {
+// sendEmailFailure reports a retryable mailbox failure before dispatch.
+func (w *WorkerService) sendEmailFailure(taskID uuid.UUID, code errx.MailErrorCode, errorMsg string) error {
 	now := time.Now().UTC()
 	result := models.SendEmailResult{
 		TaskID:         taskID,
 		Success:        false,
 		LegacyErrorMsg: errorMsg,
 		SentAt:         now,
-		Error: &models.EmailSendError{Code: string(errx.MailErrorCodeServerUnreachable), Message: errorMsg, Failure: &errx.SendFailure{
+		Error: &models.EmailSendError{Code: string(code), Message: errorMsg, Failure: &errx.SendFailure{
 			Protocol: "internal", Stage: "prepare", Disposition: errx.SendRetry, Scope: "mailbox", ObservedAt: now,
 		}},
 	}

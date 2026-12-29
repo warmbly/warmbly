@@ -231,3 +231,48 @@ func (h *Handler) BulkStatusEmails(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, res)
 }
+
+type bulkUpdateRequest struct {
+	EmailIDs []string           `json:"email_ids" binding:"required"`
+	Changes  models.UpdateEmail `json:"changes"`
+}
+
+// BulkUpdateEmails applies one PATCH /emails/:id body to many mailboxes. The
+// body states values, not deltas, so a retry converges on the same settings.
+// POST /emails/bulk/update
+func (h *Handler) BulkUpdateEmails(c *gin.Context) {
+	orgID := middleware.GetOrganizationID(c)
+	if orgID == nil {
+		errx.Handle(c, errx.ErrNoOrganization)
+		return
+	}
+	var req bulkUpdateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		errx.Handle(c, errx.InvalidBody(err))
+		return
+	}
+	ids, xerr := bulkMailboxIDs(c, req.EmailIDs)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	userID := middleware.GetUserID(c)
+	res := h.runBulkMailboxes(c, ids, func(ctx context.Context, id uuid.UUID) *errx.Error {
+		changes := req.Changes
+		resp, xerr := h.EmailService.Update(ctx, orgID.String(), userID, id.String(), &changes)
+		if xerr != nil {
+			return xerr
+		}
+		if changes.Status != nil && *changes.Status == "active" {
+			_ = h.TasksService.EnsureWarmupScheduled(ctx, id)
+		}
+		if resp != nil {
+			h.replaceParkedSends(ctx, *orgID, resp.ID, changes.ChangesWarmupHours(), changes.ChangesSendingHours())
+		}
+		return nil
+	})
+	if res.Succeeded > 0 {
+		h.auditOrg(c, models.AuditActionUpdate, models.AuditEntityEmailAccount, nil, nil, bulkAuditMeta("update", res))
+	}
+	c.JSON(http.StatusOK, res)
+}

@@ -15,20 +15,20 @@ import type {
     ImportMapping,
     MailboxImportInput,
     MailboxImportPreview,
-    MailboxImportSettings,
     OnExisting,
 } from "@/lib/api/models/app/emails/MailboxImport";
 import { isAllowanceError } from "@/hooks/useMailboxOAuth";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import buildError from "@/lib/helper/buildError";
 import { cn } from "@/lib/utils";
-import { mappedAutomatically, mappingFromColumns, mappingProblem } from "./importFields";
+import { importAction, mappedAutomatically, mappingFromColumns, mappingProblem } from "./importFields";
 import SourceStep from "./SourceStep";
 import MapStep from "./MapStep";
 import ReviewStep from "./ReviewStep";
 import RunStep from "./RunStep";
 import { dnsFollowUps, domainChoiceIssue, domainOptions, emptyPicks, type DomainPicks } from "./domainChoiceRules";
 import { Stepper, WizardPanes } from "./wizard";
+import useImportSettings from "./useImportSettings";
 
 type StepKey = "source" | "map" | "review" | "run";
 
@@ -70,7 +70,8 @@ export default function MailboxImportWizard({
     const [autoMapped, setAutoMapped] = React.useState(false);
 
     const [onExisting, setOnExisting] = React.useState<OnExisting>("update");
-    const [settings, setSettings] = React.useState<MailboxImportSettings>({});
+    const batch = useImportSettings({ updateExisting: onExisting === "update" && !!preview?.summary.existing });
+    const { settings } = batch;
     const [domainPicks, setDomainPicks] = React.useState<DomainPicks>(emptyPicks);
     const [dnsLeft, setDnsLeft] = React.useState(0);
     const [importId, setImportId] = React.useState<string | null>(initialImportId ?? null);
@@ -87,6 +88,17 @@ export default function MailboxImportWizard({
 
     // Only the newest preview may land; an older answer arriving late is dropped.
     const seq = React.useRef(0);
+    const [revision, setRevision] = React.useState(0);
+
+    function resetPreview() {
+        seq.current++;
+        setRevision(0);
+        setPreview(null);
+        setPreviewError(null);
+        setPreviewing(false);
+        setSharedPassword("");
+    }
+
     const runPreview = React.useCallback(
         async (input: MailboxImportInput): Promise<MailboxImportPreview | null> => {
             const id = ++seq.current;
@@ -96,6 +108,7 @@ export default function MailboxImportWizard({
                 const p = await previewAsync(input);
                 if (id !== seq.current) return null;
                 setPreview(p);
+                setMapping(p.mapping && Object.keys(p.mapping).length ? p.mapping : mappingFromColumns(p.columns));
                 return p;
             } catch (e) {
                 if (id === seq.current) setPreviewError(buildError(e as AppError));
@@ -109,8 +122,6 @@ export default function MailboxImportWizard({
 
     // A fresh list starts from the server's own reading of it.
     const adopt = React.useCallback((p: MailboxImportPreview) => {
-        const m = p.mapping && Object.keys(p.mapping).length > 0 ? p.mapping : mappingFromColumns(p.columns);
-        setMapping(m);
         setMappingTouched(false);
         setHasHeader(null);
         setAutoMapped(mappedAutomatically(p));
@@ -127,10 +138,9 @@ export default function MailboxImportWizard({
     }, [step]);
 
     async function onFile(f: File) {
+        resetPreview();
         setFile(f);
         setPasteText("");
-        setSharedPassword("");
-        setPreview(null);
         const p = await runPreview({ file: f, options: { has_header: null } });
         if (!p) return;
         adopt(p);
@@ -140,28 +150,17 @@ export default function MailboxImportWizard({
 
     // A pasted list is read as it is typed, so the counts under the box stay current.
     // Coming back to this step with the same text keeps the mapping made for it.
-    const readText = React.useRef("");
     React.useEffect(() => {
-        if (file || step !== "source" || text === readText.current) return;
-        if (!text) {
-            readText.current = "";
-            seq.current++;
-            setPreview(null);
-            setPreviewing(false);
-            setPreviewError(null);
-            return;
-        }
+        if (file || !text) return;
         const t = window.setTimeout(() => {
-            readText.current = text;
             void runPreview({ text, options: { has_header: null } }).then((p) => {
                 if (p) adopt(p);
             });
         }, 500);
         return () => window.clearTimeout(t);
-    }, [text, file, step, runPreview, adopt]);
+    }, [text, file, runPreview, adopt]);
 
     // Mapping, header and shared password edits re-read the list, debounced.
-    const [revision, setRevision] = React.useState(0);
     const latest = React.useRef({ file, text, mapping, mappingTouched, hasHeader, sharedPassword });
     React.useEffect(() => {
         latest.current = { file, text, mapping, mappingTouched, hasHeader, sharedPassword };
@@ -178,30 +177,40 @@ export default function MailboxImportWizard({
         }, 450);
         return () => window.clearTimeout(t);
     }, [revision, runPreview]);
-    const bump = () => setRevision((r) => r + 1);
+    function bump() {
+        // Invalidate the previous result as soon as the edit happens, including during the debounce.
+        seq.current++;
+        setPreviewing(true);
+        setRevision((r) => r + 1);
+    }
 
     const summary = preview?.summary;
-    const importCount = summary ? summary.ready + summary.needs_signin + (onExisting === "update" ? summary.existing : 0) : 0;
+    const newCount = summary ? summary.ready + summary.needs_signin : 0;
+    const updateCount = summary && onExisting === "update" ? summary.existing : 0;
     const allowance = preview?.allowance;
     const allowanceFull = !!allowance && allowance.allowance != null && (allowance.remaining ?? 0) <= 0;
 
     function stepIssue(key: StepKey): string | null {
         if (key === "source") {
             if (!hasSource) return "Drop a file or paste a list first.";
-            if (!file && text !== readText.current) return "Still reading the list.";
-            if (previewing && !preview) return "Still reading the list.";
-            if (previewError && !preview) return previewError;
-            if (!preview) return "Still reading the list.";
+            if (!preview) return previewError ?? "Still reading the list.";
             if (preview.summary.total === 0) return "No mailboxes found in this list.";
             return null;
         }
-        if (key === "map") return mappingProblem(mapping, sharedPassword) ?? previewError;
+        if (key === "map") {
+            if (previewing) return "Still checking the list.";
+            return mappingProblem(mapping, sharedPassword) ?? previewError;
+        }
         if (key === "review") {
+            if (batch.loading) return "Loading your warmup preferences.";
+            if (batch.issue) return batch.issue;
             if (previewing) return "Still checking the list.";
             if (previewError) return previewError;
-            if (importCount === 0) return "Nothing to import: no row is ready. Fix the issues above or change the columns.";
-            if (allowanceFull && importCount === (summary?.ready ?? 0) + (summary?.needs_signin ?? 0))
-                return "Your mailbox allowance is full. Request more first.";
+            if (!newCount && !updateCount) {
+                if (summary?.existing) return "Choose Update or use a list with new addresses.";
+                return "No row is ready. Fix the issues above or change the columns.";
+            }
+            if (allowanceFull && !updateCount) return "Your mailbox allowance is full. Request more first.";
             return domainChoiceIssue(preview?.domains ?? [], domainPicks);
         }
         return null;
@@ -237,13 +246,13 @@ export default function MailboxImportWizard({
             setNudged(true);
             return;
         }
-        if (create.isPending) return;
+        if (!preview || create.isPending) return;
         try {
             const job = await create.mutateAsync({
                 ...(file ? { file } : { text }),
                 mapping,
                 options: {
-                    has_header: hasHeader,
+                    has_header: preview.has_header,
                     shared_password: sharedPassword || undefined,
                     on_existing: onExisting,
                     save_mapping: true,
@@ -251,6 +260,7 @@ export default function MailboxImportWizard({
                     ...domainOptions(preview?.domains ?? [], domainPicks),
                 },
             });
+            batch.remember();
             setDnsLeft(dnsFollowUps(preview?.domains ?? [], domainPicks));
             setImportId(job.id);
             go("run");
@@ -264,20 +274,15 @@ export default function MailboxImportWizard({
     }
 
     function startOver() {
-        seq.current++;
-        readText.current = "";
+        resetPreview();
         setFile(null);
         setPasteText("");
-        setPreview(null);
-        setPreviewError(null);
-        setPreviewing(false);
         setMapping({});
         setMappingTouched(false);
         setHasHeader(null);
-        setSharedPassword("");
         setAutoMapped(false);
         setOnExisting("update");
-        setSettings({});
+        batch.startOver();
         setDomainPicks(emptyPicks());
         setDnsLeft(0);
         setImportId(null);
@@ -300,6 +305,7 @@ export default function MailboxImportWizard({
                         file={file}
                         pasteText={pasteText}
                         onPaste={(v) => {
+                            if (file || v.trim() !== text) resetPreview();
                             if (file) setFile(null);
                             setPasteText(v);
                         }}
@@ -341,8 +347,7 @@ export default function MailboxImportWizard({
                         onEditMapping={() => go("map")}
                         onExisting={onExisting}
                         setOnExisting={setOnExisting}
-                        settings={settings}
-                        setSettings={setSettings}
+                        batch={batch}
                         domainPicks={domainPicks}
                         setDomainPicks={setDomainPicks}
                         onAllowance={onAllowance}
@@ -404,7 +409,7 @@ export default function MailboxImportWizard({
                                 )}
                             >
                                 {create.isPending ? <Loader2Icon className="w-3 h-3 animate-spin" /> : <UploadIcon className="w-3 h-3" />}
-                                Import {importCount.toLocaleString()} {importCount === 1 ? "mailbox" : "mailboxes"}
+                                {importAction(newCount, updateCount)}
                             </motion.button>
                         ) : (
                             <button

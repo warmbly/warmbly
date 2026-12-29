@@ -23,6 +23,8 @@ type recordedReferral struct {
 	calls    int
 }
 
+func (r *recordedReferral) SignupClick(raw string) string { return models.NormalizePartnerClickID(raw) }
+
 func (r *recordedReferral) RecordSignup(_ context.Context, orgID uuid.UUID, clickID string, c partners.Customer) {
 	r.org, r.click, r.customer = orgID, clickID, c
 	r.calls++
@@ -35,12 +37,12 @@ func TestAttributeWorkspaceSplitsChannelAndPartnerClick(t *testing.T) {
 	u := &models.User{ID: uuid.New(), Email: "owner@example.com", FirstName: "Ada", LastName: "Lovelace"}
 	org := &models.Organization{ID: uuid.New()}
 
-	s.attributeWorkspace(context.Background(), u, org, models.OrgAcquisition{UTMSource: "x", PartnerClickID: "cl1ck"})
+	s.attributeWorkspace(context.Background(), u, org, models.OrgAcquisition{UTMSource: "x", PartnerClickID: "clk_cl1ck"})
 
 	if len(acqStore.rows) != 1 || acqStore.rows[0].UTMSource != "x" || acqStore.rows[0].PartnerClickID != "" || acqStore.rows[0].OrganizationID != org.ID {
 		t.Fatalf("channel row = %+v", acqStore.rows)
 	}
-	if ref.calls != 1 || ref.org != org.ID || ref.click != "cl1ck" ||
+	if ref.calls != 1 || ref.org != org.ID || ref.click != "clk_cl1ck" ||
 		ref.customer != (partners.Customer{Email: "owner@example.com", Name: "Ada Lovelace"}) {
 		t.Fatalf("partner signup = %+v", ref)
 	}
@@ -49,7 +51,7 @@ func TestAttributeWorkspaceSplitsChannelAndPartnerClick(t *testing.T) {
 func TestAttributeWorkspaceWithOnlyAClickWritesNoChannelRow(t *testing.T) {
 	acqStore, ref := &recordedAcquisition{}, &recordedReferral{}
 	s := &authService{acquisition: acqStore, partners: ref}
-	s.attributeWorkspace(context.Background(), &models.User{}, &models.Organization{ID: uuid.New()}, models.OrgAcquisition{PartnerClickID: "cl1ck"})
+	s.attributeWorkspace(context.Background(), &models.User{}, &models.Organization{ID: uuid.New()}, models.OrgAcquisition{PartnerClickID: "clk_cl1ck"})
 	if len(acqStore.rows) != 0 || ref.calls != 1 {
 		t.Fatalf("rows=%d partner calls=%d", len(acqStore.rows), ref.calls)
 	}
@@ -59,7 +61,7 @@ func TestAttributeWorkspaceWithOnlyAClickWritesNoChannelRow(t *testing.T) {
 func TestAttributeWorkspaceWithoutProgramIgnoresTheClick(t *testing.T) {
 	acqStore := &recordedAcquisition{}
 	s := &authService{acquisition: acqStore}
-	s.attributeWorkspace(context.Background(), &models.User{}, &models.Organization{ID: uuid.New()}, models.OrgAcquisition{PartnerClickID: "cl1ck"})
+	s.attributeWorkspace(context.Background(), &models.User{}, &models.Organization{ID: uuid.New()}, models.OrgAcquisition{PartnerClickID: "clk_cl1ck"})
 	if len(acqStore.rows) != 0 {
 		t.Fatalf("rows = %+v", acqStore.rows)
 	}

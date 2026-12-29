@@ -10,7 +10,7 @@ import { Label, TextInput } from "@/components/ui/field";
 import ProviderLogo from "@/components/app/emails/ProviderLogo";
 import { useFinishGoogleGrant, useStartGoogleGrant } from "@/lib/api/hooks/app/emails/useMailboxGrants";
 import { grantErrorText } from "@/hooks/useAdminGrantPopup";
-import type { DomainGrant, GrantConfig } from "@/lib/api/models/app/emails/MailboxSources";
+import { grantName, type DomainGrant, type GrantConfig } from "@/lib/api/models/app/emails/MailboxSources";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import { cn } from "@/lib/utils";
 import { closePopup } from "@/lib/popup";
@@ -412,12 +412,15 @@ export function MicrosoftConsentStep({
     consent,
     error,
     granted,
+    approving,
     onCancel,
 }: {
-    consent: { busy: boolean; start: () => Promise<void> };
+    consent: { busy: boolean; start: (grantId?: string) => Promise<void> };
     error: string | null;
     /** The organization this workspace just connected, if any. */
     granted: DomainGrant | null;
+    /** An organization already connected here, approved again; no other is accepted. */
+    approving?: DomainGrant | null;
     onCancel?: () => void;
 }) {
     return (
@@ -425,8 +428,12 @@ export function MicrosoftConsentStep({
             {onCancel && <CancelSetup label="Back to connected organizations" onClick={onCancel} />}
             <StepHeader
                 provider="microsoft"
-                title="A Global Administrator approves Warmbly"
-                sub="One approval covers the whole organization. Nobody else has to approve anything, and there are no passwords."
+                title={approving ? `Approve ${grantName(approving)} again` : "A Global Administrator approves Warmbly"}
+                sub={
+                    approving
+                        ? "A Global Administrator of this organization approves Warmbly once more. It then covers every domain in the organization, and its mailboxes keep running."
+                        : "One approval covers the whole organization. Nobody else has to approve anything, and there are no passwords."
+                }
             />
             <ol className="space-y-3">
                 <Instruction n={1}>
@@ -474,7 +481,7 @@ export function MicrosoftConsentStep({
             ) : (
                 <button
                     type="button"
-                    onClick={() => void consent.start()}
+                    onClick={() => void consent.start(approving?.id)}
                     disabled={consent.busy}
                     className="w-full h-9 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[12.5px] font-medium inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
                 >
@@ -489,7 +496,7 @@ export function MicrosoftConsentStep({
                 </button>
             )}
             {error && !granted && (
-                <Banner tone="red" title="The organization is not connected yet">
+                <Banner tone="red" title={approving ? "The organization was not approved again" : "The organization is not connected yet"}>
                     {error}
                 </Banner>
             )}

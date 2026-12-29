@@ -22,6 +22,6 @@ export default function useDeleteCampaign() {
             queryClient.invalidateQueries({ queryKey: ["analytics"] });
             queryClient.invalidateQueries({ queryKey: ["contacts"] });
         },
-        onSettled: () => settle(queryClient, campaignMutationKey, [["campaigns", "list"]]),
+        onSettled: () => settle(queryClient, campaignMutationKey, [["campaigns", "list"], ["campaigns", "sender-capacity"], ["social", "capacity"]]),
     });
 }

@@ -97,7 +97,7 @@ export function useSalesforceMetadata(id: string) {
 export function useSalesforceUsers(id: string, q: string, enabled = true) {
     return useQuery({
         queryKey: [LOOKUP_KEY, id, "users", q],
-        queryFn: () => searchSalesforceUsers(id, q),
+        queryFn: ({ signal }) => searchSalesforceUsers(id, q, signal),
         enabled: !!id && enabled,
         staleTime: 60_000,
         placeholderData: keepPreviousData,
@@ -116,7 +116,7 @@ export function useSalesforceListViews(id: string, object: "Lead" | "Contact", e
 export function useSalesforceCampaigns(id: string, q: string, enabled = true) {
     return useQuery({
         queryKey: [LOOKUP_KEY, id, "campaigns", q],
-        queryFn: () => searchSalesforceCampaigns(id, q),
+        queryFn: ({ signal }) => searchSalesforceCampaigns(id, q, signal),
         enabled: !!id && enabled,
         staleTime: 60_000,
         placeholderData: keepPreviousData,

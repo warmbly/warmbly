@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import listMailboxImportRows from "@/lib/api/client/app/emails/imports/listMailboxImportRows";
 import type { ImportRowsParams } from "@/lib/api/models/app/emails/MailboxImport";
 
@@ -9,7 +9,6 @@ export default function useMailboxImportRows(id: string | null, params: ImportRo
         queryFn: () => listMailboxImportRows(id!, params),
         enabled: !!id,
         staleTime: 2_000,
-        placeholderData: keepPreviousData,
         refetchInterval: running ? 5_000 : false,
     });
 }

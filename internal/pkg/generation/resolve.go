@@ -74,7 +74,12 @@ func Resolve(s ProviderSettings) (ProviderConfig, error) {
 	preset, _ := presetFor(name)
 
 	if preset.anthropic {
-		return ProviderConfig{AnthropicAPIKey: s.APIKey, Search: s.Search}, nil
+		return ProviderConfig{
+			AnthropicAPIKey:     s.APIKey,
+			AnthropicModelTrial: firstNonEmpty(s.ModelTrial, s.Model),
+			AnthropicModelPaid:  firstNonEmpty(s.ModelPaid, s.Model),
+			Search:              s.Search,
+		}, nil
 	}
 
 	free := preset.free
@@ -110,7 +115,7 @@ func Resolve(s ProviderSettings) (ProviderConfig, error) {
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if strings.TrimSpace(v) != "" {
-			return v
+			return strings.TrimSpace(v)
 		}
 	}
 	return ""

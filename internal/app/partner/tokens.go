@@ -18,8 +18,7 @@ type GoogleTokens interface {
 	Simulated() bool
 }
 
-// TokenRouter is the one token source for purchased Google mailboxes: a mailbox a partner attached with the
-// token method mints through that partner's callback, any other through Fallback (the store), when set.
+// TokenRouter uses the attaching partner's callback or the store broker.
 type TokenRouter struct {
 	Partners *Service
 	Fallback GoogleTokens

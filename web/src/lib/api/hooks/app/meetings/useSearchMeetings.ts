@@ -18,7 +18,7 @@ export const meetingsSearchQuery = ({ filters, limit = 50 }: Omit<UseSearchMeeti
         string | undefined
     >({
         queryKey: ["meetings", "search", filters, limit],
-        queryFn: async ({ pageParam }) => searchMeetings(filters, pageParam, limit),
+        queryFn: async ({ pageParam, signal }) => searchMeetings(filters, pageParam, limit, signal),
         initialPageParam: undefined,
         getNextPageParam: (lastPage) =>
             lastPage.pagination.has_more ? (lastPage.pagination.next_cursor ?? undefined) : undefined,

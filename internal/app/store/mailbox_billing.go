@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,6 +14,7 @@ import (
 	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/graphkit"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // Mailbox months are collected in advance, in one charge per workspace.
@@ -28,6 +30,7 @@ import (
 // cancellation takes effect resumes them.
 
 const (
+	earlyBundlePrefix = models.EarlyMailboxRenewalPrefix
 	// unpaidStopLead is how long before an unpaid period starts its mailboxes are cancelled at GraphKit.
 	unpaidStopLead = 24 * time.Hour
 	// resumeMargin keeps a late payment clear of the moment a cancellation becomes final.
@@ -131,6 +134,11 @@ func (s *Service) billMailboxes(ctx context.Context) error {
 	}
 	for _, orgID := range unsettled {
 		if !billed[orgID] {
+			keys, err := s.Repo.PendingChargeKeys(ctx, orgID, s.now().Add(-replayAfter))
+			errs = append(errs, err)
+			for _, key := range keys {
+				errs = append(errs, s.chargeBatch(ctx, orgID, key))
+			}
 			errs = append(errs, s.settleCancels(ctx, orgID))
 		}
 	}
@@ -161,15 +169,18 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 		return errors.Join(append(errs, err)...)
 	}
 	s.syncAutoReload(ctx, orgID)
-	s.reloadBeforeBundle(ctx, orgID, acct)
-	run := !acct.NextBillAnchor.Add(-lead).After(now)
+	remaining := acct.NextBillAnchor.Sub(now)
+	run := remaining <= lead
 	next := anchorAfter(acct.BillDay, *acct.NextBillAnchor)
 	var rows []models.StoreMailbox
 	// Seats due before seatsDue, and unpaid ones last tried before retryBefore, join the charge.
 	seatsDue, retryBefore := next.Add(lead), farFuture
-	if run {
-		rows, err = s.Repo.MailboxesDue(ctx, orgID, next.Add(lead), now)
-	} else {
+	if run || s.prepareBundle(ctx, acct, remaining, lead, seatsDue) {
+		rows, err = s.Repo.MailboxesDue(ctx, orgID, seatsDue, now)
+		// Social accounts alone keep their usual billing date.
+		run = run || len(rows) > 0
+	}
+	if !run && err == nil {
 		before := now.Add(-20 * time.Hour)
 		if retryNow {
 			before = now
@@ -206,19 +217,30 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 			err = s.Repo.SetBillAnchor(ctx, orgID, acct.BillDay, next)
 		}
 	case run:
-		// The run's date moves with its reservation, so a run happens once and leaves no mailbox a month behind.
-		key = "store:mailboxes:" + orgID.String() + ":" + now.Format("20060102") + ":" + uuid.NewString()[:8]
-		var ran bool
-		ran, err = s.Repo.ReserveRun(ctx, orgID, rows, key, *acct.NextBillAnchor, next)
-		seats := 0
-		if ran && err == nil {
-			seats, err = s.reserveSeats(ctx, orgID, key, seatsDue, retryBefore)
+		bill := repository.StoreBillingRun{
+			Anchor: *acct.NextBillAnchor, Next: next, Early: remaining > lead,
+			SeatsDueBefore: seatsDue, RetryBefore: retryBefore,
 		}
-		if !ran || (len(rows) == 0 && seats == 0) {
+		sc := s.socialAddon()
+		if sc != nil {
+			bill.SeatPrice, bill.SeatPriceErr = sc.SeatPriceForRun(ctx, orgID)
+		}
+		prefix := models.MailboxRenewalKeyPrefix
+		if bill.Early {
+			// The durable key keeps the original card minimum through replay and later settings edits.
+			prefix = earlyBundlePrefix + strconv.FormatInt(mailboxRenewalTerms(s.retail(ctx)).MinCardChargeMicros, 10) + ":"
+		}
+		key = prefix + orgID.String() + ":" + now.Format("20060102") + ":" + uuid.NewString()[:8]
+		var reserved repository.BillingReservation
+		reserved, err = s.Repo.ReserveRun(ctx, orgID, rows, key, bill)
+		if err == nil && sc != nil {
+			sc.PublishCoveredSeats(ctx, reserved.Covered)
+		}
+		if err != nil || reserved.Pending == 0 {
 			key = ""
 		}
 	default:
-		key = "store:mailboxes:" + orgID.String() + ":" + now.Format("20060102") + ":" + uuid.NewString()[:8]
+		key = models.MailboxRenewalKeyPrefix + orgID.String() + ":" + now.Format("20060102") + ":" + uuid.NewString()[:8]
 		if len(rows) > 0 {
 			if _, err = s.Repo.ReserveMailboxCharge(ctx, orgID, rows, key); err != nil {
 				key = ""
@@ -244,45 +266,54 @@ func (s *Service) billOrg(ctx context.Context, orgID uuid.UUID, retryNow bool) e
 }
 
 // nextBundle is what the workspace's next billing run will charge, from what is known now.
-func (s *Service) nextBundle(ctx context.Context, acct *models.StoreAccount) *NextBundle {
+func (s *Service) nextBundle(ctx context.Context, acct *models.StoreAccount) (*NextBundle, error) {
 	if acct.NextBillAnchor == nil || acct.BillDay == 0 {
-		return nil
+		return nil, nil
 	}
 	lead := s.billLead(ctx)
 	window := anchorAfter(acct.BillDay, *acct.NextBillAnchor).Add(lead)
 	rows, err := s.Repo.MailboxesDue(ctx, acct.OrganizationID, window, s.now())
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var seats SeatBatch
 	if sc := s.socialAddon(); sc != nil {
-		seats, _ = sc.SeatsDue(ctx, acct.OrganizationID, window)
+		seats, err = sc.SeatsDue(ctx, acct.OrganizationID, window)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if len(rows) == 0 && seats.Count == 0 {
-		return nil
+		return nil, nil
 	}
-	out := &NextBundle{ChargeOn: acct.NextBillAnchor.Add(-lead), Mailboxes: len(rows), SocialSeats: seats.Count, AmountMicros: seats.Micros}
+	if len(rows) > 0 && s.metered() && !acct.AutoReloadEnabled {
+		lead = mailboxRenewalTerms(s.retail(ctx)).lead()
+	}
+	out := &NextBundle{ChargeOn: acct.NextBillAnchor.Add(-lead), Mailboxes: len(rows), SocialSeats: seats.Count,
+		AmountMicros: seats.Micros, AutoReloadEnabled: acct.AutoReloadEnabled}
 	if out.ChargeOn.Before(s.now()) {
 		out.ChargeOn = s.now()
 	}
 	for i := range rows {
-		out.AmountMicros += int64(rows[i].MonthlyRetailMicros)
+		out.AmountMicros += int64(rows[i].RenewalMicros())
 	}
-	return out
+	return out, nil
 }
 
 // bundleReason is the ledger and invoice line for a month's mailboxes.
 func bundleReason(rows []models.StoreMailbox) string {
 	latest := rows[0].PaidThrough
+	price := reserved(&rows[0])
 	same := true
-	for _, m := range rows {
+	for i := range rows {
+		m := &rows[i]
 		if m.PaidThrough.After(latest) {
 			latest = m.PaidThrough
 		}
-		same = same && m.MonthlyRetailMicros == rows[0].MonthlyRetailMicros
+		same = same && reserved(m) == price
 	}
 	if same {
-		return fmt.Sprintf("Mailboxes · %d × %s · %s", len(rows), usd(int64(rows[0].MonthlyRetailMicros)), monthLabel(latest))
+		return fmt.Sprintf("Mailboxes · %d × %s · %s", len(rows), usd(price), monthLabel(latest))
 	}
 	return fmt.Sprintf("Mailboxes · %d · %s", len(rows), monthLabel(latest))
 }
@@ -295,6 +326,12 @@ func (s *Service) chargeBatch(ctx context.Context, orgID uuid.UUID, key string) 
 	rows, err := s.Repo.MailboxesByChargeKey(ctx, orgID, key)
 	if err != nil {
 		return err
+	}
+	if strings.HasPrefix(key, resumeChargePrefix) {
+		if len(rows) == 0 || !s.metered() {
+			return nil
+		}
+		return s.resumePending(ctx, orgID, rows[0].ID, key)
 	}
 	seats, err := s.seatBatch(ctx, orgID, key)
 	if err != nil || (len(rows) == 0 && seats.Count == 0) {
@@ -320,7 +357,16 @@ func (s *Service) chargeBatch(ctx context.Context, orgID uuid.UUID, key string) 
 				return s.finishBatch(ctx, orgID, key, rows)
 			}
 			reason := batchReason(rows, seats)
-			err := s.collect(ctx, orgID, total, key, reason, true)
+			opts := chargeOptions{offSession: true, bundle: true, mailboxRenewal: boxes > 0}
+			if suffix, early := strings.CutPrefix(key, earlyBundlePrefix); early {
+				minimum, _, _ := strings.Cut(suffix, ":")
+				floor, parseErr := strconv.ParseInt(minimum, 10, 64)
+				if parseErr != nil || floor <= 0 {
+					return errors.New("invalid early mailbox renewal minimum")
+				}
+				opts.reservedCardFloor = floor
+			}
+			err := s.collect(ctx, orgID, total, key, reason, opts)
 			if err == nil {
 				_, err = s.Credits.ChargeAmount(ctx, orgID, micro(total), reason, key)
 			}
@@ -360,7 +406,7 @@ func reserved(m *models.StoreMailbox) int64 {
 	if m.PendingChargeMicros > 0 {
 		return int64(m.PendingChargeMicros)
 	}
-	return int64(m.MonthlyRetailMicros)
+	return int64(m.RenewalMicros())
 }
 
 // refreshCancelled reads again from GraphKit the batch's mailboxes cancelled by the
@@ -421,7 +467,12 @@ func (s *Service) finishBatch(ctx context.Context, orgID uuid.UUID, key string, 
 			continue
 		}
 		if s.metered() && reserved(&rows[i]) > 0 {
-			if _, err := s.Credits.RefundStore(context.WithoutCancel(ctx), orgID, key, "", key+":refund:"+m.ID.String(), models.Micro(reserved(&rows[i])),
+			refundKey := key + ":refund:" + m.ID.String()
+			if strings.HasPrefix(key, resumeChargePrefix) {
+				// One refund covers both the workspace and card portions of the resume.
+				refundKey = key + ":refund"
+			}
+			if _, err := s.Credits.RefundStore(context.WithoutCancel(ctx), orgID, key, "", refundKey, models.Micro(reserved(&rows[i])),
 				"Refund · Mailbox · "+m.Email+" · "+monthLabel(rows[i].PaidThrough)); err != nil {
 				errs = append(errs, err)
 				continue
@@ -601,15 +652,21 @@ func (s *Service) refundMonth(ctx context.Context, m *models.StoreMailbox) {
 // applyPriceChange keeps a mailbox's price above what GraphKit charges for
 // its next period: a rise carries the margin over and is announced first.
 func (s *Service) applyPriceChange(ctx context.Context, row *models.StoreMailbox, m *graphkit.Mailbox) {
-	if m.NextPeriodMonthlyMicros == nil || *m.NextPeriodMonthlyMicros <= m.MonthlyMicros {
+	if m.NextPeriodMonthlyMicros == nil {
 		return
 	}
-	margin := max(int64(row.MonthlyRetailMicros)-m.MonthlyMicros, 0)
-	next := ceilCent(*m.NextPeriodMonthlyMicros + margin)
+	// GraphKit includes the anniversary increase in both totals. Warmbly applies it once at renewal.
+	currentBase := m.MonthlyMicros - m.MonthlySurchargeMicros
+	nextBase := *m.NextPeriodMonthlyMicros - m.NextPeriodSurchargeMicros
+	if nextBase <= currentBase {
+		return
+	}
+	margin := max(int64(row.MonthlyRetailMicros)-currentBase, 0)
+	next := ceilCent(nextBase + margin)
 	if next <= int64(row.MonthlyRetailMicros) {
 		return
 	}
-	before := row.MonthlyRetailMicros
+	before := row.RenewalMicros()
 	if err := s.Repo.SetMailboxRetail(ctx, row.OrganizationID, row.ID, models.Micro(next)); err != nil {
 		log.Warn().Err(err).Str("store_mailbox_id", row.ID.String()).Msg("store: recording a price change failed")
 		return
@@ -621,7 +678,7 @@ func (s *Service) applyPriceChange(ctx context.Context, row *models.StoreMailbox
 	}
 	s.notify(ctx, row.OrganizationID, "Mailbox price change for "+row.Email,
 		fmt.Sprintf("The provider's price for %s goes up, so its monthly price changes from %s to %s from %s.",
-			row.Email, usd(int64(before)), usd(next), from.Format("Jan 2, 2006")),
+			row.Email, usd(int64(before)), usd(int64(row.RenewalMicros())), from.Format("Jan 2, 2006")),
 		mailboxesLink, "store_mailbox_price_"+row.ID.String())
 }
 

@@ -33,6 +33,7 @@ import {
     useTransferOutStoreDomain,
 } from "@/lib/api/hooks/app/store/useStore";
 import type { StoreDomain, StoreStatus } from "@/lib/api/models/app/store/Store";
+import { parentOf } from "@/lib/buy/connection";
 import { forwardingProblem, normalizeForwarding } from "@/lib/buy/addresses";
 import { fmtMicros, fmtYearly } from "@/lib/buy/money";
 import { storeErrorCode, storeErrorMessage } from "@/lib/buy/errors";
@@ -81,6 +82,8 @@ function expiryLine(d: StoreDomain): { text: string; tone: keyof typeof TONE } {
     if (d.source === "connected" && d.connection) {
         const c = CONNECTION_LABEL[d.connection.status];
         if (d.connection.status === "active" && (d.dns_conflicts ?? []).length > 0) return { text: "Records in the way of mail", tone: "amber" };
+        const parent = parentOf(d);
+        if (parent && d.connection.status === "active") return { text: `Subdomain of ${parent}`, tone: "slate" };
         if (c) return c;
     }
     if (d.status !== "active") return { text: STATUS_LABEL[d.status] ?? d.status, tone: d.status === "failed" || d.status === "redemption" ? "red" : "amber" };
@@ -284,7 +287,7 @@ export default function PurchasedDomains({ query }: { query: string }) {
                                 <div className={cn("hidden md:block text-[12px] truncate", TONE[exp.tone])}>{exp.text}</div>
                                 {connected || paused ? (
                                     <div className="text-[11px] text-slate-400 truncate">
-                                        <span className="hidden md:inline">{connected ? "At its registrar" : "Paused"}</span>
+                                        <span className="hidden md:inline">{parentOf(d) ? `Under ${parentOf(d)}` : connected ? "At its registrar" : "Paused"}</span>
                                     </div>
                                 ) : (
                                     <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className="flex items-center">
@@ -620,7 +623,9 @@ function DomainDrawer({
                                     <div className="text-[11.5px] text-red-700/70 leading-snug mt-0.5">
                                         {d.mailbox_count > 0
                                             ? `It has ${d.mailbox_count} ${d.mailbox_count === 1 ? "mailbox" : "mailboxes"}. Cancel ${d.mailbox_count === 1 ? "it" : "them"} first, then it can be removed.`
-                                            : "Stops Warmbly looking after its records. The domain stays registered where it is."}
+                                            : parentOf(d)
+                                              ? `Stops Warmbly looking after its records in the DNS of ${parentOf(d)}.`
+                                              : "Stops Warmbly looking after its records. The domain stays registered where it is."}
                                     </div>
                                 </div>
                                 <PressButton

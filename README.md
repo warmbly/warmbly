@@ -135,6 +135,13 @@ Either way you need Docker with Compose v2; the build path also wants about
 10 GB of free disk. If anything looks wrong, `make doctor` prints the instance
 state and every failing check.
 
+On Coolify, deploy
+[`deploy/docker-compose.coolify.yml`](deploy/docker-compose.coolify.yml) instead
+of the root `docker-compose.yml`, which Coolify rejects: set **Docker Compose
+Location** to `/deploy/docker-compose.coolify.yml`, or paste the file into an
+empty Compose resource. Full steps:
+[Deploy on Coolify](https://docs.warmbly.com/development/coolify/).
+
 From here the
 [self-hosting guide](https://docs.warmbly.com/development/deployment-guide/)
 covers the rest: your own secrets, production hardening, mail and single

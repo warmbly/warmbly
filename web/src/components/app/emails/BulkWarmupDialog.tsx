@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { MANAGED_RECEIVING_NOTICE } from "@/lib/diagnosticParticipation";
 import { AnimatePresence, motion } from "framer-motion";
 import { FlameIcon, InfoIcon, XIcon } from "lucide-react";
 import toast from "react-hot-toast/headless";
@@ -42,7 +43,7 @@ export default function BulkWarmupDialog({
     const [replyRate, setReplyRate] = useState(30);
     const [startTime, setStartTime] = useState("08:00");
     const [endTime, setEndTime] = useState("20:00");
-    const [days, setDays] = useState(0);
+    const [days, setDays] = useState<number | null>(null);
     const [placement, setPlacement] = useState<"folder" | "inbox" | "archive">("folder");
     const [folder, setFolder] = useState("");
 
@@ -51,7 +52,10 @@ export default function BulkWarmupDialog({
 
     // Escape closes the dialog unless a popover or the confirm is on top of it.
     useEffect(() => {
-        if (!open) return;
+        if (!open) {
+            setDays(null);
+            return;
+        }
         const onKey = (e: KeyboardEvent) => {
             if (e.key !== "Escape" || busy) return;
             if (document.querySelector("[data-floating], [role='alertdialog']")) return;
@@ -61,7 +65,7 @@ export default function BulkWarmupDialog({
         return () => window.removeEventListener("keydown", onKey);
     }, [open, busy, onClose]);
     const baseOverMax = volume === "manual" && base > max;
-    const sendingDays = allowFollow ? days : (days || 127);
+    const sendingDays = !allowFollow && days === 0 ? null : days;
 
     const start = async () => {
         if (busy || ownershipPending || n === 0) return;
@@ -78,7 +82,7 @@ export default function BulkWarmupDialog({
             warmup_reply_rate: replyRate,
             warmup_start_time: startTime,
             warmup_end_time: endTime,
-            warmup_days: sendingDays,
+            ...(sendingDays !== null && { warmup_days: sendingDays }),
             warmup_placement: placement,
             warmup_folder: folder.trim(),
         };
@@ -155,6 +159,9 @@ export default function BulkWarmupDialog({
                                 )}
 
                                 <div className="px-5 py-4">
+                                    <p className="mb-3 text-[11.5px] leading-relaxed text-slate-600">
+                                        Starting from Off enables automated diagnostic sends, replies and receiving. {MANAGED_RECEIVING_NOTICE}
+                                    </p>
                                     <SettingRow
                                         title="Use the same settings for every mailbox"
                                         description={customize
@@ -237,7 +244,7 @@ export default function BulkWarmupDialog({
                                                 </div>
                                                 <div className="mt-4">
                                                     <Label>Sending days</Label>
-                                                    <WarmupDaysPicker value={sendingDays} onChange={setDays} allowFollow={allowFollow} />
+                                                    <WarmupDaysPicker value={sendingDays} onChange={setDays} onKeep={() => setDays(null)} allowFollow={allowFollow} />
                                                     {!allowFollow && <p className="text-[11px] text-slate-500 mt-1.5">Cloud-linked mailboxes need explicit sending days.</p>}
                                                 </div>
                                             </Section>

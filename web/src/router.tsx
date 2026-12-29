@@ -19,6 +19,8 @@ import { BlankPending, RouteFallback, RouteError, ShellSkeleton } from "./compon
 import getToken from "./lib/helper/getToken";
 import { bootDashboard, requireDashboardToken } from "./lib/boot";
 import { queryClient } from "./lib/queryClient";
+import { organizationsQuery } from "./lib/api/hooks/app/organizations/useOrganizations";
+import { currentOrganizationQuery } from "./lib/api/hooks/app/organizations/useCurrentOrganization";
 import { parseSearch, stringifySearch, type SearchParams } from "./lib/routerSearch";
 import { acquisitionSearch } from "./lib/acquisition";
 import { currentPortal, mainSignInURL, resolvePortal, signsInOnMain } from "./lib/portal";
@@ -38,6 +40,7 @@ declare module "@tanstack/react-router" {
     interface HistoryState {
         two_fa_pending?: string;
         sso_link?: SSOLinkChallenge;
+        email_link?: { id: string; secret: string };
     }
     interface StaticDataRouteOption {
         /** Tab title, without the brand. */
@@ -221,6 +224,13 @@ const ssoRoute = createRoute({
     component: lazyRouteComponent(() => import("./app/auth/sso/page")),
     staticData: { title: "Signing you in" },
 });
+// The link in a sign-in email.
+const emailLinkRoute = createRoute({
+    getParentRoute: () => authRoute,
+    path: "email",
+    component: lazyRouteComponent(() => import("./app/auth/email/page")),
+    staticData: { title: "Signing you in" },
+});
 const resetRoute = createRoute({
     getParentRoute: () => authRoute,
     path: "reset-password",
@@ -256,6 +266,10 @@ const onboardingRoute = createRoute({
 const onboardingIndex = createRoute({
     getParentRoute: () => onboardingRoute,
     path: "/",
+    // The first step depends on whether they own the workspace or joined it.
+    loader: async ({ context }) => {
+        await Promise.allSettled([context.queryClient.ensureQueryData(organizationsQuery), context.queryClient.ensureQueryData(currentOrganizationQuery)]);
+    },
     component: lazyRouteComponent(() => import("./app/onboarding/page")),
     staticData: { title: "Welcome" },
 });
@@ -273,7 +287,7 @@ const selectOrgRoute = standalone("select-org", () => import("./app/select-org/p
 const inviteRoute = standalone("invite", () => import("./app/invite/page"), "Join workspace");
 const connectRoute = standalone("connect", () => import("./app/connect/page"), "Connect");
 // Where `warmbly auth login` sends the browser to approve its code.
-const cliRoute = standalone("cli", () => import("./app/cli/page"), "Authorize CLI");
+const cliRoute = standalone("cli", () => import("./app/cli/page"), "Authorize access");
 // Where a "confirm it is you" provider window reports back to the dashboard tab.
 const reauthCompleteRoute = standalone("reauth/complete", () => import("./app/reauth/complete/page"), "Confirm it is you");
 // The main address's sign-in for an agency portal, and the portal page that takes its one-time code.
@@ -413,6 +427,7 @@ const integrationsRoute = createRoute({
     getParentRoute: () => appRoute,
     path: "integrations",
     component: page(dashboardPages.integrations),
+    loader: loaders.integrationsLoader,
     staticData: { title: "Integrations", stableParams: ["_splat"] },
 });
 const integrationsIndex = createRoute({ getParentRoute: () => integrationsRoute, path: "/" });
@@ -447,7 +462,7 @@ const settingsChildren = [
     dash(settingsRoute, "members", dashboardPages.members, "Members", loaders.membersLoader),
     dash(settingsRoute, "teams", dashboardPages.teams, "Teams", loaders.teamsLoader),
     dash(settingsRoute, "workspace", dashboardPages.workspace, "Workspace"),
-    dash(settingsRoute, "ai-skills", dashboardPages.aiSkills, "AI skills"),
+    dash(settingsRoute, "ai-skills", dashboardPages.aiSkills, "AI skills", loaders.aiSkillsLoader),
     dash(settingsRoute, "billing/{-$tab}", dashboardPages.billing, "Billing", loaders.billingLoader),
     dash(settingsRoute, "limits", dashboardPages.limits, "Plan & limits"),
     dash(settingsRoute, "sending", dashboardPages.sending, "Sending"),
@@ -511,6 +526,7 @@ const routeTree = rootRoute.addChildren([
         registerRoute.addChildren([registerIndex, registerConfirm]),
         loginRoute.addChildren([loginIndex, loginConfirm]),
         ssoRoute,
+        emailLinkRoute,
         resetRoute.addChildren([resetIndex, resetConfirm]),
     ]),
     onboardingRoute.addChildren([onboardingIndex]),

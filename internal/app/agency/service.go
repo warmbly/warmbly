@@ -105,8 +105,9 @@ func (s *Service) WireMemberRemoval(fn func(ctx context.Context, orgID, userID u
 func (s *Service) BillingEnabled() bool { return s.billing }
 
 var (
-	errNotFound  = errx.NewWithIdentifier(errx.NotFound, "agency_not_found", "That agency does not exist or you are not part of it.")
-	errForbidden = errx.NewWithIdentifier(errx.Forbidden, "agency_forbidden", "Only the agency's owner and admins can do that.")
+	errPlanRequired = errx.NewWithIdentifier(errx.PaymentRequired, "agency_plan_required", "Choose an agency plan under Agency > Billing before adding clients.")
+	errNotFound     = errx.NewWithIdentifier(errx.NotFound, "agency_not_found", "That agency does not exist or you are not part of it.")
+	errForbidden    = errx.NewWithIdentifier(errx.Forbidden, "agency_forbidden", "Only the agency's owner and admins can do that.")
 )
 
 func internal(err error) *errx.Error {
@@ -141,6 +142,8 @@ func (s *Service) access(ctx context.Context, agencyID, userID uuid.UUID, manage
 // hydrate joins the plan in force, the operator's while it stands in for the subscription's.
 func (s *Service) hydrate(ctx context.Context, a *models.Agency) {
 	now := s.now()
+	_, _, entitled := s.grantPlan(a)
+	a.CanAddClients = entitled || !s.billing
 	a.BillingInterval = a.SubscriptionInterval()
 	if a.Granted(now) {
 		a.Grant = &models.AgencyGrant{PlanID: *a.ManagedPlanID, Until: a.ManagedUntil}
@@ -451,12 +454,11 @@ func (s *Service) CreateClient(ctx context.Context, agencyID, actorID uuid.UUID,
 	if xerr != nil {
 		return nil, xerr
 	}
-	// Only an agency whose plan is in force is exempt from the owner's workspace cap.
-	create := s.orgs.Create
-	if _, _, ok := s.grantPlan(a); ok || !s.billing {
-		create = s.orgs.CreateAgencyClient
+	// Clients run on the agency's plan, so there is nothing to run them on until it has one.
+	if !a.CanAddClients {
+		return nil, errPlanRequired
 	}
-	org, xerr := create(ctx, a.OwnerUserID, name, timezone)
+	org, xerr := s.orgs.CreateAgencyClient(ctx, a.OwnerUserID, name, timezone)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -468,6 +470,9 @@ func (s *Service) AttachClient(ctx context.Context, agencyID, actorID, orgID uui
 	a, _, xerr := s.access(ctx, agencyID, actorID, true)
 	if xerr != nil {
 		return nil, xerr
+	}
+	if !a.CanAddClients {
+		return nil, errPlanRequired
 	}
 	org, xerr := s.orgs.Get(ctx, orgID)
 	if xerr != nil {
@@ -481,6 +486,10 @@ func (s *Service) AttachClient(ctx context.Context, agencyID, actorID, orgID uui
 	} else if ownsPaidStripePlan(sub) {
 		return nil, errx.NewWithIdentifier(errx.Conflict, "agency_client_has_subscription",
 			"This workspace pays for its own plan. Cancel it in the workspace's billing settings first, so it is not billed twice.")
+	} else if sub != nil && sub.IsInFreeTrial() && !sub.HasPaidSubscription() {
+		// The account's free trial belongs to its own workspace; an agency's clients run on the agency's plan only.
+		return nil, errx.NewWithIdentifier(errx.Conflict, "agency_client_on_trial",
+			"This workspace is on its own free trial, so it stays separate from the agency. Open a new client workspace for the agency instead.")
 	}
 	return s.attach(ctx, a, orgID, actorID)
 }
@@ -556,9 +565,8 @@ func (s *Service) released(ctx context.Context, agencyID, orgID uuid.UUID) {
 	}
 }
 
-// LeaveAgency takes a workspace out of its agency from the workspace side.
-// Only its owner may, and not when they own the agency too: that owner
-// detaches it from the agency. Nil agency means it belonged to none.
+// LeaveAgency takes a workspace out of its agency from the workspace side; only
+// its owner may. Nil agency means it belonged to none.
 func (s *Service) LeaveAgency(ctx context.Context, orgID, userID uuid.UUID) (*models.AgencyRef, *errx.Error) {
 	org, xerr := s.orgs.Get(ctx, orgID)
 	if xerr != nil {
@@ -573,10 +581,6 @@ func (s *Service) LeaveAgency(ctx context.Context, orgID, userID uuid.UUID) (*mo
 	}
 	if a == nil {
 		return nil, nil
-	}
-	if a.OwnerUserID == org.OwnerUserID {
-		return nil, errx.NewWithIdentifier(errx.Conflict, "agency_leave_agency_owner",
-			"You own this workspace's agency. Remove the workspace under Agency > Settings > Clients instead.")
 	}
 	removed, err := s.repo.RemoveClient(ctx, a.ID, orgID)
 	if err != nil {
@@ -628,13 +632,7 @@ func (s *Service) AgencyOf(ctx context.Context, orgID uuid.UUID) *models.AgencyR
 	if a == nil {
 		return nil
 	}
-	ref := &models.AgencyRef{ID: a.ID, Name: a.Name}
-	if c, err := s.repo.GetClient(ctx, orgID); err != nil {
-		errs.CaptureException(err)
-	} else if c != nil {
-		ref.CanLeave = c.OwnerUserID != a.OwnerUserID
-	}
-	return ref
+	return &models.AgencyRef{ID: a.ID, Name: a.Name, CanLeave: true}
 }
 
 // Plans lists the agency plans this instance sells.

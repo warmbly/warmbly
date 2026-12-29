@@ -181,7 +181,8 @@ func (c *Client) getOrCreateLabel(ctx context.Context, labelName string) (string
 	}
 
 	for _, label := range resp.Labels {
-		if label.Name == labelName {
+		// Gmail holds user label names unique without regard to case; a system label matches by its exact name only.
+		if label.Name == labelName || (label.Type != "system" && strings.EqualFold(label.Name, labelName)) {
 			c.cacheLabel(labelName, label.Id)
 			return label.Id, nil
 		}

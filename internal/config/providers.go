@@ -18,6 +18,24 @@ func KMSProvider() string { return providerOr("KMS_PROVIDER", "aws") }
 // Default s3.
 func BlobProvider() string { return providerOr("BLOB_PROVIDER", "s3") }
 
+// Auto uses the shared rollout decision. Workers learn it from the backend heartbeat.
+var messageBodiesReady atomic.Bool
+
+func SetMessageBodiesReady(ready bool) { messageBodiesReady.Store(ready) }
+
+func MessageBodyStore() string { return providerOr("MESSAGE_BODY_STORE", "auto") }
+
+// A worker can advertise support and a backend can copy history before database-only writes.
+func SupportsPostgresMessageBodies() bool {
+	mode := MessageBodyStore()
+	return mode == "auto" || mode == "postgres"
+}
+
+func PostgresMessageBodies() bool {
+	mode := MessageBodyStore()
+	return mode == "postgres" || (mode == "auto" && messageBodiesReady.Load())
+}
+
 // EventBusProvider returns the selected event bus ("kafka" | "nats").
 // Default kafka.
 func EventBusProvider() string { return providerOr("EVENTBUS_PROVIDER", "kafka") }
@@ -72,6 +90,16 @@ func SelfHosted() bool {
 		return false
 	}
 	return BillingProvider() == "none"
+}
+
+// ManagedPlacementEnabled is the hosted operator's stop switch, including queued probes.
+func ManagedPlacementEnabled() bool {
+	if SelfHosted() {
+		return false
+	}
+	v := strings.TrimSpace(os.Getenv("MANAGED_PLACEMENT_ENABLED"))
+	enabled, _ := strconv.ParseBool(v)
+	return v == "" || enabled
 }
 
 // CaptchaProvider returns the selected captcha backend ("turnstile" | "none").

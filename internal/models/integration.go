@@ -554,10 +554,12 @@ type AutomationNodeResult struct {
 // DryRunRequest tests an automation without side effects. Data is the sample
 // event payload; when empty the server builds a sample from the trigger.
 // SkipNodeIDs are action nodes the caller toggled off for this test: they are
-// recorded as "skipped" in the trace and never previewed.
+// recorded as "skipped" in the trace and never previewed. ExpectedUpdatedAt,
+// when set, runs the test only while the saved automation is still that revision.
 type DryRunRequest struct {
-	Data        map[string]any `json:"data,omitempty"`
-	SkipNodeIDs []string       `json:"skip_node_ids,omitempty"`
+	Data              map[string]any `json:"data,omitempty"`
+	SkipNodeIDs       []string       `json:"skip_node_ids,omitempty"`
+	ExpectedUpdatedAt *time.Time     `json:"expected_updated_at,omitempty"`
 }
 
 // DryRunResponse is the trace of a dry run.

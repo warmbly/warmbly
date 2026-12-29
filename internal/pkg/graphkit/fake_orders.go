@@ -38,6 +38,23 @@ func (f *Fake) hasAdminLocked(domainID string) bool {
 	return false
 }
 
+// subdomainParent is a new subdomain's parent, as GraphKit takes one: a single label under a domain of the
+// quote (newDomains) or a live, connected domain of the account that is not itself a subdomain.
+func (f *Fake) subdomainParent(external, name string, newDomains map[string]bool) (string, bool) {
+	label, parent, ok := strings.Cut(name, ".")
+	if !ok || label == "www" || label == "autodiscover" || !strings.Contains(parent, ".") {
+		return "", false
+	}
+	if newDomains[parent] {
+		return parent, true
+	}
+	d := f.accountDomainLocked(external, parent)
+	if d == nil || d.d.ParentDomainID != nil || d.d.DNSHost == DNSHostMailboxProvider || d.d.Status != DomainActive {
+		return "", false
+	}
+	return parent, d.d.Registered() || d.d.ConnectionStatus == ConnectionActive
+}
+
 // adminOf is the mailbox that becomes the admin: the flagged one, else the first.
 func adminOf(boxes []NewMailbox) int {
 	for i, m := range boxes {
@@ -113,8 +130,11 @@ func (f *Fake) CreateQuote(_ context.Context, externalID string, items []QuoteIt
 			existing := 0
 			line := QuoteLine{Type: ItemMailboxes, Domain: name, Provider: it.Provider, Count: len(it.Mailboxes), MonthlyMicros: fakeMailboxMonthly}
 			hasAdmin := false
+			d := f.accountDomainLocked(externalID, name)
+			if _, sub := f.subdomainParent(externalID, name, newDomains); d == nil && sub {
+				newDomains[name] = true
+			}
 			if !newDomains[name] {
-				d := f.accountDomainLocked(externalID, name)
 				if d == nil {
 					return nil, fakeErr(http.StatusNotFound, CodeNotFound, name+" is not on this account")
 				}
@@ -241,7 +261,11 @@ func (f *Fake) CreateOrder(_ context.Context, externalID, quoteID, forwardingURL
 			}
 			domainID := domainIDs[line.Domain]
 			if domainID == "" {
-				domainID = f.accountDomainLocked(externalID, line.Domain).d.ID
+				if d := f.accountDomainLocked(externalID, line.Domain); d != nil {
+					domainID = d.d.ID
+				} else {
+					domainID = f.newSubdomainLocked(o, line.Domain, domainIDs, now)
+				}
 			}
 			f.domains[domainID].d.Provider = line.Provider
 			item := OrderItem{Type: ItemMailboxes, Domain: line.Domain, Status: "waiting_for_domain", Provider: line.Provider, AmountMicros: line.AmountMicros, DomainID: domainID}
@@ -280,6 +304,25 @@ func (f *Fake) CreateOrder(_ context.Context, externalID, quoteID, forwardingURL
 		f.orders[o.order.ID] = o
 		return cloneJSON(o.order), nil
 	})
+}
+
+// newSubdomainLocked adds a subdomain ordered with mailboxes: active at once, with no registration and its
+// records in its parent's zone.
+func (f *Fake) newSubdomainLocked(o *fakeOrder, name string, domainIDs map[string]string, now time.Time) string {
+	_, parentName, _ := strings.Cut(name, ".")
+	parentID := domainIDs[parentName]
+	if parentID == "" {
+		parentID = f.accountDomainLocked(o.external, parentName).d.ID
+	}
+	parent := f.domains[parentID].d
+	d := &fakeDomain{external: o.external, d: Domain{ID: f.id("dom"), AccountID: o.order.AccountID, Domain: name, DisplayName: name,
+		Status: DomainActive, DMARCPolicy: f.settings.DMARCPolicyDefault, CreatedAt: now,
+		MailAuth: MailAuth{MX: "pending", SPF: "pending", DKIM: "pending", DMARC: "pending"}, Nameservers: []string{}, ForwardingStatus: "none",
+		Connection: ConnectionSubdomain, ConnectionStatus: ConnectionActive, CurrentNameservers: []string{}, DNSHost: parent.DNSHost,
+		DNSConflicts: []DNSConflict{}, ParentDomainID: &parent.ID, ParentDomain: &parent.Domain}}
+	f.domains[d.d.ID] = d
+	domainIDs[name] = d.d.ID
+	return d.d.ID
 }
 
 func tldOf(name string) string {
@@ -370,6 +413,7 @@ func (f *Fake) advanceLocked() []Event {
 	}
 	out = append(out, f.advanceDomainsLocked(now)...)
 	out = append(out, f.advanceSocialLocked(now)...)
+	out = append(out, f.advanceLinkedLocked(now)...)
 	return out
 }
 

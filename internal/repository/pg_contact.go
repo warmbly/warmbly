@@ -220,6 +220,17 @@ func orgAddressHolders(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, userID s
 	return out, nil
 }
 
+// Omit the column for enrichment so only an explicit choice supersedes a suppression.
+func subscriptionAssignment(subscribed *bool) string {
+	if subscribed == nil {
+		return ""
+	}
+	if *subscribed {
+		return "subscribed = TRUE,"
+	}
+	return "subscribed = FALSE,"
+}
+
 func (r *contactRepository) Add(ctx context.Context, userID string, orgID uuid.UUID, contacts []models.AddContact) ([]models.Contact, *errx.Error) {
 	// Validate userID up front. The handler should have caught a
 	// malformed JWT subject, but a defensive check here keeps any
@@ -388,10 +399,6 @@ func (r *contactRepository) Add(ctx context.Context, userID string, orgID uuid.U
 			vStatus, vSub, vReason, vProvider = lead.Verification.Status, lead.Verification.SubStatus, lead.Verification.Reason, lead.Verification.Provider
 		}
 		insertBatch.Queue(
-			// $9 and $10 are the same value: a parameter used both as an
-			// INSERT value and inside the DO UPDATE set gives Postgres two
-			// inference sites for one placeholder, so it is passed twice with
-			// explicit casts. NULL means "leave the flag alone".
 			`INSERT INTO contacts (
 			 id, user_id, organization_id, first_name, last_name, email, company, phone, custom_fields, subscribed,
 			 source, source_detail, first_seen_at,
@@ -399,11 +406,11 @@ func (r *contactRepository) Add(ctx context.Context, userID string, orgID uuid.U
 			 verification_source, is_catch_all, verification_checked_at
 			 ) VALUES (
 			  gen_random_uuid(), $1, $2, $3, $4, LOWER($5), $6, $7, $8, COALESCE($9::boolean, TRUE),
-			  $11, $12, NOW(),
-			  COALESCE(NULLIF($13::text, ''), 'unknown'), $14, $15, $16,
-			  CASE WHEN $13::text <> '' THEN 'imported' ELSE '' END,
-			  ($14::text = 'catch_all'),
-			  CASE WHEN $13::text <> '' THEN NOW() ELSE NULL END
+			  $10, $11, NOW(),
+			  COALESCE(NULLIF($12::text, ''), 'unknown'), $13, $14, $15,
+			  CASE WHEN $12::text <> '' THEN 'imported' ELSE '' END,
+			  ($13::text = 'catch_all'),
+			  CASE WHEN $12::text <> '' THEN NOW() ELSE NULL END
 			 )
 			 ON CONFLICT (user_id, (LOWER(email))) WHERE email <> '' DO UPDATE SET
 			  organization_id = COALESCE(contacts.organization_id, EXCLUDED.organization_id),
@@ -414,16 +421,16 @@ func (r *contactRepository) Add(ctx context.Context, userID string, orgID uuid.U
 			  company = COALESCE(NULLIF(EXCLUDED.company, ''), contacts.company),
 			  phone = COALESCE(NULLIF(EXCLUDED.phone, ''), contacts.phone),
 			  custom_fields = contacts.custom_fields || EXCLUDED.custom_fields,
-			  subscribed = COALESCE($10::boolean, contacts.subscribed),
+			  `+subscriptionAssignment(lead.Subscribed)+`
 			  -- A verdict in the file replaces whatever was recorded; a file
 			  -- without one leaves the existing verdict alone.
-			  verification_status = CASE WHEN $13::text <> '' THEN $13 ELSE contacts.verification_status END,
-			  verification_sub_status = CASE WHEN $13::text <> '' THEN $14 ELSE contacts.verification_sub_status END,
-			  verification_reason = CASE WHEN $13::text <> '' THEN $15 ELSE contacts.verification_reason END,
-			  verification_provider = CASE WHEN $13::text <> '' THEN $16 ELSE contacts.verification_provider END,
-			  verification_source = CASE WHEN $13::text <> '' THEN 'imported' ELSE contacts.verification_source END,
-			  is_catch_all = CASE WHEN $13::text <> '' THEN ($14::text = 'catch_all') ELSE contacts.is_catch_all END,
-			  verification_checked_at = CASE WHEN $13::text <> '' THEN NOW() ELSE contacts.verification_checked_at END,
+			  verification_status = CASE WHEN $12::text <> '' THEN $12 ELSE contacts.verification_status END,
+			  verification_sub_status = CASE WHEN $12::text <> '' THEN $13 ELSE contacts.verification_sub_status END,
+			  verification_reason = CASE WHEN $12::text <> '' THEN $14 ELSE contacts.verification_reason END,
+			  verification_provider = CASE WHEN $12::text <> '' THEN $15 ELSE contacts.verification_provider END,
+			  verification_source = CASE WHEN $12::text <> '' THEN 'imported' ELSE contacts.verification_source END,
+			  is_catch_all = CASE WHEN $12::text <> '' THEN ($13::text = 'catch_all') ELSE contacts.is_catch_all END,
+			  verification_checked_at = CASE WHEN $12::text <> '' THEN NOW() ELSE contacts.verification_checked_at END,
 			  updated_at = NOW()
 			 -- The unique index is per member, so the row it names can sit in
 			 -- another workspace the member belongs to; only this one is written.
@@ -432,7 +439,7 @@ func (r *contactRepository) Add(ctx context.Context, userID string, orgID uuid.U
 			 -- upsert that hit an existing contact is not a creation.
 			 RETURNING id, first_name, last_name, email, company, phone, custom_fields, subscribed, updated_at, created_at, (xmax = 0)`,
 			owner, orgID, lead.FirstName, lead.LastName, lead.Email, lead.Company, lead.Phone, lead.CustomFields,
-			lead.Subscribed, lead.Subscribed, string(lead.Source), lead.SourceDetail,
+			lead.Subscribed, string(lead.Source), lead.SourceDetail,
 			vStatus, vSub, vReason, vProvider,
 		)
 	}
@@ -924,7 +931,7 @@ func (r *contactRepository) SetContactLocations(ctx context.Context, results []C
 func (r *contactRepository) SetSubscribedByEmail(ctx context.Context, orgID uuid.UUID, email string, subscribed bool) error {
 	_, err := resultDB(ctx, r.DB).Exec(ctx,
 		`UPDATE contacts SET subscribed = $3, updated_at = NOW()
-		 WHERE organization_id = $1 AND email <> '' AND LOWER(email) = LOWER($2) AND subscribed IS DISTINCT FROM $3`,
+		 WHERE organization_id = $1 AND email <> '' AND LOWER(email) = LOWER($2) AND (subscribed IS DISTINCT FROM $3 OR subscription_suppression_id IS NOT NULL)`,
 		orgID, email, subscribed)
 	return err
 }
@@ -1712,9 +1719,10 @@ func (r *contactRepository) buildContactFilter(ctx context.Context, orgID string
 // leadRowJSON is the campaign_leads half of a Leads-list row: the fields read
 // together because they come from one lead row.
 type leadRowJSON struct {
-	Sender *string                 `json:"sender"`
-	CC     []models.CampaignLeadCC `json:"cc"`
-	Hold   *models.LeadHold        `json:"hold"`
+	ExternalReply *models.ExternalReply   `json:"external_reply"`
+	Sender        *string                 `json:"sender"`
+	CC            []models.CampaignLeadCC `json:"cc"`
+	Hold          *models.LeadHold        `json:"hold"`
 }
 
 // contactOutreachSelect is a search row's engagement across every campaign,
@@ -1859,6 +1867,7 @@ func (r *contactRepository) Search(
 				-- verification. Surfaced so it reads "undeliverable" instead of
 				-- sitting at "pending" forever with no explanation.
 				'undeliverable', %[3]s,
+				'skipped', %[7]s,
 				-- Total email steps in the sequence, to tell "still sending" (active)
 				-- apart from "every step sent" (completed/done).
 				'total_steps', (SELECT COUNT(*) FROM sequences st WHERE st.campaign_id = %[1]s AND st.kind = 'email'),
@@ -1876,7 +1885,7 @@ func (r *contactRepository) Search(
 						'sender', (SELECT ea.email FROM email_accounts ea WHERE ea.id = hl.email_account_id),
 						-- Contacts copied on every email to this lead.
 						'cc', %[5]s,
-						'hold', %[4]s
+						'hold', %[4]s, 'external_reply', %[6]s
 					)
 					FROM campaign_leads hl
 					WHERE hl.campaign_id = %[1]s AND hl.contact_id = c.id
@@ -1912,7 +1921,7 @@ func (r *contactRepository) Search(
 			)
 			FROM campaign_contact_progress p
 			WHERE p.campaign_id = %[1]s AND p.contact_id = c.id
-		)`, singleCampaignPlaceholder, config.CampaignSendMaxAttempts, undeliverableClause(singleCampaignPlaceholder), effectiveLeadHoldJSON("hl"), leadCCJSONSQL(singleCampaignPlaceholder))
+		)`, singleCampaignPlaceholder, config.CampaignSendMaxAttempts, undeliverableClause(singleCampaignPlaceholder), effectiveLeadHoldJSON("hl"), leadCCJSONSQL(singleCampaignPlaceholder), externalReplyJSON("hl"), providerSkippedClause(singleCampaignPlaceholder))
 	}
 
 	// campaign_count is only ever read by the min/max filters and the
@@ -2055,6 +2064,7 @@ func (r *contactRepository) Search(
 				Lead *leadRowJSON `json:"lead"`
 
 				Undeliverable bool `json:"undeliverable"`
+				Skipped       bool `json:"skipped"`
 			}
 			if err := json.Unmarshal(leadProgressJSON, &lp); err != nil {
 				errs.CaptureException(err)
@@ -2086,6 +2096,8 @@ func (r *contactRepository) Search(
 				// Parked mid-sequence: an out-of-office auto-reply or a
 				// member's own pause. The lead keeps its place and resumes.
 				status = models.LeadStatusPaused
+			case lp.Skipped:
+				status = models.LeadStatusSkipped
 			case lp.Sent > 0:
 				status = models.LeadStatusActive
 			case lp.Undeliverable:
@@ -2105,9 +2117,13 @@ func (r *contactRepository) Search(
 			if lead.Sender != nil {
 				sender = *lead.Sender
 			}
+			if reply := lead.ExternalReply; reply != nil && (lp.LastAt == nil || reply.RecordedAt.After(*lp.LastAt)) {
+				lp.LastAt = &reply.RecordedAt
+			}
 			c.CampaignLead = &models.ContactCampaignProgress{
 				Status:         status,
 				Hold:           lead.Hold,
+				ExternalReply:  lead.ExternalReply,
 				CC:             lead.CC,
 				Sender:         sender,
 				Sent:           lp.Sent,
@@ -2382,6 +2398,7 @@ func leadStatusClause(status, cp string) string {
 		cp,
 	)
 	undeliverable := undeliverableClause(cp)
+	skipped := providerSkippedClause(cp)
 	held := leadHeldClause(cp)
 	allSent = "(" + allSent + " AND NOT EXISTS (SELECT 1 FROM campaign_leads recovery WHERE recovery.campaign_id=" + cp + " AND recovery.contact_id=c.id AND recovery.send_outcome_pending_at IS NOT NULL))"
 	switch status {
@@ -2401,11 +2418,13 @@ func leadStatusClause(status, cp string) string {
 		// mid-sequence reads as held rather than as processing or queued.
 		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND NOT (%s AND %s) AND %s)", bounced, replied, failed, sent, allSent, held)
 	case models.LeadStatusActive:
-		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND %s AND NOT %s AND NOT %s)", bounced, replied, failed, sent, allSent, held)
+		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND %s AND NOT %s AND NOT %s AND NOT %s)", bounced, replied, failed, sent, allSent, held, skipped)
+	case models.LeadStatusSkipped:
+		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND NOT (%s AND %s) AND NOT %s AND %s)", bounced, replied, failed, sent, allSent, held, skipped)
 	case models.LeadStatusUndeliverable:
-		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND %s)", bounced, replied, failed, sent, held, undeliverable)
+		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND %s)", bounced, replied, failed, sent, held, skipped, undeliverable)
 	case models.LeadStatusPending:
-		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s)", bounced, replied, failed, sent, held, undeliverable)
+		return fmt.Sprintf("(c.subscribed AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s AND NOT %s)", bounced, replied, failed, sent, held, skipped, undeliverable)
 	default:
 		return ""
 	}
@@ -2440,7 +2459,7 @@ func leadHeldClause(cp string) string {
 // campaign Leads view scope chips). A single aggregate over the campaign's
 // leads joined to their contact and a rolled-up view of their progress, so the
 // buckets follow the same unsubscribed > bounced > replied > failed >
-// completed > paused > processing > undeliverable > queued priority as the
+// completed > paused > skipped > processing > undeliverable > queued priority as the
 // row-level derived status.
 // Scoped to the org through the contacts join.
 // leadEngagementClause builds the WHERE predicate for one engagement filter
@@ -2497,9 +2516,10 @@ func (r *contactRepository) CampaignLeadCounts(ctx context.Context, orgID, campa
 			COUNT(*) FILTER (WHERE c.subscribed AND NOT COALESCE(pr.has_bounced, false) AND NOT COALESCE(pr.has_replied, false) AND COALESCE(pr.has_failed, false)) AS failed,
 			COUNT(*) FILTER (WHERE %[2]s AND COALESCE(pr.has_sent, false) AND (%[1]s)) AS completed,
 			COUNT(*) FILTER (WHERE %[2]s AND NOT (COALESCE(pr.has_sent, false) AND (%[1]s)) AND %[4]s) AS paused,
-			COUNT(*) FILTER (WHERE %[2]s AND COALESCE(pr.has_sent, false) AND NOT (%[1]s) AND NOT %[4]s) AS processing,
-			COUNT(*) FILTER (WHERE %[2]s AND NOT COALESCE(pr.has_sent, false) AND NOT %[4]s AND %[3]s) AS undeliverable,
-			COUNT(*) FILTER (WHERE %[2]s AND NOT COALESCE(pr.has_sent, false) AND NOT %[4]s AND NOT %[3]s) AS queued,
+			COUNT(*) FILTER (WHERE %[2]s AND COALESCE(pr.has_sent, false) AND NOT (%[1]s) AND NOT %[4]s AND NOT %[6]s) AS processing,
+			COUNT(*) FILTER (WHERE %[2]s AND NOT (COALESCE(pr.has_sent, false) AND (%[1]s)) AND NOT %[4]s AND %[6]s) AS skipped,
+			COUNT(*) FILTER (WHERE %[2]s AND NOT COALESCE(pr.has_sent, false) AND NOT %[4]s AND NOT %[6]s AND %[3]s) AS undeliverable,
+			COUNT(*) FILTER (WHERE %[2]s AND NOT COALESCE(pr.has_sent, false) AND NOT %[4]s AND NOT %[6]s AND NOT %[3]s) AS queued,
 			COUNT(*) FILTER (WHERE COALESCE(pr.has_sent, false)) AS contacted,
 			COUNT(*) FILTER (WHERE COALESCE(pr.has_opened, false)) AS opened,
 			COUNT(*) FILTER (WHERE COALESCE(pr.has_clicked, false)) AS clicked,
@@ -2524,10 +2544,10 @@ func (r *contactRepository) CampaignLeadCounts(ctx context.Context, orgID, campa
 			WHERE p.campaign_id = cl.campaign_id AND p.contact_id = cl.contact_id
 		) pr ON true
 		WHERE cl.campaign_id = $1
-	`, done, live, undeliverableClause("$1"), held, progressIsEmailStep("p"))
+	`, done, live, undeliverableClause("$1"), held, progressIsEmailStep("p"), providerSkippedClause("$1"))
 	out := &models.CampaignLeadCounts{}
 	if err := resultDB(ctx, r.DB).QueryRow(ctx, query, campaignID, orgID, config.CampaignSendMaxAttempts).Scan(
-		&out.Total, &out.Unsubscribed, &out.Bounced, &out.Replied, &out.Failed, &out.Completed, &out.Paused, &out.Processing, &out.Undeliverable, &out.Queued,
+		&out.Total, &out.Unsubscribed, &out.Bounced, &out.Replied, &out.Failed, &out.Completed, &out.Paused, &out.Processing, &out.Skipped, &out.Undeliverable, &out.Queued,
 		&out.Contacted, &out.Opened, &out.Clicked, &out.RepliedAny,
 		&out.Providers.Google, &out.Providers.Microsoft, &out.Providers.Other, &out.Providers.Undetected,
 	); err != nil {
@@ -3699,22 +3719,22 @@ func (r *contactRepository) ImportUpdate(ctx context.Context, orgID uuid.UUID, r
 			  company = COALESCE(NULLIF($5, ''), company),
 			  phone = COALESCE(NULLIF($6, ''), phone),
 			  custom_fields = custom_fields || $7::jsonb,
-			  subscribed = COALESCE($8::boolean, subscribed),
-			  verification_status = CASE WHEN $9::text <> '' THEN $9 ELSE verification_status END,
-			  verification_sub_status = CASE WHEN $9::text <> '' THEN $10 ELSE verification_sub_status END,
-			  verification_reason = CASE WHEN $9::text <> '' THEN $11 ELSE verification_reason END,
-			  verification_provider = CASE WHEN $9::text <> '' THEN $12 ELSE verification_provider END,
-			  verification_source = CASE WHEN $9::text <> '' THEN 'imported' ELSE verification_source END,
-			  is_catch_all = CASE WHEN $9::text <> '' THEN ($10::text = 'catch_all') ELSE is_catch_all END,
-			  verification_checked_at = CASE WHEN $9::text <> '' THEN NOW() ELSE verification_checked_at END,
+			  `+subscriptionAssignment(c.Subscribed)+`
+			  verification_status = CASE WHEN $8::text <> '' THEN $8 ELSE verification_status END,
+			  verification_sub_status = CASE WHEN $8::text <> '' THEN $9 ELSE verification_sub_status END,
+			  verification_reason = CASE WHEN $8::text <> '' THEN $10 ELSE verification_reason END,
+			  verification_provider = CASE WHEN $8::text <> '' THEN $11 ELSE verification_provider END,
+			  verification_source = CASE WHEN $8::text <> '' THEN 'imported' ELSE verification_source END,
+			  is_catch_all = CASE WHEN $8::text <> '' THEN ($9::text = 'catch_all') ELSE is_catch_all END,
+			  verification_checked_at = CASE WHEN $8::text <> '' THEN NOW() ELSE verification_checked_at END,
 			  updated_at = NOW()
 			WHERE id = $1 AND organization_id = $2
-			  AND ($13::timestamp IS NULL OR (updated_at = $13 AND email = $14))
-			  AND ($13::timestamp IS NULL OR octet_length((COALESCE(custom_fields, '{}'::jsonb) || $7::jsonb)::text) <= $15)`,
+			  AND ($12::timestamp IS NULL OR (updated_at = $12 AND email = $13))
+			  AND ($12::timestamp IS NULL OR octet_length((COALESCE(custom_fields, '{}'::jsonb) || $7::jsonb)::text) <= $14)`,
 			row.ID, orgID,
 			strings.TrimSpace(c.FirstName), strings.TrimSpace(c.LastName),
 			strings.TrimSpace(c.Company), strings.TrimSpace(c.Phone),
-			fields, c.Subscribed,
+			fields,
 			vStatus, vSub, vReason, vProvider,
 			expectedAt, expectedEmail, config.MaxContactSize,
 		)
@@ -4080,7 +4100,7 @@ func (r *contactRepository) ListSentEmails(ctx context.Context, orgID, contactID
 			ea.id, ea.email, ea.name,
 			cam.id, cam.name,
 			seq.id, seq.name,
-			COALESCE(et.subject, seq.subject, '') AS subject,
+			COALESCE(ct.subject, et.subject, seq.subject, '') AS subject,
 			CASE WHEN ccp.opened_machine THEN NULL ELSE ccp.opened_at END AS opened_at,
 			CASE WHEN ccp.opened_machine THEN ccp.opened_at END AS machine_opened_at,
 			ccp.clicked_at, ccp.replied_at, ccp.bounced_at
@@ -4226,8 +4246,9 @@ func (r *contactRepository) ListTimeline(ctx context.Context, orgID, contactID u
 		SELECT
 			ev.source, ev.at, ccp.sequence_id, ccp.opened_machine,
 			cam.id, cam.name,
-			seq.id, seq.name, seq.subject,
-			ea.id, ea.email, ea.name
+			seq.id, seq.name,
+			CASE WHEN ev.source = %[1]d THEN ea.subject ELSE COALESCE(ea.subject, seq.subject) END,
+			ea.id, ea.email, ea.name, ea.task_id
 		FROM campaign_contact_progress ccp
 		JOIN campaigns cam ON cam.id = ccp.campaign_id
 		JOIN sequences seq ON seq.id = ccp.sequence_id
@@ -4239,20 +4260,19 @@ func (r *contactRepository) ListTimeline(ctx context.Context, orgID, contactID u
 			(%[5]d, ccp.bounced_at)
 		) AS ev(source, at)
 		LEFT JOIN LATERAL (
-			SELECT ea.id, ea.email, ea.name
+			SELECT ea.id, ea.email, ea.name, t.id AS task_id, ct.subject, count(*) OVER () AS matches
 			FROM   tasks t
 			JOIN   campaign_tasks ct ON ct.task_id = t.id
-			JOIN   email_accounts ea ON ea.id = t.email_account_id
+			JOIN   email_accounts ea ON ea.id = t.email_account_id AND ea.organization_id = cam.organization_id
 			WHERE  ct.campaign_id = ccp.campaign_id
 			  AND  ct.contact_id  = ccp.contact_id
 			  AND  ct.sequence_id = ccp.sequence_id
-			-- The task holding the step's reservation is the one that put the
-			-- email on the wire; a step can carry several task rows (a retry, a
-			-- tick that skipped as a duplicate) and only that one names the
-			-- mailbox the recipient saw.
-			ORDER  BY COALESCE(t.id = ccp.dispatch_task_id, false) DESC, t.created_at DESC
+			  AND  t.task_type = 'campaign'
+			-- Before dispatch reservations, only a single confirmed send identifies the step.
+			  AND (t.id = ccp.dispatch_task_id OR
+			       (ccp.dispatch_task_id IS NULL AND t.message_id <> '' AND `+completedSendTaskSQL("t")+`))
 			LIMIT  1
-		) ea ON TRUE
+		) ea ON ea.matches = 1
 		WHERE `+timelineCampaignScope("ccp")+`
 		  AND ev.at IS NOT NULL
 		  AND (ev.at, ev.source, ccp.sequence_id) < ($3::timestamptz, $4::int, $5::uuid)
@@ -4285,13 +4305,13 @@ func (r *contactRepository) ListTimeline(ctx context.Context, orgID, contactID u
 		var at time.Time
 		var seqKey uuid.UUID
 		var openedMachine bool
-		var campID, seqID, eaID *uuid.UUID
+		var campID, seqID, eaID, taskID *uuid.UUID
 		var campName, seqName, seqSubject, eaEmail, eaName *string
 		if err := prows.Scan(
 			&source, &at, &seqKey, &openedMachine,
 			&campID, &campName,
 			&seqID, &seqName, &seqSubject,
-			&eaID, &eaEmail, &eaName,
+			&eaID, &eaEmail, &eaName, &taskID,
 		); err != nil {
 			prows.Close()
 			db.CaptureError(err, "", nil, "ListTimeline progress scan")
@@ -4314,6 +4334,7 @@ func (r *contactRepository) ListTimeline(ctx context.Context, orgID, contactID u
 		switch ev.Key.Source {
 		case models.TimelineSourceProgressSent:
 			ev.Type = models.TimelineEmailSent
+			ev.TaskID = taskID
 		case models.TimelineSourceProgressOpened:
 			ev.Type = models.TimelineEmailOpened
 			machine := openedMachine
@@ -4726,12 +4747,24 @@ func (r *contactRepository) ListTimeline(ctx context.Context, orgID, contactID u
 	//    resolved when the row was written, so a renamed or deleted
 	//    campaign still reads correctly.
 	lifeQuery := `
-			SELECT id, created_at, user_id, activity_type, metadata
+			SELECT id, created_at, user_id, activity_type::text, metadata
 			FROM contact_activities
 			WHERE contact_id = $1
 			  AND organization_id = $2
 			  AND activity_type IN ('contact_created', 'campaign_added', 'campaign_removed', 'category_added', 'category_removed', 'form_submitted')
 			  AND ` + timelineKeyset("created_at", models.TimelineSourceActivity, "id", 3) + `
+			UNION ALL
+			SELECT ev.id, ev.at, ev.actor_id, ev.kind, jsonb_build_object(
+				'campaign_id', cam.id, 'campaign_name', cam.name, 'source', er.source,
+				'actor', ev.actor, 'note', ev.note)
+			FROM campaign_external_replies er
+			JOIN campaigns cam ON cam.id = er.campaign_id AND cam.organization_id = er.organization_id
+			CROSS JOIN LATERAL (VALUES
+				(er.id, er.recorded_at, er.recorded_user_id, er.recorded_by, 'external_reply', er.note),
+				(er.undo_id, er.undone_at, er.undone_user_id, er.undone_by, 'external_reply_undone', NULL)
+			) ev(id, at, actor_id, actor, kind, note)
+			WHERE er.contact_id = $1 AND er.organization_id = $2 AND ev.at IS NOT NULL
+			  AND ` + timelineKeyset("ev.at", models.TimelineSourceActivity, "ev.id", 3) + `
 			ORDER BY created_at DESC, id DESC
 			LIMIT $6
 		`
@@ -4770,6 +4803,12 @@ func (r *contactRepository) ListTimeline(ctx context.Context, orgID, contactID u
 		case models.TimelineContactCreated:
 			ev.Source = str("source")
 			ev.SourceDetail = str("source_detail")
+		case models.TimelineExternalReply, models.TimelineExternalReplyUndone:
+			ev.Source = str("source")
+			ev.SourceDetail = str("actor")
+			ev.Content = str("note")
+			ev.CampaignID = id("campaign_id")
+			ev.CampaignName = str("campaign_name")
 		case models.TimelineCampaignAdded, models.TimelineCampaignRemoved:
 			ev.CampaignID = id("campaign_id")
 			ev.CampaignName = str("campaign_name")

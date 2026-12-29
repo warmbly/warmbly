@@ -10,6 +10,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useConfirm } from "@/hooks/context/confirm";
 import { useAddDnsRecord, useCheckDnsRecords, useDeleteDnsRecord, usePatchDnsRecord } from "@/lib/api/hooks/app/store/useStore";
 import type { DnsCheckResult, DnsRecord, StoreDomain } from "@/lib/api/models/app/store/Store";
+import { parentOf, recordsByHand } from "@/lib/buy/connection";
 import { storeErrorMessage } from "@/lib/buy/errors";
 import { cn } from "@/lib/utils";
 import { PressButton } from "./Press";
@@ -42,7 +43,7 @@ const blank = (): Draft => ({ type: "TXT", name: "", content: "", ttl: DEFAULT_T
 
 export default function DnsRecords({ domain: d, loading, canEdit }: { domain: StoreDomain; loading: boolean; canEdit: boolean }) {
     // A manual connection leaves the zone at the customer's DNS provider, so records change there.
-    const hosted = !(d.source === "connected" && d.connection?.method === "manual");
+    const hosted = !recordsByHand(d);
     const editable = canEdit && hosted;
     const records = d.dns ?? [];
     const check = useCheckDnsRecords();
@@ -112,8 +113,10 @@ export default function DnsRecords({ domain: d, loading, canEdit }: { domain: St
             <p className="text-[11px] text-slate-400 flex items-start gap-1">
                 <LockIcon className="w-3 h-3 mt-px shrink-0" />
                 {hosted
-                    ? "Locked records keep mail and the forward working. Warmbly looks after them."
-                    : "Your DNS provider holds this domain's records. Add or change them there; locked ones are the ones mail needs."}
+                    ? `Locked records keep mail${parentOf(d) ? "" : " and the forward"} working. Warmbly looks after them${parentOf(d) ? `, in the DNS of ${parentOf(d)}` : ""}.`
+                    : parentOf(d)
+                      ? `These records go in the DNS of ${parentOf(d)}, named relative to ${d.name} here. Add or change them there; locked ones are the ones mail needs.`
+                      : "Your DNS provider holds this domain's records. Add or change them there; locked ones are the ones mail needs."}
             </p>
         </section>
     );

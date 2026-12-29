@@ -1,6 +1,6 @@
 #!/bin/sh
 # Joins this instance to the Warmbly fleet as a worker. The join token is read
-# from Parameter Store at boot and never written to disk.
+# from Parameter Store at boot, piped to join.sh and never written to disk.
 set -eu
 
 REGION='${region}'
@@ -135,10 +135,13 @@ join_once() {
   token=$(aws ssm get-parameter --region "$REGION" --name "$TOKEN_PARAMETER" --with-decryption --query Parameter.Value --output text) || return 1
   [ -n "$token" ] || return 1
   curl -fsS --retry 5 --retry-delay 5 -o /run/warmbly-join.sh "$INSTANCE_URL/join.sh" || return 1
-  if [ -n "$REGION_LABEL" ]; then
-    sh /run/warmbly-join.sh --url "$INSTANCE_URL" --token "$token" --role worker --name "$NODE_NAME" --region "$REGION_LABEL" --image-repo "$IMAGE_REPO"
+  set -- --url "$INSTANCE_URL" --role worker --name "$NODE_NAME" --image-repo "$IMAGE_REPO"
+  if [ -n "$REGION_LABEL" ]; then set -- "$@" --region "$REGION_LABEL"; fi
+  # The script comes from the instance, so a backend released before --token-file still gets --token.
+  if grep -q -e '--token-file)' /run/warmbly-join.sh; then
+    printf '%s\n' "$token" | sh /run/warmbly-join.sh "$@" --token-file -
   else
-    sh /run/warmbly-join.sh --url "$INSTANCE_URL" --token "$token" --role worker --name "$NODE_NAME" --image-repo "$IMAGE_REPO"
+    sh /run/warmbly-join.sh "$@" --token "$token"
   fi
 }
 

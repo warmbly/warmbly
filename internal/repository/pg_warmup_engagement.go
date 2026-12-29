@@ -24,9 +24,10 @@ type PendingEngagement struct {
 type WarmupEngagementRepository interface {
 	// EnqueuePendingEngagement stores a delayed engagement leg to fire at fireAt.
 	EnqueuePendingEngagement(ctx context.Context, accountID uuid.UUID, payload []byte, fireAt time.Time) error
-	// ClaimDuePendingEngagements atomically removes and returns up to limit rows
-	// whose fire_at has passed, so each is delivered exactly once across pollers.
+	// ClaimDuePendingEngagements leases and returns up to limit rows whose fire_at has passed; a leased row comes due again unless it is completed.
 	ClaimDuePendingEngagements(ctx context.Context, limit int) ([]PendingEngagement, error)
+	// CompletePendingEngagement removes a row once it was published or dropped.
+	CompletePendingEngagement(ctx context.Context, id uuid.UUID) error
 }
 
 type warmupEngagementRepository struct {
@@ -45,23 +46,24 @@ func (r *warmupEngagementRepository) EnqueuePendingEngagement(ctx context.Contex
 	return err
 }
 
-// ClaimDuePendingEngagements uses DELETE ... RETURNING over a FOR UPDATE SKIP
-// LOCKED subselect so concurrent pollers never claim the same row and a claimed
-// row is removed in the same statement (delivered at most once).
+// ClaimDuePendingEngagements leases each due row by moving its fire_at five minutes on under FOR UPDATE SKIP LOCKED, so pollers never share a row and one whose publish failed or never ran comes due again; it returns when each was due.
 func (r *warmupEngagementRepository) ClaimDuePendingEngagements(ctx context.Context, limit int) ([]PendingEngagement, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	query := `
-		DELETE FROM warmup_pending_engagements
-		WHERE id IN (
-			SELECT id FROM warmup_pending_engagements
+		WITH due AS (
+			SELECT id, fire_at FROM warmup_pending_engagements
 			WHERE fire_at <= NOW()
 			ORDER BY fire_at
 			LIMIT $1
 			FOR UPDATE SKIP LOCKED
 		)
-		RETURNING id, email_account_id, payload, fire_at
+		UPDATE warmup_pending_engagements p
+		SET fire_at = NOW() + INTERVAL '5 minutes'
+		FROM due
+		WHERE p.id = due.id
+		RETURNING p.id, p.email_account_id, p.payload, due.fire_at
 	`
 	rows, err := r.db.Query(ctx, query, limit)
 	if err != nil {
@@ -78,4 +80,9 @@ func (r *warmupEngagementRepository) ClaimDuePendingEngagements(ctx context.Cont
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+func (r *warmupEngagementRepository) CompletePendingEngagement(ctx context.Context, id uuid.UUID) error {
+	_, err := r.db.Exec(ctx, `DELETE FROM warmup_pending_engagements WHERE id = $1`, id)
+	return err
 }

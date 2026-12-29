@@ -13,6 +13,7 @@ import (
 )
 
 type WarmupDispatchState struct {
+	Body           []byte                  `json:"body,omitempty"`
 	OrganizationID *uuid.UUID              `json:"organization_id,omitempty"`
 	Recipients     []string                `json:"recipients,omitempty"`
 	State          string                  `json:"state"`

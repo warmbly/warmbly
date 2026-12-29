@@ -149,6 +149,7 @@ export default function SourceStep({
                                 {plural(s.total, "mailbox", "mailboxes")} found
                                 {s.ready > 0 && <span className="text-emerald-700"> · {s.ready.toLocaleString()} ready</span>}
                                 {s.needs_signin > 0 && <span className="text-sky-700"> · {s.needs_signin.toLocaleString()} need sign-in</span>}
+                                {s.existing > 0 && <span> · {s.existing.toLocaleString()} already here</span>}
                                 {s.invalid > 0 && <span className="text-red-600"> · {s.invalid.toLocaleString()} invalid</span>}
                             </span>
                         ) : null

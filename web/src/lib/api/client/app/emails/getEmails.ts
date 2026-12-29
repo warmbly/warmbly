@@ -2,7 +2,7 @@ import type GetEmails from "@/lib/api/models/app/emails/GetEmails";
 import Request from "../../Request";
 import { DEFAULT_PAGINATION_LIMIT } from "@/lib/information";
 
-export default async function getEmails(query: string, cursor: string | null, tag: string | null, limit: number = DEFAULT_PAGINATION_LIMIT): Promise<GetEmails> {
+export default async function getEmails(query: string, cursor: string | null, tag: string | null, limit: number = DEFAULT_PAGINATION_LIMIT, signal?: AbortSignal): Promise<GetEmails> {
     const params = new URLSearchParams();
 
     if (query) params.append("q", query);
@@ -17,5 +17,6 @@ export default async function getEmails(query: string, cursor: string | null, ta
         method: "GET",
         url: url,
         authorization: true,
+        signal,
     })
 }

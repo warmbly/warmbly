@@ -172,6 +172,8 @@ func (h *Handler) GetBalance(c *gin.Context) {
 		cfg := st.Settings
 		reload := gin.H{
 			"enabled":                 cfg.AutoReloadEnabled,
+			"store_managed":           cfg.AutoReloadForMailboxes,
+			"minimum_usd":             usd(balance.ReloadMinimum(cfg)),
 			"threshold_usd":           usd(cfg.AutoReloadThreshold),
 			"amount_usd":              usd(cfg.AutoReloadAmount),
 			"monthly_limit_usd":       usd(cfg.AutoReloadMonthlyMax),
@@ -421,8 +423,7 @@ func (h *Handler) AdoptCardSetup(c *gin.Context) {
 }
 
 // UpdateAutoReload — PATCH /subscription/balance/auto-reload
-// {enabled, threshold_usd, amount_usd, monthly_limit_usd}. The amount must be
-// above the threshold and the monthly limit at least the amount.
+// The amount is the minimum to add, and the monthly limit bounds all automatic top-ups.
 func (h *Handler) UpdateAutoReload(c *gin.Context) {
 	orgID, ok := h.billingOrg(c)
 	if !ok {
@@ -444,11 +445,11 @@ func (h *Handler) UpdateAutoReload(c *gin.Context) {
 	case threshold < credits.ReloadThresholdMin || threshold > credits.ReloadThresholdMax:
 		errx.JSON(c, errx.New(errx.BadRequest, "Reload when the balance falls below $0.01 to $1,000."))
 		return
-	case amount < credits.TopUpMin || amount > credits.TopUpMax:
-		errx.JSON(c, errx.New(errx.BadRequest, "Reload amounts run from $5 to $5,000."))
+	case amount > credits.TopUpMax:
+		errx.JSON(c, errx.New(errx.BadRequest, "Automatic top-ups can add up to $5,000."))
 		return
-	case amount <= threshold:
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"code": "recharge_too_small", "request_id": c.GetString("request_id"), "message": "The reload amount has to be more than the balance it reloads at."})
+	case amount < credits.AutoReloadMin && (body.Enabled || amount < credits.TopUpMin || amount <= threshold):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"code": "recharge_too_small", "request_id": c.GetString("request_id"), "message": "Automatic top-ups must add at least $10."})
 		return
 	case limit < amount || limit > credits.ReloadMonthlyLimitMax:
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"code": "monthly_limit_too_small", "request_id": c.GetString("request_id"), "message": "The monthly limit has to be at least one reload and at most $50,000."})

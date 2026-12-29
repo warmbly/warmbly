@@ -125,6 +125,8 @@ type WarmupMailToRetire struct {
 type WarmupRepository interface {
 	// Pool management
 	IsPoolEligible(ctx context.Context, accountID uuid.UUID, poolType string, sending bool) (bool, error)
+	// ParticipantRole is the mailbox's pool role, empty when it is in no pool.
+	ParticipantRole(ctx context.Context, accountID uuid.UUID) (string, error)
 	GetPoolParticipants(ctx context.Context, poolType string, excludeBlocked bool) ([]uuid.UUID, error)
 	// MoveToPool joins this pool, or moves an existing membership over. A new
 	// member starts from the standing mirrored for its address (see migration
@@ -563,6 +565,15 @@ func (r *warmupRepository) IsPoolEligible(ctx context.Context, accountID uuid.UU
 	 AND CASE WHEN $3 THEN wpp.participant_role='sender_receiver' AND `+testSenderSQL+` ELSE `+testRecipientSQL+` END
 	AND `+poolEligibleSQL+`)`, accountID, poolType, sending).Scan(&ok)
 	return ok, err
+}
+
+func (r *warmupRepository) ParticipantRole(ctx context.Context, accountID uuid.UUID) (string, error) {
+	var role string
+	err := resultDB(ctx, r.db).QueryRow(ctx, `SELECT participant_role FROM warmup_pool_participants WHERE email_account_id = $1`, accountID).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return role, err
 }
 
 // GetHealthStates is GetHealthState over a pool: the worst standing per
@@ -1354,17 +1365,21 @@ const partnerCandidateColumns = `
 
 // WarmupPartnerCandidates includes qualified cross-tier partners, already inbound-capped.
 func (r *warmupRepository) WarmupPartnerCandidates(ctx context.Context, poolType string, senderID uuid.UUID) ([]models.WarmupPartnerCandidate, error) {
-	// Eligibility and the sender's workspace in one round trip.
+	// A pending managed copy reserves this pair in both directions until observation closes.
 	var eligible bool
 	var senderOrg *uuid.UUID
+	var reservedPairs []uuid.UUID
 	err := resultDB(ctx, r.db).QueryRow(ctx, `SELECT EXISTS (
  SELECT 1 FROM warmup_pool_participants wpp
  JOIN warmup_pools wp ON wp.id = wpp.pool_id
  JOIN email_accounts ea ON ea.id = wpp.email_account_id
  WHERE ea.id = $1 AND wp.pool_type = $2
 	 AND wpp.participant_role='sender_receiver' AND `+testSenderSQL+`
-	AND `+poolEligibleSQL+`), (SELECT organization_id FROM email_accounts WHERE id = $1)`, senderID, poolType).
-		Scan(&eligible, &senderOrg)
+	AND `+poolEligibleSQL+`), (SELECT organization_id FROM email_accounts WHERE id = $1),
+	ARRAY(SELECT CASE WHEN m.sender_account_id=$1 THEN m.recipient_account_id ELSE m.sender_account_id END
+	  FROM managed_placement_assignments m JOIN placement_results pr ON pr.id=m.result_id
+	  WHERE (m.sender_account_id=$1 OR m.recipient_account_id=$1) AND pr.folder='pending')`, senderID, poolType).
+		Scan(&eligible, &senderOrg, &reservedPairs)
 	if err != nil || !eligible {
 		return nil, err
 	}
@@ -1431,7 +1446,9 @@ func (r *warmupRepository) WarmupPartnerCandidates(ctx context.Context, poolType
 		return nil, err
 	}
 	// An address that bounced this workspace's warmup is not mailed by it again.
-	cands = slices.DeleteFunc(cands, func(c models.WarmupPartnerCandidate) bool { return c.BouncedFrom(senderOrg) })
+	cands = slices.DeleteFunc(cands, func(c models.WarmupPartnerCandidate) bool {
+		return c.BouncedFrom(senderOrg) || slices.Contains(reservedPairs, c.ID)
+	})
 	ownForeign := 0
 	for _, c := range cands {
 		if c.Origin == models.WarmupPartnerOwnTier && orgDistinct(c.OrganizationID, senderOrg) {
@@ -2192,36 +2209,43 @@ const warmupRecoveryIdentifierDays = 90
 // mailbox (not yet retired), so the retention sweep can still reach it and a
 // removal seen later is still recognised as warmup rather than tampering.
 func (r *warmupRepository) PruneWarmupEventsBefore(ctx context.Context, before time.Time, mailDays int) (int64, error) {
-	var total int64
+	total, err := r.pruneUnfiledBodies(ctx, mailDays)
+	if err != nil {
+		return total, err
+	}
+	// Batched like every other prune, so a backlog is cleared across statements the pool's timeout allows.
 	// Each statement gets only the arguments it references; pgx refuses an extra one.
 	for _, st := range []struct {
-		query string
-		args  []any
+		table       string
+		selectCtids string
+		args        []any
 	}{
-		{`DELETE FROM warmup_tampering_events
-		 WHERE created_at < LEAST($1, NOW() - make_interval(days => ` + strconv.Itoa(config.WarmupTamperingKeepDays) + `))`, []any{before}},
-		{`DELETE FROM warmup_spam_reports WHERE created_at < $1`, []any{before}},
-		{`DELETE FROM warmup_spam_moves
+		{"warmup_tampering_events", `SELECT ctid FROM warmup_tampering_events
+		 WHERE created_at < LEAST($2, NOW() - make_interval(days => ` + strconv.Itoa(config.WarmupTamperingKeepDays) + `)) LIMIT $1`, []any{before}},
+		{"warmup_spam_reports", `SELECT ctid FROM warmup_spam_reports WHERE created_at < $2 LIMIT $1`, []any{before}},
+		{"warmup_spam_moves", `SELECT ctid FROM warmup_spam_moves
 		 WHERE decided_at IS NOT NULL
-		   AND observed_at < LEAST($1, NOW() - make_interval(days => ` + strconv.Itoa(config.WarmupTamperingKeepDays) + `))`, []any{before}},
-		{`DELETE FROM mailbox_owner_activity
-		 WHERE bucket < NOW() - make_interval(days => ` + strconv.Itoa(config.WarmupOwnerActivityKeepDays) + `)`, nil},
-		{`DELETE FROM warmup_received WHERE created_at < $1 AND retired_at IS NOT NULL`, []any{before}},
-		{`DELETE FROM warmup_tokens
-		 WHERE created_at < $1
+		   AND observed_at < LEAST($2, NOW() - make_interval(days => ` + strconv.Itoa(config.WarmupTamperingKeepDays) + `)) LIMIT $1`, []any{before}},
+		{"mailbox_owner_activity", `SELECT ctid FROM mailbox_owner_activity
+		 WHERE bucket < NOW() - make_interval(days => ` + strconv.Itoa(config.WarmupOwnerActivityKeepDays) + `) LIMIT $1`, nil},
+		{"warmup_received", `SELECT ctid FROM warmup_received WHERE created_at < $2 AND retired_at IS NOT NULL LIMIT $1`, []any{before}},
+		{"managed_placement_assignments", `SELECT m.ctid FROM managed_placement_assignments m, placement_results pr, placement_tests pt
+		 WHERE m.created_at < $2 AND m.result_id=pr.id AND pt.id=pr.test_id AND pt.finished_at IS NOT NULL LIMIT $1`, []any{before}},
+		{"warmup_tokens", `SELECT ctid FROM warmup_tokens
+		 WHERE created_at < $2
 		   AND (sent_message_id = '' OR sent_retired_at IS NOT NULL
-		        OR sender_account_id IN (SELECT id FROM email_accounts WHERE provider = 'smtp_imap'))`, []any{before}},
-		{`DELETE FROM pool_link_commands WHERE status IN ('answered', 'expired', 'cancelled') AND created_at < $1`, []any{before}},
+		        OR sender_account_id IN (SELECT id FROM email_accounts WHERE provider = 'smtp_imap')) LIMIT $1`, []any{before}},
+		{"pool_link_commands", `SELECT ctid FROM pool_link_commands WHERE status IN ('answered', 'expired', 'cancelled') AND created_at < $2 LIMIT $1`, []any{before}},
 		// An arrival's handle is how a retiring delete reaches the instance, so it outlives the copy it names.
-		{`DELETE FROM pool_link_arrivals a WHERE a.reported_at < $1
+		{"pool_link_arrivals", `SELECT a.ctid FROM pool_link_arrivals a WHERE a.reported_at < $2
 		 AND NOT EXISTS (SELECT 1 FROM warmup_received wr WHERE wr.email_account_id = a.email_account_id
-		                 AND wr.internal_id = a.internal_id AND wr.retired_at IS NULL)`, []any{before}},
+		                 AND wr.internal_id = a.internal_id AND wr.retired_at IS NULL) LIMIT $1`, []any{before}},
 	} {
-		cmd, err := resultDB(ctx, r.db).Exec(ctx, st.query, st.args...)
+		n, err := DeleteInBatches(ctx, r.db, st.table, st.selectCtids, st.args...)
+		total += n
 		if err != nil {
 			return total, err
 		}
-		total += cmd.RowsAffected()
 	}
 	// Replies are matched against a thread turn, so it outlives the event window, its mailbox's mail window and the recovery identifiers.
 	n, err := DeleteInBatches(ctx, r.db, "warmup_thread_messages",

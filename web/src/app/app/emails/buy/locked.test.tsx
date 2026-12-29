@@ -41,17 +41,17 @@ afterEach(cleanup);
 describe("the buy page without GraphKit", () => {
     it("shows an instance admin how to connect it, with no Orders link", async () => {
         await draw({ ...locked, can_configure: true, configure_url: "https://admin.example.test/setup" });
-        expect(await screen.findByText("This instance isn't set up for it yet. To buy domains and mailboxes, add a GraphKit API key.")).toBeInTheDocument();
-        expect(screen.getByRole("link", { name: /Add GraphKit API key/ })).toHaveAttribute("href", "https://admin.example.test/setup");
+        expect(await screen.findByText("This instance isn't set up for it yet. To buy domains and mailboxes, connect it to GraphKit.")).toBeInTheDocument();
+        expect(screen.getByRole("link", { name: /Connect GraphKit/ })).toHaveAttribute("href", "https://admin.example.test/setup");
         expect(screen.getByRole("list", { name: "Setup steps" })).toBeInTheDocument();
         expect(screen.queryByRole("link", { name: "Orders" })).not.toBeInTheDocument();
     });
 
     it("asks a member to reach their operator", async () => {
         await draw(locked);
-        expect(await screen.findByText("Ask your instance operator to add a GraphKit API key")).toBeInTheDocument();
+        expect(await screen.findByText("Ask your instance operator to connect GraphKit")).toBeInTheDocument();
         expect(screen.getByRole("button", { name: /Copy message/ })).toBeInTheDocument();
-        expect(screen.queryByRole("link", { name: /Add GraphKit API key/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole("link", { name: /Connect GraphKit/ })).not.toBeInTheDocument();
     });
 
     it("keeps Orders and the paused notice for a workspace with live purchases", async () => {

@@ -10,6 +10,7 @@ export const FUND_STEP_USD = 10;
 export const FALLBACK_MIN_FUND_USD = 10;
 /** The lowest balance automatic reload can top up at, as the server takes it (credits.ReloadThresholdMin). */
 export const RELOAD_THRESHOLD_MIN_USD = 0.01;
+export const AUTO_TOP_UP_MIN_USD = 10;
 
 /** What the funds dialog offers: the server's top-up bounds, or the store's where the store is on. */
 export interface FundsPolicy {

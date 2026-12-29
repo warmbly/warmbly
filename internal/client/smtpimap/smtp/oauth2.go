@@ -24,9 +24,10 @@ func (a *oauth2Auth) Start(server *smtp.ServerInfo) (string, []byte, error) {
 	return "XOAUTH2", []byte(payload), nil
 }
 
+// Next answers a refusal's error challenge with an empty line, as XOAUTH2 requires, so the server ends AUTH with its own 535.
 func (a *oauth2Auth) Next(fromServer []byte, more bool) ([]byte, error) {
 	if more {
-		return nil, fmt.Errorf("unexpected server challenge: %s", string(fromServer))
+		return []byte{}, nil
 	}
 	return nil, nil
 }

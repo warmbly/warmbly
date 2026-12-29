@@ -46,6 +46,7 @@ type Service interface {
 	// what is already stored, and narrates whatever is new.
 	Evaluate(ctx context.Context, orgID uuid.UUID, trigger string) (*models.AdvisorSummary, error)
 
+	SenderHealth(ctx context.Context, orgID uuid.UUID) ([]repository.AdvisorMailbox, *errx.Error)
 	List(ctx context.Context, orgID uuid.UUID, f repository.AdvisorFindingFilter) ([]models.AdvisorFinding, *errx.Error)
 	Summary(ctx context.Context, orgID uuid.UUID) (*models.AdvisorSummary, *errx.Error)
 	Get(ctx context.Context, orgID, id uuid.UUID) (*models.AdvisorFinding, *errx.Error)
@@ -72,11 +73,14 @@ type Service interface {
 }
 
 type service struct {
-	repo     repository.AdvisorRepository
-	tools    ToolRunner
-	narrator *Narrator
-	audit    AuditLogger
-	members  MemberResolver
+	previewSplits func(context.Context, uuid.UUID, uuid.UUID) ([]models.ABStepDecision, *errx.Error)
+	repo          repository.AdvisorRepository
+	tools         ToolRunner
+	narrator      *Narrator
+	audit         AuditLogger
+	members       MemberResolver
+	policy        *repository.AgentAutonomyRepository
+	notifications notifier
 
 	// The agent-fix path. All four are optional together: without them the
 	// advisor still detects, explains, and applies its one-click fixes.
@@ -228,7 +232,7 @@ func (s *service) Evaluate(ctx context.Context, orgID uuid.UUID, trigger string)
 
 	// Autopilot runs before the summary so the score reflects what it fixed,
 	// rather than reporting problems that no longer exist.
-	fixed := s.autopilot(ctx, orgID, settings, stored)
+	fixed := s.autopilot(ctx, orgID, settings, stored, snapshot)
 
 	nctx, cancelNarrate := context.WithTimeout(ctx, narrationBudget)
 	narrated := s.narrateBatch(nctx, orgID, stored)
@@ -263,7 +267,7 @@ func (s *service) Evaluate(ctx context.Context, orgID uuid.UUID, trigger string)
 // is a background process making sending changes with nobody accountable for
 // them. Individual failures are logged and skipped rather than aborting the
 // pass: one tool that a member lacks permission for should not stop the rest.
-func (s *service) autopilot(ctx context.Context, orgID uuid.UUID, settings *models.AdvisorSettings, findings []*models.AdvisorFinding) int {
+func (s *service) autopilot(ctx context.Context, orgID uuid.UUID, settings *models.AdvisorSettings, findings []*models.AdvisorFinding, snapshot *repository.AdvisorSnapshot) int {
 	if settings == nil || !settings.Autopilot || settings.AutopilotActorID == nil || s.members == nil {
 		return 0
 	}
@@ -275,7 +279,16 @@ func (s *service) autopilot(ctx context.Context, orgID uuid.UUID, settings *mode
 		return 0
 	}
 
+	var policy models.AgentPolicy
+	if s.policy != nil {
+		policy, err = s.policy.Policy(ctx, orgID)
+		if err != nil || policy.Paused || policy.Mode != "legacy" && !policy.Allows("advisor", "optimization") {
+			return 0
+		}
+	}
 	inv := aitools.Invocation{
+		Agent:    "advisor",
+		Policy:   policy,
 		OrgID:    orgID,
 		UserID:   actor,
 		OrgPerms: perms,
@@ -286,7 +299,16 @@ func (s *service) autopilot(ctx context.Context, orgID uuid.UUID, settings *mode
 	}
 
 	applied := 0
+	manageVolume := policy.Allows("advisor", "optimization") && perms.HasPermission(models.PermManageEmails|models.PermManageSettings)
+	if manageVolume {
+		applied = s.manageRotation(ctx, inv, settings, snapshot, findings)
+	}
+	applied += s.optimizeCampaigns(ctx, inv, settings, snapshot, models.AutopilotMaxPerRun-applied)
 	for _, f := range findings {
+		// The dynamic ceiling handles complaints without changing the configured limit.
+		if manageVolume && f.DetectorKey == "mailbox_complaint_rate" {
+			continue
+		}
 		if applied >= models.AutopilotMaxPerRun {
 			log.Printf("advisor: autopilot hit the per-run cap of %d for org %s", models.AutopilotMaxPerRun, orgID)
 			break
@@ -353,6 +375,14 @@ func (s *service) List(ctx context.Context, orgID uuid.UUID, f repository.Adviso
 		out[i].AgentFixable = s.agent != nil && CanAgentFix(&out[i])
 	}
 	return out, nil
+}
+
+func (s *service) SenderHealth(ctx context.Context, orgID uuid.UUID) ([]repository.AdvisorMailbox, *errx.Error) {
+	mailboxes, err := s.repo.SenderHealth(ctx, orgID, time.Now().UTC())
+	if err != nil {
+		return nil, errx.InternalError()
+	}
+	return mailboxes, nil
 }
 
 func (s *service) Summary(ctx context.Context, orgID uuid.UUID) (*models.AdvisorSummary, *errx.Error) {

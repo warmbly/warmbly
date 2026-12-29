@@ -77,8 +77,13 @@ x-selfhost-env: &selfhost-env
   KMS_AWS_KEY_ID: ${KMS_AWS_KEY_ID:-}
   CREDENTIALS_ENCRYPTION_KEY: ${CREDENTIALS_ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
   CREDENTIALS_ENCRYPTION_READ_KEYS: ${CREDENTIALS_ENCRYPTION_READ_KEYS:-}
+  MAILBOX_CREDENTIALS_BINDING: ${MAILBOX_CREDENTIALS_BINDING:-off}
+  # Empty keeps the defaults: instance, and inherit.
+  MAILBOX_CREDENTIALS_SEALING: ${MAILBOX_CREDENTIALS_SEALING:-}
+  MAILBOX_CREDENTIALS_DELIVERY: ${MAILBOX_CREDENTIALS_DELIVERY:-}
 
   # Blob storage. s3 also needs BLOB_BUCKET + the AWS_* values below.
+  MESSAGE_BODY_STORE: ${MESSAGE_BODY_STORE:-auto}
   BLOB_PROVIDER: ${BLOB_PROVIDER:-filesystem}
   BLOB_FS_ROOT: ${BLOB_FS_ROOT:-/data/blobs}
   BLOB_BUCKET: ${BLOB_BUCKET:-}
@@ -146,6 +151,12 @@ x-selfhost-env: &selfhost-env
   # for all authentication, and neither NIST SP 800-63B nor OWASP ASVS counts
   # email as a second factor. TOTP and passkeys both remain available.
   AUTH_LOGIN_CODE: ${AUTH_LOGIN_CODE:-}
+  # true lets an emailed link or code sign someone in without a password. Off by
+  # default on a self-host, and off whenever the transport does not deliver.
+  AUTH_EMAIL_SIGN_IN: ${AUTH_EMAIL_SIGN_IN:-}
+  # Development only: shows emailed codes on the sign-in page. Ignored unless
+  # APP_ENV is dev and APP_URL is localhost.
+  AUTH_SHOW_CODES: ${AUTH_SHOW_CODES:-}
   REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-}
   # true | false | invite_only. Self-host defaults to invite_only, with a
   # first-launch exemption so the very first signup always works: while the
@@ -240,11 +251,13 @@ x-selfhost-env: &selfhost-env
   SEARCH_TAVILY_API_KEY: ${SEARCH_TAVILY_API_KEY:-}
   SEARCH_SERPER_API_KEY: ${SEARCH_SERPER_API_KEY:-}
   SEARCH_KEENABLE_API_KEY: ${SEARCH_KEENABLE_API_KEY:-}
+  SEARCH_FIRECRAWL_API_KEY: ${SEARCH_FIRECRAWL_API_KEY:-}
   SEARCH_JINA_URL: ${SEARCH_JINA_URL:-}
   SEARCH_BRAVE_URL: ${SEARCH_BRAVE_URL:-}
   SEARCH_TAVILY_URL: ${SEARCH_TAVILY_URL:-}
   SEARCH_SERPER_URL: ${SEARCH_SERPER_URL:-}
   SEARCH_KEENABLE_URL: ${SEARCH_KEENABLE_URL:-}
+  SEARCH_FIRECRAWL_URL: ${SEARCH_FIRECRAWL_URL:-}
 
   # Reader services for pages a site turns a direct visit away from.
   WEB_READER: ${WEB_READER:-}
@@ -253,6 +266,8 @@ x-selfhost-env: &selfhost-env
   WEB_READER_JINA_URL: ${WEB_READER_JINA_URL:-}
   WEB_READER_JINA_API_KEY: ${WEB_READER_JINA_API_KEY:-}
   WEB_READER_DDGS_URL: ${WEB_READER_DDGS_URL:-}
+  WEB_READER_FIRECRAWL_URL: ${WEB_READER_FIRECRAWL_URL:-}
+  WEB_READER_FIRECRAWL_API_KEY: ${WEB_READER_FIRECRAWL_API_KEY:-}
   WEB_READER_CUSTOM_URL: ${WEB_READER_CUSTOM_URL:-}
   WEB_READER_CUSTOM_API_KEY: ${WEB_READER_CUSTOM_API_KEY:-}
 
@@ -296,6 +311,12 @@ x-selfhost-env: &selfhost-env
   POSTHOG_KEY: ${POSTHOG_KEY:-}
   POSTHOG_HOST: ${POSTHOG_HOST:-}
   POSTHOG_ERROR_TRACKING: ${POSTHOG_ERROR_TRACKING:-}
+  # The backend's /ingest reverse proxy exists only when PostHog is on in one
+  # of these ways. The browser key is passed so a dashboard pointed at /ingest
+  # keeps working; the backend itself sends nothing with it.
+  WARMBLY_POSTHOG_KEY: ${WARMBLY_POSTHOG_KEY:-}
+  POSTHOG_PROXY_INGEST: ${POSTHOG_PROXY_INGEST:-}
+  POSTHOG_PROXY_ASSETS: ${POSTHOG_PROXY_ASSETS:-}
 
   # The other error-tracking backend. Either, both or neither.
   SENTRY_DSN: ${SENTRY_DSN:-}
@@ -409,6 +430,7 @@ services:
       <<: *selfhost-env
       API_HOST: "0.0.0.0:8080"
       GIN_MODE: release
+      DB_MIGRATIONS_ON_START: ${DB_MIGRATIONS_ON_START:-true}
       # To reach Warmbly from another machine, set PUBLIC_HOST=<ip-or-domain> in
       # .env and every URL below derives from it. Or set each URL explicitly.
       APP_URL: ${APP_URL:-http://${PUBLIC_HOST:-localhost}:5173}

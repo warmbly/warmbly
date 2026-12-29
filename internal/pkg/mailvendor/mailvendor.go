@@ -21,6 +21,8 @@ const (
 	VendorMaildoso     = "maildoso"
 	VendorCheapInboxes = "cheapinboxes"
 	VendorScaledMail   = "scaledmail"
+	// VendorGraphKit is a linked GraphKit workspace; it holds no key and is built by vendorconn, never by New.
+	VendorGraphKit = "graphkit"
 )
 
 // Field keys a descriptor may ask for.
@@ -94,6 +96,12 @@ type Mailbox struct {
 	Admin bool
 	// Picture is the profile photo URL the vendor set on the mailbox, empty when it publishes none.
 	Picture string
+	// Authorizing is a mailbox the vendor is still authorizing this instance on; it connects once that is done.
+	Authorizing bool
+	// NoAccess is a mailbox the vendor cannot authorize this instance on at all.
+	NoAccess bool
+	// Created is when the vendor created the mailbox, zero where it does not say.
+	Created time.Time
 }
 
 // Endpoint is one server a mailbox connects to.

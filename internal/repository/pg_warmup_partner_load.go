@@ -173,6 +173,10 @@ type partnerDay struct {
 	bounced map[uuid.UUID][]uuid.UUID
 }
 
+// Pending copies still reserve space if a spaced test crosses the recipient's midnight.
+const managedInboundSQL = ` FROM managed_placement_assignments m JOIN placement_results pr ON pr.id=m.result_id
+	WHERE (m.started_at IS NOT NULL OR pr.folder='pending') AND COALESCE(m.started_at,NOW())>=`
+
 var partnerTodaySQL = `
 	SELECT wr.email_account_id, COUNT(*), 0
 	FROM warmup_received wr
@@ -182,6 +186,9 @@ var partnerTodaySQL = `
 	SELECT wt.recipient_account_id, 0, COUNT(*)
 	FROM warmup_tokens wt
 	WHERE wt.created_at >= date_trunc('day', NOW()) AND ` + newThreadSQL("wt") + `
+	GROUP BY 1
+	UNION ALL
+	SELECT m.recipient_account_id, COUNT(*), COUNT(*)` + managedInboundSQL + `date_trunc('day',NOW())
 	GROUP BY 1`
 
 // reservedRecipientTodaySQL recounts today for the recipients of reserved task
@@ -189,11 +196,12 @@ var partnerTodaySQL = `
 var reservedRecipientTodaySQL = `
 	SELECT r.id,
 	       (SELECT COUNT(*) FROM warmup_received wr
-	        WHERE wr.email_account_id = r.id AND wr.created_at >= date_trunc('day', NOW()) AND ` + newThreadSQL("wr") + `),
+	        WHERE wr.email_account_id = r.id AND wr.created_at >= date_trunc('day', NOW()) AND ` + newThreadSQL("wr") + `) + m.n,
 	       (SELECT COUNT(*) FROM warmup_tokens wt
 	        WHERE wt.recipient_account_id = r.id AND wt.created_at >= date_trunc('day', NOW())
-	          AND wt.task_id <> $1 AND ` + newThreadSQL("wt") + `)
-	FROM (SELECT DISTINCT recipient_account_id AS id FROM warmup_tokens WHERE task_id = $1) r`
+	          AND wt.task_id <> $1 AND ` + newThreadSQL("wt") + `) + m.n
+	FROM (SELECT DISTINCT recipient_account_id AS id FROM warmup_tokens WHERE task_id = $1) r
+	CROSS JOIN LATERAL (SELECT COUNT(*) AS n` + managedInboundSQL + `date_trunc('day',NOW()) AND m.recipient_account_id=r.id) m`
 
 func loadPartnerDay(ctx context.Context, db sendResultDB) (partnerDay, error) {
 	todays, err := scanPartnerTodays(ctx, db, partnerTodaySQL)
@@ -268,6 +276,7 @@ func partnerInboundCap(sentWeek, sharePercent int) int {
 var warmupInboxRoomSQL = `SELECT GREATEST(
 	 (SELECT COUNT(*) FROM warmup_received wr WHERE wr.email_account_id=ea.id AND wr.created_at >= date_trunc('day',NOW() AT TIME ZONE COALESCE(NULLIF(ea.timezone,''),NULLIF(o.timezone,''),'UTC')) AT TIME ZONE COALESCE(NULLIF(ea.timezone,''),NULLIF(o.timezone,''),'UTC') AND ` + newThreadSQL("wr") + `),
 	 (SELECT COUNT(*) FROM warmup_tokens wt WHERE wt.recipient_account_id=ea.id AND wt.created_at >= date_trunc('day',NOW() AT TIME ZONE COALESCE(NULLIF(ea.timezone,''),NULLIF(o.timezone,''),'UTC')) AT TIME ZONE COALESCE(NULLIF(ea.timezone,''),NULLIF(o.timezone,''),'UTC') AND ` + newThreadSQL("wt") + `))
+	 + (SELECT COUNT(*)` + managedInboundSQL + `date_trunc('day',NOW() AT TIME ZONE COALESCE(NULLIF(ea.timezone,''),NULLIF(o.timezone,''),'UTC')) AT TIME ZONE COALESCE(NULLIF(ea.timezone,''),NULLIF(o.timezone,''),'UTC') AND m.recipient_account_id=ea.id)
 	 <= LEAST(GREATEST((((SELECT COUNT(*) FROM warmup_tokens wt WHERE wt.sender_account_id=ea.id AND wt.sent_message_id<>'' AND wt.created_at>=NOW()-INTERVAL '7 days')+6)/7)*` + inboundDailyMultipleSQL + `,` + inboundDailyFloorSQL + `),` + inboundDailyCeilingSQL + `)*$2/100
 	 FROM email_accounts ea JOIN organizations o ON o.id=ea.organization_id WHERE ea.id=$1`
 

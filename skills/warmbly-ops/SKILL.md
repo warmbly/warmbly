@@ -41,6 +41,7 @@ for. Prefer parsing that over reasoning from the prose.
 | List workspaces | `warmblyctl org list` |
 | Move a workspace out | `warmblyctl org export --org <id\|slug\|owner-email> --out file.zip` |
 | Move a workspace in | `warmblyctl org import --org ... --file file.zip --dry-run` first |
+| Count suppression entries stored with a name around the address, and correct them | `warmblyctl org repair-suppressions --all` (dry run), then `--org ... --apply` per workspace, with the owner's go-ahead |
 | Add a reseller that runs workspaces through the partner API (off until one exists) | `warmblyctl partner create --slug ... --name ... [--allowed-hosts a.example.com]` |
 | List resellers | `warmblyctl partner list` |
 | Issue a partner key, printed once on stdout | `warmblyctl partner key --partner <slug> --mode live\|test` |

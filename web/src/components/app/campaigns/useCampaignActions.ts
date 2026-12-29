@@ -48,6 +48,11 @@ export function gate(key: PermissionKey, fn: () => void): () => void {
     };
 }
 
+/** Starting takes Send campaigns; pausing takes that or Manage campaigns. */
+export function togglePermission(status: string): PermissionKey {
+    return status === "active" && checkPermission("MANAGE_CAMPAIGNS") ? "MANAGE_CAMPAIGNS" : "SEND_CAMPAIGNS";
+}
+
 export function useCampaignActions() {
     const confirm = useConfirm();
     const navigate = useNavigate();

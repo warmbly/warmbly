@@ -1267,6 +1267,7 @@ export interface AdminAppListingSearch {
 // OAuth app moderation (/admin/oauth-apps) and developer blocks.
 export interface AdminOAuthApp {
     id: string;
+    built_in?: boolean;
     organization_id: string;
     organization_name: string;
     created_by: string;

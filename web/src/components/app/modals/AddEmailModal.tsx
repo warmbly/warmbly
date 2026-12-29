@@ -78,6 +78,8 @@ import useMailboxAllowance from "@/lib/api/hooks/app/emails/useMailboxAllowance"
 import { allowanceFull } from "@/lib/api/models/app/emails/MailboxAllowance";
 import type MailboxAllowance from "@/lib/api/models/app/emails/MailboxAllowance";
 import MailboxAllowanceDialog from "@/components/app/emails/MailboxAllowanceDialog";
+import ConnectWarmupDays from "@/components/app/emails/ConnectWarmupDays";
+import useImportSettings, { type ImportBatch } from "@/components/app/emails/import/useImportSettings";
 import GmailAppPasswordPanel from "@/components/app/emails/GmailAppPasswordPanel";
 import GoogleWorkspaceSigninPanel from "@/components/app/emails/GoogleWorkspaceSigninPanel";
 import MailboxImportWizard from "@/components/app/emails/import/MailboxImportWizard";
@@ -138,6 +140,7 @@ export default function AddEmailModal() {
     const [view, setView] = React.useState<View>("pick");
     // The vendor account an import opened from elsewhere starts on.
     const [vendorStart, setVendorStart] = React.useState<string | undefined>(undefined);
+    const [vendorStartOnPick, setVendorStartOnPick] = React.useState(false);
     const [cloudAddress, setCloudAddress] = React.useState("");
     // A personal Gmail address typed on the sign-in panel, carried into the app-password walkthrough.
     const [appPasswordEmail, setAppPasswordEmail] = React.useState("");
@@ -180,6 +183,8 @@ export default function AddEmailModal() {
         [openAllowance],
     );
 
+    const single = user.addEmail && ["gmail", "outlook", "gmail_app_password", "smtp_imap"].includes(view);
+    const days = useImportSettings({ mode: single ? "single" : "inactive" });
     const oauth = useMailboxOAuth({
         onConnected: () => user.setAddEmail(false),
         onAllowance: () => openAllowance(true),
@@ -191,6 +196,7 @@ export default function AddEmailModal() {
     const viaCloud = oauth.viaCloud;
     const gmailOAuth = oauth.gmailAvailable;
     const resetOAuth = oauth.reset;
+    const loadingDays = single && days.loading && !(viaCloud && (view === "gmail" || view === "outlook"));
 
     // Reset when the modal closes; a caller that knows what the person came to do opens it there.
     React.useEffect(() => {
@@ -203,12 +209,14 @@ export default function AddEmailModal() {
             setAllowanceOpen(false);
             setWizardDirty(false);
             setVendorStart(undefined);
+            setVendorStartOnPick(false);
             resetOAuth();
             return;
         }
         const intent = takeAddEmailIntent();
         if (intent) {
             setVendorStart(intent.vendorConnectionId);
+            setVendorStartOnPick(!!intent.startOnPick);
             setView(intent.view);
         }
     }, [user.addEmail, resetOAuth]);
@@ -221,7 +229,7 @@ export default function AddEmailModal() {
 
     function startOAuth(provider: OAuthProvider, loginHint?: string) {
         setNotConfigured(null);
-        void oauth.start(provider, { loginHint });
+        void oauth.start(provider, { loginHint, warmupDays: days.settings.warmup_days, rememberDays: days.remember });
     }
 
     // Every way out of the modal (close, backdrop, Escape, back to the picker)
@@ -342,11 +350,13 @@ export default function AddEmailModal() {
                                             open={user.addEmail}
                                         />
                                     )}
-                                    {view === "gmail" && (
+                                    {loadingDays && <p role="status" className="p-4 text-xs text-slate-500">Loading your warmup preferences…</p>}
+                                    {!loadingDays && view === "gmail" && (
                                         notConfigured === "gmail" ? (
                                             <ProviderNotConfigured provider="gmail" />
                                         ) : (
                                             <GoogleWorkspaceSigninPanel
+                                                days={days}
                                                 busy={oauthBusy === "gmail"}
                                                 viaCloud={viaCloud}
                                                 clientId={grantConfig.data?.google_mailbox_client_id}
@@ -366,8 +376,9 @@ export default function AddEmailModal() {
                                             />
                                         )
                                     )}
-                                    {view === "gmail_app_password" && (
+                                    {!loadingDays && view === "gmail_app_password" && (
                                         <GmailAppPasswordPanel
+                                            days={days}
                                             initialEmail={appPasswordEmail}
                                             onDone={() => {
                                                 qc.invalidateQueries({ queryKey: ["emails", "list"] });
@@ -376,11 +387,12 @@ export default function AddEmailModal() {
                                             onError={onConnectError}
                                         />
                                     )}
-                                    {view === "outlook" && (
+                                    {!loadingDays && view === "outlook" && (
                                         notConfigured === "outlook" ? (
                                             <ProviderNotConfigured provider="outlook" />
                                         ) : (
                                             <OAuthPanel
+                                                days={days}
                                                 provider="outlook"
                                                 busy={oauthBusy === "outlook"}
                                                 viaCloud={viaCloud}
@@ -389,8 +401,9 @@ export default function AddEmailModal() {
                                             />
                                         )
                                     )}
-                                    {view === "smtp_imap" && (
+                                    {!loadingDays && view === "smtp_imap" && (
                                         <SmtpImapPanel
+                                            days={days}
                                             onDone={() => {
                                                 qc.invalidateQueries({ queryKey: ["emails", "list"] });
                                                 user.setAddEmail(false);
@@ -409,6 +422,7 @@ export default function AddEmailModal() {
                                         <VendorImportWizard
                                             key={vendorStart ?? "vendor"}
                                             initialConnectionId={vendorStart}
+                                            startOnPick={vendorStartOnPick}
                                             onDone={finishWizard}
                                             onAllowance={() => openAllowance(allowanceFull(allowance.data))}
                                             onDirtyChange={setWizardDirty}
@@ -645,6 +659,7 @@ function PickProvider({
     const vendorCatalog = useVendorCatalog(open);
     // A backend without the vendor service answers 404; anything else still offers the route.
     const vendorsOff = (vendorCatalog.error as AppError | null)?.status === 404;
+    const graphKitOffered = !!vendorCatalog.data?.data.some((v) => v.link);
 
     const rows: Array<{ key: View; icon: React.ReactNode; title: string; sub: string }> = [
         { key: "google", icon: <Google className="w-5 h-5" />, title: "Google", sub: "Gmail and Google Workspace" },
@@ -666,9 +681,11 @@ function PickProvider({
             : [
                   {
                       key: "vendor" as View,
-                      icon: <LogoStack ids={["inboxkit", "zapmail"]} size="xs" />,
+                      icon: <LogoStack ids={graphKitOffered ? ["graphkit", "inboxkit", "zapmail"] : ["inboxkit", "zapmail"]} size="xs" />,
                       title: "Inbox vendor",
-                      sub: "InboxKit, Zapmail, Mailforge and more. Paste an API key, pick mailboxes.",
+                      sub: graphKitOffered
+                          ? "GraphKit, InboxKit, Zapmail and more. Link a workspace or paste an API key, pick mailboxes."
+                          : "InboxKit, Zapmail, Mailforge and more. Paste an API key, pick mailboxes.",
                   },
               ]),
     ];
@@ -872,12 +889,14 @@ function MethodChooser({
 }
 
 function OAuthPanel({
+    days,
     provider,
     busy,
     viaCloud,
     onConnect,
     adminApprovalUrl,
 }: {
+    days: ImportBatch;
     provider: OAuthProvider;
     busy: boolean;
     viaCloud: boolean;
@@ -919,6 +938,7 @@ function OAuthPanel({
                 </ul>
             )}
 
+            {!viaCloud && <ConnectWarmupDays batch={days} busy={busy} />}
             <motion.button
                 type="button"
                 onClick={onConnect}
@@ -962,7 +982,7 @@ function Scope({ children }: { children: React.ReactNode }) {
     );
 }
 
-function SmtpImapPanel({ onDone, onError }: { onDone: () => void; onError: (e: unknown) => void }) {
+function SmtpImapPanel({ days, onDone, onError }: { days: ImportBatch; onDone: () => void; onError: (e: unknown) => void }) {
     const [name, setName] = React.useState("");
     const [email, setEmail] = React.useState("");
 
@@ -1055,6 +1075,7 @@ function SmtpImapPanel({ onDone, onError }: { onDone: () => void; onError: (e: u
         try {
             await toast.promise(
                 addEmail({
+                    warmup_days: days.settings.warmup_days,
                     name: name.trim(),
                     email: email.trim(),
                     imap: {
@@ -1080,6 +1101,7 @@ function SmtpImapPanel({ onDone, onError }: { onDone: () => void; onError: (e: u
                     error: (e: AppError) => buildError(e),
                 },
             );
+            days.remember();
             onDone();
         } catch (e) {
             // Surfaced by the toast, except a full allowance, which gets its dialog.
@@ -1200,6 +1222,7 @@ function SmtpImapPanel({ onDone, onError }: { onDone: () => void; onError: (e: u
             </Section>
 
             <CertificateTrustOption show={certFailed || trustCert} checked={trustCert} onChange={setTrustCert} />
+            {days.canWarmup && <div className="px-4 pb-3"><ConnectWarmupDays batch={days} busy={submitting} /></div>}
 
             <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50/60 flex items-center gap-2 min-w-0 sticky bottom-0">
                 <div className="flex items-center gap-1.5 text-[11px] text-slate-500 min-w-0 flex-1">

@@ -38,8 +38,9 @@ export interface CartSlot {
     local_part: string | null;
 }
 
-/** "new" is registered with the order; "owned" is already in the workspace's store, so only mailboxes are bought. */
-export type CartDomainKind = "new" | "owned";
+/** "new" is registered with the order; "owned" is already in the workspace's store, so only mailboxes are bought;
+ * "subdomain" is a new subdomain of a domain in the order or the store, with mailboxes of its own and no registration. */
+export type CartDomainKind = "new" | "owned" | "subdomain";
 
 export interface CartDomain {
     domain: string;
@@ -54,6 +55,8 @@ export interface CartDomain {
     custom: CartSlot[] | null;
     /** Index of the Google Workspace / Microsoft 365 admin mailbox, or null when the domain already has one. */
     admin: number | null;
+    /** The domain a subdomain sits under; set only for "subdomain". */
+    parent?: string;
 }
 
 /** What the cart is told about a domain the workspace already has. */
@@ -220,6 +223,7 @@ export function adminIndex(cart: Cart, d: CartDomain): number | null {
 export type CartAction =
     | { type: "add"; domain: string; years?: number; provider?: StoreProvider }
     | { type: "add_owned"; owned: OwnedDomain }
+    | { type: "add_subdomain"; parent: string; label: string }
     | { type: "remove"; domain: string }
     | { type: "admin"; domain: string; index: number }
     | { type: "provider"; domain: string; provider: StoreProvider }
@@ -309,7 +313,7 @@ function nextSenderId(cart: Cart): string {
 export function cartReducer(cart: Cart, action: CartAction): Cart {
     switch (action.type) {
         case "add": {
-            if (cart.domains.some((d) => d.domain === action.domain)) return cart;
+            if (!isRegistrable(action.domain) || cart.domains.some((d) => d.domain === action.domain)) return cart;
             const provider = action.provider && action.provider !== cart.provider ? action.provider : null;
             const entry: CartDomain = { domain: action.domain, kind: "new", years: clampYears(action.years), provider, providerFixed: false, custom: null, admin: 0 };
             return { ...cart, domains: [...cart.domains, entry] };
@@ -329,8 +333,20 @@ export function cartReducer(cart: Cart, action: CartAction): Cart {
             };
             return { ...cart, domains: [...cart.domains, entry] };
         }
+        case "add_subdomain": {
+            const domain = `${action.label.trim().toLowerCase()}.${action.parent}`;
+            if (cart.domains.some((d) => d.domain === domain)) return cart;
+            const entry: CartDomain = { domain, kind: "subdomain", years: 0, provider: null, providerFixed: false, custom: null, admin: 0, parent: action.parent };
+            // Listed right under its parent, after the parent's earlier subdomains.
+            let at = cart.domains.findIndex((d) => d.domain === action.parent);
+            if (at < 0) return { ...cart, domains: [...cart.domains, entry] };
+            while (at + 1 < cart.domains.length && cart.domains[at + 1].parent === action.parent) at++;
+            return { ...cart, domains: [...cart.domains.slice(0, at + 1), entry, ...cart.domains.slice(at + 1)] };
+        }
         case "remove": {
-            const domains = cart.domains.filter((d) => d.domain !== action.domain);
+            // A subdomain of a domain registered with this order cannot be ordered without it.
+            const gone = cart.domains.find((d) => d.domain === action.domain);
+            const domains = cart.domains.filter((d) => d.domain !== action.domain && !(gone?.kind === "new" && d.parent === action.domain));
             return domains.length === cart.domains.length ? cart : { ...cart, domains };
         }
         case "admin":
@@ -536,7 +552,7 @@ export function quoteItems(cart: Cart): QuoteItem[] {
             }),
         );
         const item: QuoteItem = { type: "mailboxes", domain: d.domain, provider: effectiveProvider(cart, d), ...(shared ? { photo_id: shared } : {}), mailboxes };
-        return d.kind === "owned" ? [item] : [{ type: "domain", domain: d.domain, years: d.years }, item];
+        return d.kind === "new" ? [{ type: "domain", domain: d.domain, years: d.years }, item] : [item];
     });
 }
 
@@ -606,6 +622,30 @@ function parsePatterns(v: unknown): AddressPattern[] | null {
     return out.length > 0 ? out : null;
 }
 
+/** Why a subdomain label cannot be added under parent, or null. One label, and not one the mail setup or a website uses. */
+/** Only a name one level under its TLD is bought or connected; anything deeper is a subdomain. */
+export function isRegistrable(domain: string): boolean {
+    const parts = domain.split(".");
+    return parts.length === 2 && parts.every(Boolean);
+}
+
+/** A search for sales.acme.com names a subdomain of acme.com. */
+export function splitSubdomain(term: string): { label: string; parent: string } | null {
+    const parts = term.split(".");
+    if (parts.length < 3 || !parts.every(Boolean)) return null;
+    return { label: parts.slice(0, -2).join("."), parent: parts.slice(-2).join(".") };
+}
+
+export function subdomainLabelProblem(cart: Pick<Cart, "domains">, parent: string, raw: string): string | null {
+    const label = raw.trim().toLowerCase();
+    if (!label) return "Type the part before the dot, like sales.";
+    if (label.includes(".")) return "Use one word, like sales: one level under the domain.";
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) return "Use letters, digits and dashes.";
+    if (label === "www" || label === "autodiscover") return `${label} is kept for the website and mail setup. Pick another.`;
+    if (cart.domains.some((d) => d.domain === `${label}.${parent}`)) return `${label}.${parent} is already in the order.`;
+    return null;
+}
+
 function parseAdmin(v: unknown, kind: CartDomainKind, size: number): number | null {
     if (v === null && kind === "owned") return null;
     return typeof v === "number" && v >= 0 && v < size ? Math.floor(v) : 0;
@@ -643,7 +683,7 @@ function parseSignature(v: unknown): CartSignature {
 
 function parseDomainV3(v: unknown, senders: Sender[], perDomain: number): CartDomain | null {
     if (!isObj(v) || !isStr(v.domain)) return null;
-    const kind: CartDomainKind = v.kind === "owned" ? "owned" : "new";
+    const kind: CartDomainKind = v.kind === "owned" ? "owned" : v.kind === "subdomain" && isStr(v.parent) ? "subdomain" : "new";
     const providerFixed = kind === "owned" && v.providerFixed === true && isProvider(v.provider);
     let custom: CartSlot[] | null = null;
     if (Array.isArray(v.custom) && v.custom.length > 0) {
@@ -657,11 +697,12 @@ function parseDomainV3(v: unknown, senders: Sender[], perDomain: number): CartDo
     return {
         domain: v.domain,
         kind,
-        years: kind === "owned" ? 0 : clampYears(typeof v.years === "number" ? v.years : undefined),
+        years: kind === "new" ? clampYears(typeof v.years === "number" ? v.years : undefined) : 0,
         provider: isProvider(v.provider) ? v.provider : null,
         providerFixed,
         custom,
         admin: parseAdmin(v.admin, kind, custom?.length ?? perDomain),
+        ...(kind === "subdomain" ? { parent: v.parent as string } : {}),
     };
 }
 
@@ -727,7 +768,9 @@ export function parseStoredCart(raw: string | null, now = Date.now()): Cart | nu
     if (!senders) return null;
     // Only a count the buyer set is stored (perSenderSet); an earlier fixed `perSender` reads as automatic.
     const perSender = typeof data.perSenderSet === "number" ? Math.max(1, Math.min(DEFAULT_LIMITS.max, Math.floor(data.perSenderSet))) : null;
-    const domains = data.domains.map((d) => parseDomainV3(d, senders, senders.length * effectivePerSender({ senders, perSender })));
+    // A name that cannot be registered, or a subdomain under one, is left out rather than failing every quote.
+    const kept = data.domains.filter((d) => !isObj(d) || !isStr(d.domain) || (d.kind === "subdomain" ? isStr(d.parent) && isRegistrable(d.parent) : isRegistrable(d.domain)));
+    const domains = kept.map((d) => parseDomainV3(d, senders, senders.length * effectivePerSender({ senders, perSender })));
     if (domains.some((d) => d === null)) return null;
     return {
         senders,
@@ -761,6 +804,7 @@ export function serializeCart(cart: Cart): string {
             providerFixed: d.providerFixed,
             admin: d.admin,
             custom: d.custom,
+            ...(d.parent ? { parent: d.parent } : {}),
         })),
     });
 }
@@ -773,8 +817,8 @@ export function cartEstimate(cart: Cart, prices: PriceBook, mailboxMonthly: numb
     let due = 0;
     let yearly = 0;
     for (const d of cart.domains) {
-        // A domain the workspace already has costs nothing here.
-        if (d.kind === "owned") continue;
+        // A domain the workspace already has, or a subdomain, costs nothing here.
+        if (d.kind !== "new") continue;
         const p = prices[d.domain];
         if (!p) return null;
         due += p.price_micros;

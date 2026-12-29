@@ -36,24 +36,26 @@ func seedDurations(ctx context.Context, pool *pgxpool.Pool, _ *Result) error {
 
 func seedPlans(ctx context.Context, pool *pgxpool.Pool, r *Result) error {
 	type plan struct {
-		id                 uuid.UUID
-		name               string
-		maxContacts        int64
-		dailyEmails        int
-		ai                 bool
-		accountLimit       int
-		price              float64
-		discounted         float64
-		duration           uuid.UUID
-		savings            int
-		public             bool
-		dedicatedWorkers   int
-		dailyCampaignLimit *int
-		maxCampaigns       *int
-		maxActiveCampaigns *int
-		maxTeamMembers     *int
-		maxEmailAccounts   *int
-		monthlyAllowance   models.Micro
+		id                  uuid.UUID
+		name                string
+		maxContacts         int64
+		dailyEmails         int
+		ai                  bool
+		accountLimit        int
+		price               float64
+		discounted          float64
+		duration            uuid.UUID
+		savings             int
+		public              bool
+		dedicatedWorkers    int
+		dailyCampaignLimit  *int
+		maxCampaigns        *int
+		maxActiveCampaigns  *int
+		maxTeamMembers      *int
+		maxEmailAccounts    *int
+		monthlyAllowance    models.Micro
+		premiumPoolIncluded int
+		socialIncluded      int
 	}
 
 	plans := []plan{
@@ -69,9 +71,10 @@ func seedPlans(ctx context.Context, pool *pgxpool.Pool, r *Result) error {
 		},
 		// Paid plans mirror the pricing page: mailboxes are unlimited on every
 		// one (max_email_accounts nil, the fair-use allowance derives from the
-		// daily sends), and the daily sends are the marketed numbers.
+		// daily sends), and the daily sends are the marketed numbers. Contacts
+		// are fair use: 0 leaves only the product ceiling (config.HardCapContacts).
 		{
-			id: PlanStarterID, name: "Starter", maxContacts: 1_000, dailyEmails: 150,
+			id: PlanStarterID, name: "Starter", maxContacts: 0, dailyEmails: 150,
 			ai: false, accountLimit: 0, price: 29, discounted: 29,
 			duration: DurationMonthID, savings: 0, public: true,
 			dedicatedWorkers: 0, dailyCampaignLimit: intPtr(150),
@@ -80,31 +83,31 @@ func seedPlans(ctx context.Context, pool *pgxpool.Pool, r *Result) error {
 			monthlyAllowance: 5 * models.MicroPerUSD,
 		},
 		{
-			id: PlanProMonthlyID, name: "Grow", maxContacts: 25_000, dailyEmails: 3_000,
+			id: PlanProMonthlyID, name: "Grow", maxContacts: 0, dailyEmails: 3_000,
 			ai: true, accountLimit: 0, price: 89, discounted: 89,
 			duration: DurationMonthID, savings: 0, public: true,
 			dedicatedWorkers: 0, dailyCampaignLimit: intPtr(3_000),
 			maxCampaigns: intPtr(50), maxActiveCampaigns: intPtr(20),
 			maxTeamMembers: intPtr(10), maxEmailAccounts: nil,
-			monthlyAllowance: 15 * models.MicroPerUSD,
+			monthlyAllowance: 15 * models.MicroPerUSD, socialIncluded: 1,
 		},
 		{
-			id: PlanProYearlyID, name: "Grow (Annual)", maxContacts: 25_000, dailyEmails: 3_000,
+			id: PlanProYearlyID, name: "Grow (Annual)", maxContacts: 0, dailyEmails: 3_000,
 			ai: true, accountLimit: 0, price: 1068, discounted: 852,
 			duration: DurationYearID, savings: 20, public: true,
 			dedicatedWorkers: 0, dailyCampaignLimit: intPtr(3_000),
 			maxCampaigns: intPtr(50), maxActiveCampaigns: intPtr(20),
 			maxTeamMembers: intPtr(10), maxEmailAccounts: nil,
-			monthlyAllowance: 15 * models.MicroPerUSD,
+			monthlyAllowance: 15 * models.MicroPerUSD, socialIncluded: 1,
 		},
 		{
-			id: PlanEnterpriseID, name: "Business", maxContacts: 1_000_000, dailyEmails: 15_000,
+			id: PlanEnterpriseID, name: "Business", maxContacts: 0, dailyEmails: 15_000,
 			ai: true, accountLimit: 0, price: 329, discounted: 329,
 			duration: DurationMonthID, savings: 0, public: true,
 			dedicatedWorkers: 1, dailyCampaignLimit: intPtr(15_000),
 			maxCampaigns: nil, maxActiveCampaigns: nil,
 			maxTeamMembers: nil, maxEmailAccounts: nil,
-			monthlyAllowance: 50 * models.MicroPerUSD,
+			monthlyAllowance: 50 * models.MicroPerUSD, premiumPoolIncluded: 250, socialIncluded: 5,
 		},
 	}
 
@@ -115,8 +118,8 @@ func seedPlans(ctx context.Context, pool *pgxpool.Pool, r *Result) error {
 				price, discounted_price, duration_id, savings, public,
 				dedicated_workers, daily_campaign_limit,
 				max_campaigns, max_active_campaigns, max_team_members, max_email_accounts,
-				monthly_credits, monthly_allowance_micro
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+				monthly_credits, monthly_allowance_micro, premium_pool_included, social_accounts_included
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
 			ON CONFLICT (id) DO UPDATE SET
 				name = EXCLUDED.name,
 				max_contacts = EXCLUDED.max_contacts,
@@ -136,13 +139,15 @@ func seedPlans(ctx context.Context, pool *pgxpool.Pool, r *Result) error {
 				max_email_accounts = EXCLUDED.max_email_accounts,
 				monthly_credits = EXCLUDED.monthly_credits,
 				monthly_allowance_micro = EXCLUDED.monthly_allowance_micro,
+				premium_pool_included = EXCLUDED.premium_pool_included,
+				social_accounts_included = EXCLUDED.social_accounts_included,
 				updated_at = NOW()
 		`,
 			p.id, p.name, p.maxContacts, p.dailyEmails, p.ai, p.accountLimit,
 			p.price, p.discounted, p.duration, p.savings, p.public,
 			p.dedicatedWorkers, p.dailyCampaignLimit,
 			p.maxCampaigns, p.maxActiveCampaigns, p.maxTeamMembers, p.maxEmailAccounts,
-			models.CreditsFromMicro(p.monthlyAllowance), p.monthlyAllowance,
+			models.CreditsFromMicro(p.monthlyAllowance), p.monthlyAllowance, p.premiumPoolIncluded, p.socialIncluded,
 		)
 		if err != nil {
 			return err

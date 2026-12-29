@@ -47,6 +47,7 @@ var (
 	_ repository.EmailMessageMapRepository      = (*cachedMessageMap)(nil)
 	_ repository.EmailMessageMapBatchRepository = (*cachedMessageMap)(nil)
 	_ repository.ArrivalAdmission               = (*cachedMessageMap)(nil)
+	_ repository.WarmupBodyRemover              = (*cachedMessageMap)(nil)
 )
 
 func newCachedMessageMap(inner repository.EmailMessageMapRepository) *cachedMessageMap {
@@ -179,6 +180,13 @@ func (c *cachedMessageMap) AdmitArrival(ctx context.Context, data repository.Ema
 	defer c.forget(data.MessageID)
 	c.forget(data.MessageID)
 	return durable.AdmitArrival(ctx, data, pending)
+}
+
+func (c *cachedMessageMap) RemoveWarmupBody(ctx context.Context, req repository.WarmupBodyRemoval) (bool, error) {
+	if remover, ok := c.inner.(repository.WarmupBodyRemover); ok {
+		return remover.RemoveWarmupBody(ctx, req)
+	}
+	return false, nil
 }
 
 func (a mapAnswer) data(userID, emailID uuid.UUID, messageID string) *repository.EmailMessageData {

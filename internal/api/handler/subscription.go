@@ -89,7 +89,7 @@ func (h *Handler) CreateCheckoutSession(c *gin.Context) {
 	// An agency client's plan is the agency's; buying one here would bill twice.
 	if h.AgencyService != nil {
 		if ref := h.AgencyService.AgencyOf(c.Request.Context(), *orgID); ref != nil {
-			errx.JSON(c, errx.NewWithIdentifier(errx.Conflict, "agency_billed", "This workspace is billed through its agency. Manage the plan from the agency's billing settings."))
+			errx.JSON(c, errx.NewWithIdentifier(errx.Conflict, "agency_billed", "This workspace is a client of an agency, so its plan comes from the agency. To buy a plan for it directly, its owner can take it out under Settings > Danger zone > Leave agency."))
 			return
 		}
 	}

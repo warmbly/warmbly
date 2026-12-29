@@ -267,6 +267,10 @@ func (w *WMail) sendViaGmail(ctx context.Context, req *SendRequest, bodyHTML str
 		return result
 	}
 
+	if r, sent := w.sendViaGmailSMTP(ctx, req, bodyHTML); sent {
+		return r
+	}
+
 	// Build parent reference for replies. Gating this on InReplyTo dropped a
 	// perfectly good ThreadID whenever the header was absent, which is every
 	// dashboard reply, so the provider started a new conversation instead.

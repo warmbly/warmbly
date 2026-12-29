@@ -5,10 +5,15 @@ import type {
 } from "@/lib/api/models/app/skills/Skill";
 import Request from "../../Request";
 
-export async function listSkills(): Promise<{ data: AISkill[] }> {
-    return await Request<{ data: AISkill[] }>({
+export type BuiltinSkill = Pick<AISkill, "name" | "description" | "content" | "enabled">;
+export type SkillCatalog = { data: AISkill[]; builtins?: BuiltinSkill[] };
+
+export async function listSkills(signal?: AbortSignal): Promise<SkillCatalog> {
+    return await Request<SkillCatalog>({
         method: "GET",
-        url: `/ai/skills`,
+        url: "/ai/skills",
+        params: { include_builtins: true },
+        signal,
         authorization: true,
     });
 }

@@ -130,6 +130,10 @@ func (r *warmupRoutingRepository) GetByID(ctx context.Context, organizationID, r
 }
 
 func (r *warmupRoutingRepository) ListForOrganization(ctx context.Context, organizationID uuid.UUID) ([]models.WarmupRoutingRule, error) {
+	return warmupRoutingRules(ctx, r.db, organizationID)
+}
+
+func warmupRoutingRules(ctx context.Context, db sendResultDB, organizationID uuid.UUID) ([]models.WarmupRoutingRule, error) {
 	query := `
 		SELECT id, organization_id, name, priority,
 		       sender_match_type, sender_match_value,
@@ -139,7 +143,7 @@ func (r *warmupRoutingRepository) ListForOrganization(ctx context.Context, organ
 		WHERE organization_id = $1
 		ORDER BY priority ASC, created_at ASC
 	`
-	rows, err := r.db.Query(ctx, query, organizationID)
+	rows, err := db.Query(ctx, query, organizationID)
 	if err != nil {
 		return nil, err
 	}

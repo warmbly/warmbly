@@ -5,8 +5,9 @@ import { motion, useReducedMotion } from "framer-motion";
 import ProviderLogo from "@/components/app/emails/ProviderLogo";
 import AnimatedNumber from "@/components/ui/AnimatedNumber";
 import { useStoreEnabled } from "@/lib/api/hooks/app/store/useStore";
+import type { StoreStatus } from "@/lib/api/models/app/store/Store";
 import type { Balance } from "@/lib/api/models/app/subscription/Credits";
-import { fmtMonthly } from "@/lib/buy/money";
+import { fmtMicros, fmtMicrosShort, fmtMonthly } from "@/lib/buy/money";
 import { HOVER_LIFT, PRESS_SPRING } from "@/lib/buy/motion";
 import { fmtUsd, fmtUsdTrim, topUpCharge } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -29,9 +30,7 @@ export default function BalanceOverview({
     return (
         <div className={cn("grid grid-cols-1 gap-3", storeOn && "lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]")}>
             <BalanceCard b={b} canBuy={canBuy} onAddFunds={onAddFunds} onPaymentMethod={onPaymentMethod} />
-            {storeOn && status && (
-                <RatesPanel monthlyMicros={status.mailbox_monthly_micros} atCost={status.domain_markup === "at_cost"} billingDay={b.burn?.billing_day ?? status.billing_day ?? null} />
-            )}
+            {storeOn && status && <RatesPanel status={status} balance={b} />}
         </div>
     );
 }
@@ -61,12 +60,12 @@ function BalanceCard({ b, canBuy, onAddFunds, onPaymentMethod }: { b: Balance; c
         <section aria-label="Balance" className="rounded-2xl border border-slate-200 bg-white p-5">
             <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
                 <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <span className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">Balance</span>
                         {alert && (
                             <span className={cn("inline-flex items-center gap-1 text-[10.5px] font-medium", alert === "out" ? "text-red-600" : "text-amber-600")}>
                                 <span className={cn("size-1.5 rounded-full", alert === "out" ? "bg-red-500" : "bg-amber-500")} />
-                                {alert === "out" ? "Used up, AI is paused" : reloadCovers(b) ? "Low, tops up automatically" : "Running low"}
+                                {alert === "out" ? "Used up, AI is paused" : ar?.store_managed ? "Low mailbox funds" : reloadCovers(b) ? "Low, tops up automatically" : "Running low"}
                             </span>
                         )}
                     </div>
@@ -131,9 +130,11 @@ function BalanceCard({ b, canBuy, onAddFunds, onPaymentMethod }: { b: Balance; c
                     <p className="flex items-center gap-1.5 text-[11.5px] text-slate-500">
                         <RefreshCwIcon className="w-3 h-3 text-slate-400 shrink-0" />
                         <span className="min-w-0">
-                            {ar.enabled
-                                ? `Auto top-up adds ${fmtUsdTrim(ar.amount_usd)} (charged ${fmtUsd(topUpCharge(ar.amount_usd).totalUsd)} with the 3% processing fee) when the balance drops below ${fmtUsd(ar.threshold_usd)}, up to ${fmtUsdTrim(ar.monthly_limit_usd)} a month.`
-                                : "Auto top-up is off."}{" "}
+                            {!ar.enabled
+                                ? "Auto top-up is off."
+                                : ar.store_managed || ar.amount_usd < ar.threshold_usd
+                                  ? `When ${ar.store_managed ? "your added funds fall" : "your balance falls"} below ${fmtUsd(ar.threshold_usd)}, auto top-up adds at least ${fmtUsdTrim(ar.amount_usd)} to cover the shortfall, up to ${fmtUsdTrim(ar.monthly_limit_usd)} a month. A 3% processing fee applies.`
+                                  : `Auto top-up adds ${fmtUsdTrim(ar.amount_usd)} (charged ${fmtUsd(topUpCharge(ar.amount_usd).totalUsd)} with the 3% processing fee) when the balance drops below ${fmtUsd(ar.threshold_usd)}, up to ${fmtUsdTrim(ar.monthly_limit_usd)} a month.`}{" "}
                             {(ar.enabled || canBuy) && (
                                 <button type="button" onClick={() => onAddFunds("auto")} className="font-medium text-sky-700 hover:text-sky-900 transition-colors">
                                     {ar.enabled ? "Change" : "Turn on"}
@@ -189,7 +190,10 @@ function NoticeButton({ onClick, children }: { onClick: () => void; children: Re
     );
 }
 
-function RatesPanel({ monthlyMicros, atCost, billingDay }: { monthlyMicros: number; atCost: boolean; billingDay: number | null }) {
+function RatesPanel({ status, balance }: { status: StoreStatus; balance: Balance }) {
+    const { mailbox_monthly_micros: monthlyMicros, after_first_year_increase_micros: increase, next_bundle: next } = status;
+    const billingDay = balance.burn?.billing_day ?? status.billing_day;
+    const terms = status.mailbox_renewal_without_auto_reload;
     const rows: { icon: React.ReactNode; label: string; value: string }[] = [
         { icon: <ProviderLogo id="google" size="sm" />, label: "Google mailbox", value: fmtMonthly(monthlyMicros) },
         { icon: <ProviderLogo id="microsoft" size="sm" />, label: "Microsoft mailbox", value: fmtMonthly(monthlyMicros) },
@@ -200,7 +204,7 @@ function RatesPanel({ monthlyMicros, atCost, billingDay }: { monthlyMicros: numb
                 </span>
             ),
             label: "Domains",
-            value: atCost ? "At cost" : "As priced in search",
+            value: status.domain_markup === "at_cost" ? "At cost" : "As priced in search",
         },
     ];
     return (
@@ -216,10 +220,26 @@ function RatesPanel({ monthlyMicros, atCost, billingDay }: { monthlyMicros: numb
                 ))}
             </ul>
             <p className="mt-2 text-[11.5px] text-slate-500 leading-relaxed">
+                {!!increase && `After the first year, each mailbox costs ${fmtMonthly(monthlyMicros + increase)} (+${fmtMonthly(increase)}). `}
                 {billingDay
-                    ? `Paid from your balance on your monthly billing day, the ${ordinal(billingDay)}.`
-                    : "Paid from your balance on your monthly billing day, set by your first mailbox."}
+                    ? `Your monthly billing day is the ${ordinal(billingDay)}. Mailboxes renew together in advance.`
+                    : "Your first mailbox or social account sets your monthly billing day."}
             </p>
+            {status.metered && status.next_bundle_unavailable && (
+                <p className="mt-2 text-[11.5px] text-slate-600 leading-relaxed">The next bill amount and date are temporarily unavailable. We’ll show them here once we can confirm them.</p>
+            )}
+            {terms && next && next.mailboxes > 0 && next.amount_micros > 0 && next.auto_reload_enabled === false && balance.auto_reload?.enabled === false && (
+                <p className="mt-2 text-[11.5px] text-slate-600 leading-relaxed">
+                    <span className="font-medium text-slate-900">
+                        {fmtMicros(next.amount_micros)} on {fmtDay(next.charge_on)}
+                    </span>{" "}
+                    for {next.mailboxes} {next.mailboxes === 1 ? "mailbox" : "mailboxes"}{next.social_seats ? " and your social accounts" : ""}.
+                    {" "}We use your added funds first.{" "}
+                    {balance.payment_method
+                        ? `With auto top-up off, ${paymentMethodLabel(balance.payment_method)} still covers any shortfall (${fmtMicrosShort(terms.min_card_charge_micros)} minimum). Extra funds stay on your balance.`
+                        : "Add a payment method to cover any shortfall automatically."}
+                </p>
+            )}
         </section>
     );
 }

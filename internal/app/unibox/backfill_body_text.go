@@ -13,7 +13,7 @@ import (
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
-// Backfill pacing. A pass is one query plus one object-storage read per row, so
+// Backfill pacing. A pass is one query plus one body read per row, so
 // the batch is small and the interval generous: this is catching up on history,
 // and nothing waits on it.
 const (
@@ -79,7 +79,7 @@ func (s *uniboxService) StartBodyTextBackfill(ctx context.Context) {
 		}
 
 		for _, t := range targets {
-			body, gerr := s.GetBody(ctx, t.UserID, t.EmailID, t.ID)
+			body, gerr := s.GetBody(ctx, t.OrganizationID, t.UserID, t.EmailID, t.ID)
 			// A missing blob is expected here: fixtures and mail synced before body storage existed have no object to read.
 			if gerr != nil && !errors.Is(gerr, storage.ErrNotFound) && retry(t.ID, gerr) {
 				break

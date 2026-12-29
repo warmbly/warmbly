@@ -17,7 +17,10 @@ func lockWarmupParticipation(ctx context.Context, tx pgx.Tx, task, mailbox uuid.
 		UNION SELECT w.target_account_id FROM warmup_tasks w JOIN tasks t ON t.id=w.task_id
 		WHERE t.id=$1 AND t.email_account_id=$2 AND t.task_type='warmup'
 		UNION SELECT wt.recipient_account_id FROM warmup_tokens wt JOIN tasks t ON t.id=wt.task_id
-		WHERE t.id=$1 AND t.email_account_id=$2 AND t.task_type='warmup') ORDER BY id`, task, mailbox)
+		WHERE t.id=$1 AND t.email_account_id=$2 AND t.task_type='warmup'
+		UNION SELECT ids.id FROM managed_placement_assignments m JOIN placement_results pr ON pr.id=m.result_id
+		CROSS JOIN LATERAL (VALUES(m.sender_account_id),(m.recipient_account_id)) AS ids(id)
+		WHERE pr.task_id=$1 AND m.sender_account_id=$2) ORDER BY id`, task, mailbox)
 	if err != nil {
 		return err
 	}
@@ -52,6 +55,11 @@ const stoppableWarmupDispatch = `t.task_type='warmup' AND (
 	OR (` + unstartedWarmupDispatch + `))`
 
 func retireStoppedWarmupDispatches(ctx context.Context, tx pgx.Tx, mailbox uuid.UUID, direction string) error {
+	if _, err := tx.Exec(ctx, `UPDATE placement_results pr SET folder='cancelled',error='Diagnostic participation ended',detected_at=NOW()
+	FROM managed_placement_assignments m WHERE m.result_id=pr.id AND m.started_at IS NULL AND pr.folder='pending'
+	AND (($2 IN ('both','sender') AND m.sender_account_id=$1) OR ($2 IN ('both','receiver') AND m.recipient_account_id=$1))`, mailbox, direction); err != nil {
+		return err
+	}
 	before := time.Now().UTC()
 	rows, err := tx.Query(ctx, `WITH linked AS (
 		SELECT id AS task_id FROM tasks WHERE $3 IN ('both','sender') AND email_account_id=$2

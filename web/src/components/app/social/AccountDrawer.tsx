@@ -7,6 +7,7 @@ import {
     CreditCardIcon,
     ExternalLinkIcon,
     Loader2Icon,
+    ListOrderedIcon,
     PauseIcon,
     PlayIcon,
     RefreshCwIcon,
@@ -27,14 +28,18 @@ import type { SocialAccount, SocialAccountPatch, SocialWorkingHours } from "@/li
 import { fmtMonthly } from "@/lib/buy/money";
 import { cn } from "@/lib/utils";
 import { actionLabel, channelLabel, profileUrl } from "@/lib/social/channels";
+import { usePermission } from "@/hooks/usePermission";
+import useWorkspaceWritable from "@/hooks/useWorkspaceWritable";
+import { SocialCapacityPanel } from "./SenderCapacity";
 import ChannelMark from "./ChannelMark";
 import { actionPlural, Avatar, BillingLine, fmtDay, LicenceChips, limitKeys, Meter, StatusPill, usageFor } from "./parts";
-import useAccountActions, { canPause, canResume, needsReconnect } from "./useAccountActions";
+import useAccountActions, { canPause, canResume, invitesPaused, needsReconnect } from "./useAccountActions";
 
-export type DrawerTab = "overview" | "settings" | "billing";
+export type DrawerTab = "overview" | "capacity" | "settings" | "billing";
 
 const TABS: { id: DrawerTab; label: string; icon: typeof ActivityIcon }[] = [
     { id: "overview", label: "Overview", icon: ActivityIcon },
+    { id: "capacity", label: "Capacity & queue", icon: ListOrderedIcon },
     { id: "settings", label: "Settings", icon: SlidersHorizontalIcon },
     { id: "billing", label: "Billing", icon: CreditCardIcon },
 ];
@@ -50,6 +55,7 @@ export default function AccountDrawer({
     onClose: () => void;
     onReconnect: (a: SocialAccount) => void;
 }) {
+    const canView = usePermission("VIEW_CAMPAIGNS");
     const q = useSocialAccount(accountId);
     const account = q.data;
     const confirm = useConfirm();
@@ -135,7 +141,7 @@ export default function AccountDrawer({
                 </header>
 
                 <ScrollStrip activeKey={tab} className="shrink-0 border-b border-slate-200" innerClassName="px-3 gap-1">
-                    {TABS.map((t) => {
+                    {TABS.filter((t) => t.id !== "capacity" || canView).map((t) => {
                         const active = tab === t.id;
                         return (
                             <button
@@ -174,6 +180,8 @@ export default function AccountDrawer({
                         )
                     ) : tab === "overview" ? (
                         <OverviewTab account={account} onReconnect={() => onReconnect(account)} />
+                    ) : tab === "capacity" && canView ? (
+                        <SocialCapacityPanel accountId={accountId} />
                     ) : tab === "settings" ? (
                         <SettingsTab key={account.id} account={account} onDirty={setDirty} onRemoved={onClose} />
                     ) : (
@@ -214,6 +222,8 @@ function hoursSummary(h: SocialWorkingHours | null, tz: string): string {
 
 function OverviewTab({ account, onReconnect }: { account: SocialAccount; onReconnect: () => void }) {
     const actions = useAccountActions();
+    const canManage = usePermission("MANAGE_EMAILS");
+    const { writable, reason } = useWorkspaceWritable();
     const invite = usageFor(account, "invite");
     const acceptance = account.acceptance_rate;
     const unsupported = Object.entries(account.capabilities ?? {}).filter(([, c]) => c && !c.supported);
@@ -234,6 +244,30 @@ function OverviewTab({ account, onReconnect }: { account: SocialAccount; onRecon
                             <RotateCcwIcon className="w-3 h-3" /> Reconnect
                         </button>
                     )}
+                </div>
+            )}
+
+            {invitesPaused(account) && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2.5 flex items-start gap-2.5">
+                    <AlertTriangleIcon aria-hidden="true" className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
+                    <div className="min-w-0 space-y-1.5">
+                        <p role="status" className="text-[12px] font-medium text-amber-950">{account.invite_pause}</p>
+                        <p className="text-[11.5px] text-amber-900 leading-snug">
+                            Messages and follow-ups to existing connections continue. Review your audience before resuming. The next check counts only invites sent after you resume.
+                        </p>
+                        {canManage && (
+                            <button
+                                type="button"
+                                disabled={!writable || actions.pending}
+                                title={reason}
+                                onClick={() => actions.resumeInvites(account)}
+                                className="h-7 px-2.5 rounded-md bg-amber-700 hover:bg-amber-800 text-white text-[12px] font-medium inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                                <PlayIcon className="w-3 h-3" /> Resume invites
+                            </button>
+                        )}
+                        {reason && <p className="text-[11.5px] text-amber-900">{reason}</p>}
+                    </div>
                 </div>
             )}
 
@@ -277,7 +311,7 @@ function OverviewTab({ account, onReconnect }: { account: SocialAccount; onRecon
                 <div className="rounded-lg border border-slate-200 px-3">
                     <Fact label="Status" value={<StatusPill status={account.status} />} />
                     {linkedin && account.pending_invites != null && <Fact label="Invites waiting for an answer" value={account.pending_invites.toLocaleString()} />}
-                    {linkedin && acceptance != null && <Fact label="Invites accepted" value={`${Math.round(acceptance <= 1 ? acceptance * 100 : acceptance)}%`} />}
+                    {linkedin && !invitesPaused(account) && acceptance != null && <Fact label="Invites accepted" value={`${Math.round(acceptance <= 1 ? acceptance * 100 : acceptance)}%`} />}
                     {linkedin && account.inmail_credits && (
                         <Fact
                             label="InMail credits"
@@ -563,35 +597,31 @@ function BillingTab({ account }: { account: SocialAccount }) {
             </div>
         );
     }
-    if (!b.monthly_micros && !b.unpaid_since) {
-        return (
-            <div className="space-y-3">
-                <div className="rounded-lg border border-slate-200 px-3">
-                    <Fact label="Price" value="Not charged" />
-                    {account.connected_at && <Fact label="Connected" value={fmtDay(account.connected_at)} />}
-                </div>
-                <p className="text-[11.5px] text-slate-500 leading-relaxed">Nothing is taken from your balance or card for this account.</p>
-            </div>
-        );
-    }
+    const paid = !b.included && !!b.monthly_micros;
+    const price = b.included ? "Included in your plan" : b.monthly_micros ? fmtMonthly(b.monthly_micros) : "Not charged";
     return (
         <div className="space-y-3">
             {b.unpaid_since && (
-                <div className="rounded-lg border border-red-200 bg-red-50/70 px-3 py-2.5 text-[11.5px] text-red-800 leading-relaxed">
-                    The monthly payment for this account did not go through on {fmtDay(b.unpaid_since)}. Add money to your balance or update the card under Billing; the account
-                    pauses if it stays unpaid.
+                <div role="status" className="rounded-lg border border-red-200 bg-red-50/70 px-3 py-2.5 text-[11.5px] text-red-800 leading-relaxed">
+                    The monthly payment for this account failed on {fmtDay(b.unpaid_since)}.{" "}
+                    {b.included
+                        ? "The account is still marked unpaid. Warmbly will apply your plan’s allowance on the next billing check."
+                        : "Add money to your balance or update your card under Billing. The account pauses if it stays unpaid."}
                 </div>
             )}
             <div className="rounded-lg border border-slate-200 px-3">
-                <Fact label="Price" value={b.monthly_micros ? fmtMonthly(b.monthly_micros) : "Included"} />
-                <Fact label="Paid through" value={b.paid_through ? fmtDay(b.paid_through) : "Not yet"} />
-                <Fact label="Paid with" value="Balance first, then the card on file" />
+                <Fact label="Price" value={price} />
+                {paid && <Fact label="Paid through" value={b.paid_through ? fmtDay(b.paid_through) : "Not yet"} />}
+                {paid && <Fact label="Paid with" value="Balance first, then the card on file" />}
                 {account.connected_at && <Fact label="Connected" value={fmtDay(account.connected_at)} />}
             </div>
-            <BillingLine account={account} />
+            {paid && <BillingLine account={account} />}
             <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                Each month the account renews from your balance, and the card on file pays what the balance does not cover. Removing the account stops the renewal; the month already
-                paid is not refunded.
+                {b.included
+                    ? "Your plan covers your longest-connected accounts. If you remove this one and pay for another, the oldest paid account is included from its next renewal."
+                    : paid
+                      ? "Each month Warmbly uses your balance first, then charges your card for the rest. Removing the account stops renewal. Any prepaid month that hasn’t started is refunded."
+                      : "Nothing is taken from your balance or card for this account."}
             </p>
         </div>
     );

@@ -133,13 +133,14 @@ func (s *service) GenerateBatch(ctx context.Context, req GenerateRequest) (uuid.
 	if err != nil {
 		now := time.Now()
 		job.Status = "failed"
-		job.Error = "provider batch submission failed"
+		failure := generation.BatchSubmissionError(err)
+		job.Error = failure.Error()
 		job.StartedAt = &now
 		job.FinishedAt = &now
 		if updateErr := s.repo.UpdateGenerationJob(ctx, job); updateErr != nil {
 			return uuid.Nil, updateErr
 		}
-		return uuid.Nil, fmt.Errorf("provider batch submission failed")
+		return uuid.Nil, failure
 	}
 
 	now := time.Now()
@@ -249,6 +250,9 @@ func endedBatchOutcome(state generation.BatchState) batchOutcome {
 		return batchOutcome{ResultsFileID: results}
 	}
 	reason := fmt.Sprintf("batch %s", state.Status)
+	if state.Status == "failed" && state.FailureReason == generation.ErrBatchQuota.Error() {
+		reason = state.FailureReason
+	}
 	return batchOutcome{ResultsFileID: results, Error: reason}
 }
 
@@ -266,6 +270,7 @@ func (s *service) ingestBatch(ctx context.Context, job *models.WarmupGenerationJ
 	job.FailedCount = 0
 
 	seen := make(map[string]bool, len(results))
+	quotaFailures := 0
 	subjects := make(map[string]bool, len(results))
 	openings := make(map[string]bool, len(results))
 	for i := range results {
@@ -276,6 +281,9 @@ func (s *service) ingestBatch(ctx context.Context, job *models.WarmupGenerationJ
 		}
 		seen[r.CustomID] = true
 		if r.Err != "" || r.Conversation == nil {
+			if r.QuotaExhausted {
+				quotaFailures++
+			}
 			job.FailedCount++
 			continue
 		}
@@ -405,7 +413,9 @@ func (s *service) ingestBatch(ctx context.Context, job *models.WarmupGenerationJ
 	job.Status = "completed"
 	if job.GeneratedCount == 0 && (job.FailedCount > 0 || job.Error != "") {
 		job.Status = "failed"
-		if job.Error == "" {
+		if quotaFailures > 0 && quotaFailures == job.FailedCount && quotaFailures == len(seen) {
+			job.Error = generation.ErrBatchQuota.Error()
+		} else if job.Error == "" {
 			job.Error = fmt.Sprintf("all %d batch results failed", job.FailedCount)
 		}
 	}

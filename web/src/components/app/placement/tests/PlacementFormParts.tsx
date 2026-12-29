@@ -3,7 +3,7 @@
 
 import React from "react";
 import { AlertCircleIcon, Loader2Icon, MegaphoneIcon, UserRoundIcon } from "lucide-react";
-import { Label, SearchInput, TextInput } from "@/components/ui/field";
+import { Label, MultilineInput, SearchInput, TextInput } from "@/components/ui/field";
 import {
     PopoverMenu,
     PopoverMenuContent,
@@ -24,6 +24,7 @@ import useCampaigns from "@/lib/api/hooks/app/campaigns/useCampaigns";
 import useSearchContacts from "@/lib/api/hooks/app/contacts/useSearchContacts";
 import {
     PANEL_LABEL,
+    PANEL_HINT,
     type PlacementPace,
     type PlacementPanel,
     type PlacementPanelFamily,
@@ -34,6 +35,7 @@ import {
 import type Contact from "@/lib/api/models/app/contacts/Contact";
 import { cn } from "@/lib/utils";
 import type { CopyDraft, CopySource } from "./placementCopy";
+import type { ManagedAudience, managedAudiences } from "./placementTests";
 
 export function SectionLabel({ children }: { children: React.ReactNode }) {
     return <span className="block mb-2 text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">{children}</span>;
@@ -45,6 +47,7 @@ export function CopySourceFields({
     onSource,
     campaignName,
     steps,
+    managed,
     error,
 }: {
     value: CopyDraft;
@@ -52,6 +55,7 @@ export function CopySourceFields({
     onSource: (s: CopySource) => void;
     campaignName?: string;
     steps: { emailSteps: { id: string; name?: string; subject?: string }[]; isLoading: boolean };
+    managed?: { copy: ManagedCopy | null; onChange: (copy: ManagedCopy) => void };
     error?: React.ReactNode;
 }) {
     const { emailSteps } = steps;
@@ -69,7 +73,7 @@ export function CopySourceFields({
                 />
             </div>
 
-            {value.source === "step" ? (
+            {value.source === "step" && (
                 <div className="grid gap-3 sm:grid-cols-2">
                     <div className="min-w-0">
                         <Label>Campaign</Label>
@@ -102,12 +106,16 @@ export function CopySourceFields({
                             aria-label="Step"
                         />
                     </div>
-                    <p className="sm:col-span-2 text-[11px] text-slate-400 leading-relaxed">
-                        The saved step is rendered exactly as the campaign sends it: merge fields, spintax,
-                        signature, opt-out footer and unsubscribe header.
-                    </p>
+                    {!managed && (
+                        <p className="sm:col-span-2 text-[11px] text-slate-400 leading-relaxed">
+                            The saved step is rendered exactly as the campaign sends it: merge fields, spintax,
+                            signature, opt-out footer and unsubscribe header.
+                        </p>
+                    )}
                 </div>
-            ) : (
+            )}
+
+            {value.source === "custom" && !managed && (
                 <div className="space-y-3">
                     <div>
                         <Label>Subject</Label>
@@ -131,20 +139,70 @@ export function CopySourceFields({
                     </div>
                 </div>
             )}
+            {managed?.copy && (
+                <ManagedEditor copy={managed.copy} onChange={managed.onChange} fromStep={value.source === "step"} />
+            )}
             {error}
 
-            <div>
-                <Label>Render for</Label>
-                <ContactPicker
-                    campaignId={value.source === "step" ? value.campaignId : ""}
-                    value={value.contact}
-                    onChange={(c) => patch({ contact: c })}
-                />
-                <p className="mt-1.5 text-[11px] text-slate-400 leading-relaxed">
-                    Fills the merge fields. Nobody but the seed inboxes receives the copies.
-                </p>
-            </div>
+            {!managed && (
+                <div>
+                    <Label>Render for</Label>
+                    <ContactPicker
+                        campaignId={value.source === "step" ? value.campaignId : ""}
+                        value={value.contact}
+                        onChange={(c) => patch({ contact: c })}
+                    />
+                    <p className="mt-1.5 text-[11px] text-slate-400 leading-relaxed">
+                        Fills the merge fields. Nobody but the seed inboxes receives the copies.
+                    </p>
+                </div>
+            )}
         </section>
+    );
+}
+
+export interface ManagedCopy {
+    subject: string;
+    body: string;
+}
+
+function ManagedEditor({ copy, onChange, fromStep }: {
+    copy: ManagedCopy;
+    onChange: (copy: ManagedCopy) => void;
+    fromStep: boolean;
+}) {
+    const subjectLength = Array.from(copy.subject.trim()).length;
+    const length = Array.from(copy.body).length;
+    return (
+        <div className="space-y-3">
+            <p className="text-[11.5px] leading-relaxed text-slate-600">
+                {fromStep && "Edit this plain-text copy without changing the saved step. "}
+                Other customers can read this message. Remove personal details, links and placeholders.
+                Warmbly adds no tracking, signature, attachments or contact data.
+            </p>
+            <div>
+                <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="managed-subject">Subject</Label>
+                    <span className={cn("text-[11px] tabular-nums", subjectLength > 120 ? "text-rose-600" : "text-slate-500")}>
+                        {subjectLength} / 120
+                    </span>
+                </div>
+                <TextInput id="managed-subject" className="w-full" value={copy.subject} onChange={(subject) => onChange({ ...copy, subject })} />
+            </div>
+            <div>
+                <div className="flex items-center justify-between gap-2">
+                    <Label>Plain-text message</Label>
+                    <span className={cn("text-[11px] tabular-nums", length > 1500 ? "text-rose-600" : "text-slate-500")}>{length} / 1,500</span>
+                </div>
+                <MultilineInput
+                    aria-label="Plain-text message"
+                    className="w-full min-h-28"
+                    maxRows={12}
+                    value={copy.body}
+                    onChange={(body) => onChange({ ...copy, body })}
+                />
+            </div>
+        </div>
     );
 }
 
@@ -186,6 +244,98 @@ export function TrackingChoice({
     );
 }
 
+export function ManagedProviders({
+    choices,
+    value,
+    onChange,
+}: {
+    choices: ReturnType<typeof managedAudiences>;
+    value: ManagedAudience;
+    onChange: (choice: ManagedAudience) => void;
+}) {
+    const available = choices.filter((choice) => choice.available);
+    return (
+        <div className="mt-4">
+            <SectionLabel>Send to</SectionLabel>
+            <OptionSelect<ManagedAudience>
+                value={value}
+                onChange={onChange}
+                cols={available.length === 3 ? 3 : 2}
+                aria-label="Receiving providers"
+                options={available.map((choice) => ({
+                    value: choice.value,
+                    label: choice.label,
+                    hint: choice.value === "both" ? `${choice.copies} emails, half to each` : `${choice.copies} emails`,
+                }))}
+            />
+            {available.length < 3 && (
+                <p className="mt-1.5 text-[11.5px] text-slate-600">
+                    This sender can test one provider at a time right now. Choose an available provider to continue.
+                </p>
+            )}
+        </div>
+    );
+}
+
+export function ManagedDelivery({
+    sender,
+    copies,
+    pace,
+    gapMinutes,
+    gapValid,
+    onPace,
+    onGap,
+}: {
+    sender: string;
+    copies: number;
+    pace: PlacementPace;
+    gapMinutes: string;
+    gapValid: boolean;
+    onPace: (pace: PlacementPace) => void;
+    onGap: (gap: string) => void;
+}) {
+    const minutes = Math.round((copies - 1) * (Number(gapMinutes) + 40 / 60));
+    return (
+        <section>
+            <SectionLabel>Sending pace</SectionLabel>
+            <OptionSelect<PlacementPace>
+                value={pace}
+                onChange={onPace}
+                cols={2}
+                aria-label="Managed test pace"
+                options={[
+                    { value: "spaced", label: "One by one", hint: "Choose the gap between emails." },
+                    { value: "quick", label: "Quick", hint: "Separate sends, a few seconds apart." },
+                ]}
+            />
+            {pace === "spaced" && (
+                <div className="mt-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Label htmlFor="managed-gap">Gap between emails (minutes)</Label>
+                        <TextInput id="managed-gap" type="number" value={gapMinutes} onChange={onGap} className="w-20" invalid={!gapValid} />
+                    </div>
+                    <p className="mt-1.5 text-[11.5px] text-slate-500">Choose 5 to 60 whole minutes. Warmbly adds 20 to 60 seconds to each gap.</p>
+                </div>
+            )}
+            {copies > 0 && gapValid && (
+                <div className="mt-4 space-y-1.5 rounded-md border border-sky-200 bg-sky-50/50 px-3 py-2.5 text-[11.5px] leading-relaxed text-slate-700 break-words">
+                    <p className="font-medium text-slate-900" aria-live="polite">
+                        One test · {copies} individual emails from {sender}
+                    </p>
+                    <p>
+                        {pace === "spaced" ? `Sending takes about ${minutes} minutes.` : "Warmbly queues the emails in quick succession."}
+                        {" "}Allow up to 30 minutes after the last send for results. All {copies} emails count toward your sending limits.
+                    </p>
+                    <p>
+                        One test per workspace every seven days is included. Your provider may show recipients in Sent.
+                        Warmbly reports only provider totals.
+                    </p>
+                </div>
+            )}
+        </section>
+    );
+}
+
 export function PaceChoice({ value, onChange }: { value: PlacementPace; onChange: (v: PlacementPace) => void }) {
     return (
         <section>
@@ -202,6 +352,14 @@ export function PaceChoice({ value, onChange }: { value: PlacementPace; onChange
             />
         </section>
     );
+}
+
+function panelDescription(panel: PlacementPanelInfo, usage?: PlacementUsage) {
+    if (!panel.available) return panel.reason || "Not available on this workspace.";
+    if (panel.panel === "managed") return PANEL_HINT.managed;
+    if (!panel.metered) return "Does not count toward your monthly tests.";
+    if (usage?.limit == null) return "Counts toward your monthly tests.";
+    return `Counts toward your monthly tests. ${usage.used} of ${usage.limit} used.`;
 }
 
 // The seed panels as radio cards; an unavailable one says why.
@@ -240,12 +398,12 @@ export function PanelChoice({
                         )}
                     >
                         <span className="min-w-0 flex-1">
-                            <span className="flex items-center gap-2">
+                            <span className="flex flex-wrap items-center gap-2">
                                 <span className={cn("text-[12px] font-medium", active && p.available ? "text-sky-700" : "text-slate-700")}>
                                     {PANEL_LABEL[p.panel]}
                                 </span>
                                 <span className="font-mono text-[10.5px] text-slate-400 tabular-nums">
-                                    {p.seeds} seed{p.seeds === 1 ? "" : "s"}
+                                    {p.panel === "managed" ? (p.available ? `Up to ${p.seeds} recipients` : "") : `${p.seeds} seed${p.seeds === 1 ? "" : "s"}`}
                                 </span>
                                 {p.metered && p.available && (
                                     <span className="h-4 px-1.5 rounded bg-slate-100 text-[10px] text-slate-500 inline-flex items-center">
@@ -254,13 +412,7 @@ export function PanelChoice({
                                 )}
                             </span>
                             <span className="mt-0.5 block text-[11px] leading-snug text-slate-400">
-                                {!p.available
-                                    ? p.reason || "Not available on this workspace."
-                                    : p.metered
-                                      ? usage?.limit != null
-                                          ? `Counts toward your monthly tests: ${usage.used} of ${usage.limit} used.`
-                                          : "Counts toward your monthly tests."
-                                      : "Not counted toward your monthly tests."}
+                                {panelDescription(p, usage)}
                             </span>
                         </span>
                         <span
@@ -321,7 +473,7 @@ export function FamilyChips({
 
 export function InlineError({ message, compact = false }: { message: string; compact?: boolean }) {
     return (
-        <p className={cn("flex items-start gap-1.5 text-[11.5px] leading-snug text-rose-600", !compact && "mt-1.5")}>
+        <p role="alert" className={cn("flex items-start gap-1.5 text-[11.5px] leading-snug text-rose-600", !compact && "mt-1.5")}>
             <AlertCircleIcon className="w-3.5 h-3.5 shrink-0 mt-px" />
             <span>{message}</span>
         </p>

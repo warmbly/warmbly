@@ -17,24 +17,28 @@ func (c *Cipher) Decrypt(ctxc context.Context, s string) (string, error) {
 	if err != nil {
 		return "", ErrDecrypt
 	}
+	data, err := c.OpenBytes(encSecret, nil)
+	return string(data), err
+}
 
+// OpenBytes authenticates the record identity together with its bytes.
+func (c *Cipher) OpenBytes(encSecret, scope []byte) ([]byte, error) {
 	block, err := aes.NewCipher(c.plainDEK)
 	if err != nil {
-		return "", ErrDecrypt
+		return nil, ErrDecrypt
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return "", ErrDecrypt
+		return nil, ErrDecrypt
 	}
 	nonceSize := gcm.NonceSize()
 	if len(encSecret) < nonceSize+gcm.Overhead() {
-		return "", ErrDecrypt
+		return nil, ErrDecrypt
 	}
 	nonce, ciphertext := encSecret[:nonceSize], encSecret[nonceSize:]
-	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
+	plaintext, err := gcm.Open(nil, nonce, ciphertext, scope)
 	if err != nil {
-		return "", ErrDecrypt
+		return nil, ErrDecrypt
 	}
-
-	return string(plaintext), nil
+	return plaintext, nil
 }

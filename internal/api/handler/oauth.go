@@ -356,6 +356,14 @@ func authorizeRequestFrom(get func(string) string) oauth.AuthorizeRequest {
 	}
 }
 
+func consentPermissions(member *models.OrganizationMember, req oauth.AuthorizeRequest) uint64 {
+	permissions := models.APIPermissionsFor(member)
+	if req.ClientID == "wmcid_graphkit_workspace" && (member == nil || member.IsRestricted() || !member.HasPermission(models.PermManageBilling)) {
+		permissions &^= models.APIPermManageSocial | models.APIPermManageStore
+	}
+	return permissions
+}
+
 // OAuthAuthorizeDetails returns the consent info the dashboard renders before
 // asking the user to approve. Read from query params.
 func (h *Handler) OAuthAuthorizeDetails(c *gin.Context) {
@@ -370,7 +378,8 @@ func (h *Handler) OAuthAuthorizeDetails(c *gin.Context) {
 		return
 	}
 	req := authorizeRequestFrom(c.Query)
-	info, err := h.OAuthService.AuthorizeDetails(c.Request.Context(), models.APIPermissionsFor(member), req)
+	req.ClientIP = c.ClientIP()
+	info, err := h.OAuthService.AuthorizeDetails(c.Request.Context(), consentPermissions(member, req), req)
 	if err != nil {
 		respondOAuthError(c, err)
 		return
@@ -379,6 +388,8 @@ func (h *Handler) OAuthAuthorizeDetails(c *gin.Context) {
 	if !hostedAppLogo(h.Storage, info.LogoURL) {
 		info.LogoURL = ""
 	}
+	info.Issuer = publicAPIBaseURL(c)
+	info.OrganizationID = *orgID
 	info.OrganizationName = "Your workspace"
 	if org, oerr := h.OrganizationService.Get(c.Request.Context(), *orgID); oerr == nil && org != nil {
 		if name := displayname.Displayable(org.Name); name != "" {
@@ -401,7 +412,7 @@ func (h *Handler) OAuthAuthorize(c *gin.Context) {
 		errx.JSON(c, errx.ErrUnauthorized)
 		return
 	}
-	var body struct {
+	type consentFields struct {
 		ResponseType        string `json:"response_type"`
 		ClientID            string `json:"client_id"`
 		RedirectURI         string `json:"redirect_uri"`
@@ -412,26 +423,44 @@ func (h *Handler) OAuthAuthorize(c *gin.Context) {
 		// LaunchCampaigns is the consent screen's launch choice; absent from an older dashboard, which takes the default.
 		LaunchCampaigns *bool `json:"launch_campaigns"`
 	}
+	var body struct {
+		consentFields                 // Flat requests from the previous dashboard.
+		OrganizationID *uuid.UUID     `json:"organization_id"`
+		Issuer         string         `json:"issuer"`
+		Consent        *consentFields `json:"consent"`
+	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		errx.JSON(c, errx.InvalidBody(err))
 		return
 	}
+	issuer := publicAPIBaseURL(c)
+	fields := body.consentFields
+	// Only servers that understand the reviewed workspace can read the nested request.
+	if body.Consent != nil || body.OrganizationID != nil || body.Issuer != "" {
+		if body.Consent == nil || body.OrganizationID == nil || body.Issuer != issuer || body.ResponseType != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "Review the workspace and permissions again."})
+			return
+		}
+		fields = *body.Consent
+	}
 	req := oauth.AuthorizeRequest{
-		ResponseType:        body.ResponseType,
-		ClientID:            body.ClientID,
-		RedirectURI:         body.RedirectURI,
-		Scope:               body.Scope,
-		State:               body.State,
-		CodeChallenge:       body.CodeChallenge,
-		CodeChallengeMethod: body.CodeChallengeMethod,
-		LaunchCampaigns:     body.LaunchCampaigns,
+		ReviewedOrganizationID: body.OrganizationID,
+		Issuer:                 issuer,
+		ResponseType:           fields.ResponseType,
+		ClientID:               fields.ClientID,
+		RedirectURI:            fields.RedirectURI,
+		Scope:                  fields.Scope,
+		State:                  fields.State,
+		CodeChallenge:          fields.CodeChallenge,
+		CodeChallengeMethod:    fields.CodeChallengeMethod,
+		LaunchCampaigns:        fields.LaunchCampaigns,
 	}
 	member, xerr := h.callerMember(c)
 	if xerr != nil {
 		errx.JSON(c, xerr)
 		return
 	}
-	redirect, err := h.OAuthService.IssueAuthorizationCode(c.Request.Context(), *orgID, userID, models.APIPermissionsFor(member), req)
+	redirect, err := h.OAuthService.IssueAuthorizationCode(c.Request.Context(), *orgID, userID, consentPermissions(member, req), req)
 	if err != nil {
 		respondOAuthError(c, err)
 		return
@@ -705,16 +734,19 @@ func (h *Handler) OAuthServerMetadata(c *gin.Context) {
 	appURL := strings.TrimRight(os.Getenv("APP_URL"), "/")
 	apiURL := publicAPIBaseURL(c)
 	c.JSON(http.StatusOK, gin.H{
-		"issuer":                                apiURL,
-		"authorization_endpoint":                appURL + "/oauth/authorize",
-		"token_endpoint":                        apiURL + "/v1/oauth/token",
-		"revocation_endpoint":                   apiURL + "/v1/oauth/revoke",
-		"registration_endpoint":                 apiURL + "/v1/oauth/register",
-		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"none", "client_secret_basic", "client_secret_post"},
-		"scopes_supported":                      oauth.ScopeList(models.AllAPIPermissionsMask),
+		"issuer": apiURL,
+		"authorization_response_iss_parameter_supported": true,
+		"graphkit_workspace_supported":                   true,
+		"client_id_metadata_document_supported":          true,
+		"authorization_endpoint":                         appURL + "/oauth/authorize",
+		"token_endpoint":                                 apiURL + "/v1/oauth/token",
+		"revocation_endpoint":                            apiURL + "/v1/oauth/revoke",
+		"registration_endpoint":                          apiURL + "/v1/oauth/register",
+		"response_types_supported":                       []string{"code"},
+		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
+		"code_challenge_methods_supported":               []string{"S256"},
+		"token_endpoint_auth_methods_supported":          []string{"none", "client_secret_basic", "client_secret_post"},
+		"scopes_supported":                               oauth.ScopeList(models.AllAPIPermissionsMask),
 	})
 }
 

@@ -144,6 +144,26 @@ func jsonFieldName(f reflect.StructField) string {
 	return name
 }
 
+// DecodeStrictJSON keeps Gin's validators and accepts just one value with known fields.
+func DecodeStrictJSON(r io.Reader, dst any, unknownFieldHint string) *Error {
+	dec := json.NewDecoder(r)
+	dec.UseNumber()
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		if strings.HasPrefix(err.Error(), "json: unknown field ") {
+			return New(BadRequest, unknownFieldHint)
+		}
+		return InvalidBody(err)
+	}
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		return New(BadRequest, "Send exactly one JSON object.")
+	}
+	if err := binding.Validator.ValidateStruct(dst); err != nil {
+		return InvalidBody(err)
+	}
+	return nil
+}
+
 // InvalidBody is the 400 for a request body that failed to bind, naming what
 // was wrong with it: empty, not JSON, the wrong shape, or missing a field.
 func InvalidBody(err error) *Error {

@@ -7,7 +7,7 @@ import importCrmList from "@/lib/api/client/app/crm/provider/importCrmList";
 export function useCrmLists(params: ListCrmListsParams = {}, enabled = true) {
     return useQuery({
         queryKey: ["crm", "lists", params],
-        queryFn: () => listCrmLists(params),
+        queryFn: ({ signal }) => listCrmLists(params, signal),
         enabled,
         staleTime: 30_000,
     });

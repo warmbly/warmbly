@@ -15,14 +15,15 @@ type Registrant struct {
 	FirstName    string `json:"first_name"`
 	LastName     string `json:"last_name"`
 	Organization string `json:"organization"`
-	Email        string `json:"email"`
-	Phone        string `json:"phone"`
-	Address1     string `json:"address1"`
-	Address2     string `json:"address2"`
-	City         string `json:"city"`
-	State        string `json:"state"`
-	PostalCode   string `json:"postal_code"`
-	Country      string `json:"country"`
+	// Email is optional: GraphKit registers every domain with its own address.
+	Email      string `json:"email"`
+	Phone      string `json:"phone"`
+	Address1   string `json:"address1"`
+	Address2   string `json:"address2"`
+	City       string `json:"city"`
+	State      string `json:"state"`
+	PostalCode string `json:"postal_code"`
+	Country    string `json:"country"`
 }
 
 var (
@@ -105,8 +106,10 @@ func (r Registrant) Validate() (Registrant, error) {
 			bad = append(bad, "organization")
 		}
 	}
-	if a, err := mail.ParseAddress(r.Email); err != nil || a.Address != r.Email {
-		bad = append(bad, "email")
+	if r.Email != "" {
+		if a, err := mail.ParseAddress(r.Email); err != nil || a.Address != r.Email {
+			bad = append(bad, "email")
+		}
 	}
 	if !phoneRe.MatchString(r.Phone) {
 		bad = append(bad, "phone")
@@ -157,16 +160,13 @@ type BillingDetails struct {
 }
 
 // Prefill drafts a registrant from Stripe billing details and the signed-in
-// user, for the buyer to confirm. Nothing here is validated.
-func Prefill(b *BillingDetails, firstName, lastName, email, workspace string) Registrant {
-	r := Registrant{FirstName: firstName, LastName: lastName, Email: email, Organization: workspace}
+// user, for the buyer to confirm. Nothing here is validated, and the email is left out.
+func Prefill(b *BillingDetails, firstName, lastName, workspace string) Registrant {
+	r := Registrant{FirstName: firstName, LastName: lastName, Organization: workspace}
 	if b != nil {
 		if r.FirstName == "" && r.LastName == "" && b.Name != "" {
 			first, last, _ := strings.Cut(strings.TrimSpace(b.Name), " ")
 			r.FirstName, r.LastName = first, last
-		}
-		if b.Email != "" {
-			r.Email = b.Email
 		}
 		r.Phone, r.Address1, r.Address2 = b.Phone, b.Line1, b.Line2
 		r.City, r.State, r.PostalCode, r.Country = b.City, b.State, b.PostalCode, b.Country

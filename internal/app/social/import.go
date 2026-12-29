@@ -3,6 +3,7 @@ package social
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 
 	"github.com/google/uuid"
 
@@ -225,8 +226,11 @@ func (s *Service) collect(ctx context.Context, orgID uuid.UUID, in ImportRequest
 	}
 	var cursor *string
 	for page := 0; page < importPages; page++ {
-		got, err := s.api().SearchPeople(ctx, ext(orgID), graphkit.SearchInput{AccountID: gk, Query: in.Query, Cursor: cursor, Limit: maxLimit}, opKey("search.import"))
+		got, err := s.api(ctx, orgID).SearchPeople(ctx, ext(orgID), graphkit.SearchInput{AccountID: gk, Query: in.Query, Cursor: cursor, Limit: maxLimit}, opKey("search.import"))
 		if err != nil {
+			if ge, ok := graphkit.AsError(err); ok && (ge.Status == http.StatusUnauthorized || ge.Status == http.StatusForbidden || ge.Code == graphkit.CodeSocialUnavailable) {
+				return nil, errUnavailable
+			}
 			return nil, s.upstream(ctx, "social.search.import", err)
 		}
 		s.remember(orgID, got.Data)

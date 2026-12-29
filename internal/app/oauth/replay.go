@@ -71,27 +71,37 @@ func openReplay(grantID uuid.UUID, oldRefresh, sealed string) (replayPair, bool)
 	return p, true
 }
 
-// replayRotation answers a just-replaced refresh token with the pair its rotation issued, or nil outside the grace.
+// Both a concurrent rotation and a retry use the same grace and reuse policy.
 func (s *Service) replayRotation(ctx context.Context, appID uuid.UUID, refreshToken string) (*TokenResponse, error) {
-	g, err := s.repo.GetRotationReplay(ctx, appID, hashToken(refreshToken), models.OAuthRefreshReuseGrace)
+	hash := hashToken(refreshToken)
+	g, err := s.repo.GetRotationReplay(ctx, appID, hash, models.OAuthRefreshReuseGrace)
 	if err != nil {
 		// A failed lookup must not read as reuse, or a legitimate retry would revoke the grant.
 		return nil, errServer("refresh lookup failed")
 	}
 	if g == nil {
-		return nil, nil
+		// The write checks the previous hash and rotation time independently of login eligibility.
+		revoked, err := s.repo.RevokeGrantByPreviousRefresh(ctx, appID, hash)
+		if err != nil {
+			return nil, errServer("refresh lookup failed")
+		}
+		if len(revoked) > 0 {
+			s.auditRevoked(ctx, revoked, models.OAuthRevokedRefreshReuse)
+			s.ReconcileAppEndpoints(ctx, appID)
+		}
+		return nil, errInvalidGrant("invalid refresh token")
 	}
 	p, ok := openReplay(g.ID, refreshToken, g.ReplaySealed)
 	if !ok || hashToken(p.Access) != g.AccessTokenHash || hashToken(p.Refresh) != g.RefreshTokenHash {
-		return nil, nil
+		return nil, errInvalidGrant("invalid refresh token")
 	}
-	scopes := g.Scopes & models.APIPermissionsFor(g.Holder) & models.AppGrantableScopes
-	if scopes == 0 {
-		return nil, errInvalidGrant("the member who authorized this app no longer holds any of its permissions")
+	scopes, err := refreshScopes(g)
+	if err != nil {
+		return nil, err
 	}
 	expiresIn := int(time.Until(g.AccessExpiresAt).Seconds())
 	if expiresIn < 1 {
-		return nil, nil
+		return nil, errInvalidGrant("invalid refresh token")
 	}
 	return &TokenResponse{
 		AccessToken:  p.Access,

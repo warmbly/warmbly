@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 /// The signed-out settings: how the app looks, and where it signs in (Warmbly
@@ -16,6 +17,9 @@ struct ServerConfigSheet: View {
     @State private var showAdvanced = false
     @State private var probe: Probe = .idle
     @State private var saved = 0
+    /// What the sheet opened with, so options typed for another server are not carried to a new one.
+    private let initialTurnstile = AppConfig.turnstileToken
+    private let initialRealtime = AppConfig.realtimeOriginOverride
 
     @FocusState private var focused: Field?
     private enum Field { case origin, turnstile, realtime }
@@ -37,7 +41,7 @@ struct ServerConfigSheet: View {
         return true
     }
 
-    /// A server that wants a captcha but takes no App Attest proof: email sign-in is web-only there.
+    /// A server that wants a captcha but takes no App Attest proof: the app cannot use email sign-in there.
     private var emailSignInOff: Bool {
         if case .reachable(let info?) = probe { return info.captcha && info.appAttest != true }
         return false
@@ -48,11 +52,12 @@ struct ServerConfigSheet: View {
 
     init() {
         let origin = AppConfig.serverOrigin
-        switch origin {
-        case AppConfig.cloudOrigin:
+        // An unusable stored address opens on Self-hosted with it shown, so its problem can be read and fixed.
+        switch AppConfig.originKey(origin) {
+        case AppConfig.originKey(AppConfig.cloudOrigin):
             _choice = State(initialValue: .cloud)
             _customOrigin = State(initialValue: "")
-        case AppConfig.localOrigin:
+        case AppConfig.originKey(AppConfig.localOrigin):
             _choice = State(initialValue: .local)
             _customOrigin = State(initialValue: "")
         default:
@@ -66,12 +71,31 @@ struct ServerConfigSheet: View {
         switch choice {
         case .cloud: return AppConfig.cloudOrigin
         case .local: return AppConfig.localOrigin
-        case .selfHosted:
-            let value = AppConfig.normalizeOrigin(customOrigin)
-            guard let url = URL(string: value), url.host() != nil else { return nil }
-            return value
+        case .selfHosted: return try? AppConfig.validateOrigin(customOrigin).get()
         }
     }
+
+    /// Why the typed address can't be used; nil while it is empty or valid.
+    private var originProblem: String? {
+        guard choice == .selfHosted, !customOrigin.trimmingCharacters(in: .whitespaces).isEmpty,
+              case let .failure(problem) = AppConfig.validateOrigin(customOrigin) else { return nil }
+        return problem.errorDescription
+    }
+
+    /// The realtime override as it would be saved: empty, or a valid origin; nil while it is invalid.
+    private var resolvedRealtime: String? {
+        let trimmed = realtime.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "" }
+        return try? AppConfig.validateRealtimeOrigin(trimmed).get()
+    }
+
+    private var realtimeProblem: String? {
+        guard choice != .cloud, resolvedRealtime == nil,
+              case let .failure(problem) = AppConfig.validateRealtimeOrigin(realtime) else { return nil }
+        return problem == .path ? "The realtime server is a host and port only, without a path." : problem.errorDescription
+    }
+
+    private var canSave: Bool { resolvedOrigin != nil && (choice == .cloud || resolvedRealtime != nil) }
 
     private var showsLocal: Bool {
         #if DEBUG
@@ -181,11 +205,16 @@ struct ServerConfigSheet: View {
                     SettingsIcon(symbol: "server.rack", color: WTheme.special, size: 34)
                 }
                 if choice == .selfHosted {
-                    originField
-                        .padding(.leading, 62)
-                        .padding(.trailing, 14)
-                        .padding(.bottom, 14)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    VStack(alignment: .leading, spacing: 6) {
+                        originField
+                        if let originProblem {
+                            problemText(originProblem)
+                        }
+                    }
+                    .padding(.leading, 62)
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 14)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
 
@@ -274,6 +303,15 @@ struct ServerConfigSheet: View {
         .animation(.easeOut(duration: 0.18), value: focused == .origin)
     }
 
+    private func problemText(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.circle.fill")
+            .font(.system(size: 12.5))
+            .foregroundStyle(WTheme.negative)
+            .fixedSize(horizontal: false, vertical: true)
+            .transition(.opacity)
+            .accessibilityLabel(text)
+    }
+
     // MARK: Status
 
     private var status: some View {
@@ -321,8 +359,18 @@ struct ServerConfigSheet: View {
         }
     }
 
+    /// Cookie-free and uncached, following a redirect only within the address checked.
+    private static let probeSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config, delegate: SameOriginRedirects(), delegateQueue: nil)
+    }()
+
     private func check(_ origin: String?) async {
-        guard let origin, let url = URL(string: origin + "/v1/auth/config") else {
+        guard let origin, let url = URL(string: origin)?.appending(path: "v1").appending(path: "auth").appending(path: "config") else {
             probe = .idle
             return
         }
@@ -333,7 +381,7 @@ struct ServerConfigSheet: View {
         request.httpMethod = "GET"
         let result: Probe
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await Self.probeSession.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 500
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -391,6 +439,11 @@ struct ServerConfigSheet: View {
                 .background(WTheme.groupedCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .transition(.opacity.combined(with: .move(edge: .top)))
 
+                if let realtimeProblem {
+                    problemText(realtimeProblem)
+                        .padding(.horizontal, 6)
+                }
+
                 Text(advancedHint)
                     .font(.system(size: 12.5))
                     .foregroundStyle(WTheme.inkTertiary)
@@ -430,10 +483,10 @@ struct ServerConfigSheet: View {
                 .contentTransition(.opacity)
                 .frame(maxWidth: .infinity)
                 .frame(height: 54)
-                .background(WTheme.ink.opacity(resolvedOrigin == nil ? 0.18 : 1), in: Capsule())
+                .background(WTheme.ink.opacity(canSave ? 1 : 0.18), in: Capsule())
         }
         .buttonStyle(PressableButtonStyle())
-        .disabled(resolvedOrigin == nil)
+        .disabled(!canSave)
         .padding(.horizontal, 20)
         .padding(.top, 10)
         .padding(.bottom, 8)
@@ -442,7 +495,7 @@ struct ServerConfigSheet: View {
 
     private var advancedHint: String {
         if emailSignInOff, choice == .selfHosted {
-            return "This server asks for a captcha but takes no App Attest proof. On a dev backend, enter its TURNSTILE_BYPASS_TOKEN; otherwise sign in with Apple, Google or a passkey, or set APP_ATTEST_APP_IDS on the server."
+            return "This server asks for a captcha but takes no App Attest proof. On a dev backend, enter its TURNSTILE_BYPASS_TOKEN; otherwise use another sign-in method the server offers, if any, or set APP_ATTEST_APP_IDS on the server."
         }
         return asksBypassToken
             ? "The bypass token is the dev stack's TURNSTILE_BYPASS_TOKEN. The realtime field is only needed when live updates run on a separate host."
@@ -466,14 +519,19 @@ struct ServerConfigSheet: View {
     }
 
     private func save() {
-        guard let origin = resolvedOrigin else { return }
+        guard canSave, let origin = resolvedOrigin else { return }
+        let changed = AppConfig.originKey(origin) != AppConfig.originKey(AppConfig.serverOrigin)
+        let bypass = asksBypassToken ? turnstile.trimmingCharacters(in: .whitespaces) : ""
+        let realtimeOrigin = choice == .cloud ? "" : (resolvedRealtime ?? "")
+        // Saved with the new server: a bypass or realtime host left from the last one is not carried to it.
         AppConfig.serverOrigin = origin
         if choice == .cloud {
             AppConfig.turnstileToken = ""
             AppConfig.realtimeOriginOverride = ""
         } else {
-            AppConfig.turnstileToken = asksBypassToken ? turnstile.trimmingCharacters(in: .whitespaces) : ""
-            AppConfig.realtimeOriginOverride = AppConfig.normalizeOrigin(realtime)
+            let carried = changed && bypass == initialTurnstile && bypass != AppConfig.localTurnstileToken
+            AppConfig.turnstileToken = carried ? "" : bypass
+            AppConfig.realtimeOriginOverride = changed && realtime == initialRealtime ? "" : realtimeOrigin
         }
         saved += 1
         dismiss()

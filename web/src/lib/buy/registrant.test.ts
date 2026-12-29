@@ -30,7 +30,9 @@ describe("registrant", () => {
 
     it("names each missing or malformed field", () => {
         const p = registrantProblems({ ...full, city: "", phone: "415 555 0100", country: "usa", email: "ada" });
-        expect(Object.keys(p).sort()).toEqual(["city", "country", "email", "phone"]);
+        // The email is never asked for (GraphKit registers domains with its own address).
+        expect(Object.keys(p).sort()).toEqual(["city", "country", "phone"]);
+        expect(registrantGaps({ ...full, email: "" })).toEqual([]);
         expect(registrantComplete(null)).toBe(false);
     });
 

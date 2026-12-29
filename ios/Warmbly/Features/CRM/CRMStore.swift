@@ -13,6 +13,10 @@ final class CRMDealsStore {
     private(set) var deals: [CRMDeal] = []
     private(set) var summary: CRMDealsSummary?
     private(set) var totalCount: Int?
+    /// More deals match than the 200 loaded; the summary still counts them all.
+    private(set) var hasMore = false
+    /// Which CRM the workspace runs on; nil until read.
+    private(set) var settings: CRMSettingsSummary?
     private(set) var isLoading = false
     private(set) var errorMessage: String?
     private(set) var hasLoaded = false
@@ -67,6 +71,16 @@ final class CRMDealsStore {
         return counts.reduce(0, +)
     }
 
+    /// The board's pipeline, status and search as a filter for the full list past the first 200.
+    var recordsFilter: WorkspaceDocument {
+        var filter: WorkspaceDocument = ["sort_by": .string("created_at")]
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty { filter["query"] = .string(trimmed) }
+        if let statusFilter { filter["statuses"] = .strings([statusFilter]) }
+        if let pipelineID { filter["pipeline_ids"] = .strings([pipelineID]) }
+        return filter
+    }
+
     private func searchBody() -> CRMDealSearchBody {
         var body = CRMDealSearchBody()
         let trimmed = query.trimmingCharacters(in: .whitespaces)
@@ -101,15 +115,19 @@ final class CRMDealsStore {
             let summaryBody = unfiltered
             async let dealsPage: CRMPage<CRMDeal> = api.post("crm/deals/search", body: body, query: ["limit": "200"])
             async let summaryResult: CRMDealsSummary = api.post("crm/deals/summary", body: summaryBody)
+            async let settingsResult: CRMSettingsSummary = api.get("crm/settings")
             let page = try await dealsPage
             let summaryValue = try? await summaryResult
+            let settingsValue = try? await settingsResult
             guard gen == generation else { return }
 
             withAnimation(.snappy) {
                 pipelines = ordered
                 deals = page.items
                 totalCount = (page.pagination?.total).map(Int.init)
+                hasMore = page.pagination?.hasMore == true
                 summary = summaryValue
+                if let settingsValue { settings = settingsValue }
             }
             errorMessage = nil
             hasLoaded = true
@@ -121,6 +139,41 @@ final class CRMDealsStore {
         }
     }
 
+    /// Whether this deal's provider closes deals by stage (HubSpot), so status and stage move together.
+    func stagesClose(_ deal: CRMDeal) -> Bool {
+        CRMProviderName.wonLostAreStages(settings?.provider) && stages(of: deal).contains { $0.closed == true }
+    }
+
+    func stages(of deal: CRMDeal) -> [CRMStage] {
+        let id = deal.pipelineID ?? pipelineID
+        return pipelines.first { $0.id == id }?.orderedStages ?? []
+    }
+
+    /// The change that sets a status: on HubSpot also the closed stage that means it.
+    func statusBody(for deal: CRMDeal, status: String) -> CRMDealUpdateBody {
+        var body = CRMDealUpdateBody()
+        body.status = status
+        guard stagesClose(deal) else { return body }
+        let stages = self.stages(of: deal)
+        let target: CRMStage? = switch status {
+        case "won": stages.first { $0.closed == true && $0.won == true }
+        case "lost": stages.first { $0.closed == true && $0.won != true }
+        default: stages.first(where: { $0.id == deal.stageID && $0.closed != true }) ?? stages.first { $0.closed != true }
+        }
+        if let target, target.id != deal.stageID { body.stageID = target.id }
+        return body
+    }
+
+    /// The change that moves a stage: on HubSpot a closed stage also decides won or lost.
+    func stageBody(for deal: CRMDeal, stageID: String) -> CRMDealUpdateBody {
+        var body = CRMDealUpdateBody()
+        if stageID != deal.stageID { body.stageID = stageID }
+        guard stagesClose(deal), let stage = stages(of: deal).first(where: { $0.id == stageID }) else { return body }
+        let status = stage.closed == true ? (stage.won == true ? "won" : "lost") : "open"
+        if status != (deal.status ?? "open") { body.status = status }
+        return body
+    }
+
     /// Deals in a stage (open only; won/lost drop out of stage columns).
     func deals(inStage stageID: String) -> [CRMDeal] {
         deals.filter { $0.stageID == stageID && ($0.status ?? "open") == "open" }
@@ -130,7 +183,14 @@ final class CRMDealsStore {
         deals.filter { ($0.status ?? "open") != "open" }
     }
 
-    func update(_ api: APIClient, deal: CRMDeal, body: CRMDealUpdateBody) async throws {
+    /// With `checked`, rereads the deal and refuses if a teammate saved since; the API is last-write-wins, so this is what keeps their change.
+    func update(_ api: APIClient, deal: CRMDeal, body: CRMDealUpdateBody, checked: Bool = false) async throws {
+        if checked {
+            let fresh: CRMDeal = try await api.get("crm/deals/\(deal.id)")
+            guard fresh.updatedAt == deal.updatedAt else {
+                throw WorkspaceIssue("A teammate changed this deal while you were editing. Close it to see their version, then make your change again.")
+            }
+        }
         let updated: CRMDeal = try await api.patch("crm/deals/\(deal.id)", body: body)
         withAnimation(.snappy) {
             if let index = deals.firstIndex(where: { $0.id == deal.id }) {
@@ -178,6 +238,8 @@ enum CRMTaskScope: String, CaseIterable, Identifiable {
 @Observable
 final class CRMTasksStore {
     private(set) var tasks: [CRMTask] = []
+    /// More tasks match than the 200 loaded; the summary still counts them all.
+    private(set) var hasMore = false
     private(set) var types: [CRMTaskType] = []
     private(set) var summary: CRMTasksSummary?
     private(set) var isLoading = false
@@ -188,6 +250,29 @@ final class CRMTasksStore {
     var scope: CRMTaskScope = .open
 
     private var generation = 0
+
+    /// The board's scope and search as a filter for the full list past the first 200.
+    var recordsFilter: WorkspaceDocument {
+        var filter: WorkspaceDocument = ["sort_by": .string("due_date"), "reverse": .bool(true)]
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty { filter["query"] = .string(trimmed) }
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? today
+        switch scope {
+        case .open: filter["statuses"] = .strings(["pending", "in_progress"])
+        case .overdue: filter["overdue"] = .bool(true)
+        case .completed: filter["statuses"] = .strings(["completed", "cancelled"])
+        case .dueToday:
+            filter["statuses"] = .strings(["pending", "in_progress"])
+            filter["due_after"] = .string(today.ISO8601Format())
+            filter["due_before"] = .string(tomorrow.addingTimeInterval(-1).ISO8601Format())
+        case .upcoming:
+            filter["statuses"] = .strings(["pending", "in_progress"])
+            filter["due_after"] = .string(tomorrow.ISO8601Format())
+        }
+        return filter
+    }
 
     private func searchBody() -> CRMTaskSearchBody {
         var body = CRMTaskSearchBody()
@@ -273,6 +358,7 @@ final class CRMTasksStore {
 
             withAnimation(.snappy) {
                 tasks = page.items
+                hasMore = page.pagination?.hasMore == true
                 summary = summaryValue
                 if let typesValue { types = typesValue.items.sorted { ($0.position ?? 0) < ($1.position ?? 0) } }
             }
@@ -330,7 +416,7 @@ final class CRMTasksStore {
 /// Drawer scopes for the meetings browser. Today is a client-side slice of the
 /// upcoming timeframe (the API only knows upcoming/past).
 enum CRMMeetingScope: String, CaseIterable, Identifiable {
-    case upcoming, today, past
+    case upcoming, today, past, all
 
     var id: String { rawValue }
 
@@ -339,6 +425,7 @@ enum CRMMeetingScope: String, CaseIterable, Identifiable {
         case .upcoming: "Upcoming"
         case .today: "Today"
         case .past: "Past"
+        case .all: "All"
         }
     }
 
@@ -347,11 +434,18 @@ enum CRMMeetingScope: String, CaseIterable, Identifiable {
         case .upcoming: "calendar.badge.clock"
         case .today: "sun.max.fill"
         case .past: "clock.arrow.circlepath"
+        case .all: "calendar"
         }
     }
 
-    /// API `timeframe` query value backing this scope.
-    var timeframe: String { self == .past ? "past" : "upcoming" }
+    /// API `timeframe` query value backing this scope; empty asks for every meeting.
+    var timeframe: String {
+        switch self {
+        case .past: "past"
+        case .all: ""
+        default: "upcoming"
+        }
+    }
 }
 
 @MainActor
@@ -380,16 +474,33 @@ final class CRMMeetingsStore {
         case .upcoming: summary?.upcoming
         case .today: summary?.today
         case .past: nil
+        case .all: summary?.total
         }
     }
 
     /// Soonest non-canceled meeting from an upcoming load, for the hero badge.
     var nextUpcoming: CRMMeeting? {
-        guard scope != .past else { return nil }
+        guard scope == .upcoming || scope == .today else { return nil }
         return meetings.first { $0.status != "canceled" && ($0.scheduledFor ?? .distantPast) >= Date() }
     }
 
+    /// nil = every status; otherwise booked | rescheduled | canceled | completed | no_show (server-side).
+    var status: String?
+    private(set) var nextCursor: String?
+    private(set) var isLoadingMore = false
+    private(set) var loadMoreError: String?
+
     private var generation = 0
+
+    private func params(cursor: String?) -> [String: String?] {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        var params: [String: String?] = ["limit": "100"]
+        if !timeframe.isEmpty { params["timeframe"] = timeframe }
+        if !trimmed.isEmpty { params["q"] = trimmed }
+        if let status { params["status"] = status }
+        if let cursor { params["cursor"] = cursor }
+        return params
+    }
 
     func load(_ api: APIClient) async {
         generation += 1
@@ -397,13 +508,9 @@ final class CRMMeetingsStore {
         isLoading = true
         if !hasLoaded { errorMessage = nil }
         do {
-            let trimmed = query.trimmingCharacters(in: .whitespaces)
-            var mutableParams: [String: String?] = ["limit": "200", "timeframe": timeframe]
-            if !trimmed.isEmpty { mutableParams["q"] = trimmed }
             // async let captures concurrently; give it an immutable copy.
-            let params = mutableParams
-
-            async let listPage: CRMPage<CRMMeeting> = api.get("meetings", query: params)
+            let filters = params(cursor: nil)
+            async let listPage: CRMPage<CRMMeeting> = api.get("meetings", query: filters)
             async let summaryResult: CRMMeetingsSummary = api.get("meetings/summary")
             let page = try await listPage
             let summaryValue = try? await summaryResult
@@ -414,6 +521,8 @@ final class CRMMeetingsStore {
                 totalCount = (page.pagination?.total).map(Int.init)
                 summary = summaryValue
             }
+            nextCursor = page.pagination?.hasMore == true ? page.pagination?.nextCursor : nil
+            loadMoreError = nil
             errorMessage = nil
             hasLoaded = true
             isLoading = false
@@ -421,6 +530,35 @@ final class CRMMeetingsStore {
             guard gen == generation else { return }
             if !hasLoaded { errorMessage = error.localizedDescription }
             isLoading = false
+        }
+    }
+
+    /// The next page of the same filters, appended; a reload started meanwhile wins.
+    func loadMore(_ api: APIClient) async {
+        guard let cursor = nextCursor, !isLoadingMore else { return }
+        let gen = generation
+        isLoadingMore = true
+        defer { if gen == generation { isLoadingMore = false } }
+        do {
+            let page: CRMPage<CRMMeeting> = try await api.get("meetings", query: params(cursor: cursor))
+            guard gen == generation else { return }
+            let known = Set(meetings.map(\.id))
+            meetings = sortedForTimeframe(meetings + page.items.filter { !known.contains($0.id) })
+            nextCursor = page.pagination?.hasMore == true ? page.pagination?.nextCursor : nil
+            loadMoreError = nil
+        } catch {
+            guard gen == generation else { return }
+            loadMoreError = error.localizedDescription
+        }
+    }
+
+    /// A meeting logged by hand, at its place in the agenda when it belongs to this timeframe.
+    func insert(_ meeting: CRMMeeting) {
+        let upcoming = (meeting.scheduledFor ?? .distantPast) >= Date()
+        guard scope == .all || (scope == .past ? !upcoming : upcoming), status == nil || status == meeting.status else { return }
+        withAnimation(.snappy) {
+            meetings = sortedForTimeframe(meetings.filter { $0.id != meeting.id } + [meeting])
+            totalCount = totalCount.map { $0 + 1 }
         }
     }
 
@@ -433,10 +571,16 @@ final class CRMMeetingsStore {
         }
     }
 
-    func cancel(_ api: APIClient, meeting: CRMMeeting) async throws {
+    /// `DELETE /meetings/:id` removes the record from Warmbly; it cancels nothing at Calendly or Cal.com.
+    func delete(_ api: APIClient, meeting: CRMMeeting) async throws {
         let _: CRMDeletedResponse = try await api.delete("meetings/\(meeting.id)")
+        remove(meeting.id)
+    }
+
+    func remove(_ id: String) {
+        guard meetings.contains(where: { $0.id == id }) else { return }
         withAnimation(.snappy) {
-            meetings.removeAll { $0.id == meeting.id }
+            meetings.removeAll { $0.id == id }
             if let total = totalCount, total > 0 { totalCount = total - 1 }
         }
     }
@@ -462,9 +606,10 @@ final class TemplatesStore {
         isLoading = true
         if !hasLoaded { errorMessage = nil }
         do {
-            var params: [String: String?] = [:]
+            var mutableParams: [String: String?] = [:]
             let trimmed = query.trimmingCharacters(in: .whitespaces)
-            if !trimmed.isEmpty { params["q"] = trimmed }
+            if !trimmed.isEmpty { mutableParams["q"] = trimmed }
+            let params = mutableParams
             let page: CRMPage<EmailTemplate> = try await api.get("templates", query: params)
             guard gen == generation else { return }
             withAnimation(.snappy) {
@@ -480,11 +625,44 @@ final class TemplatesStore {
         }
     }
 
-    func duplicate(_ api: APIClient, template: EmailTemplate) async throws {
+    @discardableResult
+    func duplicate(_ api: APIClient, template: EmailTemplate) async throws -> EmailTemplate {
         let copy: EmailTemplate = try await api.post("templates/\(template.id)/duplicate")
+        upsert(copy)
+        return copy
+    }
+
+    func delete(_ api: APIClient, template: EmailTemplate) async throws {
+        try await api.change(.delete, "templates/\(template.id)")
+        remove(template.id)
+    }
+
+    /// The order the member set, applied once the server took it.
+    func reorder(_ api: APIClient, ids: [String]) async throws {
+        try await api.change(.patch, "templates/reorder", ["ids": .strings(ids)])
+        let byID = Dictionary(templates.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         withAnimation(.snappy) {
-            templates.append(copy)
+            templates = ids.enumerated().compactMap { index, id in
+                guard var template = byID[id] else { return nil }
+                template.position = index + 1
+                return template
+            } + templates.filter { !ids.contains($0.id) }
+        }
+    }
+
+    /// A saved or copied template, in place or at its position; a search hides what it does not match.
+    func upsert(_ template: EmailTemplate) {
+        withAnimation(.snappy) {
+            if let index = templates.firstIndex(where: { $0.id == template.id }) {
+                templates[index] = template
+            } else {
+                templates.append(template)
+            }
             templates.sort { ($0.position ?? 0) < ($1.position ?? 0) }
         }
+    }
+
+    func remove(_ id: String) {
+        withAnimation(.snappy) { templates.removeAll { $0.id == id } }
     }
 }

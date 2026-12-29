@@ -131,6 +131,39 @@ func (h *Handler) ListContactEmails(c *gin.Context) {
 	c.JSON(http.StatusOK, res)
 }
 
+// GetContactEmail reads the mailbox copy without changing shared read state.
+func (h *Handler) GetContactEmail(c *gin.Context) {
+	defer boundUniboxRead(c)()
+	orgID := middleware.GetOrganizationID(c)
+	if orgID == nil {
+		errx.Handle(c, errx.ErrAuth)
+		return
+	}
+	if !h.gateUnibox(c) {
+		return
+	}
+	contactID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		errx.Handle(c, errx.ErrUuid)
+		return
+	}
+	taskID, err := uuid.Parse(c.Param("task_id"))
+	if err != nil {
+		errx.Handle(c, errx.ErrUuid)
+		return
+	}
+	message, xerr := h.UniboxService.PeekContactEmail(c.Request.Context(), *orgID, models.ContactEmailLookup{
+		ContactID: contactID, TaskID: taskID,
+		AllowedAccounts:  middleware.AllowedEmailAccounts(c),
+		AllowedCampaigns: middleware.AllowedCampaigns(c),
+	})
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	c.JSON(http.StatusOK, message)
+}
+
 // ListContactCampaignStates returns, for every campaign the contact is a
 // lead of, the flow with this contact's progress and a scheduler-derived next
 // action. Org-scoped, like the timeline.

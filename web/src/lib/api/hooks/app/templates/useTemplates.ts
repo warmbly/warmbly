@@ -4,7 +4,7 @@ import listTemplates from "@/lib/api/client/app/templates/listTemplates";
 export const templatesListQuery = (search?: string) =>
     queryOptions({
         queryKey: ["templates", "list", search ?? ""],
-        queryFn: () => listTemplates(search),
+        queryFn: ({ signal }) => listTemplates(search, signal),
     });
 
 export default function useTemplates(search?: string) {

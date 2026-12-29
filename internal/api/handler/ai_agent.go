@@ -48,7 +48,7 @@ func (h *Handler) jwtInvocation(c *gin.Context) (aitools.Invocation, *errx.Error
 		IsAPIKey:    false,
 		FreshAuthed: middleware.SessionFresh(c),
 		// Only this path is a person signed in to the dashboard.
-		ViaDashboardSession: middleware.GetAuthType(c) == middleware.AuthTypeJWT,
+		ViaDashboardSession: middleware.GetAuthType(c) == middleware.AuthTypeJWT || (middleware.GetAuthType(c) == "" && middleware.GetSession(c) != nil),
 		IP:                  c.ClientIP(),
 		UserAgent:           c.Request.UserAgent(),
 		API:                 h.agentAPI(c),

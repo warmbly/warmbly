@@ -84,6 +84,7 @@ type IntegrationRepository interface {
 	ListEventSubscriptions(ctx context.Context, orgID, connID uuid.UUID) ([]models.IntegrationEventSubscription, error)
 	DeleteEventSubscription(ctx context.Context, orgID, id uuid.UUID) error
 	MatchingDispatchTargets(ctx context.Context, orgID uuid.UUID, eventType string) ([]DispatchTarget, error)
+	MatchingDispatchTarget(ctx context.Context, orgID uuid.UUID, eventType string, id uuid.UUID) (*DispatchTarget, error)
 
 	// Automations (named groups of subscriptions sharing a trigger). Steps are
 	// persisted as automation-tagged event-subscription rows, so the dispatcher
@@ -801,13 +802,15 @@ func (r *integrationRepository) ListAutomations(ctx context.Context, orgID uuid.
 	return out, rows.Err()
 }
 
+const matchingAutomationsSQL = `FROM automations WHERE organization_id = $1 AND trigger_event = $2 AND enabled AND trigger_event <> 'campaign.action'`
+
 // ListEnabledAutomationsForEvent returns the enabled automations whose trigger
 // matches the fired event, for the graph executor to walk. The 'campaign.action'
 // trigger is excluded: those are manual / campaign-launched automations that
 // only ever run via RunAutomationByID, never by a real event fan-out.
 func (r *integrationRepository) ListEnabledAutomationsForEvent(ctx context.Context, orgID uuid.UUID, eventType string) ([]models.Automation, error) {
 	rows, err := r.db.Query(ctx,
-		`SELECT `+automationCols+` FROM automations WHERE organization_id = $1 AND trigger_event = $2 AND enabled AND trigger_event <> 'campaign.action'`,
+		`SELECT `+automationCols+` `+matchingAutomationsSQL,
 		orgID, eventType)
 	if err != nil {
 		return nil, err
@@ -1030,17 +1033,35 @@ func (r *integrationRepository) SealInboundSecret(ctx context.Context, id uuid.U
 // with that id exists in the organization.
 var ErrInboundConnectionNotFound = errors.New("inbound connection not found")
 
+const matchingSubscriptionsSQL = `FROM integration_event_subscriptions s
+		JOIN integration_connections c ON c.id = s.connection_id AND c.organization_id = s.organization_id
+		WHERE s.organization_id = $1 AND s.event_type = $2 AND s.enabled
+		  AND s.automation_id IS NULL
+		  AND c.status IN ('connected', 'degraded')`
+
+const dispatchTargetsSQL = `SELECT s.id, s.connection_id, s.organization_id, s.event_type, s.action, s.config, s.enabled, s.created_at, s.updated_at, s.use_case ` + matchingSubscriptionsSQL
+
+// A queued action must still match when its lease starts.
+func (r *integrationRepository) MatchingDispatchTarget(ctx context.Context, orgID uuid.UUID, eventType string, id uuid.UUID) (*DispatchTarget, error) {
+	sub, err := scanEventSubscription(r.db.QueryRow(ctx, dispatchTargetsSQL+" AND s.id = $3", orgID, eventType, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	sec, err := r.GetConnectionSecrets(ctx, sub.ConnectionID)
+	if err != nil || sec == nil {
+		return nil, err
+	}
+	return &DispatchTarget{Subscription: *sub, Secrets: *sec}, nil
+}
+
 // MatchingDispatchTargets returns enabled subscriptions for an org+event whose
 // connection is usable, each hydrated with the connection's encrypted secrets.
 // Dispatch volume is per-event and low, so the secrets fetch is done per row.
 func (r *integrationRepository) MatchingDispatchTargets(ctx context.Context, orgID uuid.UUID, eventType string) ([]DispatchTarget, error) {
-	rows, err := r.db.Query(ctx, `
-		SELECT s.id, s.connection_id, s.organization_id, s.event_type, s.action, s.config, s.enabled, s.created_at, s.updated_at, s.use_case
-		FROM integration_event_subscriptions s
-		JOIN integration_connections c ON c.id = s.connection_id
-		WHERE s.organization_id = $1 AND s.event_type = $2 AND s.enabled
-		  AND s.automation_id IS NULL
-		  AND c.status IN ('connected', 'degraded')`, orgID, eventType)
+	rows, err := r.db.Query(ctx, dispatchTargetsSQL, orgID, eventType)
 	if err != nil {
 		return nil, err
 	}

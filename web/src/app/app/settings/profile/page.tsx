@@ -9,7 +9,10 @@ import {
     useUploadUserAvatar,
 } from "@/lib/api/hooks/app/avatar/useUserAvatar";
 import { userInitials } from "@/lib/userDisplay";
-import { Row, Section, SectionShell } from "../_components/SectionShell";
+import useAiMetered from "@/hooks/useAiMetered";
+import { usePermission } from "@/hooks/usePermission";
+import { shortcutLabel } from "@/components/ui/shortcut-tooltip";
+import { Row, Section, SectionShell, ToggleRow } from "../_components/SectionShell";
 import SaveStatus from "../_components/SaveStatus";
 import { useAutosave, type AutosaveStatus } from "@/hooks/useAutosave";
 import { useRegisterUnsaved } from "@/hooks/context/unsaved";
@@ -27,6 +30,8 @@ function combineStatus(a: AutosaveStatus, b: AutosaveStatus): AutosaveStatus {
 
 export default function ProfileSettingsPage() {
     const { user } = useUserProfile();
+    const metered = useAiMetered();
+    const canAI = usePermission("USE_AI");
     const [firstName, setFirstName] = React.useState(user.first_name ?? "");
     const [lastName, setLastName] = React.useState(user.last_name ?? "");
 
@@ -66,16 +71,22 @@ export default function ProfileSettingsPage() {
     // patches the cached /auth/me user so the value sticks immediately.
     // 0/undefined means the server cache hasn't caught up yet: show 30.
     const [undoSeconds, setUndoSeconds] = React.useState(user.undo_send_seconds || 30);
+    const [draftOnEmpty, setDraftOnEmpty] = React.useState(user.draft_on_empty_reply ?? false);
+    const sendPreferences = React.useMemo(() => ({
+        undo_send_seconds: Math.min(120, Math.max(5, undoSeconds)),
+        draft_on_empty_reply: draftOnEmpty,
+    }), [undoSeconds, draftOnEmpty]);
     const updateSendPrefs = useUpdateSendPreferences();
     const undoAutosave = useAutosave({
-        value: undoSeconds,
+        value: sendPreferences,
         debounceMs: 700,
         save: async (v) => {
-            await updateSendPrefs.mutateAsync(Math.min(120, Math.max(5, v)));
+            await updateSendPrefs.mutateAsync(v);
         },
     });
     useRegisterUnsaved(undoAutosave, () => {
-        setUndoSeconds(undoAutosave.savedValue);
+        setUndoSeconds(undoAutosave.savedValue.undo_send_seconds);
+        setDraftOnEmpty(undoAutosave.savedValue.draft_on_empty_reply);
     });
 
     const status = combineStatus(autosave.status, undoAutosave.status);
@@ -148,12 +159,12 @@ export default function ProfileSettingsPage() {
             <TimezonesSection />
 
             <Section
-                eyebrow="Undo send"
-                description="Outgoing emails wait this long before sending so you can cancel them from the top bar."
+                eyebrow="Sending and replies"
+                description="These preferences apply to you across all your workspaces."
             >
                 <Row
                     label="Undo window"
-                    description="Between 5 and 120 seconds. Applies to instant sends from the composer and replies."
+                    description="Instant sends and replies wait 5 to 120 seconds so you can cancel from the top bar."
                 >
                     <NumberInput
                         value={undoSeconds}
@@ -165,6 +176,14 @@ export default function ProfileSettingsPage() {
                         className="w-[150px]"
                     />
                 </Row>
+                {canAI && (
+                    <ToggleRow
+                        label={`Draft an empty reply with ${shortcutLabel("mod+J")}`}
+                        description={`Start an AI draft from the thread immediately. When the reply contains text, the shortcut still opens the AI menu.${metered ? " Normal AI charges apply." : ""}`}
+                        checked={draftOnEmpty}
+                        onChange={setDraftOnEmpty}
+                    />
+                )}
             </Section>
 
             <Section

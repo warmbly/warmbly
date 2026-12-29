@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Six code boxes backed by one invisible text field, so iOS one-time-code
 /// autofill (from Mail/Messages) fills the whole row in a single tap.
+/// VoiceOver meets one code field that says how far along it is, never the digits.
 struct OTPCodeField: View {
     @Binding var code: String
     var boxCount: Int = 6
@@ -11,10 +12,12 @@ struct OTPCodeField: View {
 
     var body: some View {
         ZStack {
-            TextField("", text: $code)
+            TextField("Verification code", text: $code)
                 .keyboardType(.numberPad)
                 .textContentType(.oneTimeCode)
                 .focused($focused)
+                .foregroundStyle(.clear)
+                .tint(.clear)
                 .opacity(0.02)
                 .allowsHitTesting(false)
                 .onChange(of: code) { _, newValue in
@@ -22,6 +25,9 @@ struct OTPCodeField: View {
                     if digits != newValue { code = digits }
                     if digits.count == boxCount { onComplete(digits) }
                 }
+                .accessibilityLabel("Verification code")
+                .accessibilityValue(progress)
+                .accessibilityHint("Enter the \(boxCount)-digit code. It can fill in from Mail or Messages.")
 
             HStack(spacing: 7) {
                 ForEach(0 ..< boxCount, id: \.self) { index in
@@ -29,10 +35,17 @@ struct OTPCodeField: View {
                 }
             }
             .frame(maxWidth: .infinity)
+            // The boxes only draw what the field holds; the field is the one element VoiceOver reads.
+            .accessibilityHidden(true)
         }
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
         .onAppear { focused = true }
+    }
+
+    /// How many digits are in, without reading them out.
+    private var progress: String {
+        code.isEmpty ? "Empty, \(boxCount) digits" : "\(code.count) of \(boxCount) digits entered"
     }
 
     private func box(at index: Int) -> some View {
@@ -42,7 +55,10 @@ struct OTPCodeField: View {
 
         return Text(char)
             .font(.system(size: 27, weight: .semibold, design: .monospaced))
-            .frame(width: 50, height: 62)
+            .minimumScaleFactor(0.6)
+            // Narrows on a small or landscape screen; full size wherever it fits.
+            .frame(minWidth: 34, maxWidth: 50)
+            .frame(height: 62)
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
             .overlay(
                 RoundedRectangle(cornerRadius: 14)

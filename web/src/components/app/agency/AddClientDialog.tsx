@@ -6,7 +6,8 @@ import { BuildingIcon, Loader2Icon } from "lucide-react";
 import toast from "react-hot-toast/headless";
 import { FieldError, Label, TextInput } from "@/components/ui/field";
 import { useAppStore } from "@/stores";
-import { useAttachAgencyClient, useCreateAgencyClient } from "@/lib/api/hooks/app/agency/useAgency";
+import { useNavigate } from "@tanstack/react-router";
+import { useAttachAgencyClient, useCreateAgencyClient, useCurrentAgency } from "@/lib/api/hooks/app/agency/useAgency";
 import type { AgencyClient } from "@/lib/api/models/app/agency/Agency";
 import { WORKSPACE_NAME_MAX, nameError, normalizeName } from "@/lib/displayName";
 import { browserTimezone } from "@/lib/timezone";
@@ -35,6 +36,9 @@ export function AddClientDialog({
     const organizations = useAppStore((s) => s.organizations);
     const create = useCreateAgencyClient(agencyId);
     const attach = useAttachAgencyClient(agencyId);
+    const { agency } = useCurrentAgency();
+    const navigate = useNavigate();
+    const needsPlan = agency?.id === agencyId && agency.can_add_clients === false;
 
     React.useEffect(() => {
         if (!open) {
@@ -72,6 +76,40 @@ export function AddClientDialog({
         } catch {
             /* surfaced by toast.promise */
         }
+    }
+
+    if (needsPlan) {
+        return (
+            <AgencyDialog
+                open={open}
+                onClose={onClose}
+                eyebrow="Add"
+                title="Client"
+                icon={<BuildingIcon className="w-3 h-3" />}
+                footer={
+                    <>
+                        <button type="button" onClick={onClose} className={cn("ml-auto", ghostBtn)}>
+                            Cancel
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                onClose();
+                                void navigate({ to: "/app/agency/billing" });
+                            }}
+                            className={primaryBtn}
+                        >
+                            Choose a plan
+                        </button>
+                    </>
+                }
+            >
+                <p className="px-4 py-4 text-[12.5px] text-slate-600 leading-relaxed">
+                    Client workspaces run on the agency's plan, so choose one before adding clients. Agency plans have no
+                    free trial.
+                </p>
+            </AgencyDialog>
+        );
     }
 
     return (
@@ -168,7 +206,8 @@ export function AddClientDialog({
                             </div>
                             <p className="text-[11px] text-slate-400 leading-relaxed pt-2">
                                 The workspace keeps its data and members. Its plan comes from the agency from now on, so a
-                                workspace paying for its own plan has to cancel it first.
+                                workspace paying for its own plan has to cancel it first, and one on its own free trial stays
+                                separate.
                             </p>
                         </div>
                     )}

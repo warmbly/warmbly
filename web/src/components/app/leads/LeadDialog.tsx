@@ -14,7 +14,7 @@ export default function LeadDialog({
     width = 520,
 }: {
     open: boolean;
-    onClose: () => void;
+    onClose: (() => void) | undefined;
     icon: React.ReactNode;
     eyebrow: string;
     title: string;
@@ -23,7 +23,7 @@ export default function LeadDialog({
     width?: number;
 }) {
     useEffect(() => {
-        if (!open) return;
+        if (!open || !onClose) return;
         const key = (e: KeyboardEvent) => {
             if (e.key !== "Escape") return;
             if (document.querySelector("[data-floating]") || document.querySelector('[role="alertdialog"]')) return;
@@ -65,9 +65,10 @@ export default function LeadDialog({
                             <span className="text-[12.5px] text-slate-900 font-medium truncate">{title}</span>
                             <button
                                 type="button"
+                                disabled={!onClose}
                                 onClick={onClose}
                                 aria-label="Close"
-                                className="ml-auto size-7 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 inline-flex items-center justify-center transition-colors"
+                                className="ml-auto size-7 rounded-md text-slate-500 enabled:hover:text-slate-900 enabled:hover:bg-slate-100 disabled:opacity-50 inline-flex items-center justify-center transition-colors"
                             >
                                 <XIcon className="w-3.5 h-3.5" />
                             </button>

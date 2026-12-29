@@ -75,8 +75,22 @@ func (s *Service) apply(ctx context.Context, ev graphkit.Event) error {
 	if ev.AccountExternalID == nil {
 		return nil
 	}
+	linked := strings.HasPrefix(ev.Type, "mailbox_link.") || strings.HasPrefix(ev.Type, "linked_mailbox.")
 	orgID, err := uuid.Parse(*ev.AccountExternalID)
 	if err != nil {
+		org, _, ok := graphkit.ParseMailboxAccount(*ev.AccountExternalID)
+		if !linked || !ok {
+			return nil
+		}
+		orgID = org
+	}
+	if linked {
+		s.mu.Lock()
+		l := s.linked
+		s.mu.Unlock()
+		if l != nil {
+			return l.ApplyLinkedEvent(ctx, orgID, ev)
+		}
 		return nil
 	}
 	if strings.HasPrefix(ev.Type, "social.") {
@@ -153,7 +167,7 @@ func (s *Service) domainNoticeFor(ctx context.Context, typ string, row *models.S
 	switch typ {
 	case graphkit.EventDomainVerificationRequired:
 		v := d.RegistrantVerification
-		if v == nil || v.Status != "pending" {
+		if v == nil || v.Status != "pending" || v.Automatic {
 			return
 		}
 		by := ""
@@ -196,7 +210,7 @@ func (s *Service) domainNoticeFor(ctx context.Context, typ string, row *models.S
 // Reconcile is one reconciler pass.
 func (s *Service) Reconcile(ctx context.Context) error {
 	var errs []error
-	errs = append(errs, s.drainEvents(ctx), s.refreshOpenOrders(ctx), s.recoverOrders(ctx), s.retryConnects(ctx), s.retireEnded(ctx), s.setupTrackingDue(ctx),
+	errs = append(errs, s.reconcileResumes(ctx), s.drainEvents(ctx), s.refreshOpenOrders(ctx), s.recoverOrders(ctx), s.retryConnects(ctx), s.retireEnded(ctx), s.setupTrackingDue(ctx),
 		s.retryPhotos(ctx), s.sweepPhotos(ctx), s.retrySignatures(ctx), s.reconcileSocial(ctx))
 	return errors.Join(errs...)
 }

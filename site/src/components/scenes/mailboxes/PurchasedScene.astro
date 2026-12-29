@@ -2,7 +2,7 @@
 import ScaledStage from '../../ScaledStage.astro';
 import Glyph from '../Glyph.astro';
 import { WINDOW, FLOAT, EYEBROW } from '../../../lib/scene';
-import { MAILBOX_PRICE } from '../../../lib/addons';
+import { MAILBOX_INCREASE, MAILBOX_PRICE } from '../../../lib/addons';
 
 /**
  * After the order: the Purchased tab of Domains
@@ -61,7 +61,7 @@ const domains: { name: string; boxes: number; provider: 'google' | 'microsoft'; 
         <span class="text-[12.5px] font-medium text-slate-900">Google Workspace · ${MAILBOX_PRICE}/mo</span>
         <span class="inline-flex h-[18px] items-center gap-1 rounded-full border border-sky-100 bg-sky-50 px-1.5 text-[10.5px] font-medium text-sky-700"><Glyph name="shieldCheck" size={10} />Admin</span>
       </div>
-      <p class="mt-1.5 text-[11.5px] leading-snug text-slate-500">Bought through Warmbly. Paid through Jan 8. Next charge Jan 3 with your other mailboxes.</p>
+      <p class="mt-1.5 text-[11.5px] leading-snug text-slate-500">Bought through Warmbly. Paid through Jan 8. Next charge Jan 3. After the first year, ${MAILBOX_PRICE + MAILBOX_INCREASE}/mo.</p>
       <div class="mt-3 flex flex-wrap items-center gap-1.5">
         <span class="inline-flex h-7 items-center rounded-md border border-slate-200 px-2.5 text-[12px] font-medium text-slate-700">Admin sign-in</span>
         <span class="inline-flex h-7 items-center px-1.5 text-[12px] font-medium text-red-600">Cancel at period end…</span>

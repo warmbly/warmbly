@@ -4,9 +4,11 @@ defmodule RealtimeWeb.AdminChannelTest do
   alias RealtimeWeb.AdminChannel
   alias Realtime.Test.AuthRepo
 
+  @view_campaigns 512
+
   setup do
     start_supervised!(AuthRepo)
-    AuthRepo.respond_with(fn _sql, _params -> {:ok, %{rows: [[1]]}} end)
+    AuthRepo.respond_with(fn _sql, _params -> {:ok, %{rows: [[@view_campaigns]]}} end)
     :ok
   end
 

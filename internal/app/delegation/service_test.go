@@ -78,6 +78,23 @@ func (m *memGrants) SetStatus(_ context.Context, id uuid.UUID, status, last stri
 	}
 	return nil
 }
+func (m *memGrants) AddDomains(_ context.Context, id uuid.UUID, domains []string) (bool, error) {
+	g, ok := m.grants[id]
+	if !ok || !g.CoversTenant || g.Status != "active" {
+		return false, nil
+	}
+	g.Domains = append(append([]string(nil), g.Domains...), domains...)
+	return true, nil
+}
+func (m *memGrants) Reapprove(_ context.Context, g *models.DomainGrant) (bool, error) {
+	e, ok := m.grants[g.ID]
+	if !ok || e.OrganizationID != g.OrganizationID || e.Tenant != g.Tenant {
+		return false, nil
+	}
+	e.Domains, e.Status, e.CoversTenant = g.Domains, "active", true
+	return true, nil
+}
+func (m *memGrants) SettleCoverage(context.Context) error { return nil }
 func (m *memGrants) Delete(_ context.Context, org, id uuid.UUID) ([]uuid.UUID, error) {
 	delete(m.grants, id)
 	return nil, nil
@@ -108,9 +125,9 @@ type fakeMailboxes struct {
 	reactivated []uuid.UUID
 }
 
-func (f *fakeMailboxes) ConnectDelegated(_ context.Context, _ string, _ *uuid.UUID, d models.NewDelegatedAccount) (*models.Email, *errx.Error) {
+func (f *fakeMailboxes) ConnectDelegated(_ context.Context, _ string, _ *uuid.UUID, d models.NewDelegatedAccount) (*models.Email, bool, *errx.Error) {
 	f.connected = append(f.connected, d)
-	return &models.Email{ID: uuid.New(), Email: d.Email, Provider: string(d.Provider)}, nil
+	return &models.Email{ID: uuid.New(), Email: d.Email, Provider: string(d.Provider)}, false, nil
 }
 func (f *fakeMailboxes) ReactivateDelegated(_ context.Context, id uuid.UUID) (*models.Email, *errx.Error) {
 	f.reactivated = append(f.reactivated, id)
@@ -350,7 +367,7 @@ func TestGrantOriginBoundToUnconsumedState(t *testing.T) {
 	if xerr != nil {
 		t.Fatal(xerr)
 	}
-	_, ms, xerr := s.StartMicrosoft(ctx, org, user)
+	_, ms, xerr := s.StartMicrosoft(ctx, org, user, nil)
 	if xerr != nil {
 		t.Fatal(xerr)
 	}
@@ -434,7 +451,7 @@ func TestNewGoogleGrantsAreRetired(t *testing.T) {
 	if _, xerr := s.FinishGoogle(context.Background(), org, user, GoogleFinish{Domain: "acme.io", AdminEmail: "admin" + "@acme.io"}); xerr == nil || xerr.Identifier != ErrIDGoogleRetired {
 		t.Fatalf("finish on a new domain = %v", xerr)
 	}
-	if _, _, xerr := s.StartMicrosoft(context.Background(), org, user); xerr != nil {
+	if _, _, xerr := s.StartMicrosoft(context.Background(), org, user, nil); xerr != nil {
 		t.Fatalf("microsoft consent = %v", xerr)
 	}
 }
@@ -547,17 +564,17 @@ func TestGoogleConnectStoresADelegatedMailbox(t *testing.T) {
 	s, p, _, mb, _ := newTestService(t)
 	org := uuid.New()
 	g := googleGrant(t, s, p, org, uuid.New())
-	if _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "alex@acme.io", ""); xerr != nil {
+	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), models.NewDelegatedAccount{GrantID: g.ID, Email: "alex@acme.io"}); xerr != nil {
 		t.Fatal(xerr)
 	}
 	d := mb.connected[0]
 	if d.Provider != models.InboxProviderGoogle || d.Subject != "alex@acme.io" || d.GrantID != g.ID || d.MailHost != "google_workspace" {
 		t.Fatalf("connected = %+v", d)
 	}
-	if _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "x@elsewhere.io", ""); xerr == nil || xerr.Identifier != ErrIDNotCovered {
+	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), models.NewDelegatedAccount{GrantID: g.ID, Email: "x@elsewhere.io"}); xerr == nil || xerr.Identifier != ErrIDNotCovered {
 		t.Fatalf("an uncovered domain = %v", xerr)
 	}
-	if _, xerr := s.Connect(context.Background(), uuid.New(), uuid.NewString(), g.ID, "alex@acme.io", ""); xerr == nil {
+	if _, _, xerr := s.Connect(context.Background(), uuid.New(), uuid.NewString(), models.NewDelegatedAccount{GrantID: g.ID, Email: "alex@acme.io"}); xerr == nil {
 		t.Fatal("another workspace used the grant")
 	}
 }
@@ -565,7 +582,7 @@ func TestGoogleConnectStoresADelegatedMailbox(t *testing.T) {
 func microsoftGrant(t *testing.T, s *Service, p *fakeProviders, org uuid.UUID) *models.DomainGrant {
 	t.Helper()
 	user := uuid.New()
-	u, state, xerr := s.StartMicrosoft(context.Background(), org, user)
+	u, state, xerr := s.StartMicrosoft(context.Background(), org, user, nil)
 	if xerr != nil || stateOf(u) != state || !strings.Contains(u, "/organizations/v2.0/adminconsent?") || !strings.Contains(u, "scope=https%3A%2F%2Fgraph.microsoft.com%2F.default") || strings.Contains(u, "prompt=") {
 		t.Fatalf("start = %s, %v", u, xerr)
 	}
@@ -588,16 +605,16 @@ func TestMicrosoftTenantComesFromTheConsentToken(t *testing.T) {
 	if g.Tenant != "11111111-1111-1111-1111-111111111111" || strings.Join(g.Domains, ",") != "contoso.com,contoso.onmicrosoft.com" {
 		t.Fatalf("grant = %+v (a guest's domain must not be added)", g)
 	}
-	_, state, _ := s.StartMicrosoft(context.Background(), org, user)
+	_, state, _ := s.StartMicrosoft(context.Background(), org, user, nil)
 	if _, xerr := s.FinishMicrosoft(context.Background(), uuid.New(), user, state, "code"); xerr == nil || xerr.Identifier != ErrIDState {
 		t.Fatalf("another workspace finished the consent: %v", xerr)
 	}
-	_, state, _ = s.StartMicrosoft(context.Background(), org, user)
+	_, state, _ = s.StartMicrosoft(context.Background(), org, user, nil)
 	p.consentTenant = "22222222-2222-2222-2222-222222222222"
 	if _, xerr := s.FinishMicrosoft(context.Background(), org, user, state, "code"); xerr == nil || xerr.Identifier != ErrIDMicrosoftConsent {
 		t.Fatalf("a tenant that did not consent = %v", xerr)
 	}
-	_, state, _ = s.StartMicrosoft(context.Background(), org, user)
+	_, state, _ = s.StartMicrosoft(context.Background(), org, user, nil)
 	if _, xerr := s.FinishMicrosoft(context.Background(), org, user, state, ""); xerr == nil {
 		t.Fatal("a finish with no code was accepted")
 	}
@@ -607,10 +624,10 @@ func TestMicrosoftConnectResolvesTheGraphUser(t *testing.T) {
 	s, p, _, mb, _ := newTestService(t)
 	org := uuid.New()
 	g := microsoftGrant(t, s, p, org)
-	if _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "sam@contoso.com", ""); xerr != nil {
+	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), models.NewDelegatedAccount{GrantID: g.ID, Email: "sam@contoso.com"}); xerr != nil {
 		t.Fatal(xerr)
 	}
-	if _, xerr := s.Connect(context.Background(), org, uuid.NewString(), g.ID, "sales@contoso.com", ""); xerr != nil {
+	if _, _, xerr := s.Connect(context.Background(), org, uuid.NewString(), models.NewDelegatedAccount{GrantID: g.ID, Email: "sales@contoso.com"}); xerr != nil {
 		t.Fatal(xerr)
 	}
 	if mb.connected[0].Subject != "u-1" || mb.connected[1].Subject != "u-2" || mb.connected[0].Name != "Sam" {
@@ -703,7 +720,7 @@ func TestMicrosoftGrantNeedsAnAdministratorsSignin(t *testing.T) {
 	p.consentTenant = "11111111-1111-1111-1111-111111111111"
 	for _, roles := range [][]any{{}, {"b79fbf4d-3ef9-4689-8143-76b194e85509"}, {"9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3"}} {
 		p.consentRoles = roles
-		_, state, _ := s.StartMicrosoft(context.Background(), org, user)
+		_, state, _ := s.StartMicrosoft(context.Background(), org, user, nil)
 		if _, xerr := s.FinishMicrosoft(context.Background(), org, user, state, "code"); xerr == nil || xerr.Identifier != ErrIDProof {
 			t.Fatalf("roles %v recorded a grant: %v", roles, xerr)
 		}
@@ -712,7 +729,7 @@ func TestMicrosoftGrantNeedsAnAdministratorsSignin(t *testing.T) {
 		t.Fatal("a refused consent left a grant behind")
 	}
 	p.consentRoles = []any{"E8611AB8-C189-46E8-94E1-60213AB1F814"}
-	_, state, _ := s.StartMicrosoft(context.Background(), org, user)
+	_, state, _ := s.StartMicrosoft(context.Background(), org, user, nil)
 	if _, xerr := s.FinishMicrosoft(context.Background(), org, user, state, "code"); xerr != nil {
 		t.Fatalf("a Privileged Role Administrator was refused: %v", xerr)
 	}
@@ -723,7 +740,7 @@ func TestMicrosoftAdminRoleReadFromTheGraphToken(t *testing.T) {
 	org, user := uuid.New(), uuid.New()
 	p.consentTenant, p.rolesInGraph = "11111111-1111-1111-1111-111111111111", true
 	p.graphTenant = "22222222-2222-2222-2222-222222222222"
-	_, state, _ := s.StartMicrosoft(context.Background(), org, user)
+	_, state, _ := s.StartMicrosoft(context.Background(), org, user, nil)
 	if _, xerr := s.FinishMicrosoft(context.Background(), org, user, state, "code"); xerr == nil || xerr.Identifier != ErrIDProof {
 		t.Fatalf("roles from another tenant's token were accepted: %v", xerr)
 	}
@@ -731,7 +748,7 @@ func TestMicrosoftAdminRoleReadFromTheGraphToken(t *testing.T) {
 		t.Fatal("a refused consent left a grant behind")
 	}
 	p.graphTenant = ""
-	_, state, _ = s.StartMicrosoft(context.Background(), org, user)
+	_, state, _ = s.StartMicrosoft(context.Background(), org, user, nil)
 	if _, xerr := s.FinishMicrosoft(context.Background(), org, user, state, "code"); xerr != nil {
 		t.Fatalf("an administrator whose ID token lists no roles was refused: %v", xerr)
 	}
@@ -759,7 +776,7 @@ func TestSigninsRequirePKCEAndNonce(t *testing.T) {
 	if _, xerr := s.FinishGoogle(context.Background(), org, user, GoogleFinish{State: start.State, Code: "code"}); xerr == nil || xerr.Identifier != ErrIDState {
 		t.Fatalf("a google ID token with another nonce = %v", xerr)
 	}
-	_, state, _ := s.StartMicrosoft(context.Background(), org, user)
+	_, state, _ := s.StartMicrosoft(context.Background(), org, user, nil)
 	p.consentTenant = "11111111-1111-1111-1111-111111111111"
 	if _, xerr := s.FinishMicrosoft(context.Background(), org, user, state, "code"); xerr == nil || xerr.Identifier != ErrIDMicrosoftConsent {
 		t.Fatalf("a microsoft ID token with another nonce = %v", xerr)

@@ -210,6 +210,7 @@ func TestRunMessagePreservesCompletedActionsWhenFinalResponseFails(t *testing.T)
 						"function": map[string]string{"name": tool, "arguments": `{}`},
 					}}
 				} else if failure == "provider_error" {
+					w.Header().Set("Retry-After", "0")
 					w.WriteHeader(http.StatusBadGateway)
 					_, _ = w.Write([]byte(`{"error":{"message":"fixture upstream unavailable"}}`))
 					return
@@ -239,7 +240,12 @@ func TestRunMessagePreservesCompletedActionsWhenFinalResponseFails(t *testing.T)
 			if xerr := svc.RunMessage(context.Background(), inv, repo.session.ID, "message-1", "Update the contact and inspect sending", "", "", func(ev StreamEvent) { last = ev }); xerr != nil {
 				t.Fatal(xerr)
 			}
-			if requests != 20 || writes != 1 || last.Type != evError {
+			// The provider client sends a refused final request twice more before the agent sees the error.
+			wantRequests := 20
+			if failure == "provider_error" {
+				wantRequests = 22
+			}
+			if requests != wantRequests || writes != 1 || last.Type != evError {
 				t.Fatalf("requests=%d writes=%d last=%+v", requests, writes, last)
 			}
 			turns, _, xerr := svc.Transcript(context.Background(), inv, repo.session.ID)

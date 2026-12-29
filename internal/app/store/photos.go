@@ -265,7 +265,7 @@ func (s *Service) SetMailboxPhoto(ctx context.Context, orgID, id, photoID uuid.U
 		return nil, err
 	}
 	s.publishMailbox(ctx, m)
-	out := mailboxView(m, s.unplanned(ctx, orgID))
+	out := s.mailboxView(m, s.unplanned(ctx, orgID))
 	return &out, nil
 }
 

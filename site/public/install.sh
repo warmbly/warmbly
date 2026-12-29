@@ -580,13 +580,16 @@ choose() {
     # so the legend has to be counted rather than printed once above.
     _rows=$((_count * 2 + 1))
     _half=$(((_count + 1) / 2))
+    # Plain terminals must not count literal cursor codes against the menu width.
+    _erase=${ESC:+"${ESC}[2K"}
+    _up=${ESC:+"${ESC}[${_rows}A"}
 
     _sel=$_default
     _g=0
     printf '%b' "$HIDE"
     _first=1
     while :; do
-        [ "$_first" = 1 ] || printf '%b' "${ESC}[${_rows}A"
+        [ "$_first" = 1 ] || printf '%b' "$_up"
         _first=0
         _i=1
         for _opt in "$@"; do
@@ -594,13 +597,13 @@ choose() {
             _hint=${_opt#*|}
             [ "$_hint" = "$_opt" ] && _hint=""
             [ -n "$_hint" ] && _hint=$(fit "$_hint" $((COLS - 8)))
-            printf '%b' "${ESC}[2K"
+            printf '%b' "$_erase"
             if [ "$_i" = "$_sel" ]; then
                 out "  ${SKY}❯${R} ${B}${WHITE}${_label}${R}"
             else
                 out "    ${GREY}${_label}${R}"
             fi
-            printf '%b' "${ESC}[2K"
+            printf '%b' "$_erase"
             if [ -n "$_hint" ]; then
                 out "      ${DIM}${_hint}${R}"
             else
@@ -608,7 +611,7 @@ choose() {
             fi
             _i=$((_i + 1))
         done
-        printf '%b' "${ESC}[2K"
+        printf '%b' "$_erase"
         out "  $MENU_HINT"
 
         raw_on
@@ -647,14 +650,15 @@ choose() {
         [ "$_i" = "$CHOICE" ] && _chosen=${_opt%%|*}
         _i=$((_i + 1))
     done
-    printf '%b' "${ESC}[${_rows}A"
-    _i=0
-    while [ "$_i" -lt "$_rows" ]; do
-        printf '%b
-' "${ESC}[2K"
-        _i=$((_i + 1))
-    done
-    printf '%b' "${ESC}[${_rows}A"
+    if [ -n "$_up" ]; then
+        printf '%b' "$_up"
+        _i=0
+        while [ "$_i" -lt "$_rows" ]; do
+            printf '%b\n' "$_erase"
+            _i=$((_i + 1))
+        done
+        printf '%b' "$_up"
+    fi
     out "  ${GREEN}✓${R} ${WHITE}$(fit "$_chosen" $((COLS - 6)))${R}"
     say ""
 }
@@ -1753,9 +1757,7 @@ CADDYFILE
 # ─────────────────────────────────────────────────────────────────────────
 # Scheduled backups
 #
-# A backup that is only a pg_dump is not a restore: the bodies live in the blob
-# root and the ciphertext in the database is opened by keys in .env. The bundle
-# `warmblyctl backup` writes holds all three, and this is the timer that runs it.
+# Recovery needs the database, files and the keys in .env.
 # ─────────────────────────────────────────────────────────────────────────
 
 render_backup_script() {
@@ -2125,7 +2127,7 @@ wiz_storage() {
         EXTERNAL_REDIS=$ANSWER
 
         say ""
-        out "  ${WHITE}Where do message bodies, attachments and avatars go?${R}"
+        out "  ${WHITE}Where do attachments, avatars and other files go?${R}"
         say ""
         _bdef=1; [ "$BLOBS" = "s3" ] && _bdef=2
         choose "$_bdef" \
@@ -2143,7 +2145,7 @@ wiz_storage() {
             say ""
             note "Filesystem blobs are local to this machine. A worker running on"
             note "another host writes to ITS OWN disk, so once you scale workers out"
-            note "this has to become S3-compatible storage or bodies go missing."
+            note "use S3-compatible storage so every worker can reach the files."
         fi
     fi
 }

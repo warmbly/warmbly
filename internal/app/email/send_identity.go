@@ -113,11 +113,25 @@ func importedSignature(html string) (*models.ImportedSignature, *errx.Error) {
 	if utf8.RuneCountInString(html) > config.SignatureHTMLMax {
 		return nil, errx.ErrEmailSignatureTooLarge
 	}
-	plain := strings.TrimSpace(mailhtml.ToText(html))
+	plain := tidySignatureText(mailhtml.ToText(html))
 	if r := []rune(plain); len(r) > config.SignaturePlainMax {
 		plain = string(r[:config.SignaturePlainMax])
 	}
 	return &models.ImportedSignature{HTML: html, Plain: plain}, nil
+}
+
+// tidySignatureText trims every line and keeps at most one blank line in a row,
+// so the indentation of a table signature does not become a stack of them.
+func tidySignatureText(text string) string {
+	var out []string
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" && (len(out) == 0 || out[len(out)-1] == "") {
+			continue
+		}
+		out = append(out, line)
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
 // GetSendIdentity reports the mailbox's stored sending identity. Read-only: it

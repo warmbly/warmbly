@@ -76,6 +76,7 @@ func (v *orgVoicePreamble) VoiceInstructions(ctx context.Context, orgID uuid.UUI
 			vc.ProductDescription = org.ProductDescription
 			vc.ICPNotes = org.ICPNotes
 			vc.VoiceProfile = org.VoiceProfile
+			vc.Language = org.AILanguage
 		}
 	}
 	return generation.BuildAgentVoiceRules(vc)
@@ -231,10 +232,22 @@ func (s *service) CreateSession(ctx context.Context, orgID, userID uuid.UUID, pa
 }
 
 func (s *service) ListSessions(ctx context.Context, orgID, userID uuid.UUID, limit int, beforeCreatedAt time.Time, beforeID uuid.UUID) ([]models.AgentSession, error) {
+	var sessions []models.AgentSession
+	var err error
 	if s.sharedHistory(ctx, orgID) {
-		return s.repo.ListSessionsOrg(ctx, orgID, limit, beforeCreatedAt, beforeID)
+		sessions, err = s.repo.ListSessionsOrg(ctx, orgID, limit, beforeCreatedAt, beforeID)
+	} else {
+		sessions, err = s.repo.ListSessions(ctx, orgID, userID, limit, beforeCreatedAt, beforeID)
 	}
-	return s.repo.ListSessions(ctx, orgID, userID, limit, beforeCreatedAt, beforeID)
+	// A quoted inbox message is read only through the transcript, which checks the reader's unibox access.
+	for i := range sessions {
+		if p := sessions[i].Context.Pending; p != nil && p.Preview != nil {
+			pv := *p.Preview
+			pv.Quoted, pv.QuotedHTML = "", ""
+			p.Preview = &pv
+		}
+	}
+	return sessions, err
 }
 
 func (s *service) GetSession(ctx context.Context, orgID, userID, sessionID uuid.UUID) (*models.AgentSession, error) {
@@ -306,6 +319,12 @@ func (s *service) Transcript(ctx context.Context, inv aitools.Invocation, sessio
 			p.Arguments, p.ArgumentsTruncated = canonicalArgs(p.Args)
 		}
 		p.AlwaysAllowOffered = s.alwaysAllowOffered(inv, p.ToolName, p.Risk)
+		// A quoted inbox message is shown only to a reader who can open it in the unibox now, its owner included.
+		if p.Preview != nil && !canReadUnibox(inv) {
+			pv := *p.Preview
+			pv.Quoted, pv.QuotedHTML = "", ""
+			p.Preview = &pv
+		}
 		pending = &p
 	}
 	return hydrateTranscript(msgs), pending, nil
@@ -445,6 +464,15 @@ func (s *service) Resume(ctx context.Context, inv aitools.Invocation, sessionID 
 	}
 	baseline := len(genMsgs)
 
+	if decision != "deny" {
+		if err := s.registry.BindPolicy(ctx, &inv); err != nil {
+			return errx.New(errx.ServiceUnavailable, err.Error())
+		}
+		if inv.Policy.Paused {
+			return errx.New(errx.Forbidden, "Agent actions are paused. Resume agents before approving this request.")
+		}
+	}
+
 	// The decision binds to one tool call, and only the caller that clears it runs it.
 	pending, cerr := s.repo.ClaimPendingTool(ctx, inv.OrgID, sessionID, toolCallID)
 	if cerr != nil {
@@ -457,7 +485,7 @@ func (s *service) Resume(ctx context.Context, inv aitools.Invocation, sessionID 
 
 	// A workspace policy is set only by a member who manages settings, and never for a tool that always asks.
 	if decision == "always_allow" {
-		if s.alwaysAllowOffered(inv, pending.ToolName, pending.Risk) {
+		if (inv.Policy.Mode == "" || inv.Policy.Mode == "legacy") && pending.AlwaysAllowOffered && s.alwaysAllowOffered(inv, pending.ToolName, pending.Risk) {
 			if perr := s.repo.SetToolPolicy(ctx, inv.OrgID, pending.ToolName, "always_allow", inv.UserID); perr == nil && s.audit != nil {
 				s.audit.LogAction(ctx, inv.OrgID, inv.UserID, models.AuditActionCreate, models.AuditEntityAIToolPolicy, nil, inv.IP, inv.UserAgent, nil, map[string]string{"tool": pending.ToolName})
 			}
@@ -477,6 +505,7 @@ func (s *service) Resume(ctx context.Context, inv aitools.Invocation, sessionID 
 		// Resolve the pending tool from the invocation's full tool set (static
 		// registry tools PLUS dynamic per-org tools like connected MCP servers),
 		// which registry.Call does not cover.
+		inv.Approved = true
 		out, eerr := s.executeTool(ctx, inv, pending.ToolName, pending.Args, emit)
 		if eerr != nil {
 			b, _ := json.Marshal(map[string]string{"error": eerr.Error()})
@@ -511,6 +540,10 @@ func (s *service) runLoop(ctx context.Context, inv aitools.Invocation, sess *mod
 	chargeCredits := !freeModel
 	sess.Context.FreeModel = freeModel
 
+	inv.Approved = false
+	if err := s.registry.BindPolicy(ctx, &inv); err != nil {
+		return errx.New(errx.ServiceUnavailable, err.Error())
+	}
 	policies, _ := s.repo.GetToolPolicies(ctx, inv.OrgID)
 	if strictApproval(ctx) {
 		policies = nil
@@ -597,7 +630,17 @@ func (s *service) runLoop(ctx context.Context, inv aitools.Invocation, sess *mod
 			return nil
 		},
 		Approve: func(ctx context.Context, tool generation.ToolDef, call generation.ToolCall) error {
-			if s.autoAllowed(policies, tool) {
+			if inv.Policy.Paused {
+				return errors.New("agent actions are paused in Settings > Workspace")
+			}
+			legacy := inv.Policy.Mode == "" || inv.Policy.Mode == "legacy"
+			if t, ok := s.registry.Get(call.Name); ok && !strictApproval(ctx) && !legacy && inv.Automatic(t) {
+				return nil
+			}
+			if legacy && inv.ViaDashboardSession && !inv.IsAPIKey && tool.Risk == generation.RiskWrite && tool.DirectWrite != nil && tool.DirectWrite(ctx, call.Args) {
+				return nil
+			}
+			if legacy && s.autoAllowed(policies, tool) {
 				return nil
 			}
 			p := &models.PendingAgentTool{
@@ -608,7 +651,11 @@ func (s *service) runLoop(ctx context.Context, inv aitools.Invocation, sess *mod
 				Args:       call.Args,
 			}
 			// A send shows its resolved sender and recipients, and runs with exactly those.
-			if preview, pinned, perr := s.registry.PreviewSend(ctx, inv, call.Name, call.Args); perr == nil && preview != nil {
+			preview, pinned, perr := s.registry.PreviewSend(ctx, inv, call.Name, call.Args)
+			if perr != nil {
+				return perr
+			}
+			if preview != nil {
 				p.Preview = preview
 				if len(pinned) > 0 {
 					p.Args = pinned
@@ -616,7 +663,7 @@ func (s *service) runLoop(ctx context.Context, inv aitools.Invocation, sess *mod
 			}
 			p.ArgsSummary = summarizeArgs(p.Args)
 			p.Arguments, p.ArgumentsTruncated = canonicalArgs(p.Args)
-			p.AlwaysAllowOffered = s.alwaysAllowOffered(inv, call.Name, string(tool.Risk))
+			p.AlwaysAllowOffered = legacy && s.alwaysAllowOffered(inv, call.Name, string(tool.Risk))
 			sess.Context.Pending = p
 			emit(StreamEvent{
 				Type: evApproval, Tool: call.Name, Risk: p.Risk, ToolCallID: call.ID,
@@ -892,8 +939,8 @@ func (s *service) systemPrompt(sess *models.AgentSession, voiceBlock, skillsBloc
 	b.WriteString(`You are Remie, Warmbly's in-product AI assistant. You help the user manage their cold email outreach: mailboxes, warmup, contacts, campaigns, the unified inbox, CRM, and automations. Use the available tools to look things up and take actions; anything the user can do in Warmbly, you can reach through a dedicated tool or the API tools. Be concise and specific.
 
 Rules:
-- Read tools run automatically. Write actions (creating or changing data) require the user's approval, which the product handles for you; just call the tool and it will be gated.
-- Never claim you sent an email. You can draft replies, but the user always sends.
+- Check workspace_context and get_agent_permissions before acting. Load relevant playbooks with load_skill. Never bypass a blocked operation. Ask in chat when the target, intent or cost is unclear. Only send, spend, disconnect, delete or start warmup when requested. Warmbly handles approval when required.
+- Distinguish drafts, requests waiting for approval, queued work and completed sends. Only report sending when the tool confirms it.
 - When you create a draft campaign or automation, tell the user it is a draft and give them the link to open it.
 - If a tool returns an error, explain it plainly and suggest a next step.
 - Ask before you guess: when the user asks you to write or draft something (an email, campaign copy, a reply) and the purpose, audience, or key detail is genuinely unclear from the conversation and the tools, ask ONE short clarifying question first instead of inventing a generic draft. Look things up with your tools before asking; only ask what you cannot find out yourself. Once you have the answer, write without further back-and-forth.
@@ -1042,4 +1089,12 @@ func summarize(tool, result string) string {
 		}
 	}
 	return truncateRunesTitle(result, 120)
+}
+
+// canReadUnibox reports whether the caller may read inbox messages.
+func canReadUnibox(inv aitools.Invocation) bool {
+	if inv.IsAPIKey {
+		return models.HasAPIPermission(inv.APIPerms, models.APIPermReadUnibox) && (!inv.ActsForMember || inv.OrgPerms.HasPermission(models.PermAccessUnibox))
+	}
+	return inv.OrgPerms.HasPermission(models.PermAccessUnibox)
 }

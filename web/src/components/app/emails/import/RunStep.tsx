@@ -60,12 +60,21 @@ import {
     looksLikeGoogleAppPassword,
     plural,
 } from "./importFields";
-import { Banner, HostMark, Linkified, Pill, SectionLabel, StatCard } from "./parts";
+import { Banner, HostMark, Linkified, Pill, SectionLabel, StatCard, type StatAccent } from "./parts";
 import ProviderLogo from "@/components/app/emails/ProviderLogo";
 import RowFixEditor from "./RowFixEditor";
 import { SkeletonRows } from "./Discovering";
 
 const PAGE_SIZE = 25;
+
+const OUTCOMES: { status: ImportRowStatus; accent: StatAccent }[] = [
+    { status: "connected", accent: "emerald" },
+    { status: "updated", accent: "emerald" },
+    { status: "needs_signin", accent: "sky" },
+    { status: "skipped", accent: "slate" },
+    { status: "cancelled", accent: "slate" },
+    { status: "failed", accent: "red" },
+];
 
 interface Filter {
     status: ImportRowStatus | "";
@@ -170,7 +179,6 @@ export default function RunStep({
     const done = importDone(c);
     const total = data.total || done + c.queued + c.running;
     const frac = total > 0 ? done / total : 0;
-    const ok = c.connected + c.updated;
 
     // Which provider a row signs in with, when this deployment offers it one.
     const signInProvider = (row: ImportRow) => {
@@ -243,7 +251,7 @@ export default function RunStep({
               ? `Almost done: ${plural(signinWaiting, "mailbox needs", "mailboxes need")} sign-in`
               : authorizing > 0
                 ? `Almost done: ${plural(authorizing, "mailbox is", "mailboxes are")} being authorized`
-                : "All mailboxes imported";
+                : "Import complete";
 
     const page = rows.data;
     const pageIndex = cursors.length - 1;
@@ -290,35 +298,23 @@ export default function RunStep({
                     )}
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <StatCard
-                        label={c.updated > 0 ? "Connected / updated" : "Connected"}
-                        value={ok}
-                        accent="emerald"
-                        active={filter.status === "connected"}
-                        onClick={() => applyFilter({ status: filter.status === "connected" ? "" : "connected", cause: "" })}
-                    />
-                    <StatCard
-                        label={signinWaiting === 0 && authorizing > 0 ? "Authorizing" : "Needs sign-in"}
-                        value={c.needs_signin}
-                        accent={c.needs_signin > 0 ? "sky" : "slate"}
-                        active={filter.status === "needs_signin"}
-                        onClick={() => applyFilter({ status: filter.status === "needs_signin" ? "" : "needs_signin", cause: "" })}
-                    />
-                    <StatCard
-                        label="Skipped"
-                        value={c.skipped + c.cancelled}
-                        accent="slate"
-                        active={filter.status === "skipped"}
-                        onClick={() => applyFilter({ status: filter.status === "skipped" ? "" : "skipped", cause: "" })}
-                    />
-                    <StatCard
-                        label="Failed"
-                        value={c.failed}
-                        accent={c.failed > 0 ? "red" : "slate"}
-                        active={filter.status === "failed" && !filter.cause}
-                        onClick={() => applyFilter({ status: filter.status === "failed" && !filter.cause ? "" : "failed", cause: "" })}
-                    />
+                <div className="grid grid-cols-2 sm:grid-cols-none sm:grid-flow-col sm:auto-cols-fr gap-2">
+                    {OUTCOMES.map(({ status, accent }) => {
+                        const count = c[status];
+                        if (!count && (status === "updated" || status === "cancelled")) return null;
+                        const active = filter.status === status && !filter.cause;
+                        const authorizingOnly = status === "needs_signin" && signinWaiting === 0 && authorizing > 0;
+                        return (
+                            <StatCard
+                                key={status}
+                                label={authorizingOnly ? "Authorizing" : ROW_STATUS[status].label}
+                                value={count}
+                                accent={count > 0 ? accent : "slate"}
+                                active={active}
+                                onClick={() => applyFilter({ status: active ? "" : status, cause: "" })}
+                            />
+                        );
+                    })}
                 </div>
 
                 {dnsFollowUps > 0 && (
@@ -517,8 +513,24 @@ export default function RunStep({
                         </div>
                         {rows.isLoading ? (
                             <div className="px-3 py-6 text-center text-[11.5px] text-slate-400">Loading rows</div>
+                        ) : rows.isError && !page ? (
+                            <div role="alert" className="px-3 py-6 text-center text-[11.5px] text-red-700">
+                                Couldn’t load the rows.{" "}
+                                <button type="button" className="underline" onClick={() => void rows.refetch()}>
+                                    Try again
+                                </button>
+                            </div>
                         ) : !page || page.data.length === 0 ? (
-                            <div className="px-3 py-6 text-center text-[11.5px] text-slate-400">No rows here.</div>
+                            <div className="px-3 py-6 text-center text-[11.5px] text-slate-500">
+                                {filter.status === "connected" && !running && !c.connected && c.updated > 0 ? (
+                                    <>
+                                        No new mailboxes were added.{" "}
+                                        <button type="button" className="underline" onClick={() => applyFilter({ status: "updated", cause: "" })}>
+                                            Show updated mailboxes
+                                        </button>
+                                    </>
+                                ) : "No rows here."}
+                            </div>
                         ) : (
                             page.data.map((row) => {
                                 // A row the vendor is authorizing connects on its own; nothing on it to fix yet.
@@ -533,9 +545,9 @@ export default function RunStep({
                                         <div className="grid grid-cols-[40px_minmax(0,1fr)_auto] sm:grid-cols-[48px_minmax(0,1fr)_120px_minmax(0,1.2fr)_92px] gap-2 px-3 py-2 items-start">
                                             <span className="text-[11px] text-slate-500 font-mono pt-0.5">{row.line}</span>
                                             <div className="min-w-0">
-                                                <div className="flex items-center gap-1.5 min-w-0">
-                                                    <HostMark host={row.mail_host} className="size-5" />
-                                                    <span className="text-[12px] text-slate-800 truncate">{row.email || <span className="text-slate-300">no address</span>}</span>
+                                                <div className="flex items-start gap-1.5 min-w-0">
+                                                    <HostMark host={row.mail_host} className="size-5 shrink-0" />
+                                                    <span className="text-[12px] text-slate-800 wrap-anywhere">{row.email || <span className="text-slate-300">no address</span>}</span>
                                                 </div>
                                                 <div className="sm:hidden mt-1 flex items-center gap-1.5">
                                                     <Pill className={st.cls}>{st.label}</Pill>

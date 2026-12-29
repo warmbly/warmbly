@@ -6,7 +6,7 @@ description: Local operator recovery, remotely approved administrator diagnostic
 <Callout type="info" title="There are two CLIs. This is the administrator's one.">
 `warmblyctl` is for running an instance: accounts, health, recovery, backups. Local operator commands use the database inside the backend container. Remote administrator commands use a separately approved MFA session from your own machine, without database credentials.
 
-If you want to use the product from your terminal (campaigns, contacts, mailboxes, the inbox), you want [`warmbly`](/api/cli/): a signed-in, multi-host client you install on your own machine, with `warmbly auth login` instead of an exported key.
+If you want to use the product from your terminal (campaigns, contacts, mailboxes, the inbox), you want [`warmbly`](../api/cli.mdx): a signed-in, multi-host client you install on your own machine, with `warmbly auth login` instead of an exported key.
 </Callout>
 
 `warmblyctl` is the CLI for a Warmbly instance, with three deliberately separate trust models.
@@ -19,7 +19,7 @@ The [remote administrator commands](#remote-administrator-commands) use an indep
 
 The CLI never serves HTTP. The API commands are a client of the already-gated public API, which adds no new surface to your instance.
 
-Those API commands predate the [`warmbly` CLI](/api/cli/) and still work exactly as documented below. For day-to-day product work prefer `warmbly`: it signs in for you, holds a credential per host, prints tables rather than raw JSON, and runs on your laptop rather than inside a container.
+Those API commands predate the [`warmbly` CLI](../api/cli.mdx) and still work exactly as documented below. For day-to-day product work prefer `warmbly`: it signs in for you, holds a credential per host, prints tables rather than raw JSON, and runs on your laptop rather than inside a container.
 
 ## Running it
 
@@ -85,7 +85,7 @@ go build -o ./warmblyctl ./cmd/warmblyctl
 install -m 0755 ./warmblyctl "$HOME/.local/bin/warmblyctl"
 ```
 
-Create `$HOME/.local/bin` first if it does not exist. This is not the [`warmbly` installer](/api/cli/); that installer provides the separate public product CLI. Remote credential storage currently supports Linux, macOS and BSD on filesystems with verifiable POSIX ownership, modes and file locking. Windows and other unsupported platforms refuse remote storage rather than saving unprotected credentials.
+Create `$HOME/.local/bin` first if it does not exist. This is not the [`warmbly` installer](../api/cli.mdx); that installer provides the separate public product CLI. Remote credential storage currently supports Linux, macOS and BSD on filesystems with verifiable POSIX ownership, modes and file locking. Windows and other unsupported platforms refuse remote storage rather than saving unprotected credentials.
 
 Deploy the backend device-login routes and the administrator website's `/device` consent page first. An older backend can refuse the new routes without affecting any existing local operator or API-key commands. No database migration or `PRIMARY_DB` access is required by the remote client.
 
@@ -152,7 +152,7 @@ warmblyctl admin health monitoring --server laptop
 
 Run `--help` after a helper for its typed UUID, time, enum and limit filters. Logs also accept `--after`, `--before` (inclusive RFC3339) and `--mailbox-id`. Lists with pagination accept the exact `next_cursor` returned by that endpoint, not page numbers. Helpers reject invalid filters before accessing credentials. Additional existing filters are available through the catalog request command below.
 
-Keep AI diagnosis read-only: inspect availability, coverage, observation timestamps, dropped events, recent evidence and scope before concluding there is an outage. Empty or unavailable evidence is not proof of health. Node logs are the backend's allowlisted partial event history, not raw journals or provider conversations. Existing workers without an enrollment-bound log credential need an upgrade and authenticated re-enrollment. Rerun the existing join script with the same configuration directory and options; it reads the existing node UUID and preserves local overrides, without deleting the fleet node, moving mailboxes or manually copying secrets. The service restarts. Upgrade alone cannot securely exchange a fleet-wide broker credential for a node-owned identity. Until capture is received, evidence stays unavailable; there is no historical backfill. See [the upgrade procedure](/development/data-control/#upgrade-order-and-coverage).
+Keep AI diagnosis read-only: inspect availability, coverage, observation timestamps, dropped events, recent evidence and scope before concluding there is an outage. Empty or unavailable evidence is not proof of health. Node logs are the backend's allowlisted partial event history, not raw journals or provider conversations. Existing workers without an enrollment-bound log credential need an upgrade and authenticated re-enrollment. Rerun the existing join script with the same configuration directory and options; it reads the existing node UUID and preserves local overrides, without deleting the fleet node, moving mailboxes or manually copying secrets. The service restarts. Upgrade alone cannot securely exchange a fleet-wide broker credential for a node-owned identity. Until capture is received, evidence stays unavailable; there is no historical backfill. See [the upgrade procedure](./data-control.mdx#upgrade-order-and-coverage).
 
 Broker observations keep `commands` (this worker) separate from `results` (shared result consumer). Lag is committed-offset distance, not delivery success, throughput or proof that a particular worker is broken. Missing permissions, commits or dependencies remain explicitly unavailable. No command resets offsets.
 
@@ -245,7 +245,7 @@ Errors preserve safe server `code`, HTTP `status` and `request_id`, but never ra
 | `7` | Cancelled operation |
 | `8` | Missing write confirmation, missing replay-risk acknowledgement or unavailable catalog action |
 
-The [shared authentication reference](/api/authentication/) remains the backend contract. These CLI additions change neither admin permission bits nor organization API scopes.
+The [shared authentication reference](../api/authentication.mdx) remains the backend contract. These CLI additions change neither admin permission bits nor organization API scopes.
 
 ## The operator commands
 
@@ -274,6 +274,7 @@ The [shared authentication reference](/api/authentication/) remains the backend 
 | [`org list`](#org-list) | Lists the workspaces on this instance with their id, owner, and size |
 | [`org export`](#org-export) | Writes a whole workspace to a portable archive file |
 | [`org import`](#org-import) | Applies an archive to a workspace on this instance |
+| [`org repair-suppressions`](#org-repair-suppressions) | Counts suppression entries stored with a name around the address, and corrects them |
 | [`db load`](#db-load) | Shows what the database is busy with: connections by service, costliest queries, largest tables |
 
 `warmblyctl --help` lists them, and `warmblyctl <command> --help` prints one command's flags with an example. The [API commands](#the-api-commands) are further down, because they authenticate differently.
@@ -289,11 +290,11 @@ docker compose -p warmbly exec backend warmblyctl status
 | `--json` | off | Prints the state as JSON instead of prose, and always exits 0 |
 | `--quiet` | off | Prints only the checks, without the instance summary. Ignored with `--json` |
 
-It prints four blocks in this order: the instance state, the platform admins, how to get in, and the checks. A sample run is on [first run](/development/first-run/#checking-where-you-stand).
+It prints four blocks in this order: the instance state, the platform admins, how to get in, and the checks. A sample run is on [first run](./first-run.mdx#checking-where-you-stand).
 
 The **How to get in** block changes with the state. An unclaimed instance is told to print a setup link; a claimed one is given the recovery commands; an instance with no platform admin is told to promote an account.
 
-The **Checks** block holds the same findings the admin panel's Setup and health page shows. Every one of them is documented on [instance health](/development/instance-health/).
+The **Checks** block holds the same findings the admin panel's Setup and health page shows. Every one of them is documented on [instance health](./instance-health.mdx).
 
 `make doctor` is `warmblyctl status` for a compose install.
 
@@ -376,7 +377,7 @@ Open the URL the command printed, which is `APP_URL`, and sign in with the addre
 
 Nothing else stands in the way on a stock self-hosted instance:
 
-- **No emailed login code.** `AUTH_LOGIN_CODE` defaults to off when self-hosted, and a transport that does not deliver can never gate a login whatever the setting says. See [login codes](/development/accounts-and-access/#login-codes)
+- **No emailed login code.** `AUTH_LOGIN_CODE` defaults to off when self-hosted, and a transport that does not deliver can never gate a login whatever the setting says. See [login codes](./accounts-and-access.mdx#login-codes)
 - **No email confirmation.** `REQUIRE_EMAIL_VERIFICATION` defaults to off when self-hosted, so the account is usable immediately
 - **No captcha** unless you set `TURNSTILE_SECRET`
 - **No invitation**, and no dependency on the registration mode. `invite_only` and `true` both govern the sign-up form, which this command does not use
@@ -473,7 +474,7 @@ warmblyctl hash-password
 printf '%s' 'your password' | warmblyctl hash-password
 ```
 
-Prints an argon2 hash for `WARMBLY_BOOTSTRAP_PASSWORD_HASH`, which provisions the owner before the first start of an instance with no accounts. See [unattended provisioning](/development/first-run/#unattended-provisioning).
+Prints an argon2 hash for `WARMBLY_BOOTSTRAP_PASSWORD_HASH`, which provisions the owner before the first start of an instance with no accounts. See [unattended provisioning](./first-run.mdx#unattended-provisioning).
 
 It prompts when a terminal is attached and reads the pipe when one is not, so the same command works by hand and in a provisioning script. The hash alone goes to stdout, so it can be captured or piped; the explanation goes to stderr. This is the only command that does not need a database.
 
@@ -491,7 +492,7 @@ docker compose -p warmbly cp backend:/data/blobs/warmbly.tar.gz ./warmbly.tar.gz
 
 `/data/blobs` is the one path the container and the host both see, so it is the hand-off. Move the bundle out and delete it: `backup` excludes its own output from the archive, but a bundle left behind is swept into the next one. The delete is chained with `&&` so a failed copy cannot take the only copy with it.
 
-Writes one bundle holding the three things that only restore together: a `pg_dump` of the database, the blob root (message bodies, attachments, avatars), and the encryption keys. The dump is taken with the client matching the server's major version, and the manifest records both versions.
+Writes one bundle containing a `pg_dump` of the database (including any Postgres message bodies), the blob root (blob-backed messages, attachments and avatars), and the encryption keys. Restore all three together. The dump is taken with the client matching the server's major version, and the manifest records both versions.
 
 That combination is the whole reason this is a command rather than a documented list of steps. A dump alone restores an instance whose every mailbox credential decrypts to nothing, because the ciphertext is in the database and the key that opens it is in `.env`. The blob root alone restores bodies nothing points at.
 
@@ -507,7 +508,7 @@ The bundle is written 0600 and holds every mailbox credential on the instance pl
 Blobs travel only on the filesystem provider. An instance storing them in S3 keeps them in the bucket, and the bundle says so rather than pretending to be complete.
 
 <Callout title="Schedule it">
-[`install.sh --wizard`](/development/install/) writes a `backup.sh` and a systemd timer that runs exactly this, keeps the last N bundles and can copy each one off the host.
+[`install.sh --wizard`](./install.mdx) writes a `backup.sh` and a systemd timer that runs exactly this, keeps the last N bundles and can copy each one off the host.
 </Callout>
 
 ## restore
@@ -519,7 +520,7 @@ docker compose -p warmbly restart
 
 Replaces the schema with the bundle's, so it replaces every organization, user, campaign and mailbox currently on the instance. It prints what the bundle holds and asks you to type `restore` before it does; `--yes` skips that for scripts.
 
-The drop and the load run as one transaction, so a dump that fails to load leaves the instance exactly as it was. A bundle written by a newer `pg_dump` restores onto an older server: settings the server does not have (PostgreSQL 17 added `transaction_timeout`) are skipped from the dump's header and listed. A server with a small lock table can refuse the transaction with `out of shared memory`; raise `max_locks_per_transaction` and run it again. [Data control](/development/data-control/#restore) has the details.
+The drop and the load run as one transaction, so a dump that fails to load leaves the instance exactly as it was. A bundle written by a newer `pg_dump` restores onto an older server: settings the server does not have (PostgreSQL 17 added `transaction_timeout`) are skipped from the dump's header and listed. A server with a small lock table can refuse the transaction with `out of shared memory`; raise `max_locks_per_transaction` and run it again. [Data control](./data-control.mdx#restore) has the details.
 
 Before anything is written it compares the bundle's `CREDENTIALS_ENCRYPTION_KEY` and `KMS_LOCAL_MASTER_KEY` against this host's, and refuses to continue when they differ, printing the two lines to put in `.env` first. That check is the point of the command: without it a restore looks like it worked, and every mailbox fails to authenticate days later with no error that names the cause.
 
@@ -534,7 +535,7 @@ Blobs are unpacked over the blob root additively: files the bundle knows about a
 
 Once the dump has loaded, the restore runs `ANALYZE`, because a dump carries no planner statistics. If that step fails the restore still completes and prints a warning; run `ANALYZE` in `psql` yourself afterwards.
 
-[Data control](/development/data-control/#moving-an-instance) walks the whole move to a new host.
+[Data control](./data-control.mdx#moving-an-instance) walks the whole move to a new host.
 
 ## keys
 
@@ -545,7 +546,7 @@ docker compose -p warmbly exec backend warmblyctl keys reseal --apply
 docker compose -p warmbly exec backend warmblyctl keys generate CREDENTIALS_ENCRYPTION_KEY
 ```
 
-The tooling for [rotating instance keys](/development/configuration/#rotate-instance-keys). It reads `CREDENTIALS_ENCRYPTION_KEY` with `CREDENTIALS_ENCRYPTION_READ_KEYS`, and `TWOFA_SECRET` with `TWOFA_READ_SECRETS`, exactly as the backend does, so run it where the backend runs.
+The tooling for [rotating instance keys](./configuration.mdx#rotate-instance-keys). It reads `CREDENTIALS_ENCRYPTION_KEY` with `CREDENTIALS_ENCRYPTION_READ_KEYS`, and `TWOFA_SECRET` with `TWOFA_READ_SECRETS`, exactly as the backend does, so run it where the backend runs.
 
 `keys status` reads every column sealed under an instance-wide key (mailbox SMTP and IMAP credentials, OAuth tokens, webhook signing secrets, the Warmbly Cloud link, pending mailbox erasures and TOTP enrolments) and counts each value as one of:
 
@@ -555,7 +556,9 @@ The tooling for [rotating instance keys](/development/configuration/#rotate-inst
 | read key | Opens only under a read key. `keys reseal --apply` moves it to the primary |
 | workspace | Sealed under its workspace key, as mailbox credentials are with `MAILBOX_CREDENTIALS_SEALING=organization`. An instance key rotation does not touch it |
 | unsealed | Stored outside the sealed format, such as a legacy OAuth token or a `whsec_` webhook secret. The backend seals it on its next write |
-| unreadable | Sealed, but opens under no configured key. Left untouched by every command here |
+| unreadable | Sealed, but opens under no configured key, or bound to another mailbox or field. Left untouched by every command here |
+
+The `bound` column counts the mailbox credentials [bound to their mailbox](./configuration.mdx#bind-mailbox-credentials-to-their-mailbox). Each is also counted in one of the states above, and `keys reseal` keeps its binding.
 
 It also lists any `INTERNAL_API_PREVIOUS_UNTIL`, `NODE_BROKER_PREVIOUS_UNTIL` and `UNSUBSCRIBE_SIGNING_READ_UNTIL` window and whether it is still open.
 
@@ -603,7 +606,7 @@ Writes one workspace to a single archive file: the organization, its members and
 It holds every mailbox password and refresh token in the workspace, protected only by the passphrase you type. Warmbly stores that passphrase nowhere, so losing it means exporting again, and anyone holding both the file and the passphrase can send mail as those mailboxes.
 </Callout>
 
-Without `--with-credentials` the credential fields travel empty and every mailbox arrives on the destination needing a reconnect. Everything else moves either way.
+Without `--with-credentials` the credential fields travel empty and every mailbox arrives on the destination needing a reconnect. Inbox previews and searchable text still travel. To include original Postgres message bodies, select the Inbox group and use `--with-credentials`. If you recently upgraded, [check the copy progress](./data-control.mdx#copy-existing-inbox-messages) before exporting. Only originals already in Postgres are included.
 
 Progress goes to stderr and the archive to the file, so `--out -` streams cleanly:
 
@@ -632,11 +635,59 @@ Applies an archive to a workspace on this instance. It always prints what the ar
 
 Run it with `--dry-run` first. The report is the same preflight the dashboard shows, and it costs nothing. The admin panel offers the same import, preflight included, under **Instance > Transfers**.
 
+Archives with suppression removal history require format 5. Upgrade the destination and CLI before importing them. When importing Contacts, the latest removal time for each value wins with or without `--overwrite`.
+
+To restore original Postgres messages from a format 3 archive, use the upgraded CLI with `--with-credentials` and the destination's own database, Redis cache and key provider. The CLI reads the [automatic storage decision](./configuration.mdx#switch-message-bodies-to-postgres) from the destination database. If the destination still writes blobs, wait for the next compatible upgrade, omit the Inbox group or import without credentials to leave the sealed originals out.
+
 The whole import runs in one transaction: if any part fails, nothing lands and the workspace is untouched. Members are matched to accounts on this instance by email address, and anyone without one has their rows reassigned to the workspace owner, named in the report before you commit. An archive carries no password material, so it can never create an account here.
 
 `org export` and `org import` are the per-workspace tool and [`backup`](#backup) is the instance-level one. They are not interchangeable: a bundle cannot be applied to one workspace, and a workspace archive cannot restore an instance.
 
-Billing history, plan overrides, worker placement, mailbox sync checkpoints and warmup pool membership are exported for the record but never applied: each belongs to the instance rather than to the workspace. [Export and import](/guides/workspace-export-import/) has the full table.
+Billing history, plan overrides, worker placement, mailbox sync checkpoints and warmup pool membership are exported for the record but never applied: each belongs to the instance rather than to the workspace. [Export and import](../guides/workspace-export-import.mdx) has the full table.
+
+## org repair-suppressions
+
+```bash
+docker compose -p warmbly exec backend warmblyctl org repair-suppressions --all
+docker compose -p warmbly exec backend warmblyctl org repair-suppressions --org you@example.com
+docker compose -p warmbly exec backend warmblyctl org repair-suppressions --org you@example.com --apply
+```
+
+Checks active [suppression entries](../guides/unsubscribe.mdx#the-suppression-list) against the plain address format used for sending. It reports totals per workspace without printing addresses. It runs only when invoked and defaults to a dry run.
+
+If you interrupt a scan or an entry fails, the report is partial and the JSON field `complete` is false. A commit already in progress can finish before the command exits. Run a fresh dry run to see what remains.
+
+| Flag | Does |
+|---|---|
+| `--org` | The workspace: id, slug, or owner email |
+| `--all` | Counts across every workspace. Cannot be combined with `--apply` |
+| `--apply` | Writes the corrections to the workspace in `--org` |
+| `--limit` | Corrects at most this many entries in one run |
+| `--json` | Prints the totals as JSON, with the ids of the entries left for review |
+
+| Column | Means |
+|---|---|
+| Rewrite | The entry is stored as its plain address |
+| Merge | The address already has an entry, so the two become one |
+| Ambiguous | The entry does not name one address. Left as it is |
+| Lifted since | Somebody removed the same address from the list after this entry was added. Left as it is |
+| Separate | The entry needs a reply check or has a separate block at the same address. It stays in place for review |
+| Changed | The entry changed, expired or was removed while the command ran |
+| Failed | The entry could not be read or written. Run the command again |
+| Contacts off | Contacts whose **Subscribed** flag is switched off |
+
+- **Merging keeps the stronger block.** The reason, source, campaign and date come from the entry with the stronger source, in this order: complaint, unsubscribe, bounce, added by hand, imported. The later expiry wins, and a permanent entry stays permanent. Every original is kept in the entry's `metadata.address_repair`, and each correction is written to the workspace's audit log.
+- **Review separate entries before sending.** A recipient can undo their unsubscribe independently of a team or provider block. The command keeps these active entries separate and leaves pending reply checks to finish. A name wrapped around an address may still prevent matching. Use the IDs in `--json` to check the original decisions and confirm the intended plain address is on the list.
+- **A pending reply stays separate even when it is the only entry.** The background check looks up the sender by plain address. Repeat the dry run after the check finishes. Review any remaining entries with the workspace owner.
+- **Expired entries are not touched.** An expired entry already at the address adds its history and nothing else.
+- **A contact is switched off only when its address becomes blocked for good.** An entry with an expiry date blocks the address until then and leaves the flag alone.
+- **It can be stopped and repeated.** Each entry is its own transaction. During a correction, removals and imports of removal history in that workspace may briefly wait. The check covers other spellings of the same address. A dry run takes no such lock. Run the command again to continue with what is left.
+
+Upgrade every backend first. Review the dry run and [back up](#backup) before using `--apply`. There is no undo command. Repeat the dry run after importing a workspace archive written by an older version.
+
+Each corrected or merged entry gets a new ID. The command carries forward which contacts a team entry switched off. Moving that record alone does not count towards **Contacts off**. Refresh open suppression lists before removing an entry. The workspace keeps the latest removal time for each stored email value. Upgraded backends also record recipient resubscriptions even when no exact address entry exists. This record travels with [Contacts](../guides/workspace-export-import.mdx) and is independent of audit log retention.
+
+Check older entries before applying changes. For removals before migration 000477, the command can only consult the retained audit log. Confirm the recipient's current consent for older entries and resubscriptions handled by a previous backend during an upgrade or rollback. Entries with a recorded removal since creation are left for review in **Contacts > Suppression list**.
 
 ## org attachments-preflight
 
@@ -661,7 +712,7 @@ With `jq` installed, write reports to a new private directory and resume only wh
 )
 ```
 
-Reads private campaign attachment rows and their bytes from an **existing local workspace archive**, comparing each selected file with the [new-upload profile](/guides/campaigns/#campaign-attachments). This command works offline without `PRIMARY_DB`, a storage client, credentials or a destination workspace. It opens the archive for reading and prints JSON to stdout. Keep the archive immutable and protect reports as workspace data: they contain filenames, identifiers and content fingerprints. Obtaining an archive is a separate, authorized export operation; this command does not create or download one.
+Reads private campaign attachment rows and their bytes from an **existing local workspace archive**, comparing each selected file with the [new-upload profile](../guides/campaigns.mdx#campaign-attachments). This command works offline without `PRIMARY_DB`, a storage client, credentials or a destination workspace. It opens the archive for reading and prints JSON to stdout. Keep the archive immutable and protect reports as workspace data: they contain filenames, identifiers and content fingerprints. Obtaining an archive is a separate, authorized export operation; this command does not create or download one.
 
 | Flag | Does |
 |---|---|
@@ -690,7 +741,7 @@ This is an inventory observation, not malware certification, import approval or 
 
 ## partner
 
-Adds and lists the [partners](/development/partners/) that run workspaces through the partner API, which answers nothing until one exists, and issues their keys.
+Adds and lists the [partners](./partners.mdx) that run workspaces through the partner API, which answers nothing until one exists, and issues their keys.
 
 ```bash
 docker compose -p warmbly exec backend warmblyctl partner create --slug graphkit --name GraphKit --allowed-hosts app.graphkit.com
@@ -705,7 +756,7 @@ docker compose -p warmbly exec backend warmblyctl partner key --partner graphkit
 Everything in this section talks to the public REST API with an API key, so it runs from anywhere: your laptop, a CI job, an agent's sandbox. It needs no database access and works against the hosted service and self-hosted instances alike.
 
 ```bash
-export WARMBLY_API_KEY=wmbly_...                       # Settings > API keys
+export WARMBLY_API_KEY=wmbly_...                       # Resources > API Keys
 export WARMBLY_API_URL=https://api.your-instance.com  # omit for the hosted service
 
 warmblyctl me                 # who the key is, and its scopes
@@ -713,7 +764,7 @@ warmblyctl campaign list
 warmblyctl campaign start --id <uuid>
 ```
 
-Every command prints the API's JSON response to stdout, untouched, and exits 1 on failure with the API's own `code` and `request_id` on stderr. What a key can do is exactly its granted [permissions](/api/permissions/); `warmblyctl me` shows them.
+Every command prints the API's JSON response to stdout, untouched, and exits 1 on failure with the API's own `code` and `request_id` on stderr. What a key can do is exactly its granted [permissions](../api/permissions.mdx); `warmblyctl me` shows them.
 
 ### The families
 
@@ -744,12 +795,22 @@ warmblyctl api patch "/campaigns/<id>" --data @changes.json
 warmblyctl api delete "/webhooks/<id>"
 ```
 
-Paths are relative to `/v1`. `--data` takes a JSON literal, `-` for stdin, or `@file`.
+Paths are relative to `/v1`. `--data` takes a JSON literal, `-` for stdin, or `@file`. Put the path before or after the flags. For compatibility with older installations, put all flags before the path.
+
+To check the [GraphKit connection](../guides/integrations.mdx#connect-warmbly-to-graphkit) and discover the connected member's tools, use a workspace key with `GRAPHKIT` and `AI_AGENT`.
+
+```bash
+warmblyctl api get /graphkit/connection
+warmblyctl api post --data '{"query":"workspace_context"}' /ai/tools/find_graphkit_tools/call
+warmblyctl api post --data '{"name":"workspace_context","arguments":{}}' /ai/tools/call_graphkit_tool/call
+```
+
+Each tool response puts the result in `data.result`. Check `workspace.id` and `readOnly` in the returned context before requesting a change.
 
 ### Conventions
 
 - List responses are `{"data": [...], "pagination": {"next_cursor", "has_more"}}`. Page with `--cursor` until `has_more` is false; the cursor is opaque.
-- Writes accept `--idempotency-key`, and a retried command with the same key can never double-apply. Details on [authentication](/api/authentication/).
+- Writes accept `--idempotency-key`, and a retried command with the same key can never double-apply. Details on [authentication](../api/authentication.mdx).
 - A `429` failure names its `Retry-After`; wait it out and retry.
 - `contact list` is a search: `--data` carries the filter body, and omitting it lists everything.
 
@@ -759,7 +820,7 @@ Paths are relative to `/v1`. `--data` takes a JSON literal, `-` for stdin, or `@
 
 ### For AI agents
 
-The repository ships skills under `skills/` (`warmbly-cli` for the [`warmbly` CLI](/api/cli/), `warmbly-api` for the same product surface through `warmblyctl`, `warmbly-ops` for instance administration, `warmbly-install` for standing an instance up and moving it) that teach a coding agent these commands, the conventions above, and the sending-safety rules. Install them the way your agent expects, for example `cp -r skills/warmbly-api ~/.claude/skills/` for Claude Code, or point the agent at the `SKILL.md` directly. An agent given a scoped key and those skills can operate a workspace end to end without touching the database.
+The repository ships skills under `skills/` (`warmbly-cli` for the [`warmbly` CLI](../api/cli.mdx), `warmbly-api` for the same product surface through `warmblyctl`, `warmbly-ops` for instance administration, `warmbly-install` for standing an instance up and moving it) that teach a coding agent these commands, the conventions above, and the sending-safety rules. Install them the way your agent expects, for example `cp -r skills/warmbly-api ~/.claude/skills/` for Claude Code, or point the agent at the `SKILL.md` directly. An agent given a scoped key and those skills can operate a workspace end to end without touching the database.
 
 ## When Redis is down
 
@@ -805,13 +866,13 @@ It prints four sections:
 
 ## See also
 
-- [First run](/development/first-run/) for claiming a fresh instance and provisioning the owner unattended
-- [Accounts and access](/development/accounts-and-access/) for registration modes, invitations, login codes and single sign-on
-- [Instance health](/development/instance-health/) for every check `status` can report
-- [Troubleshooting](/development/troubleshooting/) for symptoms and the command that fixes each one
-- [Export and import](/guides/workspace-export-import/) for what an archive contains and what deliberately does not travel
-- [Configuration reference](/development/configuration/) for every variable named here
-- [API authentication](/api/authentication/) and [permissions](/api/permissions/) for the keys and scopes the API commands run on
+- [First run](./first-run.mdx) for claiming a fresh instance and provisioning the owner unattended
+- [Accounts and access](./accounts-and-access.mdx) for registration modes, invitations, login codes and single sign-on
+- [Instance health](./instance-health.mdx) for every check `status` can report
+- [Troubleshooting](./troubleshooting.mdx) for symptoms and the command that fixes each one
+- [Export and import](../guides/workspace-export-import.mdx) for what an archive contains and what deliberately does not travel
+- [Configuration reference](./configuration.mdx) for every variable named here
+- [API authentication](../api/authentication.mdx) and [permissions](../api/permissions.mdx) for the keys and scopes the API commands run on
 
 ## fleet
 
@@ -827,8 +888,10 @@ Then on the machine itself:
 
 ```bash
 curl -fsSL https://<your-instance>/join.sh | sh -s -- \
-  --url https://<your-instance> --token <token> --role worker
+  --url https://<your-instance> --role worker
 ```
+
+It asks for the token and does not show what you type. For automation, pass [`--token-file`](./deployment-guide.mdx#joining-without-a-terminal).
 
 The token is shown once. It joins any number of machines until it expires: seven days by default, or what `--ttl` sets, up to `720h`. Issuing another revokes the previous one; machines that already joined are unaffected. A machine presenting an expired token is refused, so issue a fresh one.
 
@@ -883,7 +946,7 @@ The host updater checks each update itself too. A node restarted onto a new vers
 warmblyctl fleet env-status
 ```
 
-Lists every live node as `current` (it applied the env the control plane renders now), `stale` or `manual` (it does not [refresh its env](/development/configuration/#keeping-a-nodes-env-current)), and exits non-zero until every node is current. Run it where the backend runs, so it renders from the same configuration. A key rotation that reaches the fleet waits on it.
+Lists every live node as `current` (it applied the env the control plane renders now), `stale` or `manual` (it does not [refresh its env](./configuration.mdx#keeping-a-nodes-env-current)), and exits non-zero until every node is current. Run it where the backend runs, so it renders from the same configuration. A key rotation that reaches the fleet waits on it.
 
 ```bash
 warmblyctl fleet remove <node-id>

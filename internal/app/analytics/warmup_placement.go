@@ -83,11 +83,12 @@ func (s *analyticsService) GetWarmupPlacement(ctx context.Context, orgID uuid.UU
 	}
 
 	report := &models.WarmupPlacementReport{
-		EmailAccountID: emailID,
-		DateRange:      models.DateRange{From: from, To: to},
-		Rate:           models.NewWarmupPlacementRate(0, 0, 0),
-		Daily:          make([]models.WarmupPlacementDay, 0),
-		Providers:      make([]models.WarmupPlacementProvider, 0),
+		EmailAccountID:     emailID,
+		DateRange:          models.DateRange{From: from, To: to},
+		Rate:               models.NewWarmupPlacementRate(0, 0, 0),
+		Daily:              make([]models.WarmupPlacementDay, 0),
+		Providers:          make([]models.WarmupPlacementProvider, 0),
+		FirstConversations: []models.FirstConversationPlacement{},
 	}
 	if s.placementRepo == nil {
 		return report, nil
@@ -145,6 +146,15 @@ func (s *analyticsService) GetWarmupPlacement(ctx context.Context, orgID uuid.UU
 	report.Summary.Finish()
 	report.Summary.NonSpamMetric.WindowDays = len(b.dates)
 	report.Providers = placementProviders(hostRows)
+	// Local receipts alone carry pair identity. Cloud rollups cannot prove a first conversation.
+	if source, ok := s.placementRepo.(interface {
+		FirstConversations(context.Context, uuid.UUID, *uuid.UUID, time.Time, time.Time) ([]models.FirstConversationPlacement, error)
+	}); ok {
+		report.FirstConversations, err = source.FirstConversations(ctx, orgID, emailID, from, to)
+		if err != nil {
+			return nil, errx.InternalError()
+		}
+	}
 	for i := range report.Providers {
 		report.Providers[i].NonSpamMetric.WindowDays = len(b.dates)
 		for j := range report.Providers[i].Hosts {

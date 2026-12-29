@@ -33,6 +33,13 @@ type EmailAccountError struct {
 	ReceivedAt        *time.Time                            `json:"received_at,omitempty"`
 }
 
+// TransientBlip reports a temporary failure on a mailbox that still worked within the grace window.
+// An administrator's refusal never is one: it lasts until someone acts.
+func (e EmailAccountError) TransientBlip(lastSuccess map[models.MailTransportOperation]time.Time, now time.Time) bool {
+	return e.Message != errx.MailAdminApprovalMessage &&
+		models.MailTransientBlip(e.Severity, e.ErrorCode, e.Operation, e.ObservationSource, lastSuccess, now)
+}
+
 // CreateEmailAccountError contains data for creating a new error record
 type CreateEmailAccountError struct {
 	TransportGeneration uuid.UUID
@@ -52,7 +59,8 @@ type CreateEmailAccountError struct {
 
 // EmailAccountErrorRepository defines operations for email account errors
 type EmailAccountErrorRepository interface {
-	// CreateOnce deduplicates unresolved reports by mailbox, code and operation.
+	// CreateOnce deduplicates unresolved reports by mailbox, code and operation. It returns a row it opened, or one
+	// whose cause became an administrator's approval, and nil for a repeat.
 	CreateOnce(ctx context.Context, err *CreateEmailAccountError) (*EmailAccountError, *errx.Error)
 	GetByAccountID(ctx context.Context, accountID uuid.UUID, unresolvedOnly bool) ([]EmailAccountError, *errx.Error)
 	// GetByAccountIDs is the batched form, keyed by account id, so a status list
@@ -158,11 +166,23 @@ func (r *emailAccountErrorRepository) CreateOnce(ctx context.Context, data *Crea
 		    THEN EXCLUDED.observation_source ELSE existing.observation_source END,
 		    received_at=CASE WHEN existing.user_id=EXCLUDED.user_id
 		    THEN GREATEST(existing.received_at,EXCLUDED.received_at) ELSE existing.received_at END,
+		    title=CASE WHEN existing.user_id=EXCLUDED.user_id
+		        AND $14::boolean AND EXCLUDED.observation_source='worker'
+		        AND EXCLUDED.created_at>existing.created_at
+		        AND existing.error_code='SERVER_UNREACHABLE'
+		        AND (existing.message LIKE $16 OR existing.message=$18 OR $17::boolean)
+		    THEN EXCLUDED.title ELSE existing.title END,
+		    action_required=CASE WHEN existing.user_id=EXCLUDED.user_id
+		        AND $14::boolean AND EXCLUDED.observation_source='worker'
+		        AND EXCLUDED.created_at>existing.created_at
+		        AND existing.error_code='SERVER_UNREACHABLE'
+		        AND (existing.message LIKE $16 OR existing.message=$18 OR $17::boolean)
+		    THEN EXCLUDED.action_required ELSE existing.action_required END,
 		    message=CASE WHEN existing.user_id=EXCLUDED.user_id
 		        AND $14::boolean AND EXCLUDED.observation_source='worker'
 		        AND EXCLUDED.created_at>existing.created_at
 		        AND existing.error_code='SERVER_UNREACHABLE'
-		        AND (existing.message LIKE $16 OR $17::boolean)
+		        AND (existing.message LIKE $16 OR existing.message=$18 OR $17::boolean)
 		    THEN CASE WHEN $17::boolean THEN EXCLUDED.message ELSE $15 END
 		    WHEN existing.user_id=EXCLUDED.user_id
 		        AND EXCLUDED.created_at>existing.created_at
@@ -176,7 +196,7 @@ func (r *emailAccountErrorRepository) CreateOnce(ctx context.Context, data *Crea
 		            AND $14::boolean AND EXCLUDED.observation_source='worker'
 		            AND EXCLUDED.created_at>existing.created_at
 		            AND existing.error_code='SERVER_UNREACHABLE'
-		            AND (existing.message LIKE $16 OR $17::boolean)
+		            AND (existing.message LIKE $16 OR existing.message=$18 OR $17::boolean)
 		        THEN CASE WHEN $17::boolean THEN EXCLUDED.message ELSE $15 END
 		        WHEN existing.user_id=EXCLUDED.user_id
 		            AND EXCLUDED.created_at>existing.created_at
@@ -212,7 +232,19 @@ func (r *emailAccountErrorRepository) CreateOnce(ctx context.Context, data *Crea
 		currentGeneration,
 		errx.ErrMailServerUnreachable.Message,
 		"The connection to the mail server could not be established (IMAP %",
-		errx.IsKnownIMAPConnectionMessage(data.Message),
+		errx.IsKnownConnectionMessage(data.Message),
+		errx.MailAdminApprovalMessage,
+	}
+
+	// The mailbox lock above keeps this reading true until the write.
+	approvalBefore := false
+	if data.Message == errx.MailAdminApprovalMessage {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM email_account_errors
+		    WHERE email_account_id=$1 AND error_code=$2 AND operation=$3 AND message=$4
+		        AND resolved_at IS NULL AND observation_source IN ('worker','receipt'))`,
+			data.EmailAccountID, data.ErrorCode, operation, data.Message).Scan(&approvalBefore); err != nil {
+			return nil, errx.InternalError()
+		}
 	}
 
 	var e EmailAccountError
@@ -241,7 +273,8 @@ func (r *emailAccountErrorRepository) CreateOnce(ctx context.Context, data *Crea
 	if err := tx.Commit(ctx); err != nil {
 		return nil, errx.InternalError()
 	}
-	if e.ID != recordID || e.ResolvedAt != nil {
+	becameApproval := !approvalBefore && data.Message == errx.MailAdminApprovalMessage && e.Message == data.Message
+	if e.ResolvedAt != nil || (e.ID != recordID && !becameApproval) {
 		return nil, nil
 	}
 

@@ -1,10 +1,11 @@
+import type { SenderAllocation } from "@/lib/api/models/app/campaigns/SenderCapacity";
 import Request from "../../Request";
 
 // Wire shape for POST /campaigns-estimate: an audience (segments) against a
 // sender pool (tags, or every active mailbox when empty) under a per-mailbox
 // daily limit, a sending window and the follow-up waits. Read-only; nothing
 // is created.
-export interface CampaignEstimateInput {
+export interface CampaignEstimateInput extends Partial<SenderAllocation> {
     segment_ids: string[];
     email_tag_ids?: string[];
     daily_limit?: number;

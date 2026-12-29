@@ -137,7 +137,7 @@ function AppsTab() {
         {
             id: "workspace",
             header: "Workspace",
-            cell: (r) => (
+            cell: (r) => r.built_in ? <span className="text-[13px] text-muted-foreground">Built into Warmbly</span> : (
                 <div className="min-w-0">
                     <Link
                         to={`/organizations/${r.organization_id}`}
@@ -149,7 +149,7 @@ function AppsTab() {
                     <div className="truncate text-xs text-muted-foreground">{r.created_by_email}</div>
                 </div>
             ),
-            csv: (r) => r.organization_name,
+            csv: (r) => r.built_in ? "Built into Warmbly" : r.organization_name,
         },
         {
             id: "permissions",
@@ -270,16 +270,18 @@ function AppsTab() {
                         >
                             Remove logo
                         </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem disabled={r.org_blocked} onSelect={() => setAction({ kind: "block_org", app: r })}>
-                            Block workspace from building apps…
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                            disabled={r.creator_blocked || !r.created_by}
-                            onSelect={() => setAction({ kind: "block_creator", app: r })}
-                        >
-                            Block {r.created_by_email || "creator"}…
-                        </DropdownMenuItem>
+                        {!r.built_in && <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem disabled={r.org_blocked} onSelect={() => setAction({ kind: "block_org", app: r })}>
+                                Block workspace from building apps…
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                disabled={r.creator_blocked || !r.created_by}
+                                onSelect={() => setAction({ kind: "block_creator", app: r })}
+                            >
+                                Block {r.created_by_email || "creator"}…
+                            </DropdownMenuItem>
+                        </>}
                     </DropdownMenuContent>
                 </DropdownMenu>
             ),

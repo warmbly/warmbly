@@ -7,6 +7,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
 import { EmptyBlock, SectionBar, Stat, StatStrip } from "@/components/layout/Page";
 import useWarmupPlacement from "@/lib/api/hooks/app/analytics/useWarmupPlacement";
+import { FirstConversations } from "./FirstConversations";
 import type { PlacementGroup, PlacementMailbox } from "@/lib/api/models/app/analytics/WarmupPlacement";
 import { cn } from "@/lib/utils";
 import { BAND, GROUP_LABEL, GROUP_ORDER, bandForRate, fmtNum, fmtPct, otherHostsNote, rateSentence, sampledShare, shareWithheld, totals, utcWindow, viewDays, type GroupFilter } from "./placement";
@@ -33,7 +34,8 @@ export default function WarmupPlacementSection({ days }: { days: number }) {
     const navigate = useNavigate();
 
     const groups = useMemo<PlacementGroup[]>(
-        () => GROUP_ORDER.filter((g) => report?.providers.some((p) => p.group === g && (p.observed_receipts ?? p.delivered) > 0)),
+        () => GROUP_ORDER.filter((g) => report?.providers.some((p) => p.group === g && (p.observed_receipts ?? p.delivered) > 0)
+            || report?.first_conversations?.some((p) => p.group === g)),
         [report],
     );
     const activeGroup: GroupFilter = group !== "all" && !groups.includes(group) ? "all" : group;
@@ -48,7 +50,7 @@ export default function WarmupPlacementSection({ days }: { days: number }) {
     const listed = attentionOnly ? attention : mailboxes;
     const shown = showAll ? listed : listed.slice(0, PAGE);
 
-    if (q.isPending) {
+    if (q.isPending || q.isPlaceholderData) {
         return (
             <>
                 <SectionBar label="Warmup inbox placement" />
@@ -65,7 +67,9 @@ export default function WarmupPlacementSection({ days }: { days: number }) {
                 <EmptyBlock
                     title={q.isError ? "Couldn't load warmup placement" : "No warmup receipts observed in this window"}
                     body="Partner mailbox observations are separate from connector submissions. No observations does not prove delivery failure."
+                    cta={q.isError ? <button type="button" onClick={() => q.refetch()} className="text-[12px] text-sky-700 hover:underline">Retry</button> : undefined}
                 />
+                {report && <FirstConversations data={report.first_conversations} />}
             </>
         );
     }
@@ -108,6 +112,7 @@ export default function WarmupPlacementSection({ days }: { days: number }) {
                 {!filtered && report.summary.non_spam_metric?.wilson_95_independence_interval && ` Independence-based Wilson 95% interval: ${fmtPct(report.summary.non_spam_metric.wilson_95_independence_interval.lower)} to ${fmtPct(report.summary.non_spam_metric.wilson_95_independence_interval.upper)}. Repeated observations are correlated; this is not causal efficacy evidence.`}
             </p>
 
+            <FirstConversations data={report.first_conversations} group={activeGroup} />
             <div className="grid lg:grid-cols-2 border-b border-slate-200/60">
                 <div className="px-5 py-4 lg:border-r lg:border-slate-200/60">
                     <div className="flex items-center justify-between gap-3 mb-3">

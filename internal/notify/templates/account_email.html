@@ -1,0 +1,17 @@
+<h1 class="heading" style="margin:0 0 8px;font-size:26px;line-height:1.25;font-weight:600;letter-spacing:-0.03em;color:#0f172a;">{{.Heading}}</h1>
+<p style="margin:0;">{{.Lead}}</p>
+{{if .Code}}<table width="100%" cellpadding="0" cellspacing="0" border="0" role="presentation" style="max-width:352px;margin-top:24px;">
+<tr><td class="code" align="center" style="padding:20px 0 18px;border-radius:14px;background-color:#f1f6fb;">
+<div class="digits" dir="ltr" style="font:600 38px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;letter-spacing:9px;padding-left:9px;color:#0f172a;user-select:all;">{{.Code}}</div>
+<div class="expiry" style="margin-top:4px;font-size:13px;line-height:20px;color:#64748b;">Expires in {{.Expiry}}</div>
+</td></tr>
+</table>
+{{end}}{{if .Link}}<table width="100%" cellpadding="0" cellspacing="0" border="0" role="presentation" style="max-width:352px;margin-top:{{if .Code}}12px{{else}}24px{{end}};">
+<tr><td class="action" align="center" style="border-radius:12px;background-color:#0f172a;">
+<a href="{{.Link}}" target="_blank" style="display:block;padding:14px 24px;border-radius:12px;background-color:#0f172a;font-size:15px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">{{.LinkLabel}}</a>
+</td></tr>
+</table>
+{{end}}<div class="notes" style="max-width:352px;margin-top:20px;font-size:13px;line-height:20px;color:#64748b;">
+{{range .Notes}}<p style="margin:0 0 8px;">{{.}}</p>
+{{end}}{{if .ShowLink}}<p style="margin:0 0 8px;font-size:12px;line-height:18px;word-break:break-all;">Button not working? Paste this into your browser:<br/><a href="{{.Link}}" style="color:#0369a1;text-decoration:none;">{{.Link}}</a></p>
+{{end}}</div>

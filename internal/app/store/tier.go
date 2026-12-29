@@ -75,7 +75,9 @@ func (s *Service) retier(ctx context.Context, orgID uuid.UUID) {
 	if moved == 0 || !s.metered() {
 		return
 	}
-	s.notify(ctx, orgID, "Mailbox price changed with your plan",
-		fmt.Sprintf("Your plan sets the price of a purchased mailbox at %s a month, so %d of your mailboxes are billed at that price from their next month.", usd(price), moved),
-		mailboxesLink, "store_mailbox_tier")
+	rate := fmt.Sprintf("Your new plan covers %d mailboxes at no charge from their next renewal.", moved)
+	if price > 0 {
+		rate = fmt.Sprintf("The new plan rate applies to %d of your mailboxes at their next renewal. Each costs %s/month for its first year and %s/month after that.", moved, usd(price), usd(price+models.StoreMailboxIncreaseMicros))
+	}
+	s.notify(ctx, orgID, "Mailbox price changed with your plan", rate, mailboxesLink, "store_mailbox_tier")
 }

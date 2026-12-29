@@ -72,8 +72,14 @@ func (s *JobsService) HandleUpdateEmail(ctx context.Context, e *models.JobEventE
 		}
 	}
 
+	// A report that matches the stored row changes nothing, so it is not announced: a sync pass can relay the same state again.
+	changed := !slices.Equal(email.Flags, e.Flags) || updateData.Seen != nil || updateData.UID != nil || updateData.Mailbox != nil || updateData.ModSeq != nil || updateData.FolderPath != nil || providerMoved
+
 	if err := s.UniboxRepository.UpdateEntry(ctx, e.UserID, e.EmailID, e.ID, &updateData); err != nil {
 		return err
+	}
+	if !changed {
+		return nil
 	}
 
 	email.Flags = e.Flags

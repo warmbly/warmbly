@@ -11,6 +11,7 @@ import { REPLY_INTENTS } from "@/lib/api/models/app/campaigns/sequences/Branchin
 // a real event, only via a campaign "Run automation" step (RunAutomationByID).
 export const TRIGGER_EVENTS: string[] = [
     "campaign.reply_received",
+    "thread.archived",
     "contact.created",
     "form.submitted",
     "meeting.booked",
@@ -163,7 +164,7 @@ export function nativeActionNeeds(
 // Which triggers carry an inbox thread, so a "label email" action has something
 // to label (the reply event payload includes thread_id + the mailbox owner).
 export function triggerCarriesThread(ev: string): boolean {
-    return ev === "campaign.reply_received";
+    return ev === "campaign.reply_received" || ev === "thread.archived";
 }
 
 // Per-action config field needs, so the node editor shows the right inputs.
@@ -290,6 +291,10 @@ export const TRIGGER_FIELDS: Record<string, TriggerFieldDef[]> = {
         { key: "source_url", label: "Page URL", type: "string", defaultOperator: "contains" },
         { key: "campaign_id", label: "From a campaign", type: "string", defaultOperator: "exists" },
         { key: "contact_id", label: "Matched contact", type: "string", defaultOperator: "exists" },
+    ],
+    "thread.archived": [
+        { key: "thread_id", label: "Thread ID", type: "string", defaultOperator: "equals" },
+        { key: "email_account_id", label: "Mailbox ID", type: "string", defaultOperator: "equals" },
     ],
     "campaign.reply_received": [
         { key: "intent", label: "Reply intent (keywords)", type: "enum", options: REPLY_INTENT_OPTIONS, defaultOperator: "equals" },
@@ -452,6 +457,7 @@ export const TRIGGER_VARIABLES: Record<string, string[]> = {
         "ai_relevance",
         "ai_needs_review",
     ],
+    "thread.archived": ["thread_id", "email_account_id", "folder"],
     "meeting.booked": ["invitee_name", "invitee_email", "event_name", "scheduled_for", "join_url", "source", "contact_id"],
     "meeting.rescheduled": ["invitee_name", "invitee_email", "event_name", "scheduled_for", "join_url", "source", "contact_id"],
     "meeting.canceled": ["invitee_name", "invitee_email", "event_name", "scheduled_for", "source", "contact_id"],
@@ -485,6 +491,8 @@ export function sampleEventData(triggerEvent: string): Record<string, unknown> {
         company: "Example Inc",
     };
     switch (triggerEvent) {
+        case "thread.archived":
+            return { thread_id: "example-thread", email_account_id: "00000000-0000-0000-0000-000000000003", folder: "archive" };
         case "campaign.reply_received":
             base.intent = "positive";
             base.confidence = 0.92;

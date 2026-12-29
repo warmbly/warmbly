@@ -2,6 +2,7 @@ import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-
 import markSeen from "@/lib/api/client/app/unibox/markSeen";
 import type { UniboxListRow } from "@/lib/api/client/app/unibox/searchIncoming";
 import type UniboxThread from "@/lib/api/models/app/unibox/UniboxThread";
+import { isSearchRefreshing } from "./refreshListHead";
 
 interface SearchPage {
     data: UniboxListRow[];
@@ -10,6 +11,8 @@ interface SearchPage {
 
 interface MarkSeenInput {
     ids?: string[];
+    /** Cache metadata only. Opening a conversation marks just the loaded message IDs. */
+    loadedThread?: { id: string; complete: boolean };
     folder?: string;
     seen?: boolean;
     /**
@@ -24,29 +27,51 @@ export default function useMarkSeen() {
     const queryClient = useQueryClient();
 
     return useMutation({
+        // Keep a later explicit unread behind the reader's writes, even after it unmounts.
+        scope: { id: "unibox-seen" },
         mutationFn: ({ ids, folder, seen, threadIds }: MarkSeenInput) =>
             markSeen({ ids, threadIds, folder, seen }),
-        // Reading a thread must not move the list the user is reading from.
-        // Refetching every loaded page of ["unibox","search"] would re-order
-        // rows around whatever arrived since, so the read/unread flip is
-        // written straight into the cache instead; only the counters, which no
-        // pointer is aimed at, are refetched.
-        onMutate: async ({ ids, threadIds, seen = true, folder }) => {
+        // Patch stable lists in place so opening a thread keeps the reader's scroll position.
+        onMutate: async ({ ids, threadIds, loadedThread, seen = true, folder }) => {
             if (folder || (!threadIds?.length && !ids?.length)) return;
-            // A refetch already in flight would land on top of the patch below
-            // and put the row back to unread. Only refetches: cancelling a
-            // first load would leave that list with no data and nothing queued
-            // to fetch it again.
-            await queryClient.cancelQueries({
-                queryKey: ["unibox", "search"],
-                predicate: (query) => query.state.data !== undefined,
-            });
             const idSet = new Set(ids ?? []);
+            const affected = loadedThread ? [loadedThread.id] : threadIds ?? [];
+            // Which message turns unread is the server's call; onSuccess re-reads.
+            for (const threadId of seen ? affected : []) {
+                queryClient.setQueriesData<InfiniteData<UniboxThread>>(
+                    { queryKey: ["unibox", "thread", threadId] },
+                    (old) => !old?.pages ? old : ({
+                        ...old,
+                        pages: old.pages.map((page) => ({
+                            ...page,
+                            data: page.data.map((m) =>
+                                m.seen || (loadedThread && !idSet.has(m.id)) ? m : { ...m, seen },
+                            ),
+                        })),
+                    }),
+                );
+            }
+            if (loadedThread) {
+                // A concurrent refresh may contain newer mail outside the submitted IDs.
+                if (
+                    !loadedThread.complete ||
+                    isSearchRefreshing(queryClient) ||
+                    queryClient.isFetching({ queryKey: ["unibox", "thread", loadedThread.id] })
+                ) {
+                    return { refreshSearch: true };
+                }
+            } else {
+                // Explicit conversation actions cover every message. Leave initial loads running.
+                await queryClient.cancelQueries({
+                    queryKey: ["unibox", "search"],
+                    predicate: (query) => query.state.data !== undefined,
+                });
+            }
             // Rows with no thread id of their own are keyed by message id, the
             // same fallback the list and the server collapse on.
-            const threadSet = new Set(threadIds ?? []);
-            const matches = (row: { id: string; thread_id?: string }) =>
-                threadSet.has(row.thread_id || row.id) || idSet.has(row.id);
+            const threadSet = new Set(affected);
+            const matches = (row: UniboxListRow) =>
+                idSet.has(row.id) || (threadSet.has(row.thread_id || row.id) && (!loadedThread || row.seen));
 
             queryClient.setQueriesData<InfiniteData<SearchPage>>(
                 { queryKey: ["unibox", "search"] },
@@ -65,41 +90,31 @@ export default function useMarkSeen() {
                               })),
                           },
             );
-
-            // Which message turns unread is the server's call; onSuccess re-reads.
-            for (const threadId of seen ? threadIds ?? [] : []) {
-                queryClient.setQueriesData<UniboxThread>(
-                    { queryKey: ["unibox", "thread", threadId] },
-                    (old) =>
-                        !old
-                            ? old
-                            : {
-                                  ...old,
-                                  data: (old.data ?? []).map((m) =>
-                                      m.seen === seen ? m : { ...m, seen },
-                                  ),
-                              },
-                );
-            }
         },
         // A patch the server rejected has to come back off; re-reading the
         // lists is both the rollback and the resync.
         onError: () => {
             queryClient.invalidateQueries({ queryKey: ["unibox"] });
         },
-        onSuccess: (_data, { folder, seen = true }) => {
+        onSuccess: (_data, { folder, loadedThread, seen = true }, context) => {
             // Reading a message reads its reply notification server side.
             if (seen) queryClient.invalidateQueries({ queryKey: ["notifications", "feed"] });
             // A folder sweep touches rows we have no ids for, and unread skips
             // sent copies a row may be showing, so both re-read the lists.
             if (folder) queryClient.invalidateQueries({ queryKey: ["unibox"] });
             else if (!seen) {
-                // A body GET marks the message read server-side.
+                // Message bodies are immutable and older servers mark them read on GET.
                 queryClient.invalidateQueries({
                     queryKey: ["unibox"],
                     predicate: (query) => query.queryKey[1] !== "email",
                 });
             } else {
+                // Refresh Read now, but keep the open Unread list still until the next visit.
+                if (context?.refreshSearch || (loadedThread && isSearchRefreshing(queryClient))) {
+                    queryClient.invalidateQueries({ queryKey: ["unibox", "search", { unseen: undefined }] });
+                }
+                queryClient.invalidateQueries({ queryKey: ["unibox", "search", { unseen: false }] });
+                queryClient.invalidateQueries({ queryKey: ["unibox", "search", { unseen: true }], refetchType: "none" });
                 queryClient.invalidateQueries({ queryKey: ["unibox", "overview"] });
                 queryClient.invalidateQueries({ queryKey: ["unibox", "unseen-count"] });
             }

@@ -1,6 +1,8 @@
 // The site-wide FAQ, shared by /faq/ and the agent-facing text files.
 // Product answers follow CLAUDE.md and the docs; residency, SOC 2 and
 // billing answers are the company's own statements.
+import { mailboxPriceLadder, socialPricing } from './addons';
+
 export const faqGroups = [
   {
     id: 'warmup', title: 'Warmup',
@@ -24,7 +26,7 @@ export const faqGroups = [
   {
     id: 'mailboxes', title: 'Buying mailboxes',
     items: [
-      ['Can I buy mailboxes and domains inside Warmbly?', 'Yes, on any paid plan. Search for a domain, set the people the mailboxes send as, and pay. Warmbly registers the domain, publishes its MX, SPF, DKIM and DMARC records, creates Google Workspace or Microsoft 365 mailboxes and connects them with warmup on. Mailboxes are $3 each a month, $2.80 on Agency and $2.50 on Agency Pro, and domains are sold at cost.'],
+      ['Can I buy mailboxes and domains inside Warmbly?', `Yes, on any paid plan. Search for a domain, set the people the mailboxes send as, and pay. Warmbly registers the domain, publishes its MX, SPF, DKIM and DMARC records, creates Google Workspace or Microsoft 365 mailboxes and connects them with warmup on. Mailboxes are ${mailboxPriceLadder}. Domains are sold at cost.`],
       ['How long until purchased mailboxes are ready?', 'The domain and its records usually take a few minutes. Creating the mailboxes at Google or Microsoft can take from a few hours to a couple of days. The order page shows each step live and you get a notification when it is ready.'],
       ['Can I put mailboxes on a domain I already own?', 'Yes, and nothing is charged for the domain. Connect it through your Cloudflare account, by changing its nameservers, or by adding the DNS records yourself, then buy mailboxes on it.'],
       ['Can I take a purchased domain elsewhere?', 'Yes. Transfer out on the domain unlocks it and gives you its transfer code. Copy its mail records first, or cancel its mailboxes, because moving the registration does not move the mailboxes.'],
@@ -34,7 +36,7 @@ export const faqGroups = [
     id: 'social', title: 'LinkedIn and social',
     items: [
       ['Can a campaign mix email with LinkedIn?', 'Yes. Social steps run in the same campaign as your emails, on LinkedIn, Instagram, WhatsApp, Telegram and Facebook: connection requests, messages, InMail, voice notes, profile visits, follows, likes, comments and endorsements. A reply on any channel stops the sequence on every channel when Stop on reply is on.'],
-      ['What does a social account cost?', 'Each connected account is $49 a month on any channel, $32 on Agency and $19 on Agency Pro. LinkedIn lead search is included with every LinkedIn account.'],
+      ['What does a LinkedIn account cost?', `${socialPricing} Every LinkedIn account includes lead search.`],
       ['Where do social replies go?', 'Into the unified inbox, under Social, matched to the contact who has that handle. You answer from Warmbly and the message goes out from the connected account.'],
       ['Who can I message on WhatsApp, Telegram and Facebook?', 'Only contacts with a consent basis recorded on that channel: opt-in, an existing conversation, imported with consent, or a Facebook friend. LinkedIn and Instagram need none.'],
     ],

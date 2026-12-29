@@ -20,7 +20,12 @@ struct Campaign: Codable, Identifiable, Hashable, Sendable {
     var dailyLimit: Int?
     var cc: [String]?
     var bcc: [String]?
+    /// Empty follows the workspace time zone.
     var timezone: String?
+    /// The zone in use either way; absent from deployments that predate it.
+    var effectiveTimezone: String?
+    /// "campaign" or "recipient" (each lead's clock); absent means campaign.
+    var timezoneMode: String?
     /// Legacy day bitmask, Monday-indexed (bit 0 = Monday).
     var days: Int?
     var startTime: String?
@@ -44,9 +49,21 @@ struct Campaign: Codable, Identifiable, Hashable, Sendable {
     var warmupGraduation: Bool?
     var espMatchMode: String?
     var maxNewLeadsPerDay: Int?
-    var prioritizeNewLeads: Bool?
     /// Minutes a contact's first email waits after they entered the campaign.
     var entryDelayMinutes: Int?
+    /// Stays active and waits for leads instead of finishing; `idleSince` is set while it waits.
+    var continuous: Bool?
+    var idleSince: Date?
+    /// Holds each new lead until a member approves its first email.
+    var reviewLeads: Bool?
+    var guardrailEnabled: Bool?
+    var guardrailTrippedAt: Date?
+    var guardrailReason: String?
+    /// Only on a single-campaign read: true once a step has been sent, when steps can no longer be reordered.
+    var stepOrderLocked: Bool?
+    /// Only on a single-campaign read, and left out when the social read failed: absent is unknown, never none.
+    var socialAccountIDs: [String]?
+    var socialMissingHandleCount: Int?
     var trackingDomain: String?
     var trackingDomainVerified: Bool?
     var lastStatusChangeAt: Date?
@@ -68,6 +85,8 @@ struct Campaign: Codable, Identifiable, Hashable, Sendable {
         case startDate = "start_date"
         case endDate = "end_date"
         case scheduleWindows = "schedule_windows"
+        case effectiveTimezone = "effective_timezone"
+        case timezoneMode = "timezone_mode"
         case emailTags = "email_tags"
         case contactOrderBy = "contact_order_by"
         case contactOrderDir = "contact_order_dir"
@@ -81,8 +100,16 @@ struct Campaign: Codable, Identifiable, Hashable, Sendable {
         case warmupGraduation = "warmup_graduation"
         case espMatchMode = "esp_match_mode"
         case maxNewLeadsPerDay = "max_new_leads_per_day"
-        case prioritizeNewLeads = "prioritize_new_leads"
         case entryDelayMinutes = "entry_delay_minutes"
+        case continuous
+        case idleSince = "idle_since"
+        case reviewLeads = "review_leads"
+        case guardrailEnabled = "guardrail_enabled"
+        case guardrailTrippedAt = "guardrail_tripped_at"
+        case guardrailReason = "guardrail_reason"
+        case stepOrderLocked = "step_order_locked"
+        case socialAccountIDs = "social_account_ids"
+        case socialMissingHandleCount = "social_missing_handle_count"
         case trackingDomain = "tracking_domain"
         case trackingDomainVerified = "tracking_domain_verified"
         case lastStatusChangeAt = "last_status_change_at"
@@ -124,25 +151,6 @@ struct CampaignFolderCount: Codable, Sendable {
     }
 }
 
-struct CampaignCreateBody: Encodable {
-    var name: String
-    var description: String?
-    var dailyLimit: Int?
-    var stopOnReply: Bool?
-    var openTracking: Bool?
-    var linkTracking: Bool?
-    var folderIDs: [String]?
-
-    enum CodingKeys: String, CodingKey {
-        case name, description
-        case dailyLimit = "daily_limit"
-        case stopOnReply = "stop_on_reply"
-        case openTracking = "open_tracking"
-        case linkTracking = "link_tracking"
-        case folderIDs = "folder_ids"
-    }
-}
-
 /// Partial `PATCH /campaigns/:id` body. Synthesized Encodable omits nil
 /// fields, so each call sends only what it means to change.
 struct CampaignUpdateBody: Encodable {
@@ -161,7 +169,6 @@ struct CampaignUpdateBody: Encodable {
     var rotationMode: String? = nil
     var espMatchMode: String? = nil
     var maxNewLeadsPerDay: Int? = nil
-    var prioritizeNewLeads: Bool? = nil
     var entryDelayMinutes: Int? = nil
     var rampEnabled: Bool? = nil
     var rampStart: Int? = nil
@@ -183,7 +190,6 @@ struct CampaignUpdateBody: Encodable {
         case rotationMode = "rotation_mode"
         case espMatchMode = "esp_match_mode"
         case maxNewLeadsPerDay = "max_new_leads_per_day"
-        case prioritizeNewLeads = "prioritize_new_leads"
         case entryDelayMinutes = "entry_delay_minutes"
         case rampEnabled = "ramp_enabled"
         case rampStart = "ramp_start"
@@ -196,13 +202,18 @@ struct CampaignUpdateBody: Encodable {
 /// `POST /campaigns/:id/start|stop` -> `{"status": "started" | "stopped"}`.
 struct CampaignActionResponse: Codable, Sendable {
     var status: String?
+    /// A start answered that the campaign is active but has nothing to send yet.
+    var waitingForLeads: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case status
+        case waitingForLeads = "waiting_for_leads"
+    }
 }
 
 // MARK: - Schedule
 
-/// A schedule expressible as "these days, one shared window": what the mobile
-/// editor can safely round-trip. Multi-window or per-day-differing schedules
-/// stay read-only on mobile (edited on the web).
+/// One shared daily window, used for compact schedule summaries.
 struct CampaignSimpleSchedule: Equatable {
     /// Monday-first day indices (0 = Monday .. 6 = Sunday).
     var days: Set<Int>
@@ -334,6 +345,10 @@ struct CampaignStatusInfo {
             CampaignStatusInfo(label: "no accounts", tone: .amber, isLive: false)
         case "paused_trial_expired":
             CampaignStatusInfo(label: "trial expired", tone: .amber, isLive: false)
+        case "paused_guardrail":
+            CampaignStatusInfo(label: "auto-paused", tone: .rose, isLive: false)
+        case "paused_undeliverable":
+            CampaignStatusInfo(label: "needs verification", tone: .amber, isLive: false)
         default:
             if status?.hasPrefix("paused") == true {
                 CampaignStatusInfo(label: "paused", tone: .amber, isLive: false)
@@ -359,10 +374,70 @@ extension Campaign {
         }
     }
 
+    /// The statuses the server starts from (campaignService.StartCampaign); a finished campaign restarts and waits for leads.
     var canStart: Bool {
         switch status {
-        case "draft", "paused", "paused_no_accounts", "paused_trial_expired": return true
+        case "draft", "paused", "paused_no_accounts", "paused_guardrail", "paused_undeliverable", "completed": return true
         default: return false
+        }
+    }
+
+    /// Active with nothing left to send: still running, waiting for leads.
+    var isIdle: Bool { status == "active" && idleSince != nil }
+
+    /// Only a single-campaign read says; a list row reads as unlocked and the server decides.
+    var stepOrderIsLocked: Bool { stepOrderLocked == true }
+
+    /// Why steps can't be reordered, mirroring `step_order_started`, `step_order_campaign_active` and `step_order_branched`; nil when allowed.
+    func reorderBlock(_ steps: [CampaignStep]) -> String? {
+        if stepOrderIsLocked {
+            return "This campaign has already sent, so moving steps would change what contacts partway through receive next. Duplicate the campaign to send them in another order."
+        }
+        if status == "active" {
+            return "This campaign is running. Pause it to reorder its steps, then start it again."
+        }
+        if !Self.runsStraight(steps) {
+            return "Steps can only be moved in a sequence that runs straight through, with no conditions and every step connected in order. Edit the connections on each step instead."
+        }
+        return nil
+    }
+
+    /// Every step but the last has one unconditional connection to the next; the last has none (sequence.linearChain).
+    static func runsStraight(_ steps: [CampaignStep]) -> Bool {
+        let ordered = steps.sorted { ($0.position ?? 0) < ($1.position ?? 0) }
+        if ordered.contains(where: \.routingUnreadable) { return false }
+        for (index, step) in ordered.enumerated() {
+            let branches = step.branches
+            if index == ordered.count - 1 {
+                if branches.contains(where: { !($0.conditions ?? []).isEmpty || $0.targetStepID != nil }) { return false }
+                continue
+            }
+            guard branches.count == 1, let branch = branches.first, (branch.conditions ?? []).isEmpty,
+                  branch.targetStepID == ordered[index + 1].id else { return false }
+        }
+        return true
+    }
+
+    /// Why the campaign is not sending, from the server's own fields, or nil when nothing explains it.
+    var holdReason: String? {
+        switch status {
+        case "paused_guardrail":
+            let reason = (guardrailReason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let when = guardrailTrippedAt.map { " " + WFormat.relative($0) } ?? ""
+            return reason.isEmpty
+                ? "Auto-paused\(when) by its guardrails. Review the numbers, then start it again."
+                : "Auto-paused\(when): \(reason). Review it, then start it again."
+        case "paused_no_accounts":
+            return "Paused because no sending mailbox is available. Connect or re-enable a mailbox, then start it again."
+        case "paused_undeliverable":
+            return "Paused until the list is verified, because too many addresses look undeliverable."
+        case "paused_trial_expired":
+            return "Paused because the trial ended. Sending resumes once the workspace has a plan."
+        default:
+            if status == "active", let idle = idleSince {
+                return "Running with no lead left to send since \(WFormat.relative(idle)). New leads go out as they arrive."
+            }
+            return nil
         }
     }
 
@@ -380,13 +455,22 @@ struct CampaignStep: Codable, Identifiable, Sendable {
     var waitAfter: Int?
     var position: Int?
     var kind: String?
+    var bodySync: Bool?
+    var bodyCode: Bool?
+    var threadReply: Bool?
     var conditions: StepBranchConditions?
     var action: StepActionConfig?
+    /// Canvas coordinates saved by PATCH /campaigns/:id/step-layout; both zero means never placed.
+    var x: Double?
+    var y: Double?
     var updatedAt: Date?
     var createdAt: Date?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, subject, kind, conditions, action
+        case id, name, subject, kind, conditions, action, x, y
+        case bodySync = "body_sync"
+        case bodyCode = "body_code"
+        case threadReply = "thread_reply"
         case bodyPlain = "body_plain"
         case bodyHTML = "body_html"
         case waitAfter = "wait_after"
@@ -404,6 +488,15 @@ struct CampaignStep: Codable, Identifiable, Sendable {
     var isEmail: Bool { stepKind == "email" }
 
     var branches: [StepBranch] { conditions?.branches ?? [] }
+
+    /// Saved routing this build cannot read; it is shown as unknown and never written over.
+    var routingUnreadable: Bool { conditions?.unreadable == true }
+
+    /// The saved routing object verbatim; legacy null reads as an empty tree, an unreadable one as nil.
+    var storedRouting: WorkspaceDocument? {
+        guard let conditions else { return [:] }
+        return conditions.unreadable ? nil : conditions.stored.record
+    }
 
     /// Plaintext preview: body_plain first, else tags stripped from body_html.
     var bodyPreview: String {
@@ -429,9 +522,35 @@ struct CampaignStep: Codable, Identifiable, Sendable {
 
 /// The per-step branching tree (sequences.conditions jsonb). Branches are
 /// evaluated in order; the first branch whose conditions all match routes the
-/// contact, a nil target means stop, no match falls through linearly.
+/// contact. Without a matching target, the route ends.
 struct StepBranchConditions: Codable, Sendable {
     var branches: [StepBranch]?
+    /// The stored routing exactly as read, keys this build does not model included.
+    let stored: WorkspaceValue
+    /// The stored value is not a routing tree this build can read, so it is never saved over or read as no routes.
+    let unreadable: Bool
+
+    private enum CodingKeys: String, CodingKey { case branches }
+
+    init(from decoder: Decoder) throws {
+        stored = try WorkspaceValue(from: decoder)
+        switch stored {
+        case .null:
+            branches = nil
+            unreadable = false
+        case .object(let tree) where tree["branches"] == nil || tree["branches"] == .null:
+            branches = nil
+            unreadable = false
+        case .object:
+            branches = try? decoder.container(keyedBy: CodingKeys.self).decode([StepBranch].self, forKey: .branches)
+            unreadable = branches == nil
+        default:
+            branches = nil
+            unreadable = true
+        }
+    }
+
+    func encode(to encoder: Encoder) throws { try stored.encode(to: encoder) }
 }
 
 struct StepBranch: Codable, Sendable {
@@ -450,30 +569,29 @@ struct StepBranch: Codable, Sendable {
 struct StepBranchCondition: Codable, Sendable {
     var field: String?
     var op: String?
-    var value: Int?
+    var rawValue: WorkspaceValue?
+    var value: Int? { Int(rawValue?.text ?? "") }
+    var channel: String?
+    var label: String?
 
     enum CodingKeys: String, CodingKey {
-        case field, value
+        case field, label, channel
+        case rawValue = "value"
         case op = "operator"
     }
 }
 
-/// The non-email node config (sequences.action jsonb); only the fields the
-/// read-only preview summarizes.
+/// Preserve the complete action when editing one field of a provider-specific node.
 struct StepActionConfig: Codable, Sendable {
-    var type: String?
-    var waitMinutes: Int?
-    var taskTitle: String?
-    var dealName: String?
-    var eventName: String?
+    let data: WorkspaceDocument
+    var type: String? { data["type"]?.text }
+    var waitMinutes: Int? { Int(data.text("wait_minutes")) }
+    var taskTitle: String? { data["task_title"]?.text }
+    var dealName: String? { data["deal_name"]?.text }
+    var eventName: String? { data["event_name"]?.text }
 
-    enum CodingKeys: String, CodingKey {
-        case type
-        case waitMinutes = "wait_minutes"
-        case taskTitle = "task_title"
-        case dealName = "deal_name"
-        case eventName = "event_name"
-    }
+    init(from decoder: Decoder) throws { data = try WorkspaceDocument(from: decoder) }
+    func encode(to encoder: Encoder) throws { try data.encode(to: encoder) }
 }
 
 // MARK: - Senders
@@ -512,6 +630,7 @@ struct CampaignSenderAccount: Codable, Identifiable, Sendable {
 
 struct CampaignSenderAccountsPage: Codable, Sendable {
     var data: [CampaignSenderAccount]?
+    var pagination: Pagination?
 }
 
 // MARK: - Analytics
@@ -522,12 +641,84 @@ struct CampaignAnalytics: Codable, Sendable {
     var status: String?
     var summary: CampaignAnalyticsSummary?
     var steps: [CampaignAnalyticsStep]?
-    // date_range deliberately not decoded: the owner-scoped path serializes
-    // zero-value timestamps there.
+    /// The campaign's social steps over all time; absent when it ran none or the caller can't read social.
+    var social: CampaignSocialStats?
+    /// The UTC days the figures cover: the period asked for, or all time resolved by the server.
+    var dateRange: CampaignAnalyticsDateRange?
+    /// Where and on what people opened and clicked; nil when the server left it out of this answer.
+    var engagement: CampaignEngagementBreakdown?
 
     enum CodingKeys: String, CodingKey {
         case campaignID = "campaign_id"
-        case name, status, summary, steps
+        case dateRange = "date_range"
+        case name, status, summary, steps, social, engagement
+    }
+}
+
+/// `models.DateRange` as whole UTC days, kept as text so an older server's zero timestamps don't fail the whole answer.
+struct CampaignAnalyticsDateRange: Codable, Sendable {
+    var from: String?
+    var to: String?
+
+    /// The window both ends name, or nil when either is missing, malformed, a zero value or reversed.
+    var window: CampaignTrendWindow? {
+        guard let from = Self.day(from), let to = Self.day(to), from <= to else { return nil }
+        return CampaignTrendWindow(from: from, to: to)
+    }
+
+    private static func day(_ raw: String?) -> Date? {
+        guard let raw, let date = CampaignDay.parse(raw.prefix(10)) else { return nil }
+        // Go's zero time and anything before the product existed is not a real day.
+        return CampaignDay.utc.component(.year, from: date) >= 2000 ? date : nil
+    }
+}
+
+/// Human opens and clicks by country, client and device; a null list is empty, while a nil breakdown means not reported.
+struct CampaignEngagementBreakdown: Codable, Sendable {
+    var countries: [CampaignEngagementBucket]?
+    var clients: [CampaignEngagementBucket]?
+    var devices: [CampaignEngagementBucket]?
+    /// Device and app or webmail together; preferred over `devices` when present.
+    var surfaces: [CampaignEngagementBucket]?
+}
+
+/// One slice: distinct contacts who opened and clicked from it. The empty key is unknown.
+struct CampaignEngagementBucket: Codable, Hashable, Sendable {
+    var key: String?
+    var opens: Int?
+    var clicks: Int?
+}
+
+/// `models.SocialCampaignStats`.
+struct CampaignSocialStats: Codable, Sendable {
+    var invitesSent: Int?
+    var invitesAccepted: Int?
+    var acceptanceRate: Double?
+    var messagesSent: Int?
+    var inmailsSent: Int?
+    var voiceNotesSent: Int?
+    var replies: Int?
+    var byChannel: [String: CampaignSocialChannelStats]?
+
+    enum CodingKeys: String, CodingKey {
+        case invitesSent = "invites_sent"
+        case invitesAccepted = "invites_accepted"
+        case acceptanceRate = "acceptance_rate"
+        case messagesSent = "messages_sent"
+        case inmailsSent = "inmails_sent"
+        case voiceNotesSent = "voice_notes_sent"
+        case replies
+        case byChannel = "by_channel"
+    }
+}
+
+struct CampaignSocialChannelStats: Codable, Sendable {
+    var actionsSent: Int?
+    var replies: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case actionsSent = "actions_sent"
+        case replies
     }
 }
 
@@ -538,6 +729,10 @@ struct CampaignAnalyticsSummary: Codable, Sendable {
     var uniqueOpens: Int?
     var machineOpens: Int?
     var uniqueClicks: Int?
+    /// Contacts whose only clicks came from automated fetchers; not part of `uniqueClicks`.
+    var machineClicks: Int?
+    var openTrackedSent: Int?
+    var clickTrackedSent: Int?
     var replies: Int?
     var positiveReplies: Int?
     var interestedLeads: Int?
@@ -557,6 +752,9 @@ struct CampaignAnalyticsSummary: Codable, Sendable {
         case uniqueOpens = "unique_opens"
         case machineOpens = "machine_opens"
         case uniqueClicks = "unique_clicks"
+        case machineClicks = "machine_clicks"
+        case openTrackedSent = "open_tracked_sent"
+        case clickTrackedSent = "click_tracked_sent"
         case replies, bounces, unsubscribes
         case positiveReplies = "positive_replies"
         case interestedLeads = "interested_leads"
@@ -597,8 +795,17 @@ struct CampaignAnalyticsStep: Codable, Identifiable, Sendable {
     var replies: Int?
     var positiveReplies: Int?
     var bounces: Int?
+    /// Subset of `opens` from automated fetchers; human opens are the difference.
+    var machineOpens: Int?
+    /// Contacts whose only clicks on this step were automated; not part of `clicks`.
+    var machineClicks: Int?
+    var openTrackedSent: Int?
+    var clickTrackedSent: Int?
+    var openRate: Double?
+    var clickRate: Double?
     var replyRate: Double?
     var positiveReplyRate: Double?
+    var bounceRate: Double?
 
     var id: String { stepID ?? String(position ?? 0) }
 
@@ -607,8 +814,15 @@ struct CampaignAnalyticsStep: Codable, Identifiable, Sendable {
         case name, position, opens, clicks, replies, bounces
         case emailsSent = "emails_sent"
         case positiveReplies = "positive_replies"
+        case machineOpens = "machine_opens"
+        case machineClicks = "machine_clicks"
+        case openTrackedSent = "open_tracked_sent"
+        case clickTrackedSent = "click_tracked_sent"
+        case openRate = "open_rate"
+        case clickRate = "click_rate"
         case replyRate = "reply_rate"
         case positiveReplyRate = "positive_reply_rate"
+        case bounceRate = "bounce_rate"
     }
 }
 
@@ -630,13 +844,15 @@ struct CampaignDailyPage: Codable, Sendable {
     var data: [CampaignDailyStat]?
 }
 
-/// `GET /analytics/campaigns/compare` result (owner-scoped rows; campaigns
-/// created by teammates are silently absent).
+/// `GET /analytics/campaigns/compare` row (restricted members see only theirs); opens and clicks are % of tracked sends, replies and bounces of all.
 struct CampaignComparisonItem: Codable, Sendable {
     var campaignID: String?
     var name: String?
     var status: String?
     var emailsSent: Int?
+    /// Sends that carried an open pixel and tracked links; absent from servers that predate them.
+    var openTrackedSent: Int?
+    var clickTrackedSent: Int?
     var openRate: Double?
     var clickRate: Double?
     var replyRate: Double?
@@ -646,6 +862,8 @@ struct CampaignComparisonItem: Codable, Sendable {
         case campaignID = "campaign_id"
         case name, status
         case emailsSent = "emails_sent"
+        case openTrackedSent = "open_tracked_sent"
+        case clickTrackedSent = "click_tracked_sent"
         case openRate = "open_rate"
         case clickRate = "click_rate"
         case replyRate = "reply_rate"
@@ -657,11 +875,31 @@ struct CampaignComparisonResult: Codable, Sendable {
     var campaigns: [CampaignComparisonItem]?
 }
 
-/// Derived per-row counters shown on the campaigns list.
-struct CampaignRowStats: Sendable {
+/// A campaign row's results as the compare endpoint reported them. A nil rate is unknown and never shown as zero.
+struct CampaignRowStats: Sendable, Equatable {
     var sent: Int
-    var opened: Int
-    var replied: Int
+    /// Percent of the sends that carried an open pixel; nil when none did or nothing was sent.
+    var openRate: Double?
+    /// Sends that carried an open pixel; nil from a server that doesn't report it.
+    var openTracked: Int?
+    /// Percent of all sends; nil when nothing was sent.
+    var replyRate: Double?
+
+    init(_ item: CampaignComparisonItem) {
+        let sent = max(item.emailsSent ?? 0, 0)
+        self.sent = sent
+        openTracked = item.openTrackedSent
+        // An older server's rate stands as it is; a newer one with no tracked sends has no open rate.
+        let tracked = item.openTrackedSent ?? sent
+        openRate = sent > 0 && tracked > 0 ? item.openRate : nil
+        replyRate = sent > 0 ? item.replyRate : nil
+    }
+
+    /// Only some sends were tracked, so the open rate covers `openTracked` of them.
+    var partiallyTracked: Bool {
+        guard let openTracked else { return false }
+        return openTracked > 0 && openTracked < sent
+    }
 }
 
 // MARK: - Leads (contacts filtered to one campaign)
@@ -676,9 +914,17 @@ struct CampaignLead: Codable, Identifiable, Sendable {
     var verificationStatus: String?
     var progress: CampaignLeadProgress?
     var createdAt: Date?
+    var phone: String?
+    /// The inbox host detected for the address ("google", "microsoft", ...), when known.
+    var mailHost: String?
+    var updatedAt: Date?
+    var customFields: [String: String]?
 
     enum CodingKeys: String, CodingKey {
-        case id, email, company, subscribed
+        case id, email, company, subscribed, phone
+        case mailHost = "mail_host"
+        case updatedAt = "updated_at"
+        case customFields = "custom_fields"
         case firstName = "first_name"
         case lastName = "last_name"
         case verificationStatus = "verification_status"
@@ -715,11 +961,16 @@ struct CampaignLeadProgress: Codable, Sendable {
     var bounced: Int?
     var lastActivityAt: Date?
     var currentStep: String?
+    /// The mailbox every step of this lead's sequence sends from, fixed at its first send.
+    var sender: String?
+    /// The worker's reason for the last failed send, set only when status is "failed".
+    var failureReason: String?
 
     enum CodingKeys: String, CodingKey {
-        case status, sent, opened, clicked, replied, bounced
+        case status, sent, opened, clicked, replied, bounced, sender
         case lastActivityAt = "last_activity_at"
         case currentStep = "current_step"
+        case failureReason = "failure_reason"
     }
 
     /// Lead status pills: pending = queued slate, active = processing sky,
@@ -730,6 +981,8 @@ struct CampaignLeadProgress: Codable, Sendable {
         case "replied": return "replied"
         case "bounced": return "bounced"
         case "unsubscribed": return "unsubscribed"
+        case "completed": return "completed"
+        case "failed": return "failed"
         default: return "queued"
         }
     }
@@ -738,7 +991,7 @@ struct CampaignLeadProgress: Codable, Sendable {
         switch status {
         case "active": return .sky
         case "replied": return .emerald
-        case "bounced": return .rose
+        case "bounced", "failed": return .rose
         default: return .slate
         }
     }
@@ -773,7 +1026,7 @@ struct CampaignLeadCounts: Codable, Sendable {
     /// Leads whose flow has ended: every step sent, or stopped by a reply,
     /// bounce, unsubscribe, failure or a refused address.
     var finished: Int {
-        (completed ?? 0) + (replied ?? 0) + (bounced ?? 0) + (unsubscribed ?? 0) + (failed ?? 0) + (undeliverable ?? 0)
+        [completed, replied, bounced, unsubscribed, failed, undeliverable].compactMap { $0 }.reduce(0, +)
     }
 
     /// Share of leads finished, 0...1; nil with no leads.
@@ -879,11 +1132,11 @@ extension CampaignLeadProgress {
 // MARK: - Errors and dates
 
 enum CampaignActionError: LocalizedError {
-    case creatorOnly(String)
+    case notFound(String)
 
     var errorDescription: String? {
         switch self {
-        case let .creatorOnly(message): return message
+        case let .notFound(message): return message
         }
     }
 }
@@ -904,5 +1157,12 @@ enum CampaignDates {
     static func day(from raw: String?) -> Date? {
         guard let raw else { return nil }
         return dayFormatter.date(from: raw)
+    }
+
+    /// An RFC 3339 timestamp from the API, with or without fractional seconds.
+    static func instant(_ raw: String?) -> Date? {
+        guard let raw, !raw.isEmpty else { return nil }
+        return (try? Date(raw, strategy: .iso8601))
+            ?? (try? Date(raw, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
     }
 }

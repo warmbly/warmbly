@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -180,7 +181,7 @@ type EmailRepository interface {
 	RefreshBoxToken(ctx context.Context, id uuid.UUID, accessToken, refreshToken string, expiresAt time.Time) error
 	// ReplaceBoxToken stores a new consent's tokens with the scopes it granted; nil scopes records them as unknown.
 	ReplaceBoxToken(ctx context.Context, id uuid.UUID, accessToken, refreshToken string, expiresAt time.Time, scopes []string, appID *uuid.UUID) error
-	// RefreshBoxTokenSealed stores a refreshed token a worker sealed under the mailbox's organization key.
+	// RefreshBoxTokenSealed stores a refreshed token a worker sealed under the mailbox's delivery key.
 	RefreshBoxTokenSealed(ctx context.Context, id uuid.UUID, sealed string, expiresAt time.Time) error
 	// RefreshWorkerBoxToken is RefreshBoxToken for a worker's refresh, dropped for a mailbox a workspace app signed in.
 	RefreshWorkerBoxToken(ctx context.Context, id uuid.UUID, accessToken, refreshToken string, expiresAt time.Time) error
@@ -305,12 +306,14 @@ func NewEmailRepositoryWithSealer(db *db.DB, creds *mailcred.Sealer) EmailReposi
 	}
 }
 
-// sealCredentials seals mailbox credentials for storage. It fails closed: without a key the caller aborts rather than writing plaintext.
-func (r *emailRepository) sealCredentials(ctx context.Context, orgID *uuid.UUID, plains ...string) ([]string, error) {
-	if r.Creds == nil {
-		return nil, mailcred.ErrNoKey
-	}
-	return r.Creds.SealAll(ctx, orgID, plains...)
+// sealTokens seals a mailbox's OAuth tokens for storage. It fails closed: without a key the caller aborts rather than writing plaintext.
+func (r *emailRepository) sealTokens(ctx context.Context, orgID *uuid.UUID, mailbox uuid.UUID, accessToken, refreshToken string) ([]string, error) {
+	return r.Creds.SealAll(ctx, orgID, mailbox, mailcred.OAuthFields, accessToken, refreshToken)
+}
+
+// sealServers seals a mailbox's SMTP and IMAP sign-in in mailcred.SMTPIMAPFields order, failing closed like sealTokens.
+func (r *emailRepository) sealServers(ctx context.Context, orgID *uuid.UUID, mailbox uuid.UUID, smtp, imap *models.Service) ([]string, error) {
+	return r.Creds.SealAll(ctx, orgID, mailbox, mailcred.SMTPIMAPFields, smtp.Host, smtp.Username, smtp.Password, imap.Host, imap.Username, imap.Password)
 }
 
 // openCredential returns the plaintext behind a stored credential, reporting
@@ -320,32 +323,46 @@ func (r *emailRepository) sealCredentials(ctx context.Context, orgID *uuid.UUID,
 // ("ya29...", "1//0g...", a Graph JWT), none of which is valid hex, so only a
 // value outside the sealed format is legacy. Callers re-seal on the spot so the
 // plaintext window closes on first read.
-func (r *emailRepository) openCredential(ctx context.Context, orgID *uuid.UUID, stored string) (string, bool, error) {
-	if r.Creds == nil {
-		return "", false, mailcred.ErrNoKey
-	}
-	return r.Creds.OpenOrLegacy(ctx, orgID, stored)
+func (r *emailRepository) openCredential(ctx context.Context, orgID *uuid.UUID, mailbox uuid.UUID, field mailcred.Field, stored string) (string, bool, error) {
+	return r.Creds.OpenOrLegacy(ctx, orgID, mailcred.Slot{Mailbox: mailbox, Field: field}, stored)
 }
 
-// openCredentials opens sealed credentials that have no legacy plaintext form.
-func (r *emailRepository) openCredentials(ctx context.Context, orgID *uuid.UUID, stored ...*string) error {
-	if r.Creds == nil {
-		return mailcred.ErrNoKey
+// openServers opens a mailbox's SMTP and IMAP sign-in in place, in mailcred.SMTPIMAPFields order; it has no legacy plaintext form.
+// An import without credentials leaves every field blank, stored as "" until a reseal gives the blanks the sealed format.
+func (r *emailRepository) openServers(ctx context.Context, orgID *uuid.UUID, mailbox uuid.UUID, stored ...*string) error {
+	if len(stored) != len(mailcred.SMTPIMAPFields) {
+		return errors.New("mailbox credentials do not match their fields")
 	}
-	for _, v := range stored {
-		plain, err := r.Creds.Open(ctx, orgID, *v)
+	blank := func(v *string) bool { return *v == "" }
+	if slices.ContainsFunc(stored, blank) {
+		return errx.ErrEmailCredentialsMissing
+	}
+	for i, v := range stored {
+		plain, err := r.Creds.Open(ctx, orgID, mailcred.Slot{Mailbox: mailbox, Field: mailcred.SMTPIMAPFields[i]}, *v)
 		if err != nil {
 			return err
 		}
 		*v = plain
 	}
+	if !slices.ContainsFunc(stored, func(v *string) bool { return !blank(v) }) {
+		return errx.ErrEmailCredentialsMissing
+	}
 	return nil
 }
 
+// serversError answers a failed openServers, reporting anything but missing credentials.
+func serversError(err error) *errx.Error {
+	if errors.Is(err, errx.ErrEmailCredentialsMissing) {
+		return errx.ErrEmailCredentialsMissing
+	}
+	errs.CaptureException(err)
+	return errx.InternalError()
+}
+
 func (r *emailRepository) FindInOrganization(ctx context.Context, orgID uuid.UUID, email string) (*models.EmailRef, *errx.Error) {
-	query := `SELECT id, provider, status, auth_method, ` + managedExpr + ` FROM email_accounts ea WHERE organization_id = $1 AND lower(email) = lower($2) ORDER BY created_at LIMIT 1`
+	query := `SELECT id, vendor_connection_id, provider, status, auth_method, ` + managedExpr + ` FROM email_accounts ea WHERE organization_id = $1 AND lower(email) = lower($2) ORDER BY created_at LIMIT 1`
 	var ref models.EmailRef
-	err := r.DB.QueryRow(ctx, query, orgID, strings.TrimSpace(email)).Scan(&ref.ID, &ref.Provider, &ref.Status, &ref.AuthMethod, &ref.Managed)
+	err := r.DB.QueryRow(ctx, query, orgID, strings.TrimSpace(email)).Scan(&ref.ID, &ref.VendorConnectionID, &ref.Provider, &ref.Status, &ref.AuthMethod, &ref.Managed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -366,7 +383,7 @@ func (r *emailRepository) FindManyInOrganization(ctx context.Context, orgID uuid
 		lowered = append(lowered, strings.ToLower(strings.TrimSpace(e)))
 	}
 	query := `
-		SELECT DISTINCT ON (lower(email)) lower(email), id, provider, status, auth_method, ` + managedExpr + `
+		SELECT DISTINCT ON (lower(email)) lower(email), id, vendor_connection_id, provider, status, auth_method, ` + managedExpr + `
 		FROM email_accounts ea
 		WHERE organization_id = $1 AND lower(email) = ANY($2)
 		ORDER BY lower(email), created_at`
@@ -379,7 +396,7 @@ func (r *emailRepository) FindManyInOrganization(ctx context.Context, orgID uuid
 	for rows.Next() {
 		var key string
 		var ref models.EmailRef
-		if err := rows.Scan(&key, &ref.ID, &ref.Provider, &ref.Status, &ref.AuthMethod, &ref.Managed); err != nil {
+		if err := rows.Scan(&key, &ref.ID, &ref.VendorConnectionID, &ref.Provider, &ref.Status, &ref.AuthMethod, &ref.Managed); err != nil {
 			db.CaptureError(err, query, nil, "scan")
 			return nil, errx.InternalError()
 		}
@@ -396,6 +413,8 @@ func withNewMailboxBehavior(query string, enabled bool) string {
 	return `WITH mailbox AS (` + query + ` RETURNING id)
 	 INSERT INTO email_account_behavior(email_account_id,enabled) SELECT id,` + strconv.FormatBool(enabled) + ` FROM mailbox`
 }
+
+var ErrGraphKitImportChanged = errx.New(errx.Conflict, "The GraphKit connection or its import settings changed. Select the mailbox again to import it.")
 
 func (r *emailRepository) NewDelegatedAccount(ctx context.Context, userID string, data models.NewDelegatedAccount) (*models.Email, *errx.Error) {
 	if data.Provider != models.InboxProviderGoogle && data.Provider != models.InboxProviderOutlook {
@@ -414,23 +433,68 @@ func (r *emailRepository) NewDelegatedAccount(ctx context.Context, userID string
 	if xerr := ensureMailboxAbsentTx(ctx, tx, data.OrganizationID, data.Email); xerr != nil {
 		return nil, xerr
 	}
+	var vendorID *uuid.UUID
+	var mailboxID string
+	if row := data.GraphKit; row != nil {
+		if data.OrganizationID == nil || row.MailboxID == "" {
+			return nil, errx.InternalError()
+		}
+		if err := checkGraphKitImport(ctx, tx, *data.OrganizationID, &row.GraphKitImportSource, []string{row.MailboxID}); err != nil {
+			if errors.Is(err, ErrGraphKitWorkspaceConflict) {
+				return nil, ErrGraphKitImportChanged
+			}
+			return nil, errx.InternalError()
+		}
+		vendorID, mailboxID = &row.ConnectionID, row.MailboxID
+	}
 	id := uuid.New()
 	t := time.Now()
 	query := withNewMailboxBehavior(`
 		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html,
-		  tracking_domain, last_synced_at, created_at, updated_at, warmup_tag, mail_host, auth_method, domain_grant_id, delegated_subject)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', $9, $9, $9, '', $10, $11, $12, $13)`, true)
+		  tracking_domain, last_synced_at, created_at, updated_at, warmup_tag, mail_host, auth_method, domain_grant_id, delegated_subject,
+		  vendor_connection_id, vendor_mailbox_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', $9, $9, $9, '', $10, $11, $12, $13, $14, $15)`, true)
 	if _, err := tx.Exec(ctx, query, id, userID, data.OrganizationID, data.Email, data.Name, data.Provider,
 		utils.GetSignaturePlain(data.Name), utils.GetSignatureHTML(data.Name), t,
-		data.MailHost, models.MailAuthDelegated, data.GrantID, data.Subject); err != nil {
+		data.MailHost, models.MailAuthDelegated, data.GrantID, data.Subject, vendorID, mailboxID); err != nil {
 		db.CaptureError(err, query, nil, "exec")
 		return nil, errx.InternalError()
+	}
+	if xerr := checkpointMailboxTx(ctx, tx, data.OrganizationID, data.ImportClaim, id, data.GraphKit != nil); xerr != nil {
+		return nil, xerr
 	}
 	if err := tx.Commit(ctx); err != nil {
 		db.CaptureError(err, "", nil, "commit")
 		return nil, errx.InternalError()
 	}
 	return r.GetByID(ctx, id)
+}
+
+// Commit a new mailbox and its import checkpoint together, including for grant aliases.
+func checkpointMailboxTx(ctx context.Context, tx pgx.Tx, orgID *uuid.UUID, claim *models.MailboxImportClaim, id uuid.UUID, graphKit bool) *errx.Error {
+	if claim == nil {
+		if graphKit {
+			return ErrGraphKitImportChanged
+		}
+		return nil
+	}
+	tag, err := tx.Exec(ctx, `UPDATE mailbox_import_rows r SET email_account_id=$5, account_updated=false
+		FROM mailbox_imports i WHERE i.organization_id=$1 AND i.id=$2
+		AND (NOT $6::boolean OR (i.source='vendor' AND i.vendor='graphkit'))
+		AND i.status='running' AND r.import_id=i.id AND r.line=$3 AND r.attempts=$4
+		AND r.status='running' AND r.email_account_id IS NULL AND r.lease_until>clock_timestamp()`,
+		orgID, claim.ImportID, claim.Line, claim.Attempt, id, graphKit)
+	if err != nil {
+		db.CaptureError(err, "", nil, "exec")
+		return errx.InternalError()
+	}
+	if tag.RowsAffected() != 1 {
+		if graphKit {
+			return ErrGraphKitImportChanged
+		}
+		return errx.New(errx.Conflict, "The mailbox import is no longer active.")
+	}
+	return nil
 }
 
 // managedExpr is whether the mailbox aliased ea holds a token another instance
@@ -462,7 +526,7 @@ func (r *emailRepository) ConvertGoogleToAppPassword(ctx context.Context, orgID,
 	if creds == nil || creds.SMTP == nil || creds.IMAP == nil {
 		return false, errx.ErrInvalid
 	}
-	sealed, err := r.sealCredentials(ctx, &orgID, creds.SMTP.Host, creds.SMTP.Username, creds.SMTP.Password, creds.IMAP.Host, creds.IMAP.Username, creds.IMAP.Password)
+	sealed, err := r.sealServers(ctx, &orgID, accountID, creds.SMTP, creds.IMAP)
 	if err != nil {
 		db.CaptureError(err, "", nil, "encrypt-smtp-imap")
 		return false, errx.InternalError()
@@ -505,7 +569,7 @@ func (r *emailRepository) ConvertToGoogleOAuth(ctx context.Context, orgID, accou
 	if strings.TrimSpace(accessToken) == "" || strings.TrimSpace(refreshToken) == "" {
 		return false, errx.ErrInvalid
 	}
-	sealed, err := r.sealCredentials(ctx, &orgID, accessToken, refreshToken)
+	sealed, err := r.sealTokens(ctx, &orgID, accountID, accessToken, refreshToken)
 	if err != nil {
 		db.CaptureError(err, "", nil, "encrypt-oauth-tokens")
 		return false, errx.InternalError()
@@ -612,12 +676,15 @@ func (r *emailRepository) RelinkDelegated(ctx context.Context, orgID, accountID,
 
 func (r *emailRepository) GetDelegation(ctx context.Context, accountID uuid.UUID) (*models.DelegatedMailbox, *errx.Error) {
 	query := `
-		SELECT id, organization_id, provider, email, domain_grant_id, delegated_subject, status
-		FROM email_accounts
+		SELECT id, organization_id, provider, email, domain_grant_id, delegated_subject, status,
+		       COALESCE((SELECT vc.id FROM mailbox_vendor_connections vc
+		                 WHERE vc.id = ea.vendor_connection_id AND vc.organization_id = ea.organization_id
+		                   AND mailbox_vendor_name(vc.vendor) = 'graphkit'), '00000000-0000-0000-0000-000000000000'::uuid)
+		FROM email_accounts ea
 		WHERE id = $1 AND auth_method = 'delegated' AND domain_grant_id IS NOT NULL AND organization_id IS NOT NULL`
 	var d models.DelegatedMailbox
 	var provider string
-	err := r.transportQueryRow(ctx, query, accountID).Scan(&d.AccountID, &d.OrganizationID, &provider, &d.Email, &d.GrantID, &d.Subject, &d.Status)
+	err := r.transportQueryRow(ctx, query, accountID).Scan(&d.AccountID, &d.OrganizationID, &provider, &d.Email, &d.GrantID, &d.Subject, &d.Status, &d.GraphKitConnectionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -637,7 +704,7 @@ func (r *emailRepository) DomainsOverview(ctx context.Context, orgID uuid.UUID) 
 		       CASE WHEN bool_or(ea.auth_state = 'failing') THEN 'failing'
 		            WHEN bool_or(ea.auth_state = 'passing') THEN 'passing' ELSE 'unknown' END,
 		       bool_or(ea.auth_spf), bool_or(ea.auth_dkim), bool_or(ea.auth_dmarc),
-		       COALESCE(array_agg(DISTINCT vc.vendor) FILTER (WHERE vc.vendor IS NOT NULL), '{}'),
+		       COALESCE(array_agg(DISTINCT mailbox_vendor_name(vc.vendor)) FILTER (WHERE vc.vendor IS NOT NULL), '{}'),
 		       COALESCE(array_agg(DISTINCT vc.id) FILTER (WHERE vc.id IS NOT NULL), '{}')
 		FROM email_accounts ea
 		LEFT JOIN mailbox_vendor_connections vc ON vc.id = ea.vendor_connection_id AND vc.organization_id = ea.organization_id
@@ -755,7 +822,8 @@ func (r *emailRepository) SetDomainTracking(ctx context.Context, orgID uuid.UUID
 }
 
 func (r *emailRepository) SetVendorLink(ctx context.Context, accountID, connectionID uuid.UUID, vendorMailboxID string) *errx.Error {
-	query := `UPDATE email_accounts SET vendor_connection_id = $2, vendor_mailbox_id = $3 WHERE id = $1`
+	query := `UPDATE email_accounts ea SET vendor_connection_id = $2, vendor_mailbox_id = $3
+		FROM mailbox_vendor_connections c WHERE ea.id=$1 AND c.id=$2 AND ea.organization_id=c.organization_id`
 	if _, err := r.DB.Exec(ctx, query, accountID, connectionID, vendorMailboxID); err != nil {
 		db.CaptureError(err, query, nil, "exec")
 		return errx.InternalError()
@@ -920,6 +988,11 @@ func (r *emailRepository) CountForOrganization(ctx context.Context, orgID uuid.U
 	return count, nil
 }
 
+func lockMailboxAddresses(ctx context.Context, tx pgx.Tx, orgID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('email_accounts'), hashtext($1::text))`, orgID.String())
+	return err
+}
+
 // reserveMailboxSlotTx is the final allowance check, run inside the insert
 // transaction under a per-organization lock so two connects that both saw one
 // slot free cannot both take it. The service's earlier read is for feedback;
@@ -928,7 +1001,7 @@ func reserveMailboxSlotTx(ctx context.Context, tx pgx.Tx, orgID *uuid.UUID, a *m
 	if a == nil || a.Allowance == nil || orgID == nil {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('email_accounts'), hashtext($1::text))`, orgID.String()); err != nil {
+	if err := lockMailboxAddresses(ctx, tx, *orgID); err != nil {
 		db.CaptureError(err, "", nil, "exec")
 		return errx.InternalError()
 	}
@@ -950,7 +1023,7 @@ func ensureMailboxAbsentTx(ctx context.Context, tx pgx.Tx, orgID *uuid.UUID, ema
 	if orgID == nil {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('email_accounts'), hashtext($1::text))`, orgID.String()); err != nil {
+	if err := lockMailboxAddresses(ctx, tx, *orgID); err != nil {
 		db.CaptureError(err, "", nil, "exec")
 		return errx.InternalError()
 	}
@@ -986,9 +1059,14 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 		return nil, errx.InternalError()
 	}
 
+	id := uuid.New()
+	if data.ID != uuid.Nil {
+		id = data.ID
+	}
+
 	// Seal before opening the transaction so a misconfigured encrypter aborts
 	// the connect instead of writing provider tokens in the clear.
-	sealedTokens, encErr := r.sealCredentials(ctx, data.OrganizationID, data.AccessToken, data.RefreshToken)
+	sealedTokens, encErr := r.sealTokens(ctx, data.OrganizationID, id, data.AccessToken, data.RefreshToken)
 	if encErr != nil {
 		db.CaptureError(encErr, "", nil, "encrypt-oauth-tokens")
 		return nil, errx.InternalError()
@@ -1013,18 +1091,13 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 	sightml := utils.GetSignatureHTML(data.Name)
 
 	t := time.Now()
-	id := uuid.New()
-
-	if data.ID != uuid.Nil {
-		id = data.ID
-	}
 
 	// warmup_tag is the content segment (defaults to '' = generic). It used to
 	// be seeded with a random RID, which silently broke segment-aware content
 	// selection because a random tag never matches a real segment.
 	query := withNewMailboxBehavior(`
-		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, created_at, updated_at, warmup_tag, mail_host, auth_method)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13)
+		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, created_at, updated_at, warmup_tag, mail_host, auth_method, warmup_days)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13, $14)
 	`, !data.DisableSendingBehavior)
 
 	params := []any{
@@ -1041,6 +1114,7 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 		"",
 		data.MailHost,
 		models.MailAuthOAuth,
+		data.WarmupDays,
 	}
 
 	_, err = tx.Exec(
@@ -1115,7 +1189,7 @@ func (r *emailRepository) NewOauthAccount(ctx context.Context, userID string, da
 		WarmupIncrease:  config.WarmupIncreaseDefault,
 		WarmupStartTime: "08:00",
 		WarmupEndTime:   "20:00",
-		WarmupDays:      0,
+		WarmupDays:      data.WarmupDays,
 
 		CreatedAt: t,
 		UpdatedAt: t,
@@ -1161,7 +1235,8 @@ func (r *emailRepository) NewManagedAccount(ctx context.Context, userID string, 
 
 func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string, data models.NewSMTPIMAPAccount) (*models.Email, *errx.Error) {
 	// Seal before the transaction so a key lookup never holds the organization's mailbox lock.
-	sealed, sealErr := r.sealCredentials(ctx, data.OrganizationID, data.SMTP.Host, data.SMTP.Username, data.SMTP.Password, data.IMAP.Host, data.IMAP.Username, data.IMAP.Password)
+	id := uuid.New()
+	sealed, sealErr := r.sealServers(ctx, data.OrganizationID, id, data.SMTP, data.IMAP)
 	if sealErr != nil {
 		errs.CaptureException(sealErr)
 		return nil, errx.InternalError()
@@ -1184,12 +1259,11 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 	sigplain := utils.GetSignaturePlain(data.Name)
 	sightml := utils.GetSignatureHTML(data.Name)
 
-	id := uuid.New()
 	t := time.Now()
 
 	query := withNewMailboxBehavior(`
-		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, updated_at, created_at, warmup_tag, mail_host, auth_method)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13)
+		INSERT INTO email_accounts (id, user_id, organization_id, email, name, provider, signature_plain, signature_html, tracking_domain, last_synced_at, updated_at, created_at, warmup_tag, mail_host, auth_method, warmup_days)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $11, $12, $13, $14)
 	`, !data.DisableSendingBehavior)
 	params := []any{
 		id,
@@ -1205,6 +1279,7 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 		"",
 		data.MailHost,
 		data.AuthMethod,
+		data.WarmupDays,
 	}
 
 	_, err = tx.Exec(
@@ -1250,6 +1325,9 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 		return nil, errx.InternalError()
 	}
 
+	if xerr := checkpointMailboxTx(ctx, tx, data.OrganizationID, data.ImportClaim, id, false); xerr != nil {
+		return nil, xerr
+	}
 	if err := tx.Commit(ctx); err != nil {
 		db.CaptureError(err, "", nil, "commit")
 		return nil, errx.InternalError()
@@ -1284,7 +1362,7 @@ func (r *emailRepository) NewSMTPIMAPAccount(ctx context.Context, userID string,
 		WarmupIncrease:  config.WarmupIncreaseDefault,
 		WarmupStartTime: "08:00",
 		WarmupEndTime:   "20:00",
-		WarmupDays:      0,
+		WarmupDays:      data.WarmupDays,
 
 		CreatedAt: t,
 		UpdatedAt: t,
@@ -1306,7 +1384,7 @@ func (r *emailRepository) Search(ctx context.Context, orgID, search string, curs
 	query := `
 		SELECT
 		 ea.id, ea.email, ea.name, ea.signature_plain, ea.signature_html, ea.signature_sync, ea.signature_code, ea.send_as_email,
-	 	 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT vc.vendor FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
+		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT mailbox_vendor_name(vc.vendor) FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id AND vc.organization_id=ea.organization_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
 		 ea.min_wait_time, ea.reply_to, ea.tracking_domain, ea.tracking_domain_verified, ea.tracking_domain_verified_at, ea.track_direct_mail,
 		 ea.auth_state, ea.auth_spf, ea.auth_dkim, ea.auth_dmarc, ea.auth_dmarc_policy, ea.auth_reason, ea.auth_checked_at, ea.auth_failing_since,
 		 ea.warmup, ea.warmup_paused_at, ea.warmup_base,
@@ -1436,7 +1514,7 @@ func (r *emailRepository) Get(ctx context.Context, orgID, emailAccountID string)
 	query := `
 		SELECT
 		ea.id, ea.organization_id, ea.email, ea.name, ea.signature_plain, ea.signature_html, ea.signature_sync, ea.signature_code, ea.send_as_email,
-		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT vc.vendor FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
+		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT mailbox_vendor_name(vc.vendor) FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id AND vc.organization_id=ea.organization_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
 		 ea.min_wait_time, ea.reply_to, ea.tracking_domain, ea.tracking_domain_verified, ea.tracking_domain_verified_at, ea.track_direct_mail,
 		 ea.auth_state, ea.auth_spf, ea.auth_dkim, ea.auth_dmarc, ea.auth_dmarc_policy, ea.auth_reason, ea.auth_checked_at, ea.auth_failing_since,
 		 ea.warmup, ea.warmup_paused_at, ea.warmup_base,
@@ -1865,7 +1943,7 @@ func (r *emailRepository) Update(ctx context.Context, orgID, emailAccountID stri
 		UPDATE email_accounts
 		SET %s
 		WHERE organization_id = $1 AND id = $2
-		RETURNING id, organization_id, email, name, signature_plain, signature_html, signature_sync, signature_code, send_as_email, provider, mail_host, auth_method, domain_grant_id, vendor_connection_id, COALESCE((SELECT vc.vendor FROM mailbox_vendor_connections vc WHERE vc.id = email_accounts.vendor_connection_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = email_accounts.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = email_accounts.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), avatar_url, status,
+		RETURNING id, organization_id, email, name, signature_plain, signature_html, signature_sync, signature_code, send_as_email, provider, mail_host, auth_method, domain_grant_id, vendor_connection_id, COALESCE((SELECT mailbox_vendor_name(vc.vendor) FROM mailbox_vendor_connections vc WHERE vc.id = email_accounts.vendor_connection_id AND vc.organization_id=email_accounts.organization_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = email_accounts.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = email_accounts.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), avatar_url, status,
 		          COALESCE(last_synced_at, created_at) AS last_synced_at, last_id, campaign_limit, min_wait_time, reply_to, tracking_domain, tracking_domain_verified, tracking_domain_verified_at, track_direct_mail,
 		          auth_state, auth_spf, auth_dkim, auth_dmarc, auth_dmarc_policy, auth_reason, auth_checked_at, auth_failing_since,
 		          warmup, warmup_paused_at, warmup_base, warmup_max, warmup_increase, warmup_reply_rate, warmup_tag, warmup_pool_type, warmup_top_admitted_at, warmup_top_preference,
@@ -2292,12 +2370,13 @@ func (r *emailRepository) deleteOnce(ctx context.Context, orgID, emailAccountID 
 	query := `
 		DELETE FROM email_accounts
 		WHERE organization_id = $1 AND id = $2
-		RETURNING worker_id
+		RETURNING worker_id, vendor_connection_id, vendor_mailbox_id
 	`
 	params := []any{orgID, emailAccountID}
 
-	var workerID *uuid.UUID
-	if err := tx.QueryRow(ctx, query, params...).Scan(&workerID); err != nil {
+	var workerID, vendorID *uuid.UUID
+	var sourceID string
+	if err := tx.QueryRow(ctx, query, params...).Scan(&workerID, &vendorID, &sourceID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errx.ErrNotFound, false
 		}
@@ -2308,6 +2387,22 @@ func (r *emailRepository) deleteOnce(ctx context.Context, orgID, emailAccountID 
 		}
 		db.CaptureError(err, query, params, "queryrow")
 		return errx.InternalError(), false
+	}
+
+	// A user's disconnect wins over automatic imports, even after auto-add is turned back on.
+	if vendorID != nil && sourceID != "" {
+		const exclude = `INSERT INTO graphkit_auto_add_exclusions (connection_id, vendor_mailbox_id)
+			SELECT id, $3 FROM mailbox_vendor_connections
+			WHERE organization_id = $1 AND id = $2 AND vendor = 'graphkit'
+			FOR NO KEY UPDATE
+			ON CONFLICT DO NOTHING`
+		if _, err := tx.Exec(ctx, exclude, orgID, *vendorID, sourceID); err != nil {
+			if isDeadlock(err) {
+				return errx.InternalError(), true
+			}
+			db.CaptureError(err, exclude, nil, "exec")
+			return errx.InternalError(), false
+		}
 	}
 
 	// After the row goes: the labels and snoozes whose threads the cascade just
@@ -2458,7 +2553,7 @@ func (r *emailRepository) GetByID(ctx context.Context, emailAccountID uuid.UUID)
 		SELECT
 		 ea.transport_generation,
 		 ea.id, ea.user_id, ea.organization_id, ea.worker_id, ea.email, ea.name, ea.signature_plain, ea.signature_html, ea.signature_sync, ea.signature_code, ea.send_as_email,
-		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT vc.vendor FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
+		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT mailbox_vendor_name(vc.vendor) FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id AND vc.organization_id=ea.organization_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
 		 ea.min_wait_time, ea.reply_to, ea.tracking_domain, ea.tracking_domain_verified, ea.tracking_domain_verified_at, ea.track_direct_mail, ea.warmup, ea.warmup_paused_at, ea.warmup_base,
 		 ea.warmup_max, ea.warmup_increase, ea.warmup_reply_rate, ea.warmup_tag, ea.warmup_pool_type, ea.warmup_top_admitted_at, ea.warmup_top_preference,
 		 ea.warmup_start_time, ea.warmup_end_time, ea.warmup_days, ` + warmupVolumeModeEA + `, ea.test_mode, ea.test_send_enabled, ea.test_receive_enabled, ea.shared_daily_limit, ea.rolling_recipient_limit, ea.warmup_placement, ea.warmup_folder, COALESCE(ea.warmup_retention_days, 0) AS warmup_retention_days, ea.timezone, COALESCE((SELECT o.timezone FROM organizations o WHERE o.id = ea.organization_id), '') AS org_timezone, ea.save_to_sent, ea.relay_folder_moves, ea.external_warmup,
@@ -2597,7 +2692,7 @@ func (r *emailRepository) GetByTags(ctx context.Context, scope AccountScope, tag
 	query := `
 		SELECT DISTINCT ON (ea.id)
 		 ea.id, ea.user_id, ea.email, ea.name, ea.signature_plain, ea.signature_html, ea.signature_sync, ea.signature_code, ea.send_as_email,
-		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT vc.vendor FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
+		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT mailbox_vendor_name(vc.vendor) FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id AND vc.organization_id=ea.organization_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
 		 ea.min_wait_time, ea.reply_to, ea.tracking_domain, ea.tracking_domain_verified, ea.tracking_domain_verified_at, ea.track_direct_mail, ea.warmup, ea.warmup_paused_at, ea.warmup_base,
 		 ea.warmup_max, ea.warmup_increase, ea.warmup_reply_rate, ea.warmup_tag,
 		 ea.warmup_start_time, ea.warmup_end_time, ea.warmup_days, ` + warmupVolumeModeEA + `, ea.test_mode, ea.test_send_enabled, ea.test_receive_enabled, ea.shared_daily_limit, ea.rolling_recipient_limit, ea.timezone, COALESCE((SELECT o.timezone FROM organizations o WHERE o.id = ea.organization_id), '') AS org_timezone,
@@ -2655,7 +2750,7 @@ func (r *emailRepository) GetAllActiveInScope(ctx context.Context, scope Account
 	query := `
 		SELECT
 		 ea.id, ea.user_id, ea.email, ea.name, ea.signature_plain, ea.signature_html, ea.signature_sync, ea.signature_code, ea.send_as_email,
-		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT vc.vendor FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
+		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT mailbox_vendor_name(vc.vendor) FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id AND vc.organization_id=ea.organization_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
 		 ea.min_wait_time, ea.reply_to, ea.tracking_domain, ea.tracking_domain_verified, ea.tracking_domain_verified_at, ea.track_direct_mail, ea.warmup, ea.warmup_paused_at, ea.warmup_base,
 		 ea.warmup_max, ea.warmup_increase, ea.warmup_reply_rate, ea.warmup_tag,
 		 ea.warmup_start_time, ea.warmup_end_time, ea.warmup_days, ` + warmupVolumeModeEA + `, ea.test_mode, ea.test_send_enabled, ea.test_receive_enabled, ea.shared_daily_limit, ea.rolling_recipient_limit, ea.timezone, COALESCE((SELECT o.timezone FROM organizations o WHERE o.id = ea.organization_id), '') AS org_timezone,
@@ -2723,7 +2818,7 @@ func (r *emailRepository) GetByCampaignSenders(ctx context.Context, scope Accoun
 	query := `
 		SELECT
 		 ea.id, ea.user_id, ea.email, ea.name, ea.signature_plain, ea.signature_html, ea.signature_sync, ea.signature_code, ea.send_as_email,
-		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT vc.vendor FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
+		 ea.provider, ea.mail_host, ea.auth_method, ea.domain_grant_id, ea.vendor_connection_id, COALESCE((SELECT mailbox_vendor_name(vc.vendor) FROM mailbox_vendor_connections vc WHERE vc.id = ea.vendor_connection_id AND vc.organization_id=ea.organization_id), ''), EXISTS (SELECT 1 FROM store_mailboxes sm WHERE sm.email_account_id = ea.id), (SELECT COALESCE(sm.cancels_at, sm.cancelled_at, sm.updated_at) FROM store_mailboxes sm WHERE sm.email_account_id = ea.id AND sm.status IN ('cancelled', 'failed') ORDER BY sm.created_at DESC LIMIT 1), ea.avatar_url, ea.status, COALESCE(ea.last_synced_at, ea.created_at) AS last_synced_at, ea.last_id, ea.campaign_limit,
 		 ea.min_wait_time, ea.reply_to, ea.tracking_domain, ea.tracking_domain_verified, ea.tracking_domain_verified_at, ea.track_direct_mail, ea.warmup, ea.warmup_paused_at, ea.warmup_base,
 		 ea.warmup_max, ea.warmup_increase, ea.warmup_reply_rate, ea.warmup_tag,
 		 ea.warmup_start_time, ea.warmup_end_time, ea.warmup_days, ` + warmupVolumeModeEA + `, ea.test_mode, ea.test_send_enabled, ea.test_receive_enabled, ea.shared_daily_limit, ea.rolling_recipient_limit, ea.timezone, COALESCE((SELECT o.timezone FROM organizations o WHERE o.id = ea.organization_id), '') AS org_timezone,
@@ -2809,10 +2904,9 @@ func (r *emailRepository) GetSMTPCredentials(ctx context.Context, emailAccountID
 		return nil, errx.InternalError()
 	}
 
-	if err := r.openCredentials(ctx, orgID, &creds.SMTPHost, &creds.SMTPUser, &creds.SMTPPassword,
+	if err := r.openServers(ctx, orgID, emailAccountID, &creds.SMTPHost, &creds.SMTPUser, &creds.SMTPPassword,
 		&creds.IMAPHost, &creds.IMAPUser, &creds.IMAPPassword); err != nil {
-		errs.CaptureException(err)
-		return nil, errx.InternalError()
+		return nil, serversError(err)
 	}
 	return &creds, nil
 }
@@ -2848,12 +2942,12 @@ func (r *emailRepository) GetOAuthCredentials(ctx context.Context, emailAccountI
 	}
 
 	// Decrypt tokens, tolerating rows written before OAuth tokens were sealed.
-	decryptedAccessToken, accessLegacy, xerr := r.openCredential(ctx, orgID, accessToken)
+	decryptedAccessToken, accessLegacy, xerr := r.openCredential(ctx, orgID, emailAccountID, mailcred.FieldAccessToken, accessToken)
 	if xerr != nil {
 		errs.CaptureException(xerr)
 		return nil, errx.InternalError()
 	}
-	decryptedRefreshToken, refreshLegacy, xerr := r.openCredential(ctx, orgID, refreshToken)
+	decryptedRefreshToken, refreshLegacy, xerr := r.openCredential(ctx, orgID, emailAccountID, mailcred.FieldRefreshToken, refreshToken)
 	if xerr != nil {
 		errs.CaptureException(xerr)
 		return nil, errx.InternalError()
@@ -2878,7 +2972,7 @@ func (r *emailRepository) GetOAuthCredentials(ctx context.Context, emailAccountI
 // must not break the read that triggered it; the next read retries. The write
 // only lands while the row still holds what was read, so a concurrent refresh wins.
 func (r *emailRepository) resealOAuthCredentials(ctx context.Context, orgID *uuid.UUID, emailAccountID uuid.UUID, storedAccess, storedRefresh, accessToken, refreshToken string) {
-	sealed, err := r.sealCredentials(ctx, orgID, accessToken, refreshToken)
+	sealed, err := r.sealTokens(ctx, orgID, emailAccountID, accessToken, refreshToken)
 	if err != nil {
 		errs.CaptureException(err)
 		return

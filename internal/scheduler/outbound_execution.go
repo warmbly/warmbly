@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/warmbly/warmbly/internal/app/behavior"
 )
 
 // OutboundExecutionGate is the start check the tasks service asks of the scheduler.
@@ -54,25 +53,10 @@ func (s *schedulerService) OutboundExecutionNotBefore(ctx context.Context, mailb
 		return open, nil
 	}
 	if bhv.Enabled {
-		loc := bhv.Loc
-		start := behavior.PlanDateFor(now, loc)
-		hStart, hEnd := behavior.HourWindow(now, loc)
-		counter, ok := s.taskRepo.(interface {
-			WarmupDispatchUsage(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time, time.Time, time.Time) (int, int, int, *time.Time, error)
-		})
-		if !ok {
-			return time.Time{}, errors.New("send usage unavailable")
-		}
-		_, daily, hourly, last, err := counter.WarmupDispatchUsage(ctx, mailbox, task, start, start.AddDate(0, 0, 1), hStart, hEnd)
+		// BeginOutbound checks the plan's cold limits under the mailbox lock. Only spacing spans all mail here.
+		last, err := s.taskRepo.LastOtherDispatchAt(ctx, mailbox, task)
 		if err != nil {
 			return time.Time{}, err
-		}
-		plan := bhv.PlanOn(start)
-		if daily >= plan.DailyLimit {
-			return start.AddDate(0, 0, 1), nil
-		}
-		if hourly >= plan.HourlyLimit {
-			return hEnd, nil
 		}
 		if last != nil {
 			if next := last.Add(time.Duration(s.behaviorGapFloor(bhv, now, a.MinWaitTime)) * time.Second); next.After(now) {

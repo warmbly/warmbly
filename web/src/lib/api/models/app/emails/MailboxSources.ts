@@ -20,6 +20,8 @@ export interface VendorCatalogEntry {
     fields: VendorField[];
     /** The vendor can sign in again as its Google mailboxes, so they reconnect in place. */
     signs_in?: boolean;
+    /** Connected by linking a workspace on the vendor's consent page, not with a key (GraphKit). */
+    link?: boolean;
 }
 
 export type SourceStatus = "active" | "invalid";
@@ -37,6 +39,9 @@ export interface VendorConnection {
     mailboxes: number;
     /** Set on a connection made from an agency's account: only the agency's staff use it, and its key is changed at the agency. */
     agency_connection_id?: string;
+    /** A linked workspace's new mailboxes are imported on their own as they appear. */
+    auto_add: boolean;
+    graphkit_account?: boolean;
 }
 
 export type VendorMailboxProvider = "google" | "microsoft" | "smtp" | "";
@@ -53,6 +58,10 @@ export interface VendorMailbox {
     workspace?: string;
     connected: boolean;
     email_account_id?: string;
+    /** The workspace's administrator mailbox, left out unless picked. */
+    admin?: boolean;
+    /** The vendor is still authorizing it; it connects on its own once that finishes. */
+    authorizing?: boolean;
 }
 
 export interface CreateVendorRequest {
@@ -120,6 +129,8 @@ export interface DomainGrant {
     verified_at?: Date | null;
     created_at: Date;
     mailboxes: number;
+    /** Proved by the tenant's administrator, so domains added to it later are covered too. Absent on an older backend. */
+    covers_tenant?: boolean;
 }
 
 /** One account in a granted domain or tenant. */
@@ -219,6 +230,7 @@ const VENDOR_LABELS: Record<string, string> = {
     maildoso: "Maildoso",
     cheapinboxes: "Cheap Inboxes",
     scaledmail: "ScaledMail",
+    graphkit: "GraphKit",
 };
 
 export const GRANT_PROVIDER_LABELS: Record<GrantProvider, string> = {

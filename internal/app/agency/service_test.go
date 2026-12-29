@@ -276,14 +276,14 @@ func (o *fakeOrgs) Get(context.Context, uuid.UUID) (*models.Organization, *errx.
 	return nil, nil
 }
 
-func TestCreateClientWorkspaceCapNeedsAPaidAgency(t *testing.T) {
+func TestCreateClientNeedsAPaidAgency(t *testing.T) {
 	now := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
 	actor := uuid.New()
 	for _, tc := range []struct {
 		name    string
 		agency  models.Agency
 		billing bool
-		exempt  bool
+		created bool
 	}{
 		{"unpaid agency on a billed instance", models.Agency{ID: uuid.New(), Status: models.SubscriptionStatusIncomplete}, true, false},
 		{"paid agency", *activeAgency(now), true, true},
@@ -294,9 +294,12 @@ func TestCreateClientWorkspaceCapNeedsAPaidAgency(t *testing.T) {
 		s := NewService(repo, orgs, nil, nil, fakePlans{})
 		s.billing = tc.billing
 		s.now = func() time.Time { return now }
-		_, _ = s.CreateClient(context.Background(), tc.agency.ID, actor, "Client", "")
-		if (orgs.exempt == 1) != tc.exempt || orgs.exempt+orgs.capped != 1 {
+		_, xerr := s.CreateClient(context.Background(), tc.agency.ID, actor, "Client", "")
+		if orgs.capped != 0 || (orgs.exempt == 1) != tc.created {
 			t.Fatalf("%s: capped=%d exempt=%d", tc.name, orgs.capped, orgs.exempt)
+		}
+		if !tc.created && (xerr == nil || xerr.Identifier != "agency_plan_required") {
+			t.Fatalf("%s: want agency_plan_required, got %v", tc.name, xerr)
 		}
 	}
 }

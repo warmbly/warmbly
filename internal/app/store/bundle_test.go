@@ -226,18 +226,16 @@ func TestAutoReloadTopsUpBeforeTheBundle(t *testing.T) {
 	for _, m := range h.repo.mailboxes {
 		start = m.PaidThrough
 	}
-	// Two days before the run the balance is topped up; the run then needs no card. The top-up
-	// also covers what keeps the balance at the threshold after the run ($10 + $2), so the
-	// balance's own reload has nothing to add.
+	// One $10 top-up covers the $6 renewal without collecting another month.
 	h.clock.t = start.AddDate(0, 0, -6).Add(-24 * time.Hour)
 	billDaily(t, h, 3)
 	var reloads []string
 	for _, k := range h.cards.keys {
-		if strings.HasPrefix(k, "store:card:reload:") {
+		if k == "auto_reload" {
 			reloads = append(reloads, k)
 		}
 	}
-	if len(reloads) != 1 || len(h.cards.topUps) == 0 || h.cards.topUps[len(h.cards.topUps)-1] != 12_000_000 {
+	if len(reloads) != 1 || len(h.cards.topUps) == 0 || h.cards.topUps[len(h.cards.topUps)-1] != 10_000_000 {
 		t.Fatalf("reload charges = %v, top-ups %v", reloads, h.cards.topUps)
 	}
 	if keys := bundleKeys(h); len(keys) != 0 {

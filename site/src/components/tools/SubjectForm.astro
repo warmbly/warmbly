@@ -1,0 +1,33 @@
+---
+import Field from './Field.astro';
+import Result from './Result.astro';
+---
+<div class="grid lg:grid-cols-2">
+  <form class="border-b border-slate-200/80 p-5 sm:p-8 lg:border-r lg:border-b-0">
+    <fieldset disabled class="min-w-0 space-y-5">
+      <Field name="subject" label="Subject line" placeholder="Question about your hiring" />
+      <Field name="preview" label="First line of the email (optional)" placeholder="Hi Sam, saw you are hiring two SDRs" hint="Inboxes show it right after the subject." />
+    </fieldset>
+    <div class="mt-8 space-y-4" aria-hidden="true">
+      <p class="text-[13px] text-slate-500">On a computer</p>
+      <div class="flex items-center gap-3 rounded-[10px] px-4 py-3 text-[14px] ring-1 ring-slate-200">
+        <span class="w-20 shrink-0 truncate font-medium text-slate-900">You</span>
+        <span class="min-w-0 flex-1 truncate text-slate-500"><span data-desktop-subject class="font-medium text-slate-900">Your subject line</span> · <span data-preview-text>The first line of your email shows here</span></span>
+        <span class="hidden shrink-0 text-[12.5px] text-slate-500 sm:inline">09:41</span>
+      </div>
+      <p class="text-[13px] text-slate-500">On a phone</p>
+      <div class="flex max-w-[340px] gap-3 rounded-[10px] px-4 py-3.5 text-[14px] ring-1 ring-slate-200">
+        <span class="grid size-9 shrink-0 place-items-center rounded-full bg-sky-100 text-[14px] font-medium text-sky-800">Y</span>
+        <span class="min-w-0 flex-1">
+          <span class="flex justify-between font-medium text-slate-900">You <span class="text-[12px] font-normal text-slate-500">09:41</span></span>
+          <span data-phone-subject class="mt-0.5 block truncate text-slate-900">Your subject line</span>
+          <span data-preview-text class="mt-0.5 block truncate text-slate-500">The first line of your email shows here</span>
+        </span>
+      </div>
+    </div>
+  </form>
+  <Result class="bg-slate-50/60 p-5 sm:p-8">
+    <p class="text-[19px] font-medium leading-tight tracking-[-0.02em] text-slate-900 sm:text-[22px]">Results show here as you type</p>
+    <p class="mt-3 text-[15px] leading-[1.6] text-slate-600">Length on a phone, capitals, punctuation, trigger words, fake reply prefixes, emoji and unfilled merge fields.</p>
+  </Result>
+</div>

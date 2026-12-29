@@ -112,7 +112,7 @@ func printKeyReport(r keystatus.Report, reseal bool) {
 	} else {
 		fmt.Println("MFA key: not configured here, so TOTP enrollments are not checked.")
 	}
-	fmt.Printf("\n  %-44s %8s %9s %10s %9s %11s\n", "column", "primary", "read key", "workspace", "unsealed", "unreadable")
+	fmt.Printf("\n  %-44s %8s %9s %10s %9s %11s %7s\n", "column", "primary", "read key", "workspace", "unsealed", "unreadable", "bound")
 	var onRead, unreadable, resealed, raced int
 	cols := append([]keystatus.Count(nil), r.Columns...)
 	sort.SliceStable(cols, func(i, j int) bool { return cols[i].Domain < cols[j].Domain })
@@ -122,7 +122,7 @@ func printKeyReport(r keystatus.Report, reseal bool) {
 			fmt.Printf("  %-44s %s\n", label, "table not present")
 			continue
 		}
-		fmt.Printf("  %-44s %8d %9d %10d %9d %11d\n", label, c.Primary, c.ReadKey, c.Workspace, c.Unsealed, c.Unreadable)
+		fmt.Printf("  %-44s %8d %9d %10d %9d %11d %7d\n", label, c.Primary, c.ReadKey, c.Workspace, c.Unsealed, c.Unreadable, c.Bound)
 		onRead += c.ReadKey
 		unreadable += c.Unreadable
 		resealed += c.Resealed
