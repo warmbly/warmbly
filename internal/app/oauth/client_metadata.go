@@ -93,11 +93,11 @@ func fetchMetadataClient(ctx context.Context, id string) (*models.OAuthApplicati
 		return nil, err
 	}
 	scopes := MCPRegistrableScopes()
-	if strings.TrimSpace(doc.Scope) != "" {
-		requested, unknown := ParseScopes(doc.Scope)
-		if len(unknown) != 0 || requested&^scopes != 0 {
-			return nil, errInvalidClientMetadata("unsupported scope in client metadata")
-		}
+	requested, unknown := parseClientScopes(doc.Scope)
+	if len(unknown) != 0 || requested&^scopes != 0 {
+		return nil, errInvalidClientMetadata("unsupported scope in client metadata")
+	}
+	if requested != 0 {
 		scopes = requested
 	}
 	return &models.OAuthApplication{

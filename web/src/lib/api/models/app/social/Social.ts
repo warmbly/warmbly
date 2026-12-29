@@ -511,13 +511,12 @@ export interface LinkedInProfile {
 
 export interface SocialParticipant {
     provider_id?: string;
+    /** The participant's handle on the channel (profile slug, username or phone), where there is one. */
     public_id?: string;
     full_name: string;
     headline?: string;
     profile_url?: string;
     picture_url?: string;
-    /** The participant's handle on the channel (username or phone), where there is one. */
-    handle?: string;
 }
 
 export type ConversationKind = "chat" | "message" | "inmail" | string;

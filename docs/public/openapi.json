@@ -2631,7 +2631,7 @@
       "get": {
         "operationId": "mailboxes_list",
         "summary": "List mailboxes",
-        "description": "Returns the organization's connected mailboxes, newest first, with cursor pagination.",
+        "description": "Returns the organization's connected mailboxes, newest first, with cursor pagination. Scope READ_EMAILS with org permission view_campaigns returns full records. Scope READ_UNIBOX with org permission access_unibox returns only id, email, name, send_as_email, reply_to, signature_plain, signature_html, signature_sync, provider, mail_host, avatar_url, status, timezone and tags.",
         "tags": [
           "mailboxes"
         ],
@@ -2688,7 +2688,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MailboxList"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/MailboxList"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InboxMailboxList"
+                    }
+                  ]
                 }
               }
             }
@@ -6650,7 +6657,7 @@
       "post": {
         "operationId": "campaigns_stop",
         "summary": "Stop a campaign",
-        "description": "Pause an active campaign. Scope SEND_CAMPAIGNS, org permission send_campaigns.",
+        "description": "Pause an active campaign. Scope SEND_CAMPAIGNS with org permission send_campaigns, or scope WRITE_CAMPAIGNS with org permission manage_campaigns.",
         "tags": [
           "campaigns"
         ],
@@ -28755,7 +28762,7 @@
       "post": {
         "operationId": "mailbox_grants_microsoft_start",
         "summary": "Start a Microsoft 365 grant",
-        "description": "The admin consent URL a Global Administrator opens, and its state, valid for 15 minutes. Requires a user session token (not an API key) and the manage_emails organization permission.",
+        "description": "The admin consent URL a Global Administrator opens, and its state, valid for 15 minutes. With grant_id, only that grant's organization can approve, which updates the grant. Requires a user session token (not an API key) and the manage_emails organization permission.",
         "tags": [
           "mailboxes"
         ],
@@ -28764,6 +28771,23 @@
             "bearerAuth": []
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "grant_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "A Microsoft 365 grant of this workspace to approve again."
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "The consent URL.",
@@ -28805,6 +28829,16 @@
           },
           "403": {
             "description": "Missing manage_emails permission, or called with an API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "grant_id is not a Microsoft 365 grant of this workspace.",
             "content": {
               "application/json": {
                 "schema": {
@@ -29098,7 +29132,7 @@
       "post": {
         "operationId": "mailbox_grants_check",
         "summary": "Check an admin grant",
-        "description": "Verifies the grant now, and restarts its stopped mailboxes when it passes. Safe to repeat. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
+        "description": "Verifies the grant now, restarts its stopped mailboxes when it passes, and adds the tenant's new domains to domains when covers_tenant is true, looking at up to about 10,000 accounts. A refusal marks the grant invalid. Safe to repeat. Scope WRITE_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -29197,7 +29231,7 @@
       "get": {
         "operationId": "mailbox_grants_users",
         "summary": "List a grant's directory",
-        "description": "The granted directory, each user marked enabled and connected; upgrade marks a mailbox here on its own sign-in that connecting moves onto the grant. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
+        "description": "The granted directory, read live from Google or Microsoft on every call (up to about 10,000 accounts), each user marked enabled and connected; upgrade marks a mailbox here on its own sign-in that connecting moves onto the grant. Scope READ_EMAILS, org permission manage_emails. A key limited to some mailboxes is refused.",
         "tags": [
           "mailboxes"
         ],
@@ -67661,6 +67695,86 @@
           "pagination"
         ]
       },
+      "InboxMailbox": {
+        "type": "object",
+        "description": "A mailbox as inbox access alone sees it, without its sending, tracking, authentication or warmup settings.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "send_as_email": {
+            "type": "string"
+          },
+          "reply_to": {
+            "type": "string"
+          },
+          "signature_plain": {
+            "type": "string"
+          },
+          "signature_html": {
+            "type": "string"
+          },
+          "signature_sync": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "mail_host": {
+            "type": "string"
+          },
+          "avatar_url": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "provider",
+          "status"
+        ]
+      },
+      "InboxMailboxList": {
+        "type": "object",
+        "description": "A page of mailboxes without their settings.",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboxMailbox"
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "data",
+          "pagination"
+        ]
+      },
       "MailboxUpdate": {
         "type": "object",
         "description": "Mailbox settings patch. All fields optional; only present fields are applied.",
@@ -81732,6 +81846,10 @@
           "purchased": {
             "type": "boolean",
             "description": "A grant made for a domain bought in the store; admin_email then names one of its mailboxes."
+          },
+          "covers_tenant": {
+            "type": "boolean",
+            "description": "The tenant's administrator proved this grant, so domains grows as domains are added to the tenant. When false, the grant keeps the domains it was recorded with."
           }
         }
       },

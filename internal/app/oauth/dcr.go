@@ -80,7 +80,7 @@ func (s *Service) RegisterDynamicClient(ctx context.Context, clientIP string, re
 	}
 
 	registrable := MCPRegistrableScopes()
-	requested, unknown := ParseScopes(req.Scope)
+	requested, unknown := parseClientScopes(req.Scope)
 	if len(unknown) > 0 {
 		return nil, errInvalidClientMetadata("unknown scope: " + strings.Join(unknown, " "))
 	}
