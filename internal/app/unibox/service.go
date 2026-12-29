@@ -63,7 +63,7 @@ type UniboxService interface {
 
 	// Overview powers the scope rail + top metric strip in one call.
 	Overview(ctx context.Context, orgID, userID uuid.UUID) (*models.UniboxOverview, *errx.Error)
-	// ForgetOverview makes the next Overview for the organization compute afresh.
+	// ForgetOverview makes the organization's next Overview and unread count compute afresh.
 	ForgetOverview(orgID uuid.UUID)
 	// OverviewForMailboxes and UnseenCountForMailboxes count only the named
 	// mailboxes, for a credential limited to them.
@@ -123,6 +123,8 @@ type uniboxService struct {
 	publisher events.Publisher
 	// overview shares one overview computation per organization between concurrent readers.
 	overview *overviewCache
+	// unseen shares the unread count the same way.
+	unseen *countCache[int64]
 }
 
 // WireProviderRelay attaches the bus the unibox relays read state through.
@@ -150,5 +152,6 @@ func NewService(
 		bodies:           bodies,
 	}
 	s.overview = newOverviewCache(s.computeOverview)
+	s.unseen = newCountCache(s.computeUnseen)
 	return s
 }

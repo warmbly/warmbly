@@ -63,11 +63,22 @@ func (s *uniboxService) MessageMailboxes(ctx context.Context, orgID uuid.UUID, i
 	return out, nil
 }
 
-// ForgetOverview drops the organization's shared overview after a unibox write.
+// ForgetOverview drops the organization's shared overview and unread counts after a unibox write.
 func (s *uniboxService) ForgetOverview(orgID uuid.UUID) {
 	if s.overview != nil {
 		s.overview.forget(orgID)
 	}
+	if s.unseen != nil {
+		s.unseen.forget(orgID)
+	}
+}
+
+func (s *uniboxService) computeUnseen(ctx context.Context, scope overviewScope) (int64, error) {
+	var mailbox *uuid.UUID
+	if scope.OneMailbox {
+		mailbox = &scope.MailboxID
+	}
+	return s.uniboxRepository.GetUnseenCount(ctx, scope.OrgID, mailbox)
 }
 
 // computeOverview reads only what scope names; the result is shared and read-only.
