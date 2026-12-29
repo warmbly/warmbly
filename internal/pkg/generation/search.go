@@ -136,6 +136,7 @@ func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 		if apiKey == "" {
 			return nil
 		}
+		hc.CheckRedirect = keepSearchHost
 		return &searchapiClient{endpoint: endpoint, apiKey: apiKey, http: hc}
 	default:
 		return nil
@@ -642,7 +643,12 @@ func (c *tinyfishClient) Search(ctx context.Context, query string, limit int) ([
 	q := req.URL.Query()
 	q.Set("query", query)
 	req.URL.RawQuery = q.Encode()
-	req.URL = req.URL.JoinPath("/")
+	if !strings.HasSuffix(req.URL.Path, "/") {
+		req.URL.Path += "/"
+		if req.URL.RawPath != "" {
+			req.URL.RawPath += "/"
+		}
+	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-API-Key", c.apiKey)
 	req.Header.Set("X-TF-Client-Name", "warmbly")
