@@ -57,13 +57,25 @@ func (s *uniboxService) Search(
 	return resp, nil
 }
 
-// GetUnseenCount returns the count of unseen emails
+// GetUnseenCount returns the count of unseen emails; callers asking for the same count at once share it.
 func (s *uniboxService) GetUnseenCount(
 	ctx context.Context,
 	orgID uuid.UUID,
 	emailAccountID *uuid.UUID,
 ) (int64, *errx.Error) {
-	count, err := s.uniboxRepository.GetUnseenCount(ctx, orgID, emailAccountID)
+	scope := overviewScope{OrgID: orgID}
+	if emailAccountID != nil {
+		scope.MailboxID = *emailAccountID
+	}
+	var (
+		count int64
+		err   error
+	)
+	if s.unseen != nil {
+		count, err = s.unseen.get(ctx, scope)
+	} else {
+		count, err = s.computeUnseen(ctx, scope)
+	}
 	if err != nil {
 		errs.CaptureException(err)
 		return 0, errx.InternalError()
