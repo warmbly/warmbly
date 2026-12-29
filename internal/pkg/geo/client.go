@@ -1,7 +1,10 @@
 package geo
 
 import (
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"os"
 	"strings"
@@ -29,9 +32,12 @@ func openDatabase(location string) (database, error) {
 	if mmdbErr == nil {
 		return &maxmindDatabase{r: mmdb}, nil
 	}
-	bin, binErr := ip2location.OpenDB(location)
+	binErr := checkBIN(location)
 	if binErr == nil {
-		return &ip2locationDatabase{r: bin}, nil
+		var bin *ip2location.DB
+		if bin, binErr = ip2location.OpenDB(location); binErr == nil {
+			return &ip2locationDatabase{r: bin}, nil
+		}
 	}
 	// Neither reader took it. When the file itself cannot be read, both fail
 	// for that reason and the MaxMind reader's error says so.
@@ -39,6 +45,43 @@ func openDatabase(location string) (database, error) {
 		return nil, mmdbErr
 	}
 	return nil, fmt.Errorf("%w (and not an IP2Location BIN database: %v)", mmdbErr, binErr)
+}
+
+// binDatabaseTypes is the highest BIN edition (DB26) the reader has field tables for.
+const binDatabaseTypes = 26
+
+// checkBIN refuses a file whose header the BIN reader cannot trust: it indexes its tables by the edition unchecked.
+func checkBIN(location string) error {
+	f, err := os.Open(location)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	var h [64]byte
+	if _, err := io.ReadFull(f, h[:]); err != nil {
+		return fmt.Errorf("header: %w", err)
+	}
+	at := func(i int) uint64 { return uint64(binary.LittleEndian.Uint32(h[i:])) }
+	edition, columns, year := h[0], uint64(h[1]), h[2]
+	if edition < 1 || edition > binDatabaseTypes || columns < 2 || (year >= 21 && h[29] != 1) {
+		return errors.New("unknown header")
+	}
+	v4, v4At, v6, v6At, size := at(5), at(9), at(13), at(17), uint64(st.Size())
+	if v4 == 0 && v6 == 0 {
+		return errors.New("no rows")
+	}
+	// Row addresses count from 1; a column is 4 bytes, and an IPv6 row's first is 16.
+	if (v4 > 0 && (v4At == 0 || v4At-1+v4*columns*4 > size)) || (v6 > 0 && (v6At == 0 || v6At-1+v6*(columns*4+12) > size)) {
+		return errors.New("rows past the end of the file")
+	}
+	if year >= 21 && at(31) > size {
+		return errors.New("shorter than its header says")
+	}
+	return nil
 }
 
 type maxmindDatabase struct {
