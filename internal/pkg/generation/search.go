@@ -128,6 +128,8 @@ func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 		hc.CheckRedirect = keepSearchHost
 		return &upapiClient{endpoint: endpoint, apiKey: apiKey, http: hc}
 	case "searchapi":
+		// A trailing slash can belong to a query value, so the override is kept as given.
+		endpoint = strings.TrimSpace(apiURL)
 		if endpoint == "" {
 			endpoint = "https://www.searchapi.io/api/v1/search"
 		}
@@ -632,11 +634,15 @@ type tinyfishClient struct {
 
 func (c *tinyfishClient) Search(ctx context.Context, query string, limit int) ([]SearchResult, error) {
 	limit = clampSearchLimit(limit)
-	q := url.Values{"query": {query}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+"/?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
+	// The configured endpoint may already carry a query string.
+	q := req.URL.Query()
+	q.Set("query", query)
+	req.URL.RawQuery = q.Encode()
+	req.URL.Path = strings.TrimSuffix(req.URL.Path, "/") + "/"
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-API-Key", c.apiKey)
 	req.Header.Set("X-TF-Client-Name", "warmbly")
