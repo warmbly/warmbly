@@ -20,7 +20,6 @@ type Account struct {
 	Channel                  string                               `json:"channel"`
 	Status                   string                               `json:"status"`
 	StatusReason             *string                              `json:"status_reason"`
-	InvitePause              *string                              `json:"invite_pause,omitempty"`
 	DisplayName              string                               `json:"display_name"`
 	Headline                 string                               `json:"headline"`
 	AvatarURL                string                               `json:"avatar_url"`
@@ -75,7 +74,7 @@ func toAccount(a *models.SocialAccount) *Account {
 		Limits: nonNilLimits(snap.Limits), WeeklyLimits: nonNilLimits(snap.WeeklyLimits), LimitCeilings: nonNilLimits(snap.LimitCeilings),
 		WeeklyLimitCeilings: nonNilLimits(snap.WeeklyLimitCeilings), Capabilities: snap.Capabilities, Voice: snap.Voice, WorkingHours: snap.WorkingHours,
 		Timezone: snap.Timezone, Warmup: snap.Warmup, Usage: snap.Usage, InmailCredits: snap.InmailCredits,
-		PendingInvites: snap.PendingInvites, AcceptanceRate: snap.AcceptanceRate, InvitePause: snap.InvitePause, WithdrawInvitesAfterDays: snap.WithdrawInvitesAfterDays,
+		PendingInvites: snap.PendingInvites, AcceptanceRate: snap.AcceptanceRate, WithdrawInvitesAfterDays: snap.WithdrawInvitesAfterDays,
 		Billing:     Billing{Mode: a.BillingMode, PaidThrough: a.PaidThrough, UnpaidSince: a.UnpaidSince},
 		ConnectedBy: a.UserID, ConnectedAt: a.ConnectedAt, UpdatedAt: a.UpdatedAt,
 	}
@@ -339,7 +338,7 @@ func (s *Service) UpdateAccount(ctx context.Context, orgID, id uuid.UUID, patch 
 const (
 	ActionPause         = "pause"
 	ActionResume        = "resume"
-	ActionResumeInvites = "resume-invites"
+	ActionResumeInvites = "resume-invites" // Deprecated: changes nothing. Released iOS apps and API clients still call it.
 	ActionResync        = "resync"
 )
 
@@ -357,15 +356,13 @@ func (s *Service) AccountAction(ctx context.Context, orgID, id uuid.UUID, action
 	switch action {
 	case ActionPause:
 		sa, err = api.PauseSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.pause"))
-	case ActionResume, ActionResumeInvites:
+	case ActionResume:
 		if a.UnpaidPaused {
 			return nil, errUnpaid
 		}
-		if action == ActionResumeInvites {
-			sa, err = api.ResumeSocialInvites(ctx, ext(orgID), a.GraphKitID, opKey("account.resume-invites"))
-		} else {
-			sa, err = api.ResumeSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.resume"))
-		}
+		sa, err = api.ResumeSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.resume"))
+	case ActionResumeInvites:
+		return s.accountView(ctx, a), nil
 	case ActionResync:
 		sa, err = api.ResyncSocialAccount(ctx, ext(orgID), a.GraphKitID, opKey("account.resync"))
 	default:

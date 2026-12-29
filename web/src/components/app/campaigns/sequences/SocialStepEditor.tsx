@@ -7,7 +7,6 @@ import { Label, NumberInput, TextInput } from "@/components/ui/field";
 import { SelectMenu } from "@/components/ui/select-menu";
 import ChannelMark from "@/components/app/social/ChannelMark";
 import { SocialSetupCard } from "@/components/app/social/SocialSetup";
-import { invitesPaused } from "@/components/app/social/useAccountActions";
 import { useConfirm } from "@/hooks/context/confirm";
 import { usePermission } from "@/hooks/usePermission";
 import { useCampaignSocialAccounts, usePutCampaignSocialAccounts, useSocialAccounts, useSocialChannels, useUploadSocialAudio } from "@/lib/api/hooks/app/social/useSocial";
@@ -59,7 +58,7 @@ export default function SocialStepEditor({ campaignId, action, setAction }: { ca
             <ChannelPicker specs={specs} value={cfg.channel} onChange={(c) => pick(c, specs.find((s) => s.channel === c)?.actions.includes(cfg.action) ? cfg.action : (specs.find((s) => s.channel === c)?.actions[0] ?? "message"))} />
             <ActionGrid specs={specs} channel={cfg.channel} value={cfg.action} onChange={(a) => pick(cfg.channel, a)} />
 
-            <Senders campaignId={campaignId} channel={cfg.channel} action={cfg.action} />
+            <Senders campaignId={campaignId} channel={cfg.channel} />
 
             {spec && <ActionFields campaignId={campaignId} cfg={cfg} spec={spec} update={update} issueFor={issueFor} />}
 
@@ -178,7 +177,7 @@ function ActionGrid({ specs, channel, value, onChange }: { specs: ChannelSpec[];
 }
 
 // The campaign has to send from an account on this channel; say so, and offer one in two clicks.
-function Senders({ campaignId, channel, action }: { campaignId: string; channel: SocialChannel; action: string }) {
+function Senders({ campaignId, channel }: { campaignId: string; channel: SocialChannel }) {
     const accounts = useSocialAccounts();
     const senders = useCampaignSocialAccounts(campaignId);
     const put = usePutCampaignSocialAccounts(campaignId);
@@ -187,28 +186,17 @@ function Senders({ campaignId, channel, action }: { campaignId: string; channel:
     if (accounts.isError || senders.isError) return <p role="status" className="text-[11.5px] text-rose-700">{socialErrorMessage(accounts.error ?? senders.error)}</p>;
     const onChannel = (accounts.data?.data ?? []).filter((a) => a.channel === channel && a.status !== "removed");
     const ids = senders.data ?? [];
-    const invite = channel === "linkedin" && action === "invite";
-    const selected = onChannel.filter((a) => ids.includes(a.id));
-    if (selected.length > 0) {
-        const selectedActive = selected.filter((a) => a.status === "active");
-        if (!invite || !selectedActive.length || !selectedActive.every(invitesPaused)) return null;
-        return (
-            <p role="status" className="rounded-md border border-amber-200 bg-amber-50/60 px-2.5 py-2 text-[11.5px] text-amber-900">
-                {selectedActive.length === 1 ? selectedActive[0].invite_pause : "New invites are paused on all active LinkedIn accounts in this campaign."} Resume invites in Settings &gt; Social accounts or add another sender for new contacts.
-            </p>
-        );
-    }
+    if (onChannel.some((a) => ids.includes(a.id))) return null;
     const name = channelLabel(channel);
     if (onChannel.length === 0) {
         return <SocialSetupCard channel={channel} description={`This step needs a ${name} account in the campaign to run from.`} />;
     }
-    const active = onChannel.filter((a) => a.status === "active");
-    const first = invite ? active.find((a) => !invitesPaused(a)) ?? active[0] ?? onChannel[0] : onChannel[0];
+    const first = onChannel.find((a) => a.status === "active") ?? onChannel[0];
     return (
         <SocialSetupCard
             channel={channel}
             title={`No ${name} account in this campaign yet`}
-            description={invite && invitesPaused(first) ? first.invite_pause : `Add one of your ${name} accounts so this step has someone to run from.`}
+            description={`Add one of your ${name} accounts so this step has someone to run from.`}
             action={
                 canEdit ? (
                     <button

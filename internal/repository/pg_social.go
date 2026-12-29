@@ -400,8 +400,7 @@ func upsertSocialAccount(ctx context.Context, tx pgx.Tx, a *models.SocialAccount
 	)
 	SELECT `+socialAccountColumns+`, true, EXISTS (
 		SELECT 1 FROM social_accounts prior WHERE prior.organization_id=$2 AND prior.graphkit_id=$4
-		  AND ((prior.status='active') <> (saved.status='active')
-		    OR (saved.channel='linkedin' AND (prior.snapshot->>'invite_pause' IS NULL) <> (saved.snapshot->>'invite_pause' IS NULL)))
+		  AND (prior.status='active') <> (saved.status='active')
 	) FROM saved
 	UNION ALL
 	SELECT `+socialAccountColumns+`, false, false FROM social_accounts
