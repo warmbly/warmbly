@@ -233,7 +233,8 @@ func (r *subscriptionRepository) SetEnterprise(ctx context.Context, orgID uuid.U
 func (r *subscriptionRepository) ResumeTrialWarmup(ctx context.Context, orgID uuid.UUID) error {
 	// The expiry stamps the trial end as the pause time, which no manual pause carries.
 	const q = `UPDATE email_accounts ea
-		SET warmup = ea.warmup + (now() - ea.warmup_paused_at), warmup_paused_at = NULL, updated_at = now()
+		SET warmup = ea.warmup + (now() - ea.warmup_paused_at),
+		    warmup_held_at = ea.warmup_held_at + (now() - GREATEST(ea.warmup_paused_at, ea.warmup_held_at)), warmup_paused_at = NULL, updated_at = now()
 		FROM subscriptions s
 		WHERE s.organization_id = $1 AND ea.organization_id = $1
 		  AND ea.warmup IS NOT NULL AND ea.warmup_paused_at = s.free_trial_ends_at`
