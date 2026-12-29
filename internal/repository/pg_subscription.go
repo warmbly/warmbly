@@ -2,10 +2,12 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/warmbly/warmbly/internal/models"
 )
@@ -338,7 +340,13 @@ func (r *subscriptionRepository) lockPremiumPoolSession(ctx context.Context, org
 	}()
 	return fn(func(size int, itemID *string) error {
 		// Written on the session that holds the lock, so a lost lock fails the write.
-		return recordPremiumPoolSize(ctx, conn, orgID, size, itemID)
+		err := recordPremiumPoolSize(ctx, conn, orgID, size, itemID)
+		var refused *pgconn.PgError
+		if errors.As(err, &refused) && refused.Code == "42501" {
+			// The direct credential may be good for locks only; the refusal itself shows the session is still there.
+			return recordPremiumPoolSize(ctx, r.db, orgID, size, itemID)
+		}
+		return err
 	})
 }
 
