@@ -34,22 +34,20 @@ type AdvancedOutreachRepository interface {
 
 	IsRecipientSuppressed(ctx context.Context, organizationID uuid.UUID, email string) (*models.SuppressedRecipient, error)
 	UpsertSuppressedRecipient(ctx context.Context, entry *models.SuppressedRecipient) error
-	// UpsertSuppressedRecipients writes a batch in one transaction, so a
-	// pasted list lands whole or not at all.
-	UpsertSuppressedRecipients(ctx context.Context, entries []models.SuppressedRecipient) error
+	// AddTeamSuppressions counts team writes and preserves active recipient and provider decisions.
+	AddTeamSuppressions(ctx context.Context, entries []models.SuppressedRecipient) (int, error)
 	// ListSuppressedRecipients pages the active list newest first. q filters by
 	// address or domain substring; before is the keyset (created_at, id).
 	ListSuppressedRecipients(ctx context.Context, organizationID uuid.UUID, q string, beforeAt *time.Time, beforeID *uuid.UUID, limit int) ([]models.SuppressedRecipient, error)
 	GetSuppressedRecipient(ctx context.Context, organizationID, id uuid.UUID) (*models.SuppressedRecipient, error)
-	DeleteSuppressedRecipient(ctx context.Context, organizationID, id uuid.UUID) (bool, error)
-	// DeleteSuppressionByEmail removes the address entry with the given source
-	// (the recipient's own resubscribe only undoes a recipient-made entry).
-	DeleteSuppressionByEmail(ctx context.Context, organizationID uuid.UUID, email string, source models.DeliverabilityEventType) (bool, error)
+	DeleteSuppressedRecipient(ctx context.Context, organizationID, id uuid.UUID, updatedAt time.Time) (bool, error)
+	// ResubscribeContact records the recipient's decision and lifts only their unsubscribe.
+	ResubscribeContact(ctx context.Context, organizationID, contactID uuid.UUID) error
 	// ListUncheckedReplyOptOuts pages, across workspaces, the entries a reply
 	// opt-out wrote that have not been re-read under the current rules.
 	ListUncheckedReplyOptOuts(ctx context.Context, afterID uuid.UUID, limit int) ([]models.SuppressedRecipient, error)
 	// MarkReplyOptOutChecked records the re-read's outcome on the entry.
-	MarkReplyOptOutChecked(ctx context.Context, id uuid.UUID, outcome string) error
+	MarkReplyOptOutChecked(ctx context.Context, entry *models.SuppressedRecipient, outcome string) error
 	// DeleteReplyOptOut removes a reply opt-out only while it is still the
 	// row that was read: a newer unsubscribe rewrites it and is kept.
 	DeleteReplyOptOut(ctx context.Context, organizationID, id uuid.UUID, updatedAt time.Time) (bool, error)
@@ -504,7 +502,8 @@ func (r *advancedOutreachRepository) UpsertSuppressedRecipient(ctx context.Conte
 	return err
 }
 
-const upsertSuppressedRecipientSQL = `
+const addTeamSuppressionSQL = `
+	WITH written AS (
 		INSERT INTO suppressed_recipients (organization_id, email, kind, reason, source, campaign_id, expires_at, metadata, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
 		ON CONFLICT (organization_id, email)
@@ -516,15 +515,24 @@ const upsertSuppressedRecipientSQL = `
 			expires_at = EXCLUDED.expires_at,
 			metadata = EXCLUDED.metadata,
 			updated_at = NOW()
+		WHERE suppressed_recipients.source IN ('manual', 'import') OR suppressed_recipients.expires_at <= NOW()
+		RETURNING id, organization_id, email, kind
+	), updated AS (
+		UPDATE contacts c SET subscribed = FALSE, subscription_suppression_id = w.id, updated_at = NOW()
+		FROM written w
+		WHERE c.organization_id = w.organization_id AND w.kind = 'email'
+		  AND c.email <> '' AND LOWER(c.email) = w.email AND c.subscribed IS TRUE
+	)
+	SELECT EXISTS (SELECT 1 FROM written)
 	`
 
-func (r *advancedOutreachRepository) UpsertSuppressedRecipients(ctx context.Context, entries []models.SuppressedRecipient) error {
+func (r *advancedOutreachRepository) AddTeamSuppressions(ctx context.Context, entries []models.SuppressedRecipient) (int, error) {
 	if len(entries) == 0 {
-		return nil
+		return 0, nil
 	}
 	tx, err := beginResultTx(ctx, r.db)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	batch := &pgx.Batch{}
@@ -532,25 +540,26 @@ func (r *advancedOutreachRepository) UpsertSuppressedRecipients(ctx context.Cont
 		e := &entries[i]
 		metadata, err := marshalJSON(e.Metadata)
 		if err != nil {
-			return err
+			return 0, err
 		}
-		kind := e.Kind
-		if kind == "" {
-			kind = models.SuppressionKindEmail
-		}
-		batch.Queue(upsertSuppressedRecipientSQL, e.OrganizationID, strings.ToLower(strings.TrimSpace(e.Email)), kind, e.Reason, e.Source, e.CampaignID, e.ExpiresAt, metadata)
+		batch.Queue(addTeamSuppressionSQL, e.OrganizationID, e.Email, e.Kind, e.Reason, e.Source, e.CampaignID, e.ExpiresAt, metadata)
 	}
 	res := tx.SendBatch(ctx, batch)
+	added := 0
 	for range entries {
-		if _, err := res.Exec(); err != nil {
+		var written bool
+		if err := res.QueryRow().Scan(&written); err != nil {
 			_ = res.Close()
-			return err
+			return 0, err
+		}
+		if written {
+			added++
 		}
 	}
 	if err := res.Close(); err != nil {
-		return err
+		return 0, err
 	}
-	return tx.Commit(ctx)
+	return added, tx.Commit(ctx)
 }
 
 func (r *advancedOutreachRepository) ListSuppressedRecipients(ctx context.Context, organizationID uuid.UUID, q string, beforeAt *time.Time, beforeID *uuid.UUID, limit int) ([]models.SuppressedRecipient, error) {
@@ -591,20 +600,80 @@ func (r *advancedOutreachRepository) GetSuppressedRecipient(ctx context.Context,
 	return out, nil
 }
 
-func (r *advancedOutreachRepository) DeleteSuppressedRecipient(ctx context.Context, organizationID, id uuid.UUID) (bool, error) {
-	tag, err := resultDB(ctx, r.db).Exec(ctx, `DELETE FROM suppressed_recipients WHERE organization_id = $1 AND id = $2`, organizationID, id)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
+func (r *advancedOutreachRepository) DeleteSuppressedRecipient(ctx context.Context, organizationID, id uuid.UUID, updatedAt time.Time) (bool, error) {
+	return r.deleteSuppression(ctx, organizationID, id, updatedAt, false)
 }
 
-func (r *advancedOutreachRepository) DeleteSuppressionByEmail(ctx context.Context, organizationID uuid.UUID, email string, source models.DeliverabilityEventType) (bool, error) {
-	tag, err := resultDB(ctx, r.db).Exec(ctx, `DELETE FROM suppressed_recipients WHERE organization_id = $1 AND kind = 'email' AND email = LOWER($2) AND source = $3`, organizationID, strings.TrimSpace(email), source)
+func (r *advancedOutreachRepository) deleteSuppression(ctx context.Context, organizationID, id uuid.UUID, updatedAt time.Time, replyOnly bool) (bool, error) {
+	var deleted bool
+	err := resultDB(ctx, r.db).QueryRow(ctx, `
+		WITH removed AS (
+			DELETE FROM suppressed_recipients
+			WHERE organization_id = $1 AND id = $2 AND updated_at = $3
+			  AND (NOT $4::boolean OR (kind = 'email' AND source = 'unsubscribe' AND metadata->>'via' = 'reply'
+			       AND metadata->>'`+replyOptOutCheckKey+`' IS NULL))
+			RETURNING id, email, kind, source
+		), restored AS (
+			UPDATE contacts c SET subscribed = TRUE, subscription_suppression_id = NULL, updated_at = NOW()
+			FROM removed r
+			WHERE c.organization_id = $1 AND r.kind = 'email' AND c.email <> ''
+			  AND LOWER(c.email) = LOWER(r.email) AND c.subscribed IS DISTINCT FROM TRUE
+			  AND (r.source NOT IN ('manual', 'import') OR c.subscription_suppression_id = r.id)
+		)
+		SELECT EXISTS (SELECT 1 FROM removed)`, organizationID, id, updatedAt, replyOnly).Scan(&deleted)
+	return deleted, err
+}
+
+func (r *advancedOutreachRepository) ResubscribeContact(ctx context.Context, organizationID, contactID uuid.UUID) error {
+	tx, err := beginResultTx(ctx, r.db)
 	if err != nil {
-		return false, err
+		return err
 	}
-	return tag.RowsAffected() > 0, nil
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var email string
+	if err := tx.QueryRow(ctx, `SELECT LOWER(BTRIM(email)) FROM contacts
+		WHERE organization_id = $1 AND id = $2 AND BTRIM(email) <> ''`, organizationID, contactID).Scan(&email); err != nil {
+		return err
+	}
+	// Match repair's lock order, then read the current address row after any repair commits.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM suppressed_recipients
+		WHERE organization_id = $1 AND email = $2 FOR UPDATE`, organizationID, email); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(public.suppression_repair_lock_key($1))`, organizationID); err != nil {
+		return err
+	}
+	// A deletion records its own lift. A resubscription without an exact match needs one too.
+	if _, err := tx.Exec(ctx, `
+		WITH removed AS (
+			DELETE FROM suppressed_recipients
+			WHERE organization_id = $1 AND kind = 'email' AND email = $2 AND source = $3
+			RETURNING id
+		)
+		INSERT INTO suppression_lifts AS lifts (organization_id, email, lifted_at)
+		SELECT $1, $2, clock_timestamp() WHERE NOT EXISTS (SELECT 1 FROM removed)
+		ON CONFLICT (organization_id, email) DO UPDATE
+		SET lifted_at = GREATEST(lifts.lifted_at, EXCLUDED.lifted_at)`,
+		organizationID, email, models.DeliverabilityEventUnsubscribe); err != nil {
+		return err
+	}
+	var matched bool
+	if err := tx.QueryRow(ctx, `
+		WITH target AS (
+			SELECT id FROM contacts WHERE organization_id = $1 AND id = $2 AND LOWER(BTRIM(email)) = $3 FOR UPDATE
+		), restored AS (
+			UPDATE contacts SET subscribed = TRUE, updated_at = NOW()
+			WHERE organization_id = $1 AND email <> '' AND (id = $2 OR LOWER(email) = $3) AND subscribed IS DISTINCT FROM TRUE
+			  AND EXISTS (SELECT 1 FROM target)
+		)
+		SELECT EXISTS (SELECT 1 FROM target)`, organizationID, contactID, email).Scan(&matched); err != nil {
+		return err
+	}
+	if !matched {
+		return pgx.ErrNoRows
+	}
+	return tx.Commit(ctx)
 }
 
 // replyOptOutCheckKey marks an entry the reply opt-out recheck has read. The
@@ -639,21 +708,16 @@ func (r *advancedOutreachRepository) ListUncheckedReplyOptOuts(ctx context.Conte
 }
 
 func (r *advancedOutreachRepository) DeleteReplyOptOut(ctx context.Context, organizationID, id uuid.UUID, updatedAt time.Time) (bool, error) {
-	tag, err := resultDB(ctx, r.db).Exec(ctx, `
-		DELETE FROM suppressed_recipients
-		WHERE organization_id = $1 AND id = $2
-		  AND metadata->>'via' = 'reply' AND updated_at = $3`, organizationID, id, updatedAt)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
+	return r.deleteSuppression(ctx, organizationID, id, updatedAt, true)
 }
 
-func (r *advancedOutreachRepository) MarkReplyOptOutChecked(ctx context.Context, id uuid.UUID, outcome string) error {
+func (r *advancedOutreachRepository) MarkReplyOptOutChecked(ctx context.Context, entry *models.SuppressedRecipient, outcome string) error {
 	_, err := resultDB(ctx, r.db).Exec(ctx, `
 		UPDATE suppressed_recipients
-		SET metadata = metadata || jsonb_build_object('`+replyOptOutCheckKey+`', $2::text)
-		WHERE id = $1`, id, outcome)
+		SET metadata = metadata || jsonb_build_object('`+replyOptOutCheckKey+`', $4::text)
+		WHERE organization_id = $1 AND id = $2 AND updated_at = $3
+		  AND metadata->>'via' = 'reply' AND metadata->>'`+replyOptOutCheckKey+`' IS NULL`,
+		entry.OrganizationID, entry.ID, entry.UpdatedAt, outcome)
 	return err
 }
 

@@ -15,6 +15,7 @@ export interface UniboxThreadMessage {
     ai_draft_skip_reason?: string
     /** The workspace mailbox that sent the email this one replies to, when another mailbox holds it. */
     answers_mailbox_id?: string
+    sent_copy?: boolean
     message_id?: string
     reply_parent_id?: string
     exclude_from_reply?: boolean

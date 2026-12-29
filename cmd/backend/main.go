@@ -1174,8 +1174,8 @@ func main() {
 				aware.WireOperatorNotifier(opsNotifier)
 			}
 		}
-		log.Printf("Auth policy: login_code=%s registration=%s (DISABLE_REGISTRATION) email_verification=%t sso_auto_provision=%t",
-			authPolicy.LoginCode, authPolicy.Registration, authPolicy.RequireEmailVerification, authPolicy.SSOAutoProvision)
+		log.Printf("Auth policy: login_code=%s email_sign_in=%t show_codes=%t registration=%s (DISABLE_REGISTRATION) email_verification=%t sso_auto_provision=%t",
+			authPolicy.LoginCode, authPolicy.EmailSignIn, authPolicy.ShowCodes, authPolicy.Registration, authPolicy.RequireEmailVerification, authPolicy.SSOAutoProvision)
 
 		// Native-app social sign-in. Declared as the interface type so an
 		// unconfigured provider stays a true nil (no typed-nil pitfall) and
@@ -1215,6 +1215,12 @@ func main() {
 				WirePartners(stripe.PartnerAttribution)
 			}); ok {
 				w.WirePartners(partnerProgram)
+			}
+			if payers, ok := stripeService.(partners.PayerMatcher); ok {
+				partnerProgram.WirePayerMatcher(payers)
+			}
+			if opsNotifier != nil {
+				partnerProgram.WireOperatorNotifier(opsNotifier)
 			}
 			go partnerProgram.Start(ctx, time.Minute)
 			log.Printf("Partner program: Tolt attribution on")
@@ -1640,6 +1646,7 @@ func main() {
 		// `warmbly auth login`: the browser approval mints an ordinary API key
 		// through the service above, so it has to be built after it.
 		cliAuthService = cliauth.NewService(repository.NewCLIAuthRepository(primaryDB.Pool), apiKeyService, organizationService, userService, organizationRepository)
+		authService.WireAgentHandshakes(cliAuthService)
 		crmService = crm.NewService(crmRepository)
 		teamRepository := repository.NewTeamRepository(primaryDB.Pool)
 		teamService = team.NewService(teamRepository)

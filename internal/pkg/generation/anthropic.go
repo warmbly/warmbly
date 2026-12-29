@@ -110,7 +110,7 @@ func NewAnthropicClient(cfg ProviderConfig) *AnthropicClient {
 		apiKey:     cfg.AnthropicAPIKey,
 		modelTrial: firstNonEmpty(cfg.AnthropicModelTrial, ModelWritingFree),
 		modelPaid:  firstNonEmpty(cfg.AnthropicModelPaid, ModelWritingPaid),
-		http:       &http.Client{Timeout: 60 * time.Second, CheckRedirect: stayOnAnthropic},
+		http:       &http.Client{Timeout: 60 * time.Second, Transport: providerTransport, CheckRedirect: stayOnAnthropic},
 	}
 }
 

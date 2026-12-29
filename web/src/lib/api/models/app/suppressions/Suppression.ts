@@ -46,6 +46,7 @@ export interface AddSuppressionsRequest {
 
 export interface AddSuppressionsResult {
     added: number;
+    unchanged?: number;
     skipped: string[];
 }
 

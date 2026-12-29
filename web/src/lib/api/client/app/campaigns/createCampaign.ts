@@ -1,4 +1,5 @@
 import type Campaign from "@/lib/api/models/app/campaigns/Campaign";
+import type { EspRules } from "@/lib/api/models/app/campaigns/Campaign";
 import type { SenderAllocation } from "@/lib/api/models/app/campaigns/SenderCapacity";
 import Request from "../../Request";
 
@@ -52,6 +53,7 @@ export interface CreateCampaignInput extends Partial<SenderAllocation> {
     ramp_ceiling?: number;
     warmup_graduation?: boolean;
     esp_match_mode?: 'off' | 'prefer' | 'strict';
+    esp_rules?: EspRules;
     max_new_leads_per_day?: number;
     prioritize_new_leads?: boolean;
     // Minutes to hold a contact's first email after they enter the campaign.

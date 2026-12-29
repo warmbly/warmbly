@@ -87,7 +87,8 @@ preserving worker identity and static addresses.
 with no public IPv4 address: dual-stack subnets, an egress-only gateway for
 IPv6, one NAT instance per zone for IPv4 and an S3 gateway endpoint. Workers
 join at boot with `join.sh`, reading the join token from the SecureString
-parameter named by `fleet_join_token_parameter`. Nothing is created until
+parameter named by `fleet_join_token_parameter` and piping it to the script on
+stdin. Nothing is created until
 `fleet_enabled` is true, and the fixed hosts above are unaffected. Apply the
 foundation first, since it adds the VPC's IPv6 block.
 

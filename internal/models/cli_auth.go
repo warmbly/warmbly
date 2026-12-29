@@ -34,7 +34,7 @@ type CLIAuthCode struct {
 	GrantedScopeNames []string          `json:"granted_scope_names,omitempty"`
 	Status            CLIAuthCodeStatus `json:"status"`
 	OrganizationID    *uuid.UUID        `json:"organization_id,omitempty"`
-	// APIKeyID is set only on the approval response: the key that was minted.
+	// APIKeyID is the key that was minted, set on the approval response and for the client that collects it.
 	APIKeyID  *uuid.UUID `json:"api_key_id,omitempty"`
 	ExpiresAt time.Time  `json:"expires_at"`
 	CreatedAt time.Time  `json:"created_at"`

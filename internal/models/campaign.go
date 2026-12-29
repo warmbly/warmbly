@@ -196,6 +196,8 @@ type Campaign struct {
 
 	// ESP/provider matching: off | prefer | strict.
 	ESPMatchMode string `json:"esp_match_mode"`
+	// ESPRules override the match mode for single recipient providers.
+	ESPRules ESPRules `json:"esp_rules"`
 
 	// New-lead throttle. MaxNewLeadsPerDay 0 = unlimited (current behavior).
 	MaxNewLeadsPerDay  int  `json:"max_new_leads_per_day"`
@@ -525,12 +527,13 @@ type UpdateCampaign struct {
 
 	WarmupGraduation *bool `json:"warmup_graduation,omitempty"`
 
-	ESPMatchMode       *string `json:"esp_match_mode,omitempty"`
-	MaxNewLeadsPerDay  *int    `json:"max_new_leads_per_day,omitempty"`
-	PrioritizeNewLeads *bool   `json:"prioritize_new_leads,omitempty"`
-	EntryDelayMinutes  *int    `json:"entry_delay_minutes,omitempty"`
-	Continuous         *bool   `json:"continuous,omitempty"`
-	TrackingDomain     *string `json:"tracking_domain,omitempty"`
+	ESPMatchMode       *string   `json:"esp_match_mode,omitempty"`
+	ESPRules           *ESPRules `json:"esp_rules,omitempty"`
+	MaxNewLeadsPerDay  *int      `json:"max_new_leads_per_day,omitempty"`
+	PrioritizeNewLeads *bool     `json:"prioritize_new_leads,omitempty"`
+	EntryDelayMinutes  *int      `json:"entry_delay_minutes,omitempty"`
+	Continuous         *bool     `json:"continuous,omitempty"`
+	TrackingDomain     *string   `json:"tracking_domain,omitempty"`
 
 	UTMTracking *bool   `json:"utm_tracking,omitempty"`
 	UTMSource   *string `json:"utm_source,omitempty"`
@@ -553,7 +556,7 @@ type UpdateCampaign struct {
 func (u *UpdateCampaign) TouchesSchedule() bool {
 	return u.StartDate.Set || u.EndDate.Set || u.Timezone != nil || u.TimezoneMode != nil || u.Days != nil ||
 		u.StartTime != nil || u.EndTime != nil || u.ScheduleWindows != nil ||
-		u.EntryDelayMinutes != nil || u.ExcludeContacted != nil || u.MaxPerCompany != nil
+		u.EntryDelayMinutes != nil || u.ExcludeContacted != nil || u.MaxPerCompany != nil || u.ESPRules != nil
 }
 
 // TouchesPacing reports whether the patch changes how much the campaign may send or from which mailboxes, which a parked wakeup was placed under too.
@@ -622,12 +625,13 @@ type CreateCampaign struct {
 	WarmupGraduation *bool `json:"warmup_graduation,omitempty"`
 
 	// ESP/provider matching + new-lead throttle + tracking-domain override.
-	ESPMatchMode       *string `json:"esp_match_mode,omitempty"`
-	MaxNewLeadsPerDay  *int    `json:"max_new_leads_per_day,omitempty"`
-	PrioritizeNewLeads *bool   `json:"prioritize_new_leads,omitempty"`
-	EntryDelayMinutes  *int    `json:"entry_delay_minutes,omitempty"`
-	Continuous         *bool   `json:"continuous,omitempty"`
-	TrackingDomain     *string `json:"tracking_domain,omitempty"`
+	ESPMatchMode       *string   `json:"esp_match_mode,omitempty"`
+	ESPRules           *ESPRules `json:"esp_rules,omitempty"`
+	MaxNewLeadsPerDay  *int      `json:"max_new_leads_per_day,omitempty"`
+	PrioritizeNewLeads *bool     `json:"prioritize_new_leads,omitempty"`
+	EntryDelayMinutes  *int      `json:"entry_delay_minutes,omitempty"`
+	Continuous         *bool     `json:"continuous,omitempty"`
+	TrackingDomain     *string   `json:"tracking_domain,omitempty"`
 
 	// Automatic UTM tagging (off unless sent). Empty values keep the defaults.
 	UTMTracking *bool   `json:"utm_tracking,omitempty"`

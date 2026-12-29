@@ -83,6 +83,7 @@ import {
 } from "@/lib/email/composerBody";
 import { useComposerBody } from "@/lib/email/useComposerBody";
 import { HtmlBody, HtmlModeToggle } from "./HtmlBody";
+import { signatureState } from "@/lib/email/signatureState";
 import { bareEmail } from "@/lib/helper/emailAddress";
 
 const MAX_BODY_LEN = 4000;
@@ -899,18 +900,18 @@ function ComposeWindowInner({
                     <span
                         className={cn(
                             "ml-auto inline-flex items-center gap-1 h-5 px-1.5 rounded text-[10px] font-medium",
-                            resolvedAccount?.signature_sync && resolvedAccount.signature_plain?.trim()
+                            signatureState(resolvedAccount) === "on"
                                 ? "bg-emerald-50 text-emerald-700"
                                 : "bg-slate-100 text-slate-500",
                         )}
                         title={
-                            resolvedAccount?.signature_sync && resolvedAccount.signature_plain?.trim()
-                                ? `The ${resolvedAccount.email} signature is appended on send.`
+                            signatureState(resolvedAccount) === "on"
+                                ? `The ${resolvedAccount?.email} signature is appended on send.`
                                 : "No signature will be appended for the sending mailbox."
                         }
                     >
                         <PenLineIcon className="w-2.5 h-2.5" />
-                        {resolvedAccount?.signature_sync && resolvedAccount.signature_plain?.trim()
+                        {signatureState(resolvedAccount) === "on"
                             ? "Signature on"
                             : "No signature"}
                     </span>

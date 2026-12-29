@@ -34,7 +34,7 @@ const (
 	attemptWindow = time.Hour
 	attemptLimit  = 30
 	maxTags       = 20
-	listMax       = 100
+	ListMax       = 100
 )
 
 // Mailboxes is the slice of the email service a connect link drives; nothing here forks a connect path.
@@ -201,8 +201,8 @@ func normalizeProviders(in []string) ([]string, *errx.Error) {
 
 // List is the workspace's links, newest first.
 func (s *Service) List(ctx context.Context, orgID uuid.UUID, cursor string, limit int) (*models.ClientConnectLinkList, *errx.Error) {
-	if limit < 1 || limit > listMax {
-		return nil, errx.ErrLimit
+	if limit < 1 || limit > ListMax {
+		return nil, errx.PageLimit(ListMax)
 	}
 	afterAt, afterID, xerr := paging.DecodeTimeCursor(cursor)
 	if xerr != nil {
@@ -422,6 +422,8 @@ func (s *Service) connect(ctx context.Context, link *models.ClientConnectLink, p
 		}
 		return nil, xerr
 	}
+	// The mailbox exists now: a client that closes the page must not cancel what ties it to the link and its purchase.
+	ctx = context.WithoutCancel(ctx)
 	link.MailboxesConnected++
 	accID := acc.ID
 	use := &models.ClientConnectLinkUse{LinkID: link.ID, EmailAccountID: &accID, Email: acc.Email, Provider: string(provider)}

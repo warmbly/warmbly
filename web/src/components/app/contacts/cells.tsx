@@ -111,6 +111,7 @@ const LEAD_META: Record<
     unsubscribed: { label: "Unsubscribed", dot: "bg-slate-300", text: "text-slate-400", Icon: BanIcon },
     paused: { label: "Paused", dot: "bg-violet-400", text: "text-violet-600", Icon: PauseIcon },
     undeliverable: { label: "Undeliverable", dot: "bg-amber-500", text: "text-amber-600", Icon: AlertTriangleIcon },
+    skipped: { label: "Skipped", dot: "bg-slate-300", text: "text-slate-400", Icon: BanIcon },
 };
 
 export function LeadStatusPill({ lead }: { lead?: ContactCampaignProgress | null }) {
@@ -124,9 +125,11 @@ export function LeadStatusPill({ lead }: { lead?: ContactCampaignProgress | null
             ? `Could not send: ${lead.failure_reason}`
             : status === "undeliverable"
                 ? "Address verification refused this recipient, so the campaign skips it"
-                : lead?.hold
-                    ? holdSummary(lead.hold)
-                    : undefined;
+                : status === "skipped"
+                    ? "This campaign skips leads on their email provider"
+                    : lead?.hold
+                        ? holdSummary(lead.hold)
+                        : undefined;
     return (
         <span
             className={`inline-flex items-center gap-1.5 max-w-full text-[10.5px] font-medium uppercase tracking-[0.08em] ${meta.text}`}

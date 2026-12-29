@@ -1,11 +1,13 @@
 defmodule RealtimeWeb.AdminChannel do
   @moduledoc """
-  Platform-wide event firehose for the internal admin dashboard.
+  Platform-wide operational feed for the internal admin dashboard.
 
   Every event the broadcaster routes (org, user, and entity scoped) is
-  mirrored onto the `admin:platform` PubSub topic; this channel forwards it
-  to connected admins unfiltered, so the admin app can render a live event
-  feed and invalidate its queries without polling.
+  mirrored onto the `admin:platform` PubSub topic. This channel pushes the
+  families the admin's role covers, reduced to the identifiers and states
+  `Realtime.AdminEvent` defines, so the admin app can render a live event feed
+  and invalidate its queries without polling. The role is re-read every 30
+  seconds; an account that is no longer an admin loses the channel.
 
   Join is gated hard: JWT sockets only (no API keys), from a session that
   verified a second factor, and the user must have
@@ -17,6 +19,7 @@ defmodule RealtimeWeb.AdminChannel do
 
   require Logger
 
+  alias Realtime.AdminEvent
   alias Realtime.Auth
   alias Realtime.RateLimiter
   alias RealtimeWeb.ChannelGuard
@@ -55,11 +58,14 @@ defmodule RealtimeWeb.AdminChannel do
   end
 
   defp authorize_admin(socket, user_id) do
+    checked_at = System.monotonic_time(:millisecond)
+
     case Auth.check_admin(user_id) do
       {:ok, admin} ->
         Logger.debug("Admin #{user_id} joined the platform event channel")
 
-        socket = assign(socket, :admin_permissions, Map.get(admin, :permissions, 0))
+        socket = ChannelGuard.remember_authorization(socket, admin, checked_at)
+        ChannelGuard.schedule_authorization_refresh(socket)
 
         {:ok,
          %{
@@ -67,19 +73,59 @@ defmodule RealtimeWeb.AdminChannel do
            server_timeout_ms: 60_000
          }, socket}
 
-      {:error, reason} ->
-        Logger.warning("Admin channel join rejected for #{user_id}: #{inspect(reason)}")
+      {:error, :not_an_admin} ->
+        Logger.warning("Admin channel join rejected for #{user_id}: :not_an_admin")
         ChannelGuard.join_error("not_an_admin")
+
+      # The panel stops for good on not_an_admin, so a failed lookup must not say it.
+      {:error, reason} ->
+        Logger.warning("Admin channel join failed for #{user_id}: #{inspect(reason)}")
+        ChannelGuard.join_error(reason)
     end
   end
 
   @impl true
   def handle_info({:pubsub_event, event}, socket) do
-    user_id = socket.assigns.user_id
+    case refresh_admin(socket) do
+      {:ok, socket} ->
+        case AdminEvent.project(event, socket.assigns.permissions) do
+          {type, payload} -> deliver(socket, type, payload)
+          nil -> {:noreply, socket}
+        end
 
-    case RateLimiter.check(user_id, :ws_message, @admin_message_limit) do
+      {:error, _reason} ->
+        {:stop, :normal, socket}
+    end
+  end
+
+  def handle_info(:refresh_authorization, socket) do
+    case refresh_admin(socket, true) do
+      {:ok, socket} ->
+        ChannelGuard.schedule_authorization_refresh(socket)
+        {:noreply, socket}
+
+      {:error, _reason} ->
+        {:stop, :normal, socket}
+    end
+  end
+
+  # Socket control broadcasts are handled by Phoenix, not forwarded as events.
+  def handle_info(%Phoenix.Socket.Broadcast{}, socket), do: {:noreply, socket}
+
+  def handle_info(_msg, socket), do: {:noreply, socket}
+
+  defp refresh_admin(socket, force \\ false) do
+    ChannelGuard.refresh_authorization(
+      socket,
+      fn -> Auth.check_admin(socket.assigns.user_id) end,
+      force
+    )
+  end
+
+  defp deliver(socket, type, payload) do
+    case RateLimiter.check(socket.assigns.user_id, :ws_message, @admin_message_limit) do
       {:ok, _remaining} ->
-        push(socket, Map.get(event, "event_type") || "event", event)
+        push(socket, type, payload)
 
       {:error, :rate_limited, retry_after_ms} ->
         push(socket, "rate_limited", %{
@@ -90,11 +136,4 @@ defmodule RealtimeWeb.AdminChannel do
 
     {:noreply, socket}
   end
-
-  # Socket control broadcasts are handled by Phoenix, not forwarded as events.
-  @impl true
-  def handle_info(%Phoenix.Socket.Broadcast{}, socket), do: {:noreply, socket}
-
-  @impl true
-  def handle_info(_msg, socket), do: {:noreply, socket}
 end

@@ -177,7 +177,7 @@ func (s *service) ImportFrom(
 		}
 		entry, ok := entries[dataPath(t.Name)]
 		if !ok {
-			if t.Name == "campaign_external_replies" || t.Name == "campaign_leads" {
+			if t.Name == "campaign_external_replies" || t.Name == "campaign_leads" || t.Name == suppressionLiftsTable {
 				return nil, fmt.Errorf("the archive is missing %s", t.Name)
 			}
 			if t.Name == mailboxBodiesTable {
@@ -333,6 +333,9 @@ func (s *service) importTable(
 		return 0, nil, fmt.Errorf("inspect %s: %w", t.Name, err)
 	}
 	if len(destCols) == 0 {
+		if t.Name == suppressionLiftsTable {
+			return 0, nil, errors.New("upgrade the destination database before importing suppression removals")
+		}
 		if t.Name == mailboxBodiesTable {
 			return 0, nil, errors.New("upgrade the destination database before importing original inbox messages")
 		}
@@ -443,6 +446,13 @@ func (s *service) importTable(
 		for _, required := range []string{"organization_id", "email_id", "id", "payload"} {
 			if !slices.Contains(insertCols, required) {
 				return 0, nil, fmt.Errorf("original inbox messages require column %s", required)
+			}
+		}
+	}
+	if t.Name == suppressionLiftsTable {
+		for _, required := range []string{"organization_id", "email", "lifted_at"} {
+			if !slices.Contains(insertCols, required) {
+				return 0, nil, fmt.Errorf("suppression removals require column %s", required)
 			}
 		}
 	}
@@ -574,6 +584,9 @@ func (s *service) importTable(
 	}
 	if t.Name == mailboxBodiesTable && rowsRead != mt.Rows {
 		return 0, nil, errors.New("original inbox message count does not match the archive manifest")
+	}
+	if t.Name == suppressionLiftsTable && rowsRead != mt.Rows {
+		return 0, nil, errors.New("suppression removal count does not match the archive manifest")
 	}
 	if err := flush(); err != nil {
 		return 0, nil, err

@@ -70,10 +70,11 @@ export default function GrantImportWizard({
         if (noGrants) setAdding(true);
     }, [noGrants]);
     const setupMode = canAdd && enabled && adding;
-    const cancelSetup = grants.length > 0 ? () => setAdding(false) : undefined;
 
     const draft = useGoogleDraft(initialDomain ?? "");
     const [msError, setMsError] = React.useState<string | null>(null);
+    // The connected organization being approved again; null approves a new one.
+    const [approving, setApproving] = React.useState<DomainGrant | null>(null);
 
     const granted = React.useCallback((g: DomainGrant) => {
         setGrantId(g.id);
@@ -87,9 +88,29 @@ export default function GrantImportWizard({
         (text, code) => draft.setError({ text, code }),
     );
     const msConsent = useMicrosoftAdminConsent((g) => {
+        // A backend from before Approve again accepts any organization's administrator.
+        if (approving && g.id !== approving.id) {
+            setMsError(`${grantName(g)} was approved instead. Sign in as an administrator of ${grantName(approving)}.`);
+            return;
+        }
         setMsError(null);
         granted(g);
     }, setMsError);
+    // Another target drops the sign-in still open for the last one, so it cannot finish here.
+    const startSetup = (target: DomainGrant | null) => {
+        msConsent.reset();
+        setGrantId(null);
+        setApproving(target);
+        setMsError(null);
+        setAdding(true);
+    };
+    const cancelSetup =
+        grants.length > 0
+            ? () => {
+                  msConsent.reset();
+                  setAdding(false);
+              }
+            : undefined;
 
     const noun = provider === "google" ? "domain" : "organization";
     const grantIssue = !grant
@@ -131,7 +152,9 @@ export default function GrantImportWizard({
                 key: "consent",
                 label: "Admin approval",
                 issue: grant ? grantIssue : "A Global Administrator has to approve Warmbly first.",
-                render: () => <MicrosoftConsentStep consent={msConsent} error={msError} granted={grant} onCancel={cancelSetup} />,
+                render: () => (
+                    <MicrosoftConsentStep consent={msConsent} error={msError} granted={grant} approving={approving} onCancel={cancelSetup} />
+                ),
             },
         ];
     } else {
@@ -149,16 +172,12 @@ export default function GrantImportWizard({
                         selectedId={grantId}
                         onSelect={(g, advance) => {
                             setGrantId(g?.id ?? null);
+                            // Another grant loads on its own; reopening the same one asks for its directory again.
+                            if (g && advance && g.id === grantId) void users.refetch();
                             if (g && advance) next();
                         }}
-                        onAddNew={
-                            canAdd
-                                ? () => {
-                                      setGrantId(null);
-                                      setAdding(true);
-                                  }
-                                : undefined
-                        }
+                        onAddNew={canAdd ? () => startSetup(null) : undefined}
+                        onApproveAgain={provider === "microsoft" ? startSetup : undefined}
                     />
                 ),
             },
@@ -181,6 +200,9 @@ export default function GrantImportWizard({
                         grant: no passwords, and nothing for each person to approve.
                         {items?.some((i) => i.upgrade) &&
                             " A mailbox marked Moves here signs in on its own today; it keeps its history, campaigns and warmup when it moves."}
+                        {provider === "microsoft" &&
+                            grant.covers_tenant === false &&
+                            " Mailboxes on another domain of this organization show up once an admin approves it again: go back and choose Approve again in its menu."}
                     </p>
                 ) : null
             }

@@ -45,6 +45,12 @@ type AuthPolicy struct {
 	// account regardless of Registration, for operators whose IdP is the gate.
 	// Off by default: otherwise configuring OIDC silently reopens signup.
 	SSOAutoProvision bool
+	// EmailSignIn lets an emailed code or link sign someone in without a
+	// password. False wherever mail does not deliver or password sign-in is off.
+	EmailSignIn bool
+	// ShowCodes returns emailed codes and links in the API answer, so a developer
+	// signs in without a mailbox. Only ever true on a loopback development instance.
+	ShowCodes bool
 }
 
 // LoadAuthPolicy resolves the policy from the environment. mailDelivers is
@@ -69,11 +75,20 @@ func LoadAuthPolicy(mailDelivers bool) *AuthPolicy {
 
 	registration := resolveRegistration(os.Getenv("DISABLE_REGISTRATION"), selfHost)
 
+	emailSignIn := !selfHost
+	if v := os.Getenv("AUTH_EMAIL_SIGN_IN"); v != "" {
+		emailSignIn = isTrue(v)
+	}
+	showCodes := isTrue(os.Getenv("AUTH_SHOW_CODES")) && ExplicitDevelopment() && LoopbackURL(AppBaseURL())
+	passwordOff := isTrue(os.Getenv("DISABLE_PASSWORD_LOGIN"))
+
 	return &AuthPolicy{
 		LoginCode:                loginCode,
 		RequireEmailVerification: requireVerification,
 		Registration:             registration,
-		DisablePasswordLogin:     isTrue(os.Getenv("DISABLE_PASSWORD_LOGIN")),
+		DisablePasswordLogin:     passwordOff,
+		EmailSignIn:              emailSignIn && (mailDelivers || showCodes) && !passwordOff,
+		ShowCodes:                showCodes,
 		SSOAutoProvision:         isTrue(os.Getenv("SSO_AUTO_PROVISION")),
 	}
 }

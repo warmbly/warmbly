@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/warmbly/warmbly/internal/app/aiagentargs"
 	"github.com/warmbly/warmbly/internal/app/credits"
@@ -782,7 +783,7 @@ func (s *service) evalAICondition(ctx context.Context, a models.Automation, n mo
 		System:      system,
 		Prompt:      prompt,
 		Model:       model,
-		MaxTokens:   8,
+		MaxTokens:   aiNodeMaxTokens, // a reasoning model thinks before its one word
 		Temperature: generation.Deterministic(),
 	})
 	if gerr != nil || res == nil {
@@ -800,16 +801,36 @@ func (s *service) evalAICondition(ctx context.Context, a models.Automation, n mo
 	if feedPause {
 		_ = s.repo.ResetAutomationAICreditFailures(ctx, a.ID)
 	}
-	ans := strings.ToUpper(strings.Trim(strings.TrimSpace(res.Text), ".\"'` \n\t"))
-	switch {
-	case strings.HasPrefix(ans, "YES"):
+	answer := aiConditionAnswer(res.Text)
+	switch firstWord(answer) {
+	case "YES":
 		return true, nil
-	case strings.HasPrefix(ans, "NO"):
+	case "NO":
 		return false, nil
 	default:
 		// Ambiguous answers fail safe to NO, surfaced in run history.
-		return false, fmt.Errorf("AI gave an ambiguous answer: %s", truncate(res.Text, 80))
+		return false, fmt.Errorf("AI gave an ambiguous answer: %s", truncate(answer, 80))
 	}
+}
+
+// aiConditionAnswer is the model's answer without the reasoning some backends
+// return inline before a closing </think> tag.
+func aiConditionAnswer(s string) string {
+	if i := strings.LastIndex(s, "</think>"); i >= 0 {
+		s = s[i+len("</think>"):]
+	}
+	return strings.TrimSpace(s)
+}
+
+// firstWord returns the first run of letters in s, upper-cased, so "**Yes**,
+// because..." reads as YES while "Yesterday" and "Not sure" match neither
+// answer.
+func firstWord(s string) string {
+	words := strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) })
+	if len(words) == 0 {
+		return ""
+	}
+	return strings.ToUpper(words[0])
 }
 
 // refuseAICredits turns a Reserve error into the sentence a run history shows.

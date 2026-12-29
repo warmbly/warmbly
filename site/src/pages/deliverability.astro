@@ -6,6 +6,8 @@ import PillarPosts from '../components/PillarPosts.astro';
 import SectionIntro from '../components/page/SectionIntro.astro';
 import Rule from '../components/page/Rule.astro';
 import Faq from '../components/page/Faq.astro';
+import ToolGrid from '../components/tools/ToolGrid.astro';
+import { toolBySlug } from '../lib/tools/registry';
 import PlacementHeroScene from '../components/scenes/deliverability/PlacementHeroScene.astro';
 import SendersScene from '../components/scenes/deliverability/SendersScene.astro';
 import DomainsScene from '../components/scenes/deliverability/DomainsScene.astro';
@@ -195,6 +197,17 @@ const bands = [
       { kicker: 'Complaints', href: '/blog/complaint-rate-that-gets-you-throttled/', title: 'The complaint rate that gets you throttled' },
     ]}
   />
+
+  <Rule />
+  <section class="container-page py-20 md:py-24">
+    <div class="flex items-end justify-between gap-4">
+      <h2 class="text-[26px] md:text-[34px] font-medium tracking-[-0.035em] leading-[1.1] text-slate-900">Check yours now, free</h2>
+      <a href="/tools/" class="hidden sm:inline-flex shrink-0 items-center gap-1.5 text-[14px] font-medium text-slate-600 hover:text-slate-900">
+        All free tools <Icon name="arrowRight" size={12} />
+      </a>
+    </div>
+    <div class="mt-8"><ToolGrid tools={['domain-checker', 'spam-checker', 'email-header-analyzer'].map(toolBySlug)} /></div>
+  </section>
 
   <CTA photo="reeded-glass" title="Test your next email before it goes out." description="Connect a mailbox, run a placement test, and see where it lands at Gmail, Outlook and Yahoo." />
 </Layout>

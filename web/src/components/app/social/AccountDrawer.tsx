@@ -598,14 +598,14 @@ function BillingTab({ account }: { account: SocialAccount }) {
         );
     }
     const paid = !b.included && !!b.monthly_micros;
-    const price = b.included ? "Included with Business" : b.monthly_micros ? fmtMonthly(b.monthly_micros) : "Not charged";
+    const price = b.included ? "Included in your plan" : b.monthly_micros ? fmtMonthly(b.monthly_micros) : "Not charged";
     return (
         <div className="space-y-3">
             {b.unpaid_since && (
                 <div role="status" className="rounded-lg border border-red-200 bg-red-50/70 px-3 py-2.5 text-[11.5px] text-red-800 leading-relaxed">
                     The monthly payment for this account failed on {fmtDay(b.unpaid_since)}.{" "}
                     {b.included
-                        ? "The account is still marked unpaid. Warmbly will apply your Business allowance on the next billing check."
+                        ? "The account is still marked unpaid. Warmbly will apply your plan’s allowance on the next billing check."
                         : "Add money to your balance or update your card under Billing. The account pauses if it stays unpaid."}
                 </div>
             )}
@@ -618,7 +618,7 @@ function BillingTab({ account }: { account: SocialAccount }) {
             {paid && <BillingLine account={account} />}
             <p className="text-[11.5px] text-slate-500 leading-relaxed">
                 {b.included
-                    ? "Business covers your longest-connected social account. If you remove it, the next oldest account is included at renewal."
+                    ? "Your plan covers your longest-connected accounts. If you remove this one and pay for another, the oldest paid account is included from its next renewal."
                     : paid
                       ? "Each month Warmbly uses your balance first, then charges your card for the rest. Removing the account stops renewal. Any prepaid month that hasn’t started is refunded."
                       : "Nothing is taken from your balance or card for this account."}

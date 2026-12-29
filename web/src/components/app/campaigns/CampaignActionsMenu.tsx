@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/popover-menu";
 import { cn } from "@/lib/utils";
 import type Campaign from "@/lib/api/models/app/campaigns/Campaign";
-import { canStartCampaign, gate, useCampaignActions } from "./useCampaignActions";
+import { canStartCampaign, gate, togglePermission, useCampaignActions } from "./useCampaignActions";
 import { useAccessRestricted } from "@/hooks/usePermission";
 import { useAppStore } from "@/stores";
 import CopyToWorkspaceDialog from "@/components/app/workspaceCopy/CopyToWorkspaceDialog";
@@ -97,7 +97,7 @@ export default function CampaignActionsMenu({ campaign, variant, onToggle, after
                 )}
                 {showToggle && (
                     <PopoverMenuItem
-                        onSelect={gate("SEND_CAMPAIGNS", () => onToggle?.())}
+                        onSelect={gate(togglePermission(status), () => onToggle?.())}
                         icon={
                             isActive ? (
                                 <PauseIcon className="w-3 h-3" />

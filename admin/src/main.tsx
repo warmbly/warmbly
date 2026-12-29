@@ -148,7 +148,7 @@ const router = createBrowserRouter([
                             // Operations
                             { path: "workers", element: gated(AdminPerm.ViewWorkers, <WorkersPage />) },
                             // Before :id so "new" isn't parsed as a worker id.
-                            { path: "workers/new", element: gated(AdminPerm.ViewWorkers, <WorkerNewPage />) },
+                            { path: "workers/new", element: gated(AdminPerm.ManageWorkers, <WorkerNewPage />) },
                             { path: "workers/:id", element: gated(AdminPerm.ViewWorkers, <WorkerDetailPage />) },
                             { path: "fleet", element: gated(AdminPerm.ViewWorkers, <FleetPage />) },
                             { path: "mailboxes", element: gated(AdminPerm.ViewUsers, <MailboxesPage />) },

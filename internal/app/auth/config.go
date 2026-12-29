@@ -18,6 +18,20 @@ const (
 	LoginFailureLimit = 50
 	LoginFailureTTL   = 1 * time.Hour
 
+	// EmailSignInAttempts is how many wrong codes one emailed sign-in takes.
+	EmailSignInAttempts = 5
+	// EmailSignInFailureLimit bounds wrong emailed codes per address across every
+	// session, because that code is the whole sign-in. The link is unaffected.
+	EmailSignInFailureLimit = 20
+	EmailSignInFailureTTL   = 24 * time.Hour
+
+	// Agent sign-ins carry no captcha, so starts are bounded per address and
+	// across the instance as well as per source IP on the route.
+	AgentSignInAddressLimit  = 5
+	AgentSignInAddressTTL    = 24 * time.Hour
+	AgentSignInInstanceLimit = 300
+	AgentSignInInstanceTTL   = 1 * time.Hour
+
 	AuthSessionTTL   = 10 * time.Minute
 	AuthEmailTTL     = 30 * time.Minute
 	AuthEmailLimit   = 5
@@ -39,4 +53,5 @@ const (
 const (
 	emailFlowLogin        = "login"
 	emailFlowRegistration = "registration"
+	emailFlowEmailSignIn  = "email_sign_in"
 )

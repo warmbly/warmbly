@@ -43,7 +43,7 @@ Reply in the thread. **From** starts on the mailbox that holds the message.
 
 - Verified warmup mail stays out of Unibox and does not raise the unread count.
 - Archive and Delete also file the conversation in Gmail, Outlook or your IMAP mailbox, and Delete only moves mail to the mailbox's own trash.
-- Remote images in mail you receive stay hidden until you click **Load images**.
+- Remote images in synced messages, including sent copies, stay hidden until you click **Load images**.
 - Instant sends wait 30 seconds by default, so you can **Cancel** one before it goes.
 - Nothing needs refreshing: new mail and unread counts update on their own.
 
@@ -241,9 +241,9 @@ The subject and actions stay above the reading area, with Reply and Forward belo
 
 Warmbly removes its open-tracking pixels from the displayed copy, including quoted messages. Reading mail here, whether in Inbox, Sent or another view, does not record a campaign open. The delivered email keeps its tracking pixel for recipient opens.
 
-Remote images in mail you receive are held back until you ask for them. Any sender can put a tracking pixel in a message, and loading it would tell them when you read it, your IP address and your mail client. A message that references remote images, backgrounds or fonts shows a bar with **Load images**; click it to show them for that message. Images embedded in the message itself display straight away, and your own sent messages are not affected.
+Remote images stay hidden in synced messages, including sent copies and messages from your own address. You may see the image description in its place. Loading remote content can tell the sender when you read the message and reveal your IP address. Choose **Load images** to allow remote content for that message only. Embedded images appear immediately. Draft previews are unchanged.
 
-Recognized quoted history collapses behind **Show quoted text**. Click it to read the full chain. Messages made entirely of quoted content and ambiguous inline replies stay visible. Outgoing messages from the connected mailbox have a blue left border and an **Outgoing** badge.
+Recognized quoted history collapses behind **Show quoted text**. Click it to read the full chain. Messages made entirely of quoted content and ambiguous inline replies stay visible. Sent copies and sent forwards filed in the conversation have a blue left border and an **Outgoing** badge. During an upgrade or rollback, an older backend can omit the sent-copy flag. In that case the badge falls back to a matching From address. Image consent applies in either case.
 
 ### Message details
 
@@ -366,9 +366,15 @@ The recipients come from the message's full envelope, so **Send** waits a moment
 
 ### Choosing the sending mailbox
 
-**From** starts on the mailbox that holds the message, so a reply you do not touch goes out exactly as before. The exception is a [shared reply inbox](./mailboxes.mdx#a-shared-reply-inbox): when the message answers an email from another mailbox whose reply-to names this one, From starts on that sending mailbox, so the contact keeps hearing from the address they wrote to, and a note under From says so with a button to reply from the inbox itself. The message also shows which mailbox's email it answers, next to the sender's name. Click it to send from any other active mailbox in the workspace: the same searchable picker as [Compose](#composing), with each mailbox's budget for today, auth health and history with the recipient. There is no Auto here; a reply always names its mailbox. The signature preview follows the mailbox you pick. When the mailbox holding the message is no longer active, the composer says so and **Send** stays off until you pick one that is.
+**From** starts on the mailbox that holds the message, so a reply you do not touch goes out exactly as before. The exception is a [shared reply inbox](./mailboxes.mdx#a-shared-reply-inbox): when the message answers an email from another mailbox whose reply-to names this one, From starts on that sending mailbox, so the contact keeps hearing from the address they wrote to, and a note under From says so with a button to reply from the inbox itself. The message also shows which mailbox's email it answers, next to the sender's name. Click it to send from any other active mailbox in the workspace: the same searchable picker as [Compose](#composing), with each mailbox's budget for today, auth health and history with the recipient. There is no Auto here; a reply always names its mailbox. The [signature](#the-signature) follows the mailbox you pick. When the mailbox holding the message is no longer active, the composer says so and **Send** stays off until you pick one that is.
 
 A reply from a different mailbox keeps the conversation's subject and its In-Reply-To and References headers, so the recipient sees it in the same conversation. A provider thread belongs to the mailbox that holds it, so unless the mailbox you pick already has a message in this conversation, the first such reply starts a conversation of its own there (later replies from it continue that one), and the recipient's answer arrives in that mailbox, or in the address its reply-to names. A note under **From** says so, with **Switch back** to return to the original mailbox. A forward has no thread to keep, so it simply leaves from the mailbox you pick.
+
+### The signature
+
+Under a reply or a forward, **Signature** shows the sending mailbox's signature the way the recipient gets it, with its formatting, links and images. A tall signature scrolls in place, so your text and **Send** stay on screen. The signature is added below your text when you send, so there is no need to type one. A signature that has only a plain text version goes into the email's plain text part, which most mail apps do not show, and the composer says so.
+
+For members who can manage mailboxes, **Edit** opens the mailbox's settings, where you [write the signature](./mailboxes.mdx). When the mailbox has none, or has one that is turned off, the composer says so and offers **Add** or **Turn on**. Your draft is saved when you follow the link.
 
 ### Forwarding
 

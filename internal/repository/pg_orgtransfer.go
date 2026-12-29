@@ -726,6 +726,10 @@ func importSendOverwriteGuard(table string, indexed bool) string {
 func importSendColumnValue(table, column string, indexed bool) string {
 	value := "EXCLUDED." + quoteIdent(column)
 	switch table {
+	case "suppression_lifts":
+		if column == "lifted_at" {
+			return "GREATEST(dest.lifted_at, EXCLUDED.lifted_at)"
+		}
 	case "suppressed_recipients":
 		switch column {
 		case "kind":
@@ -801,7 +805,7 @@ func (r *orgTransferRepository) InsertBatch(
 	}
 
 	switch {
-	case conflict == models.OrgImportConflictOverwrite && len(pk) > 0:
+	case (conflict == models.OrgImportConflictOverwrite || table == "suppression_lifts") && len(pk) > 0:
 		sets := make([]string, 0, len(cols))
 		conflictKey := importConflictKey(table, pk)
 		key := make(map[string]bool, len(pk))

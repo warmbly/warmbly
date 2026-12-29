@@ -29,7 +29,7 @@ export default function GraphKitWorkspaceCard({ className, children }: { classNa
 
     return (
         <section aria-label="GraphKit connection" className={cn("flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3.5 text-left", className)}>
-            <DashboardImage src="/logos/vendors/graphkit.svg" alt="" className="size-8 shrink-0" />
+            <DashboardImage src="/logos/vendors/graphkit.svg" alt="" className="size-8 shrink-0 dark:invert" />
             <div className="min-w-0 flex-1 basis-52 text-[12px] leading-relaxed text-slate-600 [overflow-wrap:anywhere]" aria-live="polite">
                 <h3 className="text-[13px] font-semibold text-slate-900">
                     {!row || connection.isError ? "GraphKit" : row.connected ? <>Connected to <bdi>{row.workspace_name}</bdi></> : row.workspace_id ? <>Access to <bdi>{row.workspace_name}</bdi> is paused</> : privateSocial ? "GraphKit social accounts" : "Connect your GraphKit workspace"}

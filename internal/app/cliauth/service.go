@@ -50,8 +50,8 @@ type Service interface {
 	DescribeCode(ctx context.Context, userCode string) (*models.CLIAuthCode, *errx.Error)
 	// GrantableScopes is the part of requested a member's role in orgID lets them grant.
 	GrantableScopes(ctx context.Context, orgID, userID uuid.UUID, requested uint64) (uint64, *errx.Error)
-	// ApproveCode mints the key into the named workspace, capped to the approver's role.
-	ApproveCode(ctx context.Context, userCode string, orgID, userID uuid.UUID) (*models.CLIAuthCode, *errx.Error)
+	// ApproveCode mints the key into the named workspace with what was asked for, capped to limit and the approver's role.
+	ApproveCode(ctx context.Context, userCode string, orgID, userID uuid.UUID, limit uint64) (*models.CLIAuthCode, *errx.Error)
 	DenyCode(ctx context.Context, userCode string) *errx.Error
 }
 
@@ -191,11 +191,11 @@ func (s *service) PollCode(ctx context.Context, deviceCode string) (*models.CLIA
 	res.Scopes = code.Scopes
 	res.ScopeNames = code.ScopeNames
 	res.OrganizationID = code.OrganizationID
+	res.APIKeyID = code.APIKeyID
 
 	// Identity is a convenience for `warmbly auth status`, not part of the
 	// grant, so a lookup failure must not lose the user their token.
 	if key, kerr := s.keys.ValidateKey(ctx, secret); kerr == nil && key != nil {
-		res.APIKeyID = &key.ID
 		res.UserID = &key.UserID
 		if u, uerr := s.users.GetUser(ctx, key.UserID); uerr == nil && u != nil {
 			res.UserEmail = u.VisibleEmail()
@@ -221,7 +221,7 @@ func (s *service) DescribeCode(ctx context.Context, userCode string) (*models.CL
 	return code, nil
 }
 
-func (s *service) ApproveCode(ctx context.Context, userCode string, orgID, userID uuid.UUID) (*models.CLIAuthCode, *errx.Error) {
+func (s *service) ApproveCode(ctx context.Context, userCode string, orgID, userID uuid.UUID, limit uint64) (*models.CLIAuthCode, *errx.Error) {
 	userCode = NormalizeUserCode(userCode)
 	code, xerr := s.DescribeCode(ctx, userCode)
 	if xerr != nil {
@@ -238,7 +238,7 @@ func (s *service) ApproveCode(ctx context.Context, userCode string, orgID, userI
 	if !allowed {
 		return nil, ErrForbidden
 	}
-	scopes, xerr := s.GrantableScopes(ctx, orgID, userID, code.Scopes)
+	scopes, xerr := s.GrantableScopes(ctx, orgID, userID, code.Scopes&limit)
 	if xerr != nil {
 		return nil, xerr
 	}

@@ -174,6 +174,8 @@ Returns message previews for a single conversation, oldest first, with cursor pa
 
 Fetch the full body of a message in `data` with `GET /unibox/:id`. The optional `answers_mailbox_id` identifies the sending mailbox when the reply reached a different [shared reply inbox](../../guides/mailboxes.mdx#a-shared-reply-inbox).
 
+The optional `sent_copy` flag is true when the stored or provider folder is Sent, or the message is a sent forward filed in this conversation. Use it for display only. Folder placement cannot verify who wrote the message.
+
 For a reply, pass the selected row's RFC `message_id` in `in_reply_to` when available. The optional `cc` and `reply_to` arrays let you prepare Reply all without opening the message. The optional `reply_parent_id` is the stored UUID of the direct parent on this page, in the same mailbox and thread. A draft or a forward filed into the thread has `exclude_from_reply: true`. Leave these messages out of quoted history.
 
 ### Response
@@ -415,7 +417,7 @@ Two limits:
 - attachments on the original are not forwarded
 - a message whose full body is not stored (the reader shows "Only a preview of this message is stored") is forwarded with that preview
 
-Forwarding discloses the message, so it takes `READ_UNIBOX` as well as `WRITE_UNIBOX` (for a dashboard session, the `access_unibox` permission covers both), and an API key restricted to certain mailboxes must be allowed the mailbox the message belongs to as well as the sending mailbox. Either missing answers `403`. A `forward_message_id` that names no message in the organization answers `404`. A `thread_id` is held to the same allowlist: every message of the conversation must sit in a mailbox the caller may use. A member restricted to [selected resources](../../guides/team-roles.mdx#client-roles) replies only with a `thread_id` (or `forward_message_id`) naming a conversation held in their granted mailboxes, and through a role that lets clients act; anything else answers `403` `member_access_restricted`.
+Forwarding discloses the message, so it takes `READ_UNIBOX` as well as `WRITE_UNIBOX` (for a dashboard session, the `access_unibox` permission covers both), and an API key restricted to certain mailboxes must be allowed the mailbox the message belongs to as well as the sending mailbox. Either missing answers `403`. A `forward_message_id` that names no message in the organization answers `404`. A `thread_id` is held to the same allowlist: every message of the conversation must sit in a mailbox the caller may use. A member restricted to [selected resources](../../guides/team-roles.mdx#roles-for-selected-resources) replies only with a `thread_id` (or `forward_message_id`) naming a conversation held in their granted mailboxes, and through a role that allows changes there; anything else answers `403` `member_access_restricted`.
 
 ```json
 {
