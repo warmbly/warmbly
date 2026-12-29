@@ -86,6 +86,7 @@ export default function ConfirmProvider({ children }: { children: React.ReactNod
                             onClick={(e) => e.stopPropagation()}
                             role="alertdialog"
                             aria-modal="true"
+                            aria-label={options.title ?? "Are you sure?"}
                             className="w-full max-w-[400px] rounded-lg bg-white border border-slate-200 shadow-[0_24px_48px_-12px_rgba(15,23,42,0.18),0_8px_16px_-8px_rgba(15,23,42,0.1)] overflow-hidden"
                         >
                             <div className="h-12 px-4 border-b border-slate-200 flex items-center gap-2.5">
@@ -110,8 +111,8 @@ export default function ConfirmProvider({ children }: { children: React.ReactNod
                                 </button>
                             </div>
 
-                            <div className="px-4 py-4">
-                                <p className="text-[12.5px] text-slate-700 leading-relaxed">{text}</p>
+                            <div className="max-h-[50dvh] overflow-y-auto px-4 py-4">
+                                <p className="text-[12.5px] text-slate-700 leading-relaxed [overflow-wrap:anywhere]">{text}</p>
                             </div>
 
                             <div className="px-3 h-12 border-t border-slate-200 flex items-center gap-1.5">

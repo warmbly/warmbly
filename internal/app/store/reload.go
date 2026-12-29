@@ -2,13 +2,14 @@ package store
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 
+	"github.com/warmbly/warmbly/internal/app/balance"
 	"github.com/warmbly/warmbly/internal/app/credits"
+	"github.com/warmbly/warmbly/internal/app/instancesettings"
 	"github.com/warmbly/warmbly/internal/models"
 )
 
@@ -26,13 +27,17 @@ func (s *Service) reloadSettings(ctx context.Context, orgID uuid.UUID) *models.A
 			return st.Settings
 		}
 	}
-	return credits.DefaultSpendSettings(orgID)
+	return nil
 }
 
 // cardFloor is the least a card is charged now: the store's minimum, or the reload amount when reload is on.
-func (s *Service) cardFloor(ctx context.Context, cfg *models.AISpendSettings) int64 {
-	floor := s.retail(ctx).MinCardCharge()
-	if cfg.AutoReloadEnabled {
+func (s *Service) cardFloor(ctx context.Context, cfg *models.AISpendSettings, mailboxRenewal bool) int64 {
+	r := s.retail(ctx)
+	if mailboxRenewal && (cfg == nil || !cfg.AutoReloadEnabled) {
+		return mailboxRenewalTerms(r).MinCardChargeMicros
+	}
+	floor := r.MinCardCharge()
+	if cfg != nil && cfg.AutoReloadEnabled {
 		floor = max(floor, int64(cfg.AutoReloadAmount))
 	}
 	return floor
@@ -47,7 +52,11 @@ func (s *Service) reloadHeadroom(ctx context.Context, orgID uuid.UUID, cfg *mode
 	if !cfg.AutoReloadEnabled || s.Cards == nil || s.Credits == nil {
 		return 0
 	}
-	whole, xerr := s.Credits.GetBalance(ctx, orgID)
+	read := s.Credits.GetBalance
+	if cfg.AutoReloadForMailboxes {
+		read = s.Credits.GetPurchasedBalance
+	}
+	whole, xerr := read(ctx, orgID)
 	if xerr != nil {
 		return 0
 	}
@@ -55,14 +64,11 @@ func (s *Service) reloadHeadroom(ctx context.Context, orgID uuid.UUID, cfg *mode
 	if after >= int64(cfg.AutoReloadThreshold) {
 		return 0
 	}
-	var used models.Micro
-	if st, err := s.Cards.State(ctx, orgID); err == nil && st != nil {
-		used = st.ReloadedThisMonth
-	}
-	reload := min(cfg.AutoReloadAmount, cfg.AutoReloadMonthlyMax-used)
-	if reload < credits.TopUpMin {
+	st, err := s.Cards.State(ctx, orgID)
+	if err != nil || st == nil {
 		return 0
 	}
+	reload := balance.ReloadAmount(cfg, models.Micro(after), st.ReloadedThisMonth)
 	return ceilCent(min(int64(cfg.AutoReloadThreshold)-after, int64(reload)))
 }
 
@@ -83,32 +89,32 @@ func (s *Service) monthlyMailboxes(ctx context.Context, orgID uuid.UUID) int64 {
 	for i := range boxes {
 		m := &boxes[i]
 		if m.Status == "active" || m.Status == "suspended" || m.Status == "provisioning" || (m.Status == "cancelling" && m.UnpaidCancel) {
-			total += int64(m.MonthlyRetailMicros)
+			total += int64(m.RenewalMicros())
 		}
 	}
 	return total
 }
 
-// reloadTargets keeps the balance able to pay the next bundle: reload below it, by at least the minimum, within the monthly limit.
+// The mailbox bill is the trigger. The card minimum is how much to add for a small shortfall.
 func (s *Service) reloadTargets(ctx context.Context, orgID uuid.UUID, cfg *models.AISpendSettings, addMonthly int64) (threshold, amount int64) {
-	threshold = s.monthlyMailboxes(ctx, orgID) + addMonthly
-	amount = max(s.retail(ctx).MinCardCharge(), threshold)
-	if cfg.AutoReloadMonthlyMax > 0 {
-		amount = min(amount, int64(cfg.AutoReloadMonthlyMax))
+	threshold = min(s.monthlyMailboxes(ctx, orgID)+addMonthly, int64(credits.ReloadThresholdMax))
+	amount = ceilCent(max(s.retail(ctx).MinCardCharge(), int64(credits.AutoReloadMin)))
+	if threshold < int64(credits.ReloadThresholdMin) || amount > int64(cfg.AutoReloadMonthlyMax) {
+		return 0, 0
 	}
 	return threshold, amount
 }
 
 // reloadPlan is the workspace's automatic reload as it stands after a purchase adding addMonthly.
 func (s *Service) reloadPlan(ctx context.Context, orgID uuid.UUID, cfg *models.AISpendSettings, card bool, addMonthly int64) AutoReload {
-	acct, _ := s.Repo.GetAccount(ctx, orgID)
+	acct, err := s.Repo.GetAccount(ctx, orgID)
 	switch {
-	case acct != nil && acct.ReloadManaged:
+	case acct != nil && acct.ReloadManaged && cfg.AutoReloadForMailboxes:
 		thr, amt := s.reloadTargets(ctx, orgID, cfg, addMonthly)
-		return AutoReload{Enabled: true, ThresholdMicros: thr, AmountMicros: amt, StoreManaged: true}
-	case (acct == nil || !acct.ReloadDecided) && card && neverConfigured(cfg):
+		return AutoReload{Enabled: amt > 0, ThresholdMicros: thr, AmountMicros: amt, StoreManaged: true}
+	case err == nil && (acct == nil || !acct.ReloadDecided) && card && neverConfigured(cfg):
 		thr, amt := s.reloadTargets(ctx, orgID, cfg, addMonthly)
-		return AutoReload{Enabled: true, ThresholdMicros: thr, AmountMicros: amt, StoreManaged: true}
+		return AutoReload{Enabled: amt > 0, ThresholdMicros: thr, AmountMicros: amt, StoreManaged: true}
 	}
 	return AutoReload{Enabled: cfg.AutoReloadEnabled, ThresholdMicros: int64(cfg.AutoReloadThreshold), AmountMicros: int64(cfg.AutoReloadAmount)}
 }
@@ -124,21 +130,20 @@ func (s *Service) adoptAutoReload(ctx context.Context, orgID uuid.UUID, want *bo
 		return
 	}
 	cfg := s.reloadSettings(ctx, orgID)
-	if (want != nil && !*want) || !neverConfigured(cfg) {
+	if (want != nil && !*want) || (cfg != nil && !neverConfigured(cfg)) {
 		_ = s.Repo.SetReloadState(ctx, orgID, false, 0, 0)
+		return
+	}
+	if cfg == nil {
 		return
 	}
 	thr, amt := s.reloadTargets(ctx, orgID, cfg, 0)
 	if amt <= 0 {
 		return
 	}
-	if _, err := s.Cards.SetAutoReload(ctx, orgID, true, models.Micro(thr), models.Micro(amt), cfg.AutoReloadMonthlyMax); err != nil {
+	if err := s.Cards.SetMailboxReload(ctx, orgID, models.Micro(thr), models.Micro(amt), cfg.AutoReloadMonthlyMax); err != nil {
 		// No card yet: the next purchase decides again.
 		log.Info().Str("org_id", orgID.String()).Str("reason", reasonOf(err)).Msg("store: automatic reload not turned on")
-		return
-	}
-	if err := s.Repo.SetReloadState(ctx, orgID, true, models.Micro(thr), models.Micro(amt)); err != nil {
-		log.Warn().Err(err).Str("org_id", orgID.String()).Msg("store: recording automatic reload failed")
 	}
 }
 
@@ -152,43 +157,62 @@ func (s *Service) syncAutoReload(ctx context.Context, orgID uuid.UUID) {
 	if err != nil || acct == nil || !acct.ReloadManaged {
 		return
 	}
-	cfg := s.reloadSettings(ctx, orgID)
-	if !cfg.AutoReloadEnabled || cfg.AutoReloadThreshold != acct.ReloadThreshold || cfg.AutoReloadAmount != acct.ReloadAmount {
+	st, err := s.Cards.State(ctx, orgID)
+	if err != nil || st == nil || st.Settings == nil {
+		return
+	}
+	cfg := st.Settings
+	if !cfg.AutoReloadEnabled || !cfg.AutoReloadForMailboxes {
 		_ = s.Repo.SetReloadState(ctx, orgID, false, 0, 0)
 		return
 	}
 	thr, amt := s.reloadTargets(ctx, orgID, cfg, 0)
-	if models.Micro(thr) == cfg.AutoReloadThreshold && models.Micro(amt) == cfg.AutoReloadAmount {
+	if amt == 0 || (models.Micro(thr) == cfg.AutoReloadThreshold && models.Micro(amt) == cfg.AutoReloadAmount) {
 		return
 	}
-	if _, err := s.Cards.SetAutoReload(ctx, orgID, true, models.Micro(thr), models.Micro(amt), cfg.AutoReloadMonthlyMax); err != nil {
+	if err := s.Cards.SetMailboxReload(ctx, orgID, models.Micro(thr), models.Micro(amt), cfg.AutoReloadMonthlyMax); err != nil {
 		log.Info().Str("org_id", orgID.String()).Str("reason", reasonOf(err)).Msg("store: resizing automatic reload failed")
-		return
 	}
-	_ = s.Repo.SetReloadState(ctx, orgID, true, models.Micro(thr), models.Micro(amt))
 }
 
-// reloadBeforeBundle tops the balance up in the days before a billing run, so
-// the run is paid from the balance rather than by a card charge on the day.
-func (s *Service) reloadBeforeBundle(ctx context.Context, orgID uuid.UUID, acct *models.StoreAccount) {
-	if !s.metered() || s.Cards == nil || acct == nil || acct.NextBillAnchor == nil {
-		return
+func mailboxRenewalTerms(r instancesettings.StoreRetail) MailboxRenewalTerms {
+	return MailboxRenewalTerms{
+		LeadDays:            max(7, r.MailboxBillLead()),
+		MinCardChargeMicros: ceilCent(max(int64(credits.AutoReloadMin), r.MinCardCharge())),
 	}
-	run := acct.NextBillAnchor.Add(-s.billLead(ctx))
-	now := s.now()
-	if now.Before(run.Add(-preBundleReload)) || !now.Before(run) {
-		return
+}
+
+// prepareBundle reloads when enabled and reports whether to collect the mailbox bill early.
+func (s *Service) prepareBundle(ctx context.Context, acct *models.StoreAccount, remaining, lead time.Duration, window time.Time) bool {
+	if !s.metered() {
+		return false
 	}
-	if !s.reloadSettings(ctx, orgID).AutoReloadEnabled {
-		return
+	if !acct.AutoReloadEnabled {
+		return remaining <= mailboxRenewalTerms(s.retail(ctx)).lead()
 	}
-	// The bundle draws on the purchased pool alone, so that is what is topped up: the charge the run would make, two days early.
-	next := s.nextBundle(ctx, acct)
-	if next == nil {
-		return
+	if s.Cards == nil || remaining > lead+preBundleReload {
+		return false
 	}
-	key := "reload:" + orgID.String() + ":" + acct.NextBillAnchor.Format("20060102")
-	if err := s.collect(ctx, orgID, next.AmountMicros, key, fmt.Sprintf("Balance top-up · %d mailboxes · %s", next.Mailboxes, monthLabel(*acct.NextBillAnchor)), true); err != nil {
-		log.Info().Str("org_id", orgID.String()).Str("reason", reasonOf(err)).Msg("store: reload before the mailbox bundle failed")
+	// A known mailbox bill needs no seat forecast to trigger the balance check.
+	rows, err := s.Repo.MailboxesDue(ctx, acct.OrganizationID, window, s.now())
+	if err != nil {
+		return false
 	}
+	if len(rows) == 0 {
+		sc := s.socialAddon()
+		if sc == nil {
+			return false
+		}
+		if seats, err := sc.SeatsDue(ctx, acct.OrganizationID, window); err != nil || seats.Count == 0 {
+			return false
+		}
+	}
+	if err := s.Cards.ReloadForBundle(ctx, acct.OrganizationID); err != nil {
+		log.Info().Str("org_id", acct.OrganizationID.String()).Str("reason", reasonOf(err)).Msg("store: reload before the mailbox bundle failed")
+	}
+	return false
+}
+
+func (t MailboxRenewalTerms) lead() time.Duration {
+	return time.Duration(t.LeadDays) * 24 * time.Hour
 }

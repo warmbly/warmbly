@@ -12,7 +12,7 @@ This is the end-to-end guide for running the iOS app against a local backend. If
 From the repo root, in separate terminals (leave them running):
 
 ```
-make infra        # postgres, redis, kafka, mailpit, localstack, etc. in Docker. Run once.
+make infra        # postgres, redis, nats, mailpit in Docker. Run once.
 make backend      # the API on :8080 (applies migrations on boot)
 make realtime     # the Phoenix websocket service on :4000 (live updates + presence)
 make seed         # one-shot: loads fixtures and dev users. Safe to re-run.
@@ -41,10 +41,10 @@ Every build starts on Warmbly Cloud, so open the gear on the sign-in screen once
 The app opens on an animated welcome screen; **Get started** begins account creation, **I already have an account** goes to sign-in. The gear button (top-right on sign-in) opens the **Server** sheet, which offers three choices:
 
 - **Warmbly Cloud**: the default, `https://api.warmbly.com`.
-- **Self-hosted**: any origin you type, bare with no path. The app appends `/v1` itself and adds `https://` when the scheme is missing (`http://` for localhost and LAN addresses).
+- **Self-hosted**: the API address you type. The app appends `/v1` itself and adds `https://` when the scheme is missing (`http://` for localhost and LAN addresses). See [Pointing at another host](#pointing-at-another-host-staging-self-hosted) for what the sheet accepts.
 - **Local development** (debug builds): `http://localhost:8080`, with the dev bypass token `warmbly-local-turnstile-bypass`, because the simulator can't use App Attest.
 
-Under the choices, the sheet reads the server's public `GET /v1/auth/config` and reports whether it answers. A self-hosted server that asks for a captcha but takes no App Attest proof (`app_attest` false) is marked "Email sign-in off": the app never renders Turnstile, so email and password sign-in there needs `APP_ATTEST_APP_IDS` on the server, or a dev backend's bypass token under **Advanced**. Apple, Google and passkey sign-in work regardless.
+The sheet reads the server's public `GET /v1/auth/config` and reports whether it answers. A self-hosted server that asks for a captcha but takes no App Attest proof (`app_attest` false) is marked "Email sign-in off". The app never renders Turnstile. Email and password sign-in there needs `APP_ATTEST_APP_IDS` on the server, or a dev backend's bypass token under **Advanced**. The available Apple, Google and passkey options depend on the server and the app's associated domains.
 
 Then sign in with a seeded account:
 
@@ -71,21 +71,82 @@ The email step shows native **Sign in with Apple** and **Continue with Google** 
 
 First-time social sign-ins auto-provision the user, workspace, and trial server-side; there is no OTP step because the provider identity is already verified. An Apple or Google sign-in on an address that already has a password asks for that password once (`POST /v1/auth/sso/link`) before the identity is linked.
 
-### Saved passwords
+### Saved passwords and passkeys
 
 The entitlement `webcredentials:app.warmbly.com` and the dashboard's `/.well-known/apple-app-site-association` (in `web/public`) let iOS AutoFill offer passwords saved for the dashboard on the email and password fields, and save new ones there. The App ID needs the Associated Domains capability; automatic signing with `-allowProvisioningUpdates` enables it. A domain change takes effect after Apple's CDN refetches the file, so a fresh install picks it up first. Self-hosted dashboards are not associated with the App Store build.
 
+`Features/Security/PasskeyCeremony.swift` uses AuthenticationServices for platform credentials and security keys. Registration, sign-in and recent sign-in each use the server's own WebAuthn challenge. The relying party must match an associated domain. For Warmbly Cloud, check `WEBAUTHN_RP_ID=app.warmbly.com` and include `https://app.warmbly.com` in `WEBAUTHN_RP_ORIGINS`. Verify with a signed build on an enrolled device.
+
+The sign-in screen accepts an invitation link and the password-reset screen accepts the emailed reset link. Both use the selected server. The reset confirmation uses the `reset_password_confirm` App Attest action. Signed-in users can also open **Invitations** to review invitations for their account.
+
 ### Confirming a recent sign-in
 
-Connecting a grant's mailboxes and deleting the account need a recent sign-in, asked for by the **Confirm it's you** sheet (`Features/Auth/ReauthSheet.swift`). It reads `GET /v1/auth/reauth/methods` and offers only what the account can use: **Continue with Apple** or **Continue with Google** for a linked identity the server can verify (`native_providers`), then the password, and a two-factor code when 2FA is on. A provider confirmation calls `POST /v1/auth/reauth/native/begin` for a single-use nonce, runs the provider sheet with it, and sends the ID token to `POST /v1/auth/reauth/native`; password and code go to `POST /v1/auth/reauth`. An account with none of these is told to sign out and back in. Passkeys and browser-only providers confirm on the web, not in the app. If the methods call fails, the sheet falls back to the password and code form.
+When an action needs a recent sign-in, the **Confirm it's you** sheet (`Features/Auth/ReauthSheet.swift`) reads `GET /v1/auth/reauth/methods`. A linked Apple or Google identity uses a single-use nonce from `POST /v1/auth/reauth/native/begin` and sends the ID token to `POST /v1/auth/reauth/native`. A password or authenticator code goes to `POST /v1/auth/reauth`.
+
+Passkey confirmation uses the `begin` and `finish` calls under `/v1/auth/reauth/passkey`. Single sign-on uses the corresponding calls under `/v1/auth/reauth/sso`, with a system authorization sheet and a bound return to `/reauth/complete`. The app offers these methods only on supported hosts. When no method is available, the sheet asks the user to sign out and back in.
+
+### Remembering this device
+
+After a password sign-in, the emailed-code screen offers **Remember this device for 30 days**, off until chosen. The server then issues a token that skips the emailed code for that address on that server. It never skips the password, an authenticator code or the server's own checks. `Core/Storage/TrustedDeviceStore.swift` keeps it in this device's Keychain only (never synced, restored from a backup or moved to another device), offers it back only to the exact server and address it was issued for, and drops it after the server's 30-day window, which use does not extend. The server decides whether to issue one at all.
+
+Signing out sends the account's remembered tokens for that server to `POST /v1/auth/logout` so the server forgets them too, and a password change or signing out everywhere clears them on the device. Confirming a code with the option off forgets any token kept for that address. These tokens are separate from the APNs device token used for push.
+
+The app now keeps an API base path's case when it matches a server, so after this update a self-hosted address with an uppercase path may ask for the emailed code once more.
 
 ## Pointing at another host (staging, self-hosted)
 
 The server is an in-app runtime setting, not a build-time constant, so one binary serves everyone: the hosted SaaS, a self-hosted instance, or a local stack. Users switch hosts from the Server sheet on the sign-in screen; nobody rebuilds the app to reach their own infrastructure.
 
 - Every build defaults the origin to Warmbly Cloud (`https://api.warmbly.com`), so ordinary customers just log in and never open the setting.
-- Pick **Local development** for the native dev stack, or **Self-hosted** for any other origin (a staging box, a self-hosted instance); the choice persists in `UserDefaults`. Picking Warmbly Cloud again clears the bypass token and realtime override.
-- App Transport Security: a remote/custom host must be `https://`. Plain `http://` is allowed only to localhost and LAN/reserved addresses (dev and on-device testing). See the [README caveat](README.md).
+- Pick **Local development** for the native dev stack, or **Self-hosted** for any other origin (a staging box, a self-hosted instance); the choice persists in `UserDefaults`.
+- `AppConfig` checks the address before the sheet saves it and before the session uses it. It takes `https://` with a host, an optional port and an optional base path, kept with its case because a server may serve paths that differ only in case. Plain `http://` works only for addresses App Transport Security treats as local networking (an unqualified name, a `.local` name or an IP literal). A user name or password, a query or a fragment is refused with a message saying what to remove. A stored address an older build accepted that fails these checks opens the sheet on **Self-hosted** so it can be fixed, and nothing is sent until it is.
+- The **Advanced** realtime host (a host and port only, with no path) and the dev bypass token belong to the server they were saved for and are read only while that server is selected, so a newly chosen server never receives them. Choosing Warmbly Cloud clears both.
+
+## Links, provider returns and notifications
+
+### Universal links
+
+`Warmbly/Warmbly.entitlements` lists `applinks:app.warmbly.com` beside `webcredentials:app.warmbly.com`. The dashboard serves `web/public/.well-known/apple-app-site-association` for the app id `P729W6X33F.com.warmbly.app`, and its `applinks` entries open these links in the app:
+
+| Link | Opens |
+| --- | --- |
+| `/oauth/authorize?client_id=…` | The app consent review |
+| `/cli?code=…` | The CLI sign-in review |
+| `/slack/link?code=…`, `/app/slack/link?code=…` | Linking a Slack account |
+| `/app?agent_session=…` | A Remie conversation opened from Slack |
+| `/app/integrations/apps/…` | A shared community app listing |
+| `/invite?token=…`, `/auth/login?invite=…`, `/auth/register?invite=…` | A workspace invitation |
+| `/auth/reset-password/confirm#session=…` | A password reset |
+
+Every other dashboard path stays in the browser. To ship a change, deploy the dashboard so the file is served over HTTPS at `https://app.warmbly.com/.well-known/apple-app-site-association` as `application/json` with no redirect, then install a fresh build, because iOS fetches the file through Apple's CDN and caches it. Keep the `webcredentials` entry when editing the file. A fork with its own team or bundle id changes the app id there and in the entitlement.
+
+The app reads a link (`Features/Navigation/AppRoute.swift`) only when its origin is the selected server's dashboard: `app.warmbly.com` while the app is set to Warmbly Cloud, or the `app_url` that `GET /v1/auth/config` publishes, matched on scheme, host, port and base path. A link for another server explains that it belongs elsewhere, and the app never switches servers from a link. A link for another workspace asks before switching, and checkout or renewal pages open read-only billing. Opening a link never approves, installs, sends or charges anything by itself. Each review screen asks for its own confirmation.
+
+iOS opens universal links only for associated domains, so a link on a self-hosted dashboard opens in the browser. Inside the app, a self-hosted server's links still open from the notifications list, and these screens take a pasted link from the same server:
+
+- **Integrations > Open an app link** takes a community app link or its link name, including a published listing that is not in the directory. Viewing it installs and approves nothing.
+- The app consent and CLI sign-in reviews take a pasted `/oauth/authorize` or `/cli` link from the same server.
+- Invitations and password resets take their emailed links on the sign-in screen.
+
+The consent and CLI reviews read the request again under the account and workspace on screen, and approve only after an explicit confirmation. A client view member or a member restricted to selected resources cannot approve. A CLI link carries exactly one code (eight characters from the CLI alphabet, with dashes, spaces and either case accepted) and nothing else, and approving it needs the owner or **Manage API keys** in the chosen workspace. A Slack link needs the 43-character code Slack's button carries. When the outcome of an approval is unknown, the screen checks the request again before offering anything else.
+
+### Provider returns
+
+A first mailbox sign-in returns on `warmbly://email-oauth` and works against any server. Mailbox reauthorization, administrator grants, integration sign-in and the Slack account check (`Features/Mailboxes/WorkspaceOAuth.swift`) return through the dashboard's relay when the server's `app_url` is an associated host. Otherwise they need `native_oauth_return` from `GET /v1/auth/config`, which a server reports once it has a dashboard origin (set `APP_URL` on a self-host). The app then starts with `?return=native` and receives the result on `warmbly://email-oauth` or `warmbly://integration-oauth`. A server without either says so, and the app does not start the flow. After an upgrade or a configuration change, reopen the screen to check again.
+
+GraphKit approvals for mailboxes and social accounts return a `session_id` from newer servers. When the browser sheet closes without a return the app trusts, the app asks whether the approval went through and then completes the link with that id, so this also works against a self-hosted server. Linking mailboxes sends the person's **Add new mailboxes automatically** choice as `auto_add`, which applies only to a new connection. An older server without `session_id` completes only through an associated dashboard.
+
+### Push notifications
+
+`aps-environment` in the entitlement is `development` for Xcode builds. App Store and TestFlight signing uses the production APNs environment, so a server's `APNS_*` settings must match the build it sends to. The APNs device token is registered for the signed-in account and is unrelated to a remembered sign-in.
+
+Newer servers add `user_id` and, when known, `organization_id` beside `aps`. A digest carries the link and workspace of its last item. The app opens a tapped notification only for the account it names, in the workspace it names, and asks before switching workspaces. A digest, or a push from an older server that names no account, opens the notifications list, where each row names its own workspace. While the app is open, a push only updates the icon badge, and only for the signed-in account.
+
+### On-device drafts
+
+Unsaved editor drafts, such as a form design in progress, are stored under Application Support, filed by server, account, workspace and record, kept out of device backups and protected while the device is locked. Signing out removes that account's drafts.
+
+A new campaign is saved once under a fixed `Idempotency-Key`. The server keeps a key for 24 hours and the app reuses it for 20, so a retry inside that window cannot create a second campaign. The lists chosen in the wizard belong to that saved request, even if the person changes them afterwards. They are linked with `initial_segment_ids`, and the app never resends the create only to finish linking. When the server refuses the link (an older server, or a draft that changed), the draft is kept and the person reviews and links its lists from the campaign.
 
 ## Running on a physical device
 
@@ -116,7 +177,7 @@ A real typecheck happens when you build in Xcode.
 One layout adapts to the window rather than to the device (`DesignSystem/AdaptiveLayout.swift`), so Split View, Stage Manager, rotation and folding all land on the same rules:
 
 - **The tab bar goes where the system would put its own** (`ShellLayout.resolve`, read from the `verticalBarEdge` trait). On the iPhone Duo cover screen, and unfolded in landscape, the system keeps a strip down one side for the Dynamic Island, the status bar and its toolbars, and the tab bar (`WTabRail`) sits at the bottom of that strip with the round action above it. The strip is already safe area, so this costs the content no width. On the cover screen the bar steps aside when a screen hides it (an open thread, whose own toolbar the system then moves into the strip); unfolded, only the keyboard hides it. Unfolded in portrait the bars are horizontal again, and the app uses the bottom bar (`WTabBar`), kept at phone width.
-- **iPad windows 900pt and wider** get Warmbly's own sidebar (`AppSidebar`) as a first column, built from the drawers' parts so it reads as the same app: the workspace switcher at the top, then Home, Inbox, Campaigns and Contacts, Sales (Deals, Tasks, Meetings) and Workspace (Mailboxes, Analytics, Templates, Members, Activity), with Ask Remie and the account (which opens Settings) at its foot. Every page the settings hub links to on iPhone is a page of its own here, without a close button (`isSidebarDestination`), so beside the sidebar Settings drops its workspace tiles and holds only settings. The button beside the workspace name, or Control-Command-S, hides the sidebar (remembered under `ipad_sidebar_hidden`); the bottom bar then shows a sidebar button to bring it back. Narrower iPad windows use the bottom bar. Beside the sidebar there is no round bar action, so Compose sits in the Inbox header like Mail's and Command-J opens Remie's page. A list tab's own drawer pins as a further column only when the content is wide enough without the sidebar, and a detail shown beside its list never hides the bar.
+- **iPad windows 900pt and wider** get Warmbly's own sidebar (`AppSidebar`) as a first column, built from the drawers' parts so it reads as the same app: the workspace switcher at the top, then Home, Inbox, Campaigns and Contacts, Sales (Deals, Tasks, Meetings) and Workspace (Workspace tools, Mailboxes, Analytics, Templates, Members, Activity), with Ask Remie and the account (which opens Settings) at its foot. Every page the settings hub links to on iPhone is a page of its own here, without a close button (`isSidebarDestination`), so beside the sidebar Settings drops its workspace tiles and holds only settings. The button beside the workspace name, or Control-Command-S, hides the sidebar (remembered under `ipad_sidebar_hidden`); the bottom bar then shows a sidebar button to bring it back. Narrower iPad windows use the bottom bar. Beside the sidebar there is no round bar action, so Compose sits in the Inbox header like Mail's and Command-J opens Remie's page. A list tab's own drawer pins as a further column only when the content is wide enough without the sidebar, and a detail shown beside its list never hides the bar.
 - **Pages lay out for the room they have.** At 720pt of content (`SplitMetrics.detailMinContentWidth`, measured by each page so it holds with the sidebar hidden) a page switches from its phone column to a wide layout: Settings splits into a list of its pages and the open page, like the iPad Settings app; Mailboxes, Templates and Activity show the open item beside the list, like Inbox; Deals and Tasks become boards with a column per stage or due group (drag a deal between stages); Meetings puts the agenda beside the next call and its counts; Members becomes a grid of cards; Analytics becomes a two-column dashboard. Below 720pt every page is the phone layout. On iPad these pages sit on the same white canvas as Inbox and Home, with hairline-edged cards and leading titles (`SurfaceStyle`); the grey grouped look with white cards is kept for iPhone, where they open as covers.
 - **Every other window**, including an iPhone held sideways, keeps the floating bar at the bottom like other iPhone apps. Command-1 to Command-5 switch tabs, Command-N runs the round action (or composes, on iPad) and Command-J asks Remie on a hardware keyboard.
 - **Inbox, Campaigns and Contacts** (`ListDetailShell`) show the open item beside the list once there is 720pt of content, and pin the drawer open as a first column past 1180pt. Without a pinned drawer the list ends at the middle of the window, so on the unfolded iPhone Duo the list and the open conversation each sit on their own half of the fold. Whatever is open moves between the stack and the detail column when the window changes size; the move rebuilds it, so a page pushed inside it and unsaved edits there start over, while an instant reply keeps its undo.
@@ -130,14 +191,14 @@ The Duo simulator boots folded, and only Device Hub opens it. The cover screen i
 Debug builds read launch environment variables so a script can open the app signed in on a given tab without tapping through sign-in (both are compiled out of Release builds):
 
 - `WARMBLY_DEBUG_TOKEN`: the JSON body returned by `POST /v1/auth/login/confirm`. It is written to the Keychain on launch, and the push permission prompt is skipped.
-- `WARMBLY_DEBUG_TAB`: `home`, `inbox`, `campaigns`, `contacts` or `more`, and on iPad also the sidebar pages `deals`, `tasks`, `meetings`, `mailboxes`, `analytics`, `templates`, `team`, `activity` or `assistant`.
+- `WARMBLY_DEBUG_TAB`: `home`, `inbox`, `campaigns`, `contacts` or `more`, and on iPad also the sidebar pages `deals`, `tasks`, `meetings`, `mailboxes`, `analytics`, `templates`, `team`, `activity`, `tools` or `assistant`.
 - `WARMBLY_DEBUG_HOME`: the Home hero style to render, `immersive` (the default), `card` or `fade`.
 - `WARMBLY_DEBUG_SCROLL`: opens Home, the settings hub, a settings page or Analytics scrolled to the `center` or `bottom`, for screenshots below the hero.
 - `WARMBLY_DEBUG_THREAD`: with `WARMBLY_DEBUG_TAB=inbox`, `1` opens the newest conversation once the list loads `end` also scrolls it to the bottom, where an inbox agent's drafted reply sits, and `edit` opens that draft in the reply composer.
 - `WARMBLY_DEBUG_DRAWER`: `1` opens the drawer on launch (Inbox, Campaigns or Contacts, whichever tab is open, or Deals, Tasks and Meetings when one is opened from settings).
 - `WARMBLY_DEBUG_CAMPAIGN`: with `WARMBLY_DEBUG_TAB=campaigns`, opens the campaign whose name contains the value (the first campaign when nothing matches).
 - `WARMBLY_DEBUG_CONTACT`: with `WARMBLY_DEBUG_TAB=contacts`, opens the contact whose name or address contains the value. `WARMBLY_DEBUG_SORT` sets the contacts sort by its API name (`first_name`, `created_at`, ...).
-- `WARMBLY_DEBUG_SETTINGS`: with `WARMBLY_DEBUG_TAB=more`, opens a settings page (`profile`, `notifications`, `security`, `billing`, `team`, `templates` or `activity`) or a full-screen browser (`analytics`, `mailboxes`, `deals`, `tasks` or `meetings`). `WARMBLY_DEBUG_NOTIFICATIONS=preferences` opens the notifications page on its preferences. `WARMBLY_DEBUG_ANALYTICS` picks the analytics page (`overview`, `deliverability`, `warmup` or `accounts`), and `WARMBLY_DEBUG_ANALYTICS_ACCOUNT=1` then opens a mailbox's health. `WARMBLY_DEBUG_TEMPLATE=1` opens the first template and `WARMBLY_DEBUG_AUDIT_ENTRY=1` the newest activity entry. With `mailboxes`, `WARMBLY_DEBUG_CONNECT` opens the add-a-mailbox flow on a step (`provider`, `google`, `twostep`, `apppassword`, `appconnect`, `account`, `imap`, `smtp`, `grants`, `users`, `vendors`, `vendorkey`, `vendormailboxes`, `file`, `filereview` or `running`); every step past `provider` uses sample data, including an admin grant, a vendor catalog and a file preview, and `home` opens the first step with that data.
+- `WARMBLY_DEBUG_SETTINGS`: with `WARMBLY_DEBUG_TAB=more`, opens a settings page (`profile`, `notifications`, `security`, `billing`, `team`, `templates` or `activity`) or a full-screen view (`analytics`, `mailboxes`, `deals`, `tasks`, `meetings` or `tools`). `WARMBLY_DEBUG_NOTIFICATIONS=preferences` opens the notifications page on its preferences. `WARMBLY_DEBUG_ANALYTICS` picks the analytics page (`overview`, `deliverability`, `warmup` or `accounts`), and `WARMBLY_DEBUG_ANALYTICS_ACCOUNT=1` then opens a mailbox's health. `WARMBLY_DEBUG_TEMPLATE=1` opens the first template and `WARMBLY_DEBUG_AUDIT_ENTRY=1` the newest activity entry. With `mailboxes`, `WARMBLY_DEBUG_CONNECT` opens the add-a-mailbox flow on a step (`provider`, `google`, `twostep`, `apppassword`, `appconnect`, `account`, `imap`, `smtp`, `grants`, `users`, `vendors`, `vendorkey`, `vendormailboxes`, `file`, `filereview` or `running`); every step past `provider` uses sample data, including an admin grant, a vendor catalog and a file preview, and `home` opens the first step with that data.
 - `WARMBLY_DEBUG_PHASE`: opens a screen from before the app, leaving the stored session alone: `launching` holds the splash, `signedout` shows sign-in, `onboarding` the first-run questions and `workspace` the create-a-workspace step. With `signedout`, `WARMBLY_DEBUG_AUTH` opens a later sign-in step (`signup`, `password`, `verify`, `twofa`, `newpassword` or `reset`), or `server` to open the Server sheet; with `onboarding`, `WARMBLY_DEBUG_ONBOARDING` opens `referral`, `role` or `team`.
 - `WARMBLY_DEBUG_ASSISTANT`: opens Remie on launch. `1` opens it empty, any other text is sent as the first message, and `demo` or `demo-approval` plays a scripted run (tool steps, a streamed answer and, for the second, an approval card) without calling the AI provider, which the local stack does not configure.
 - `WARMBLY_DEBUG_FRAME`: renders the app in a window of `<width>x<height>` points, scaled to fit, so an iPad simulator can show another device's layout. `951x669` is an unfolded iPhone Duo, `1376x1032` a 13-inch iPad in landscape. It sets the size only: safe-area insets and full-screen covers still come from the host, so check those on the target simulator.
@@ -198,7 +259,7 @@ Environment secrets never reach a pull request from a fork, and the job only run
 
 - **Review account.** Create an account for App Review on the production instance, then turn on **Skip emailed sign-in code** for it in the admin panel (or `warmblyctl user login-code-exempt`), so a reviewer can sign in with only the password. Give them a workspace with sample mailboxes and campaigns, and put the credentials in the review notes.
 - **App Attest.** The production backend must accept the App Store build: `APP_ATTEST_APP_IDS` defaults to `APPLE_TEAM_ID.APPLE_IOS_BUNDLE_ID`, so setting `APPLE_TEAM_ID` is enough.
-- **Store listing.** iPhone screenshots (6.9-inch) and, because the app runs natively on iPad, iPad screenshots (13-inch), the privacy policy URL `https://warmbly.com/privacy/`, a support URL, and the App Privacy answers, which match `Warmbly/PrivacyInfo.xcprivacy`: email address, name, emails and other user content, linked to the user, used for app functionality, no tracking.
+- **Store listing.** iPhone screenshots (6.9-inch) and, because the app runs natively on iPad, iPad screenshots (13-inch), the privacy policy URL `https://warmbly.com/privacy/`, a support URL, and the App Privacy answers. Keep those answers in line with `Warmbly/PrivacyInfo.xcprivacy`, which declares email address, name, emails or text messages, other user content, photos or videos (images a person attaches), audio data (audio files a person picks, since the app records nothing and asks for no microphone access), user ID, and device ID (the APNs token and App Attest key), each linked to the user, used for app functionality and not for tracking. It also declares the required-reason APIs it uses, user defaults and file timestamps. Recheck the manifest and the answers whenever a change collects something new.
 - **Billing.** The app shows the plan, usage and credits and sells nothing; it carries no purchase link, because plans are bought outside the App Store.
 
 ### Shipping a version
@@ -207,6 +268,10 @@ Bump `MARKETING_VERSION` in the project (Xcode: target > General > Version) in t
 
 A fork that wants its own build changes `PRODUCT_BUNDLE_IDENTIFIER`, registers that App ID, and sets up its own `app-store` environment; the job's repository check needs the fork's name too.
 
-## What stays on the web
+## Workspace tools and billing
 
-By design, a few flows stay on the dashboard instead of being reimplemented on mobile: setting up a new admin grant, campaign sequence editing, and changing a plan or payment method (the app shows billing read-only). Mailbox connect works natively with app passwords, existing admin grants (connecting a grant's mailboxes asks for a recent sign-in, see [Confirming a recent sign-in](#confirming-a-recent-sign-in)), inbox vendor keys, file and pasted imports (`POST /emails/imports/preview`, then `POST /emails/imports`) and Warmbly Cloud workspace mailboxes; per-mailbox Google or Microsoft sign-in is not offered. See the [README](README.md#known-limits) for the full list.
+On compact layouts use **More > Workspace tools**. In the iPad sidebar open **Workspace tools** directly. See the [mobile guide](../docs/content/docs/guides/mobile.mdx) for the campaign sequence editor, automation canvas and form designer.
+
+Each editor works against the current API origin and the signed-in member's organization. A provider may require separate approval in its own system. Leave provider credentials in the corresponding sign-in flow.
+
+Billing is read-only on mobile, including agency billing. The app can show plans, limits, usage and balances. Keep purchases, payment changes, subscriptions and automatic reload controls out of mobile flows. An operation that uses existing credits, such as a lead search, still follows the server's metering rules.

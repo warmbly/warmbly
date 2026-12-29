@@ -230,6 +230,7 @@ func (s *service) execute(ctx context.Context, inv aitools.Invocation, run *mode
 		return finish()
 	}
 
+	var language string
 	pd := PromptData{
 		FirstName:    detail.FirstName,
 		LastName:     detail.LastName,
@@ -245,6 +246,7 @@ func (s *service) execute(ctx context.Context, inv aitools.Invocation, run *mode
 		pd.ProductDescription = org.ProductDescription
 		pd.ICPNotes = org.ICPNotes
 		pd.VoiceProfile = org.VoiceProfile
+		language = org.AILanguage
 	}
 	if s.skills != nil {
 		pd.Skills = s.skills.EnabledPreamble(ctx, orgID)
@@ -272,7 +274,7 @@ func (s *service) execute(ctx context.Context, inv aitools.Invocation, run *mode
 	run.ModelUsed = model
 
 	result, rerr := s.provider.RunAgent(ctx, generation.AgentRequest{
-		System:        BuildSystemPrompt(pd),
+		System:        BuildSystemPrompt(pd) + generation.LanguageRules(language),
 		Messages:      []generation.AgentMessage{{Role: "user", Content: "Research this contact now. Use search_web and fetch_url within budget, then call save_research exactly once."}},
 		Tools:         tools,
 		Model:         model,

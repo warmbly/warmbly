@@ -35,6 +35,7 @@ export function normBrand(id?: string | null): string {
 /** The shipped image for a host or vendor id, if any. */
 export function brandImage(id?: string | null): string | null {
     const k = normBrand(id);
+    if (k === "graphkit") return "/logos/vendors/graphkit.svg";
     if (VENDOR_SET.has(k)) return `/logos/vendors/${k}.png`;
     if (HOST_LOGOS[k]) return `/logos/hosts/${HOST_LOGOS[k]}`;
     return null;

@@ -25,7 +25,7 @@ import (
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
-// maxAttempts is how many times a row is claimed before a crash loop is called a failure.
+// A committed mailbox gets another retry budget for finishing its settings.
 const maxAttempts = 3
 
 // Kick wakes the runner now instead of at its next tick.
@@ -156,10 +156,6 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 	rowCtx, cancel := context.WithTimeout(ctx, time.Duration(config.MailboxImportLeaseSeconds-10)*time.Second)
 	defer cancel()
 
-	if w.Attempts > maxAttempts {
-		s.finish(ctx, w, models.ImportRowFailed, causeInternal, causeInternal, "This row stopped the import worker more than once.", nil, true)
-		return
-	}
 	if w.CreatedBy == nil {
 		s.finish(ctx, w, models.ImportRowFailed, causeCreatorRemoved, causeCreatorRemoved, causeInfo(causeCreatorRemoved).Title, nil, true)
 		return
@@ -176,9 +172,39 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 		return
 	}
 	p.email, p.importID = w.Email, w.ImportID
-	settings := workSettings(w, p)
 	userID := w.CreatedBy.String()
 	orgID := w.OrgID
+	claim := &models.MailboxImportClaim{ImportID: w.ImportID, Line: w.Line, Attempt: w.Attempts}
+
+	// A grant can resolve an alias to a different address. Resume the exact mailbox we saved.
+	if w.AccountID == nil && w.AccountUpdated != nil {
+		s.finish(ctx, w, models.ImportRowSkipped, "mailbox_removed", "", "The imported mailbox was removed.", nil, false)
+		return
+	}
+	if w.AccountID != nil && (w.Attempts > 1 || w.AccountUpdated != nil) && w.Attempts <= 2*maxAttempts {
+		acc, xerr := s.mailboxes.Get(rowCtx, orgID.String(), w.AccountID.String())
+		if xerr != nil && !errors.Is(xerr, errx.ErrNotFound) {
+			// Leave the checkpoint intact for the next claim.
+			return
+		}
+		if xerr == nil && acc != nil {
+			var updated bool
+			if w.AccountUpdated != nil {
+				updated = *w.AccountUpdated
+			} else {
+				// A worker from the previous release saved only the account ID.
+				updated = workSettings(w, p).WarmupDays != nil || acc.CreatedAt.Before(w.ImportCreatedAt)
+			}
+			s.recordConnection(ctx, w, p, acc, updated)
+			return
+		}
+		s.finish(ctx, w, models.ImportRowSkipped, "mailbox_removed", "", "The imported mailbox was removed.", nil, false)
+		return
+	}
+	if w.Attempts > maxAttempts {
+		s.finish(ctx, w, models.ImportRowFailed, causeInternal, causeInternal, "This row stopped the import worker more than once.", nil, true)
+		return
+	}
 
 	existing, xerr := s.mailboxes.FindInOrganization(rowCtx, orgID, w.Email)
 	if xerr != nil {
@@ -186,13 +212,11 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 		return
 	}
 
-	// A restart between creating this mailbox and recording the row leaves it for a
-	// later claim: finish the row's work rather than treat the mailbox as pre-existing.
-	if existing != nil && w.Attempts > 1 {
+	// Creation time alone cannot authorize a new schedule on a retry.
+	if !p.VendorBrokered && existing != nil && w.Attempts > 1 && w.AccountID == nil && w.AccountUpdated == nil && workSettings(w, p).WarmupDays == nil {
 		acc, xerr := s.mailboxes.Get(rowCtx, orgID.String(), existing.ID.String())
-		ours := w.AccountID != nil && existing.ID == *w.AccountID
-		if xerr == nil && acc != nil && (ours || acc.CreatedAt.After(w.ImportCreatedAt)) {
-			s.connected(ctx, w, p, acc, settings, userID)
+		if xerr == nil && acc != nil && acc.CreatedAt.After(w.ImportCreatedAt) {
+			s.recordConnection(ctx, w, p, acc, false)
 			return
 		}
 	}
@@ -201,11 +225,41 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 		s.finish(ctx, w, models.ImportRowSkipped, "already_connected", "", "Already in this workspace.", &existing.ID, false)
 		return
 	}
+	if allowed, err := s.autoAddAllowed(rowCtx, w, p); err != nil {
+		s.finish(ctx, w, models.ImportRowFailed, causeInternal, causeInternal, causeInfo(causeInternal).Title, nil, true)
+		return
+	} else if !allowed {
+		s.finish(ctx, w, models.ImportRowSkipped, "", "", repository.ErrGraphKitImportChanged.Message, nil, false)
+		return
+	}
 
 	// A vendor row fixed with server settings alone still takes its password from the vendor.
 	if p.VendorConnectionID != nil && p.SMTP != nil && p.IMAP != nil && (p.SMTP.Password == "" || p.IMAP.Password == "") {
 		if cause, problem := s.fillVendorPasswords(rowCtx, w, &p); cause != "" {
 			s.finish(ctx, w, models.ImportRowFailed, cause, cause, problem, nil, true)
+			return
+		}
+	}
+
+	// A brokered vendor row has no credentials at all: its vendor gets the domain onto a grant, or it waits.
+	if p.VendorConnectionID != nil && p.VendorBrokered && p.GrantID == nil {
+		cause := causeMicrosoftSignin
+		if p.VendorProvider == models.GrantProviderGoogle {
+			cause = causeGoogleSignin
+		}
+		auth := s.authorizeVendorRow(rowCtx, w, p, cause, existing == nil)
+		switch {
+		case auth.GrantID != nil:
+			p.GrantID, p.AuthMethod, p.Signin = auth.GrantID, models.MailAuthDelegated, false
+		case auth.Pending:
+			s.finish(ctx, w, models.ImportRowNeedsSignin, cause, causeVendorAuthorizing, authorizingMessage(auth, cause, domainOf(w.Email)), nil, true)
+			return
+		default:
+			msg := auth.Message
+			if msg == "" {
+				msg = "Waiting for someone to sign in as this mailbox."
+			}
+			s.finish(ctx, w, models.ImportRowNeedsSignin, cause, cause, msg, nil, true)
 			return
 		}
 	}
@@ -253,7 +307,7 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 		// Connect relinks an existing grant mailbox and moves a per-mailbox
 		// sign-in onto the grant; anything else keeps its credentials.
 		if existing != nil && existing.AuthMethod != models.MailAuthDelegated && existing.AuthMethod != models.MailAuthOAuth {
-			note := s.applySettings(rowCtx, orgID, userID, existing.ID, p, settings, true)
+			note := s.applySettings(rowCtx, orgID, userID, existing.ID, p, mailboxSettings(w, p, true), true)
 			s.finish(ctx, w, models.ImportRowUpdated, "", "", joinNote("Already connected; its settings were updated.", note), &existing.ID, false)
 			return
 		}
@@ -261,8 +315,22 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 			s.finish(ctx, w, models.ImportRowFailed, causeInternal, causeInternal, causeInfo(causeInternal).Title, nil, true)
 			return
 		}
-		acc, xerr := s.delegator.Connect(rowCtx, orgID, userID, *p.GrantID, w.Email, p.Name)
+		data := models.NewDelegatedAccount{GrantID: *p.GrantID, Email: w.Email, Name: p.Name, SkipExisting: w.OnExisting == "skip", ImportClaim: claim}
+		if p.VendorBrokered && p.VendorConnectionID != nil {
+			data.GraphKit = &models.GraphKitImportRow{
+				GraphKitImportSource: models.GraphKitImportSource{ConnectionID: *p.VendorConnectionID, AutoAddRevision: p.AutoAddRevision},
+				MailboxID:            p.VendorMailboxID,
+			}
+		}
+		acc, updated, xerr := s.delegator.Connect(rowCtx, orgID, userID, data)
 		if xerr != nil {
+			if xerr.Code == errx.Internal && s.mayHaveCommitted(ctx, w) {
+				return
+			}
+			if p.AutoAddRevision != nil && errors.Is(xerr, repository.ErrGraphKitImportChanged) {
+				s.finish(ctx, w, models.ImportRowSkipped, "", "", xerr.Message, nil, false)
+				return
+			}
 			if errors.Is(xerr, errx.ErrEmailOnboardAlreadyExists) {
 				s.finish(ctx, w, models.ImportRowSkipped, "already_connected", "", "Already in this workspace.", nil, false)
 				return
@@ -270,7 +338,7 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 			s.fail(ctx, w, xerr)
 			return
 		}
-		s.connected(ctx, w, p, acc, settings, userID)
+		s.recordConnection(ctx, w, p, acc, updated)
 		return
 	}
 
@@ -283,14 +351,14 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 			s.finish(ctx, w, models.ImportRowNeedsSignin, cause, cause, "Waiting for someone to sign in as this mailbox.", nil, true)
 			return
 		}
-		note := s.applySettings(rowCtx, orgID, userID, existing.ID, p, settings, false)
+		note := s.applySettings(rowCtx, orgID, userID, existing.ID, p, mailboxSettings(w, p, true), false)
 		s.finish(ctx, w, models.ImportRowUpdated, "", "", joinNote("Already connected; its settings were updated.", note), &existing.ID, false)
 		return
 	}
 
 	if existing != nil {
 		if models.InboxProvider(existing.Provider) != models.InboxProviderSMTPIMAP {
-			note := s.applySettings(rowCtx, orgID, userID, existing.ID, p, settings, true)
+			note := s.applySettings(rowCtx, orgID, userID, existing.ID, p, mailboxSettings(w, p, true), true)
 			s.finish(ctx, w, models.ImportRowUpdated, "", "",
 				joinNote("Signs in with Google or Microsoft, so only its settings were updated.", note), &existing.ID, false)
 			return
@@ -304,7 +372,7 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 			return
 		}
 		s.link(ctx, p, existing.ID)
-		note := s.applySettings(rowCtx, orgID, userID, existing.ID, p, settings, true)
+		note := s.applySettings(rowCtx, orgID, userID, existing.ID, p, mailboxSettings(w, p, true), true)
 		s.finish(ctx, w, models.ImportRowUpdated, "", "", joinNote("Password and settings updated.", note), &existing.ID, false)
 		return
 	}
@@ -313,11 +381,15 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 	xerr = retryUnanswered(rowCtx, func() *errx.Error {
 		var xerr *errx.Error
 		acc, xerr = s.emails.OnboardSMTPIMAP(rowCtx, userID, &orgID, &models.NewSMTPIMAPAccount{
-			Email: w.Email, Name: p.Name, SMTP: p.SMTP, IMAP: p.IMAP, MailHost: p.MailHost, AuthMethod: p.AuthMethod,
+			ImportClaim: claim,
+			Email:       w.Email, Name: p.Name, SMTP: p.SMTP, IMAP: p.IMAP, MailHost: p.MailHost, AuthMethod: p.AuthMethod,
 		})
 		return xerr
 	})
 	if xerr != nil {
+		if xerr.Code == errx.Internal && s.mayHaveCommitted(ctx, w) {
+			return
+		}
 		if errors.Is(xerr, errx.ErrEmailOnboardAlreadyExists) {
 			// A teammate connected it between the check and the insert.
 			s.finish(ctx, w, models.ImportRowSkipped, "already_connected", "", "Already in this workspace.", nil, false)
@@ -326,7 +398,13 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 		s.fail(ctx, w, xerr)
 		return
 	}
-	s.connected(ctx, w, p, acc, settings, userID)
+	s.recordConnection(ctx, w, p, acc, false)
+}
+
+// A lost commit response or follow-up read can leave a complete checkpoint.
+func (s *Service) mayHaveCommitted(ctx context.Context, w repository.ImportWorkRow) bool {
+	row, _, err := s.repo.GetRow(ctx, w.OrgID, w.ImportID, w.Line)
+	return err != nil || row != nil && row.EmailAccountID != nil
 }
 
 // unansweredBackoff is the first wait before a connect no worker answered is tried again; it triples.
@@ -360,19 +438,33 @@ func unanswered(xerr *errx.Error) bool {
 	return errors.Is(xerr, errx.ErrEmailOnboardNoWorker) || (xerr.Cause == "" && xerr.Identifier == errx.ErrEmailValidation.Identifier)
 }
 
-// connected records a new mailbox: audit, vendor link, settings, row outcome.
-func (s *Service) connected(ctx context.Context, w repository.ImportWorkRow, p payload, acc *models.Email, settings models.MailboxImportSettings, userID string) {
+func (s *Service) recordConnection(ctx context.Context, w repository.ImportWorkRow, p payload, acc *models.Email, updated bool) {
 	// Recorded first, so a restart before the row is finished resumes here instead of skipping the mailbox.
-	if w.AccountID == nil || *w.AccountID != acc.ID {
-		_ = s.repo.SetRowAccount(ctx, w.ImportID, w.Line, w.Attempts, acc.ID)
+	if w.AccountID == nil || *w.AccountID != acc.ID || w.AccountUpdated == nil {
+		saved, err := s.repo.SetRowAccount(ctx, w.ImportID, w.Line, w.Attempts, acc.ID, updated)
+		if err != nil {
+			log.Error().Err(err).Str("import_id", w.ImportID.String()).Int("line", w.Line).Msg("mailbox import: saving the row's mailbox failed")
+			return
+		}
+		if !saved {
+			return
+		}
+	}
+	status, action := models.ImportRowConnected, models.AuditActionConnect
+	if updated {
+		status, action = models.ImportRowUpdated, models.AuditActionUpdate
 	}
 	if s.auditor != nil {
-		s.auditor.LogAction(ctx, w.OrgID, *w.CreatedBy, models.AuditActionConnect, models.AuditEntityEmailAccount, &acc.ID, "", "", nil,
+		s.auditor.LogAction(ctx, w.OrgID, *w.CreatedBy, action, models.AuditEntityEmailAccount, &acc.ID, "", "", nil,
 			map[string]string{"provider": acc.Provider, "email": acc.Email, "import_id": w.ImportID.String()})
 	}
-	s.link(ctx, p, acc.ID)
-	note := s.applySettings(ctx, w.OrgID, userID, acc.ID, p, settings, false)
-	s.finish(ctx, w, models.ImportRowConnected, "", "", note, &acc.ID, false)
+	// A new GraphKit mailbox already carries its source from the insert transaction.
+	if !p.VendorBrokered || updated || (p.AutoAddRevision == nil && acc.VendorConnectionID == nil) {
+		s.link(ctx, p, acc.ID)
+	}
+	settings := mailboxSettings(w, p, updated)
+	note := s.applySettings(ctx, w.OrgID, w.CreatedBy.String(), acc.ID, p, settings, false)
+	s.finish(ctx, w, status, "", "", note, &acc.ID, false)
 }
 
 // domainExtras applies the review step's tracking host and root redirect for the row's domain.
@@ -551,6 +643,16 @@ func authorizingMessage(auth VendorAuthorization, signinCause, domain string) st
 	return msg + ". If it is not done within 2 hours, the row switches to Sign in."
 }
 
+func (s *Service) autoAddAllowed(ctx context.Context, w repository.ImportWorkRow, p payload) (bool, error) {
+	if p.AutoAddRevision == nil {
+		return true, nil
+	}
+	if !p.VendorBrokered || p.VendorConnectionID == nil || p.VendorMailboxID == "" || w.OnExisting != "skip" {
+		return false, nil
+	}
+	return s.repo.GraphKitAutoAddAllowed(ctx, w.OrgID, *p.VendorConnectionID, *p.AutoAddRevision, p.VendorMailboxID)
+}
+
 // resumeVendorAuthorizations requeues rows parked on a vendor authorization once
 // it has an answer, asking the vendor once per domain.
 func (s *Service) resumeVendorAuthorizations(ctx context.Context) {
@@ -577,16 +679,21 @@ func (s *Service) resumeVendorAuthorizations(ctx context.Context) {
 		if xerr != nil || p.VendorConnectionID == nil {
 			continue
 		}
+		allowed, err := s.autoAddAllowed(ctx, w, p)
+		if err != nil {
+			waiting = append(waiting, w)
+			continue
+		}
 		k := domainKey{w.OrgID, *p.VendorConnectionID, w.Code, domainOf(w.Email)}
 		auth, seen := settled[k]
-		if !seen {
+		if allowed && !seen {
 			auth = s.authorizeVendorRow(ctx, w, p, w.Code, true)
 			// A per-mailbox answer says nothing about the domain's other rows.
 			if auth.Domain {
 				settled[k] = auth
 			}
 		}
-		if auth.Pending {
+		if allowed && auth.Pending {
 			waiting = append(waiting, w)
 			if changed, err := s.repo.SetParkedMessage(ctx, w.ImportID, w.Line, causeVendorAuthorizing, authorizingMessage(auth, w.Code, domainOf(w.Email))); err == nil && changed {
 				s.publish(ctx, w.OrgID, w.ImportID, models.ImportRunning, false)
@@ -711,6 +818,15 @@ func workSettings(w repository.ImportWorkRow, p payload) models.MailboxImportSet
 	return mergeSettings(batch, p.Settings)
 }
 
+func mailboxSettings(w repository.ImportWorkRow, p payload, existing bool) models.MailboxImportSettings {
+	st := workSettings(w, p)
+	// Only a mapped row or an explicit batch override can replace an existing schedule.
+	if existing && (w.OnExisting == "skip" || (!st.UpdateExistingWarmupDays && p.Settings.WarmupDays == nil)) {
+		st.WarmupDays = nil
+	}
+	return st
+}
+
 func (s *Service) finish(ctx context.Context, w repository.ImportWorkRow, status, code, cause, message string, accountID *uuid.UUID, keepPayload bool) {
 	if err := s.repo.FinishRow(ctx, w.ImportID, w.Line, w.Attempts, status, code, cause, message, accountID, keepPayload); err != nil {
 		log.Error().Err(err).Str("import_id", w.ImportID.String()).Int("line", w.Line).Msg("mailbox import: recording a row failed")
@@ -733,7 +849,6 @@ func (s *Service) applySettings(ctx context.Context, orgID uuid.UUID, userID str
 func (s *Service) settingsOnly(ctx context.Context, orgID uuid.UUID, userID string, accountID uuid.UUID, p payload, st models.MailboxImportSettings, rename bool) string {
 	upd := models.UpdateEmail{
 		CampaignLimit: st.DailyLimit, MinWaitTime: st.MinWait, ReplyTo: st.ReplyTo, Timezone: st.Timezone,
-		WarmupBase: st.WarmupStart, WarmupMax: st.WarmupMax, WarmupIncrease: st.WarmupIncrease, WarmupReplyRate: st.WarmupReplyRate,
 	}
 	if rename && p.NameGiven && p.Name != "" {
 		upd.Name = &p.Name
@@ -754,9 +869,29 @@ func (s *Service) settingsOnly(ctx context.Context, orgID uuid.UUID, userID stri
 			upd.Tags = union(current.Tags, tagIDs)
 		}
 	}
-	if !emptyUpdate(upd) {
+	if upd.Name != nil || upd.SignaturePlain != nil || upd.CampaignLimit != nil || upd.MinWaitTime != nil ||
+		upd.ReplyTo != nil || upd.Timezone != nil || upd.Tags != nil {
 		if _, xerr := s.emails.Update(ctx, orgID.String(), userID, accountID.String(), &upd); xerr != nil {
-			notes = append(notes, "Settings not applied: "+xerr.Message)
+			notes = append(notes, settingsFailure("Mailbox settings could not be saved.", xerr))
+		}
+	}
+	// Save warmup independently so an unrelated field cannot discard it.
+	if st.WarmupDays != nil || st.WarmupStart != nil || st.WarmupMax != nil || st.WarmupIncrease != nil || st.WarmupReplyRate != nil {
+		warmup := models.UpdateEmail{
+			WarmupBase: st.WarmupStart, WarmupMax: st.WarmupMax,
+			WarmupIncrease: st.WarmupIncrease, WarmupReplyRate: st.WarmupReplyRate, WarmupDays: st.WarmupDays,
+			RequireLocalSendingPlan: true,
+		}
+		if _, xerr := s.emails.Update(ctx, orgID.String(), userID, accountID.String(), &warmup); xerr != nil {
+			notes = append(notes, settingsFailure("Warmup settings could not be saved.", xerr))
+			if st.Warmup != nil && *st.Warmup {
+				return strings.Join(append(notes, "The import did not start warmup."), " ")
+			}
+		} else if warmup.WarmupDays != nil && s.warmup != nil {
+			if err := s.warmup.ReplaceWarmupSchedule(ctx, accountID); err != nil {
+				log.Warn().Err(err).Str("account_id", accountID.String()).Msg("mailbox import: replacing the warmup schedule failed")
+				notes = append(notes, "Warmup days were saved, but the next warmup time could not be updated.")
+			}
 		}
 	}
 	if st.Warmup != nil {
@@ -766,19 +901,24 @@ func (s *Service) settingsOnly(ctx context.Context, orgID uuid.UUID, userID stri
 		}
 		if _, xerr := s.emails.SetWarmupLifecycle(ctx, orgID.String(), accountID.String(), action); xerr != nil {
 			if *st.Warmup {
-				notes = append(notes, "Warmup not started: "+xerr.Message)
+				notes = append(notes, settingsFailure("Warmup could not start.", xerr))
+			} else {
+				notes = append(notes, settingsFailure("Warmup could not be turned off.", xerr))
 			}
 		} else if *st.Warmup && s.warmup != nil {
-			_ = s.warmup.EnsureWarmupScheduled(ctx, accountID)
+			if err := s.warmup.EnsureWarmupScheduled(ctx, accountID); err != nil {
+				log.Warn().Err(err).Str("account_id", accountID.String()).Msg("mailbox import: scheduling warmup failed")
+			}
 		}
 	}
 	return strings.Join(notes, " ")
 }
 
-func emptyUpdate(u models.UpdateEmail) bool {
-	return u.Name == nil && u.SignaturePlain == nil && u.CampaignLimit == nil && u.MinWaitTime == nil &&
-		u.ReplyTo == nil && u.Timezone == nil && u.WarmupBase == nil && u.WarmupMax == nil &&
-		u.WarmupIncrease == nil && u.WarmupReplyRate == nil && u.Tags == nil
+func settingsFailure(message string, xerr *errx.Error) string {
+	if xerr.Code == errx.Internal && !xerr.Public {
+		return message
+	}
+	return joinNote(message, xerr.Message)
 }
 
 // resolveTags turns tag names from the file into the workspace's tag ids,
@@ -839,27 +979,40 @@ func joinNote(a, b string) string {
 	return a + " " + b
 }
 
-// ResolveSignin closes the rows waiting on a sign-in as this address and
-// applies their settings to the mailbox that sign-in connected.
-func (s *Service) ResolveSignin(ctx context.Context, orgID uuid.UUID, email string, accountID uuid.UUID) error {
+// ResolveSignin reports whether the caller should reload the mailbox.
+func (s *Service) ResolveSignin(ctx context.Context, orgID uuid.UUID, email string, accountID uuid.UUID) (bool, error) {
 	rows, err := s.repo.ResolveSignin(ctx, orgID, email, accountID)
 	if err != nil {
-		return err
+		return false, err
 	}
+	var changed bool
+	var pending error
 	for _, w := range rows {
-		if w.Payload != "" && w.CreatedBy != nil {
-			if ciph, err := s.cipher.Cipher(ctx, orgID); err == nil {
-				if p, xerr := unseal(ctx, ciph, w.Payload); xerr == nil {
-					p.email, p.importID = w.Email, w.ImportID
-					if note := s.applySettings(ctx, orgID, w.CreatedBy.String(), accountID, p, workSettings(w, p), false); note != "" {
-						_ = s.repo.FinishRow(ctx, w.ImportID, w.Line, 0, models.ImportRowConnected, "", "", note, &accountID, false)
-					}
+		if w.Code != "already_connected" {
+			note := "Mailbox connected. The import settings are no longer available."
+			if w.Payload != "" && w.CreatedBy != nil {
+				ciph, err := s.cipher.Cipher(ctx, orgID)
+				if err != nil {
+					pending = err
+					continue
 				}
+				p, xerr := unseal(ctx, ciph, w.Payload)
+				if xerr != nil {
+					pending = xerr
+					continue
+				}
+				p.email, p.importID = w.Email, w.ImportID
+				note = s.applySettings(ctx, orgID, w.CreatedBy.String(), accountID, p, mailboxSettings(w, p, w.AccountUpdated != nil && *w.AccountUpdated), false)
+				changed = true
+			}
+			if err := s.repo.FinishRow(ctx, w.ImportID, w.Line, w.Attempts, models.ImportRowConnected, "", "", note, &accountID, false); err != nil {
+				pending = err
+				continue
 			}
 		}
 		s.publish(ctx, orgID, w.ImportID, models.ImportRunning, true)
 	}
-	return nil
+	return changed, pending
 }
 
 // reconcileSignins catches a sign-in that connected a mailbox by any other path.
@@ -869,7 +1022,7 @@ func (s *Service) reconcileSignins(ctx context.Context) {
 		return
 	}
 	for _, p := range pending {
-		if err := s.ResolveSignin(ctx, p.OrgID, p.Email, p.AccountID); err != nil {
+		if _, err := s.ResolveSignin(ctx, p.OrgID, p.Email, p.AccountID); err != nil {
 			log.Warn().Err(err).Msg("mailbox import: reconciling sign-in rows failed")
 		}
 	}

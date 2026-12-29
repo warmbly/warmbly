@@ -21,6 +21,7 @@ import {
 } from "@/lib/api/models/app/integrations/Integration";
 
 export type StoreItem =
+    | { kind: "graphkit"; key: "graphkit"; name: "GraphKit"; tagline: string; category: "ai"; connected: boolean | undefined }
     | { kind: "builtin"; key: string; name: string; tagline: string; category: string; entry: IntegrationCatalogEntry }
     | { kind: "community"; key: string; name: string; tagline: string; category: string; app: CommunityApp };
 
@@ -54,6 +55,7 @@ export function communityItem(app: CommunityApp): StoreItem {
 export const STORE_BASE = "/app/integrations";
 
 export function itemPath(item: StoreItem): string {
+    if (item.kind === "graphkit") return `${STORE_BASE}/graphkit`;
     return item.kind === "builtin" ? `${STORE_BASE}/${item.entry.provider}` : communityAppPath(item.app.slug);
 }
 
@@ -62,7 +64,7 @@ export function isUsable(entry: IntegrationCatalogEntry): boolean {
 }
 
 export function developerLabel(item: StoreItem): string {
-    return item.kind === "builtin" ? "Warmbly" : item.app.developer || "Community developer";
+    return item.kind !== "community" ? "Warmbly" : item.app.developer || "Community developer";
 }
 
 export function installsLabel(n: number): string {
@@ -115,7 +117,7 @@ function haystack(item: StoreItem) {
         name: item.name.toLowerCase(),
         tagline: item.tagline.toLowerCase(),
         category: `${item.category} ${categoryLabel(item.category)}`.toLowerCase(),
-        body: (item.kind === "builtin"
+        body: (item.kind === "graphkit" ? "linkedin instagram facebook whatsapp telegram outreach agents email warmup" : item.kind === "builtin"
             ? `${(item.entry.highlights ?? []).join(" ")} ${item.entry.provider}`
             : `${item.app.description} ${item.app.slug}`
         ).toLowerCase(),
@@ -250,8 +252,9 @@ export function applyFilters(items: StoreItem[], f: StoreFilters, isConnected: (
     let out = f.q.trim() ? searchItems(items, f.q) : items;
     out = out.filter((it) => {
         if (f.categories.length && !f.categories.includes(it.category)) return false;
-        if (f.type === "official" && it.kind !== "builtin") return false;
+        if (f.type === "official" && it.kind === "community") return false;
         if (f.type === "community" && it.kind !== "community") return false;
+        if (it.kind === "graphkit" && it.connected === undefined && f.status !== "all") return false;
         if (f.status === "connected" && !isConnected(it)) return false;
         if (f.status === "available" && isConnected(it)) return false;
         if (f.methods.length && !f.methods.includes(itemMethod(it))) return false;
@@ -264,6 +267,7 @@ export function applyFilters(items: StoreItem[], f: StoreFilters, isConnected: (
 
 function popularity(it: StoreItem): number {
     // Official integrations rank by instance usage; community apps by their installs, after them.
+    if (it.kind === "graphkit") return 0;
     return it.kind === "builtin" ? 1_000_000 - (it.entry.rank || 999) : it.app.installs;
 }
 

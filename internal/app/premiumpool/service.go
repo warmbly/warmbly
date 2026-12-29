@@ -30,8 +30,8 @@ type Settings interface {
 
 // Billing is the slice of the Stripe service that charges for a size.
 type Billing interface {
-	PreviewPremiumPool(ctx context.Context, orgID uuid.UUID, planPriceID string, size int, chargeCents int64, yearly bool) (*stripe.PremiumPoolPreview, *errx.Error)
-	SetPremiumPool(ctx context.Context, orgID uuid.UUID, planPriceID string, size int, chargeCents int64, yearly bool) (*string, *errx.Error)
+	PreviewPremiumPool(ctx context.Context, orgID uuid.UUID, q stripe.PremiumPoolQuote) (*stripe.PremiumPoolPreview, *errx.Error)
+	SetPremiumPool(ctx context.Context, orgID uuid.UUID, q stripe.PremiumPoolQuote) (*string, *errx.Error)
 }
 
 type Service struct {
@@ -102,7 +102,7 @@ func (s *Service) plan(ctx context.Context, id uuid.UUID, cache map[uuid.UUID]*m
 	return p, nil
 }
 
-// shareCap is the most slots one unit may fill, against what every unit could fill.
+// shareCap limits fixed allocations against what every unit could fill.
 func shareCap(demand int) int {
 	return max(config.WarmupTopShareFloor, demand*config.WarmupTopMaxSharePercent/100)
 }
@@ -213,8 +213,11 @@ func (s *Service) desired(ctx context.Context) (map[uuid.UUID]bool, error) {
 	limit := shareCap(demand)
 	out := make(map[uuid.UUID]bool)
 	for u, cs := range byUnit {
-		rank(cs)
-		for _, c := range cs[:min(len(cs), slots[u], limit)] {
+		if n := min(slots[u], limit); slots[u] != models.PremiumPoolUnlimited && len(cs) > n {
+			rank(cs)
+			cs = cs[:n]
+		}
+		for _, c := range cs {
 			out[c.ID] = true
 		}
 	}
@@ -223,7 +226,7 @@ func (s *Service) desired(ctx context.Context) (map[uuid.UUID]bool, error) {
 
 // Status is the workspace's Premium pool as its billing page shows it.
 func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*models.PremiumPoolStatus, *errx.Error) {
-	st := &models.PremiumPoolStatus{Block: models.PremiumPoolBlock, BlockCents: models.PremiumPoolBlockCents}
+	st := &models.PremiumPoolStatus{}
 	s.mu.Lock()
 	st.SweptAt = s.sweptAt
 	s.mu.Unlock()
@@ -241,20 +244,24 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*models.PremiumP
 		return nil, errx.New(errx.Internal, "failed to load the plan")
 	}
 	st.Size, st.Included, st.Effective = e.size, e.included, e.slots
+	st.Unlimited = e.slots == models.PremiumPoolUnlimited
 	plan, yearly, reason := s.purchasable(ctx, sub)
 	st.Purchasable, st.Reason, st.Yearly = reason == "", reason, yearly
-	included := e.included
-	if plan != nil {
-		included = plan.PremiumPoolIncluded
+	if plan == nil {
+		plan = &models.Plan{PremiumPoolIncluded: e.included}
+	} else {
+		st.CurrentChargeCents, _ = plan.ExistingPremiumPoolCharge(e.size, yearly)
 	}
 	for _, size := range models.PremiumPoolSizes {
-		charge, _ := models.PremiumPoolCharge(size.Mailboxes, included, yearly)
+		charge, _ := plan.PremiumPoolCharge(size.Mailboxes, yearly)
 		st.Sizes = append(st.Sizes, models.PremiumPoolSizeOffer{
-			Mailboxes:    size.Mailboxes,
-			MonthlyCents: size.MonthlyCents,
-			YearlyCents:  size.MonthlyCents * models.PremiumPoolYearlyMonths,
-			ChargeCents:  charge,
-			Included:     size.Mailboxes <= included,
+			Mailboxes:        size.Mailboxes,
+			Unlimited:        size.Mailboxes == models.PremiumPoolUnlimited,
+			MonthlyCents:     size.MonthlyCents,
+			YearlyCents:      size.MonthlyCents * models.PremiumPoolYearlyMonths,
+			ChargeCents:      charge,
+			BusinessDiscount: size.Mailboxes == models.PremiumPoolUnlimited && plan.IsBusiness(),
+			Included:         size.Mailboxes <= plan.PremiumPoolIncluded,
 		})
 	}
 
@@ -270,6 +277,9 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*models.PremiumP
 			st.Qualifying++
 		}
 	}
+	if st.Unlimited {
+		return st, nil
+	}
 	all, err := s.pool.Admitted(ctx)
 	if err != nil {
 		return nil, errx.New(errx.Internal, "failed to count the Premium pool")
@@ -281,14 +291,14 @@ func (s *Service) Status(ctx context.Context, orgID uuid.UUID) (*models.PremiumP
 // purchasable is the plan the workspace pays for and its interval, or why
 // its size cannot be changed here.
 func (s *Service) purchasable(ctx context.Context, sub *models.Subscription) (*models.Plan, bool, string) {
-	if sub == nil || sub.StripeSubscriptionID == nil || *sub.StripeSubscriptionID == "" || !sub.Status.IsActive() {
-		return nil, false, "A paid plan is needed to add the Premium pool."
-	}
 	if sub.IsManaged() {
 		if sub.ManagedByAgencyID != nil {
 			return nil, false, "This workspace uses the Premium pool slots of the agency that manages it."
 		}
 		return nil, false, "This workspace's plan is managed by Warmbly. Contact support to change the Premium pool."
+	}
+	if sub == nil || sub.StripeSubscriptionID == nil || *sub.StripeSubscriptionID == "" || !sub.Status.IsActive() {
+		return nil, false, "A paid plan is needed to add the Premium pool."
 	}
 	plan, err := s.plans.GetByID(ctx, sub.PlanID)
 	if err != nil || plan == nil {
@@ -298,34 +308,27 @@ func (s *Service) purchasable(ctx context.Context, sub *models.Subscription) (*m
 	return plan, yearly, ""
 }
 
-// premiumPoolQuote is a size priced against the plan price Stripe must still bill when it is applied.
-type premiumPoolQuote struct {
-	planPriceID string
-	charge      int64
-	yearly      bool
-}
-
 // quote validates size and prices it for this workspace.
-func (s *Service) quote(ctx context.Context, orgID uuid.UUID, size int) (premiumPoolQuote, *errx.Error) {
+func (s *Service) quote(ctx context.Context, orgID uuid.UUID, size int) (stripe.PremiumPoolQuote, *errx.Error) {
 	if !s.enabled(ctx) {
-		return premiumPoolQuote{}, errx.NewWithIdentifier(errx.Conflict, "premium_pool_unavailable", "The Premium pool is not offered on this instance.")
-	}
-	if _, ok := models.PremiumPoolMonthlyCents(size); !ok {
-		return premiumPoolQuote{}, errx.NewWithIdentifier(errx.BadRequest, "premium_pool_invalid_size", "Choose one of the listed Premium pool sizes, or a multiple of 10,000 above 50,000 up to 1,000,000.")
+		return stripe.PremiumPoolQuote{}, errx.NewWithIdentifier(errx.Conflict, "premium_pool_unavailable", "The Premium pool is not offered on this instance.")
 	}
 	sub, err := s.subs.GetByOrganizationID(ctx, orgID)
 	if err != nil {
-		return premiumPoolQuote{}, errx.New(errx.Internal, "failed to load the subscription")
+		return stripe.PremiumPoolQuote{}, errx.New(errx.Internal, "failed to load the subscription")
 	}
 	plan, yearly, reason := s.purchasable(ctx, sub)
 	if reason != "" {
-		return premiumPoolQuote{}, errx.NewWithIdentifier(errx.Conflict, "premium_pool_unavailable", reason)
+		return stripe.PremiumPoolQuote{}, errx.NewWithIdentifier(errx.Conflict, "premium_pool_unavailable", reason)
 	}
-	q := premiumPoolQuote{yearly: yearly}
+	charge, ok := plan.PremiumPoolCharge(size, yearly)
+	if !ok {
+		return stripe.PremiumPoolQuote{}, errx.NewWithIdentifier(errx.BadRequest, "premium_pool_invalid_size", "Choose 250 slots, Unlimited, or remove the Premium pool add-on.")
+	}
+	q := stripe.PremiumPoolQuote{CurrentSize: sub.PremiumPoolSize, Size: size, Yearly: yearly, ChargeCents: charge}
 	if sub.StripePriceID != nil {
-		q.planPriceID = *sub.StripePriceID
+		q.PlanPriceID = *sub.StripePriceID
 	}
-	q.charge, _ = models.PremiumPoolCharge(size, plan.PremiumPoolIncluded, yearly)
 	return q, nil
 }
 
@@ -335,17 +338,24 @@ func (s *Service) Preview(ctx context.Context, orgID uuid.UUID, size int) (*stri
 	if xerr != nil {
 		return nil, xerr
 	}
-	return s.billing.PreviewPremiumPool(ctx, orgID, q.planPriceID, size, q.charge, q.yearly)
+	return s.billing.PreviewPremiumPool(ctx, orgID, q)
 }
 
 // SetSize charges for size and records it; the next sweep fills the slots.
-func (s *Service) SetSize(ctx context.Context, orgID uuid.UUID, size int) (*models.PremiumPoolStatus, *errx.Error) {
+func (s *Service) SetSize(ctx context.Context, orgID uuid.UUID, size int, expectedChargeCents *int64) (*models.PremiumPoolStatus, *errx.Error) {
 	q, xerr := s.quote(ctx, orgID, size)
 	if xerr != nil {
 		return nil, xerr
 	}
-	// Billing refuses the quote if the plan it was priced on is no longer billed, and records the result.
-	if _, xerr := s.billing.SetPremiumPool(ctx, orgID, q.planPriceID, size, q.charge, q.yearly); xerr != nil {
+	// Old clients can still add and remove 250 slots, but cannot confirm Unlimited or leaving a retired size.
+	if expectedChargeCents == nil && (q.Size == models.PremiumPoolUnlimited || q.CurrentSize > models.PremiumPoolFixedSize) {
+		return nil, errx.NewWithIdentifier(errx.Conflict, "premium_pool_change_in_progress", "Reload Billing to review the current Premium pool prices before confirming.")
+	}
+	if expectedChargeCents != nil && q.ChargeCents != *expectedChargeCents {
+		return nil, errx.NewWithIdentifier(errx.Conflict, "premium_pool_change_in_progress", "Your Premium pool rate changed. Review the new price before confirming.")
+	}
+	// Billing verifies the plan and starting size under the workspace lock.
+	if _, xerr := s.billing.SetPremiumPool(ctx, orgID, q); xerr != nil {
 		return nil, xerr
 	}
 	go func() {

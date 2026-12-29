@@ -3,6 +3,7 @@ title: 'SPF, DKIM, DMARC alignment: why your green checkmarks can still lie'
 seoTitle: 'SPF, DKIM and DMARC Alignment for Cold Email'
 description: 'SPF and DKIM can both pass while DMARC alignment quietly fails. How to read your Authentication-Results header and confirm the From domain actually aligns.'
 pubDate: 2026-06-24
+updatedDate: 2026-12-22
 cover: '/blog/spf-dkim-dmarc-alignment-cold-email.webp'
 tags: ['deliverability']
 ---
@@ -66,7 +67,7 @@ This is a common issue we see in support, and it maps onto the two details Googl
 
 ## The SPF 10-lookup limit and other quiet failure modes
 
-SPF has a hard cap: 10 DNS lookups per evaluation. Every `include:` in your record counts, and popular senders (Google Workspace, a CRM, a warmup or sending tool, a support desk) each add one or more. Stack enough and SPF returns `PermError`, which DMARC treats as a fail. The record still looks fine in a text editor, so this one hides well.
+SPF has a hard cap: 10 DNS lookups per evaluation. Every `include:` in your record counts, and popular senders (Google Workspace, a CRM, a warmup or sending tool, a support desk) each add one or more. Stack enough and SPF returns `PermError`, which DMARC treats as a fail. The record still looks fine in a text editor, so this one hides well. Our free [SPF checker](/tools/spf-checker/) counts them through every nested include.
 
 A few other ways both records read as present but the check breaks:
 
@@ -82,7 +83,7 @@ The forwarding row is why relying on SPF alignment alone is fragile. When a mess
 
 ## A 5-minute alignment audit you can run today
 
-Run this whenever you connect a new mailbox or change a sending tool:
+Run this whenever you connect a new mailbox or change a sending tool. The free [header analyzer](/tools/email-header-analyzer/) does the reading for you if you paste in the headers.
 
 1. Send one campaign-style message from the mailbox to a Gmail address and one to an Outlook address.
 2. Open the message, view original or raw source, and find `Authentication-Results`.

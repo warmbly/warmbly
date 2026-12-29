@@ -124,6 +124,12 @@ defmodule Realtime.CredentialConfineTest do
     end
 
     test "a credential receives its holder's operations in its own workspace only" do
+      start_supervised!(AuthRepo)
+
+      AuthRepo.respond_with(fn _sql, _params ->
+        {:ok, %{rows: [[uuid(), "admin", @all_member_permissions, true, true, nil]]}}
+      end)
+
       user_id = uuid()
       socket = user_socket(user_id, %{auth_type: :api_key, credential: grant(@read_contacts)})
 

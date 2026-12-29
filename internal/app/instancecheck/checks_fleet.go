@@ -43,10 +43,7 @@ func fleetSpansMachines(ctx context.Context, d Deps) bool {
 	return addresses > 1
 }
 
-// checkFleetBlobsNotShared catches the failure that looks like everything is
-// fine until a send. A worker reads the message body the backend wrote; on
-// another machine it has neither the disk nor the permissions, and nothing
-// says so until the last step.
+// Remote workers still need shared files when message bodies use Postgres.
 func checkFleetBlobsNotShared(ctx context.Context, d Deps, _ Input) *Finding {
 	provider := config.BlobProvider()
 	if provider != "filesystem" && provider != "fs" {
@@ -56,9 +53,8 @@ func checkFleetBlobsNotShared(ctx context.Context, d Deps, _ Input) *Finding {
 		return nil
 	}
 	return result(CategoryData, SeverityError, "Blobs are on local disk and the fleet is not",
-		"BLOB_PROVIDER is "+provider+", but nodes are checking in from more than one machine. A worker reads the "+
-			"message body the backend wrote, so a node that does not share this filesystem cannot send at all, and the "+
-			"failure only appears at the last step of a send. Move to BLOB_PROVIDER=s3 with a bucket both sides reach.",
+		"BLOB_PROVIDER is "+provider+" and nodes are checking in from multiple machines. Workers need shared access "+
+			"to attachments and file-backed messages. Use BLOB_PROVIDER=s3 with a bucket both sides reach.",
 		docsSplitDeployment)
 }
 

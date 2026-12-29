@@ -14,28 +14,11 @@ import (
 	"github.com/warmbly/warmbly/internal/models"
 )
 
-// ErrPartnershipRequired refuses a Partnership tool to a workspace on another plan.
-var ErrPartnershipRequired = errx.NewWithIdentifier(errx.Forbidden, "partnership_plan_required",
-	"This is part of the Partnership plan. Ask Warmbly to offer it to this workspace.")
-
-// partnerOrg resolves the workspace and refuses it unless it may use the Partnership tools.
-func (h *Handler) partnerOrg(c *gin.Context) (uuid.UUID, bool) {
+// connectOrg resolves the workspace a mailbox connect route acts in.
+func (h *Handler) connectOrg(c *gin.Context) (uuid.UUID, bool) {
 	orgID := middleware.GetOrganizationID(c)
 	if orgID == nil {
 		errx.Handle(c, errx.ErrNoOrganization)
-		return uuid.Nil, false
-	}
-	if h.FeatureGateService == nil {
-		errx.Handle(c, ErrPartnershipRequired)
-		return uuid.Nil, false
-	}
-	ok, xerr := h.FeatureGateService.CanUsePartnerTools(c.Request.Context(), *orgID)
-	if xerr != nil {
-		errx.Handle(c, xerr)
-		return uuid.Nil, false
-	}
-	if !ok {
-		errx.Handle(c, ErrPartnershipRequired)
 		return uuid.Nil, false
 	}
 	return *orgID, true
@@ -63,7 +46,7 @@ type ConnectSMTPBulkRequest struct {
 
 // ConnectMailboxSMTP is POST /emails/connect/smtp-imap.
 func (h *Handler) ConnectMailboxSMTP(c *gin.Context) {
-	orgID, ok := h.partnerOrg(c)
+	orgID, ok := h.connectOrg(c)
 	if !ok || !h.mailboxConnectReady(c) {
 		return
 	}
@@ -74,7 +57,7 @@ func (h *Handler) ConnectMailboxSMTP(c *gin.Context) {
 	}
 	userID := middleware.GetUserID(c)
 	acc, note, xerr := h.MailboxConnectService.ConnectSMTP(c.Request.Context(), orgID, userID, &models.NewSMTPIMAPAccount{
-		Email: req.Email, Name: req.Name, SMTP: req.SMTP, IMAP: req.IMAP,
+		WarmupDays: req.WarmupDays, Email: req.Email, Name: req.Name, SMTP: req.SMTP, IMAP: req.IMAP,
 	}, req.Warmup)
 	if xerr != nil {
 		errx.Handle(c, xerr)
@@ -88,7 +71,7 @@ func (h *Handler) ConnectMailboxSMTP(c *gin.Context) {
 
 // ConnectMailboxSMTPBulk is POST /emails/connect/smtp-imap/bulk; it always answers 200 with a status per row.
 func (h *Handler) ConnectMailboxSMTPBulk(c *gin.Context) {
-	orgID, ok := h.partnerOrg(c)
+	orgID, ok := h.connectOrg(c)
 	if !ok || !h.mailboxConnectReady(c) {
 		return
 	}
@@ -107,7 +90,7 @@ func (h *Handler) ConnectMailboxSMTPBulk(c *gin.Context) {
 	}
 	rows := make([]models.NewSMTPIMAPAccount, len(req.Accounts))
 	for i, a := range req.Accounts {
-		rows[i] = models.NewSMTPIMAPAccount{Email: a.Email, Name: a.Name, SMTP: a.SMTP, IMAP: a.IMAP}
+		rows[i] = models.NewSMTPIMAPAccount{WarmupDays: a.WarmupDays, Email: a.Email, Name: a.Name, SMTP: a.SMTP, IMAP: a.IMAP}
 	}
 	result, xerr := h.MailboxConnectService.ConnectSMTPBulk(c.Request.Context(), orgID, middleware.GetUserID(c), rows, req.Warmup)
 	if xerr != nil {
@@ -127,7 +110,7 @@ func (h *Handler) ConnectMailboxSMTPBulk(c *gin.Context) {
 
 // CreateMailboxConnectLink is POST /emails/connect/links.
 func (h *Handler) CreateMailboxConnectLink(c *gin.Context) {
-	orgID, ok := h.partnerOrg(c)
+	orgID, ok := h.connectOrg(c)
 	if !ok || !h.mailboxConnectReady(c) {
 		return
 	}
@@ -155,7 +138,7 @@ func (h *Handler) CreateMailboxConnectLink(c *gin.Context) {
 
 // ListMailboxConnectLinks is GET /emails/connect/links?cursor=&limit=.
 func (h *Handler) ListMailboxConnectLinks(c *gin.Context) {
-	orgID, ok := h.partnerOrg(c)
+	orgID, ok := h.connectOrg(c)
 	if !ok || !h.mailboxConnectReady(c) {
 		return
 	}
@@ -191,7 +174,7 @@ func connectLinkParam(c *gin.Context) (uuid.UUID, bool) {
 
 // GetMailboxConnectLink is GET /emails/connect/links/:id.
 func (h *Handler) GetMailboxConnectLink(c *gin.Context) {
-	orgID, ok := h.partnerOrg(c)
+	orgID, ok := h.connectOrg(c)
 	if !ok || !h.mailboxConnectReady(c) {
 		return
 	}
@@ -209,7 +192,7 @@ func (h *Handler) GetMailboxConnectLink(c *gin.Context) {
 
 // RevokeMailboxConnectLink is DELETE /emails/connect/links/:id; a link that already connected is left as it is.
 func (h *Handler) RevokeMailboxConnectLink(c *gin.Context) {
-	orgID, ok := h.partnerOrg(c)
+	orgID, ok := h.connectOrg(c)
 	if !ok || !h.mailboxConnectReady(c) {
 		return
 	}
@@ -255,7 +238,7 @@ type ConnectGrantBulkRequest struct {
 
 // ConnectMailboxGrant is POST /emails/connect/oauth: 201 for a new mailbox, 200 when it renewed one the workspace had.
 func (h *Handler) ConnectMailboxGrant(c *gin.Context) {
-	orgID, ok := h.partnerOrg(c)
+	orgID, ok := h.connectOrg(c)
 	if !ok || !h.mailboxConnectReady(c) {
 		return
 	}
@@ -282,7 +265,7 @@ func (h *Handler) ConnectMailboxGrant(c *gin.Context) {
 
 // ConnectMailboxGrantBulk is POST /emails/connect/oauth/bulk; it always answers 200 with a status per sign-in.
 func (h *Handler) ConnectMailboxGrantBulk(c *gin.Context) {
-	orgID, ok := h.partnerOrg(c)
+	orgID, ok := h.connectOrg(c)
 	if !ok || !h.mailboxConnectReady(c) {
 		return
 	}

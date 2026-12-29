@@ -108,10 +108,11 @@ warmblyctl fleet join-token
 # On the new machine (needs Docker, systemd and root)
 curl -fsSL https://api.example.com/join.sh | sh -s -- \
   --url https://api.example.com \
-  --token <join-token> \
   --role worker \
   --region eu-central
 ```
+
+The script asks for the token and does not show what you type. Automation passes `--token-file <path>` instead, a file only its owner can access. `--token <join-token>` still works but puts the token in the process list and shell history.
 
 The join script is embedded in the backend and served at `GET /join.sh`, so a self-hosted fleet gets a script matching its own backend. It enrols the node, writes the config the control plane hands back to `/etc/warmbly/node.env`, installs a systemd service and an update timer, and starts the node container. `--dry-run` prints what it would write without touching the machine.
 

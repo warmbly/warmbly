@@ -99,6 +99,7 @@ type WarmupContentRepository interface {
 	MarkBatchCancelling(ctx context.Context, id uuid.UUID, reason string) (bool, error)
 	GeneratedCountSince(ctx context.Context, since time.Time) (int, error)
 	ReservedGenerationCountSince(ctx context.Context, since time.Time) (int, error)
+	CheckGenerationQuota(ctx context.Context, cadence time.Duration) error
 	ExpireStaleScheduledJobs(ctx context.Context, before time.Time) (int64, error)
 	WarmupMailboxDemandSince(ctx context.Context, since time.Time) (int, error)
 
@@ -118,6 +119,8 @@ var ErrWarmupConversationDuplicate = errors.New("warmup subject or opening is al
 
 // ErrScheduledGenerationInFlight: the library segment already has a scheduled batch pending or running.
 var ErrScheduledGenerationInFlight = errors.New("a scheduled warmup batch for this library segment is already in flight")
+
+var ErrGenerationQuotaCooldown = errors.New("scheduled generation is waiting for the provider quota to recover")
 
 // scheduledGenerationInFlightIndex is the unique index from migration 000077.
 const scheduledGenerationInFlightIndex = "idx_warmup_generation_jobs_one_scheduled_inflight"
@@ -422,7 +425,22 @@ func (r *warmupContentRepository) SetConversationStatus(ctx context.Context, id 
 }
 
 func (r *warmupContentRepository) RefreshUnusedConversations(ctx context.Context, poolType, segment string, n int) (int, error) {
-	tag, err := r.db.Exec(ctx, `
+	tx, err := r.beginGenerationPolicy(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	settings, err := getGenerationSettings(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	if !settings.GenerationEnabled || !settings.ScheduleEnabled || !settings.RefreshEnabled {
+		return 0, nil
+	}
+	if err := checkGenerationQuota(ctx, tx, time.Duration(settings.CadenceHours)*time.Hour); err != nil {
+		return 0, err
+	}
+	tag, err := tx.Exec(ctx, `
 		UPDATE warmup_conversations SET status = 'archived', updated_at = NOW()
 		WHERE usage_count=0 AND id IN (
 			SELECT id FROM warmup_conversations
@@ -433,7 +451,7 @@ func (r *warmupContentRepository) RefreshUnusedConversations(ctx context.Context
 	if err != nil {
 		return 0, err
 	}
-	return int(tag.RowsAffected()), nil
+	return int(tag.RowsAffected()), tx.Commit(ctx)
 }
 
 // RetireRiskyConversations removes generated threads whose observed placement
@@ -543,21 +561,38 @@ func (r *warmupContentRepository) LastGeneratedAt(ctx context.Context) (*time.Ti
 
 const warmupGenerationPolicyLockID int64 = 1791368245
 
+// Serialize quota refusals with both stock rotation and reservations until commit.
+func (r *warmupContentRepository) beginGenerationPolicy(ctx context.Context) (pgx.Tx, error) {
+	// Reads after the lock must see the preceding holder's commit.
+	tx, err := r.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, warmupGenerationPolicyLockID); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, err
+	}
+	return tx, nil
+}
+
 func (r *warmupContentRepository) CreateGenerationJob(ctx context.Context, j *models.WarmupGenerationJob) error {
-	tx, err := r.db.Begin(ctx)
+	tx, err := r.beginGenerationPolicy(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, warmupGenerationPolicyLockID); err != nil {
-		return err
-	}
 	settings, err := getGenerationSettings(ctx, tx)
 	if err != nil {
 		return err
 	}
 	if !settings.GenerationEnabled {
 		return errors.New("warmup content generation is stopped")
+	}
+	if j.Trigger == "schedule" && j.Mode == models.WarmupGenerationModeBatch {
+		// Check under the reservation lock so a restart or another replica cannot spend the next slot early.
+		if err := checkGenerationQuota(ctx, tx, time.Duration(settings.CadenceHours)*time.Hour); err != nil {
+			return err
+		}
 	}
 	if settings.DailyGenerationCap > 0 {
 		var reserved int
@@ -598,6 +633,21 @@ func (r *warmupContentRepository) CreateGenerationJob(ctx context.Context, j *mo
 }
 
 func (r *warmupContentRepository) UpdateGenerationJob(ctx context.Context, j *models.WarmupGenerationJob) error {
+	if j.Status != "failed" || j.Error != generation.ErrBatchQuota.Error() {
+		return updateGenerationJob(ctx, r.db, j)
+	}
+	tx, err := r.beginGenerationPolicy(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := updateGenerationJob(ctx, tx, j); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func updateGenerationJob(ctx context.Context, db execer, j *models.WarmupGenerationJob) error {
 	query := `
 		UPDATE warmup_generation_jobs SET
 			generated_count = $2,
@@ -615,7 +665,7 @@ func (r *warmupContentRepository) UpdateGenerationJob(ctx context.Context, j *mo
 			updated_at = NOW()
 		WHERE id = $1
 	`
-	_, err := r.db.Exec(ctx, query,
+	_, err := db.Exec(ctx, query,
 		j.ID, j.GeneratedCount, j.LintRejectedCount, j.FailedCount, j.Status, j.Error, j.StartedAt, j.FinishedAt,
 		j.BatchID, j.BatchInputFileID, j.BatchOutputFileID, j.BatchStatus, j.CompletionWindow,
 	)
@@ -769,6 +819,24 @@ func (r *warmupContentRepository) GetGenerationSettings(ctx context.Context) (*m
 	return getGenerationSettings(ctx, r.db)
 }
 
+func (r *warmupContentRepository) CheckGenerationQuota(ctx context.Context, cadence time.Duration) error {
+	return checkGenerationQuota(ctx, r.db, cadence)
+}
+
+func checkGenerationQuota(ctx context.Context, db generationSettingsReader, cadence time.Duration) error {
+	var cooling bool
+	if err := db.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM warmup_generation_jobs
+			WHERE mode = 'batch' AND status = 'failed' AND error = $1 AND finished_at > $2
+		)`, generation.ErrBatchQuota.Error(), time.Now().Add(-cadence)).Scan(&cooling); err != nil {
+		return err
+	}
+	if cooling {
+		return ErrGenerationQuotaCooldown
+	}
+	return nil
+}
+
 type generationSettingsReader interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
@@ -799,14 +867,11 @@ func (r *warmupContentRepository) PutGenerationSettings(ctx context.Context, set
 	if err != nil {
 		return err
 	}
-	tx, err := r.db.Begin(ctx)
+	tx, err := r.beginGenerationPolicy(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, warmupGenerationPolicyLockID); err != nil {
-		return err
-	}
 	_, err = tx.Exec(ctx, `INSERT INTO admin_settings (key, value, updated_by, updated_at) VALUES ($1, $2, $3, now())
 		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`,
 		models.AdminSettingsKeyWarmupGeneration, raw, updatedBy)

@@ -125,7 +125,7 @@ func (r *savedCardChargeRepository) SetPaymentMethod(ctx context.Context, id uui
 func (r *savedCardChargeRepository) BumpTries(ctx context.Context, id uuid.UUID) (int, error) {
 	var tries int
 	err := r.DB.QueryRow(ctx, `UPDATE credit_auto_topup_attempts SET tries = tries + 1, retry_at = NULL, updated_at = now()
-		WHERE id = $1 RETURNING tries`, id).Scan(&tries)
+		WHERE id = $1 AND status = 'pending' AND (retry_at IS NULL OR retry_at <= now()) RETURNING tries`, id).Scan(&tries)
 	return tries, err
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/warmbly/warmbly/internal/client/msgraph"
 	"github.com/warmbly/warmbly/internal/client/smtpimap/imap"
 	"github.com/warmbly/warmbly/internal/client/smtpimap/smtp"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/infrastructure/storage"
@@ -35,6 +36,8 @@ type GoogleData struct {
 	LastHistoryID uint64
 	// IMAP carries warmup engagement; nil runs it through the Gmail API.
 	IMAP *GmailIMAP
+	// SMTP submits warmup with full mail access; nil sends everything through the Gmail API.
+	SMTP *GmailSMTP
 }
 
 type GraphData struct {
@@ -70,6 +73,7 @@ type WMail struct {
 	executionKeys       map[[32]byte]struct{}
 	initialExecutionKey [32]byte
 	executionData       *models.AddWorkerEmail
+	grant               grantState
 	diagnosticRetries   map[uuid.UUID]diagnosticRetry
 	ExecutorID          uuid.UUID
 	UserID              uuid.UUID
@@ -77,6 +81,9 @@ type WMail struct {
 	// OrgID scopes the organization-wide sync budget; nil for a legacy
 	// personal mailbox.
 	OrgID *uuid.UUID
+
+	// OnComplaint counts an admitted recipient complaint report in the worker's health sample; nil counts nothing.
+	OnComplaint func()
 
 	Email          string
 	FirstName      string
@@ -97,6 +104,7 @@ type WMail struct {
 
 	Cache                     *cache.Cache
 	Storage                   storage.Store
+	usePostgresBodies         func() bool
 	EmailMessageMapRepository repository.EmailMessageMapRepository
 	SyncContext               repository.SyncContextRepository
 	CipherService             cipher.CipherService
@@ -192,6 +200,7 @@ func NewWMail(
 
 		Cache:                     cache,
 		Storage:                   storage,
+		usePostgresBodies:         config.PostgresMessageBodies,
 		EmailMessageMapRepository: emailMessageMapRepository,
 		SyncContext:               syncContext,
 		CipherService:             cipherService,
@@ -276,6 +285,7 @@ func NewWMail(
 			imapTokens = data.IMAPTokenSource
 		}
 		mail.GoogleData.IMAP = NewGmailIMAP(mailCtx, data.Email, imapTokens)
+		mail.GoogleData.SMTP = NewGmailSMTP(data.Email, data.FirstName, data.LastName, imapTokens)
 		// The control plane knows the stored consent lacks full mail access, so IMAP is not even tried.
 		if f := data.Google.FullMailAccess; f != nil && !*f {
 			mail.GoogleData.IMAP.RefuseStanding(ErrGmailIMAPScope.Error())

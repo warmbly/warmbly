@@ -418,25 +418,27 @@ const (
 
 // SocialActionRow is one social step queued at GraphKit for one contact.
 type SocialActionRow struct {
-	ID             uuid.UUID  `json:"id"`
-	OrganizationID uuid.UUID  `json:"-"`
-	GraphKitID     *string    `json:"-"`
-	AccountID      *uuid.UUID `json:"account_id"`
-	CampaignID     *uuid.UUID `json:"campaign_id"`
-	CampaignName   string     `json:"campaign_name,omitempty"`
-	ContactID      uuid.UUID  `json:"contact_id"`
-	SequenceID     *uuid.UUID `json:"step_id"`
-	Channel        string     `json:"channel"`
-	Type           string     `json:"type"`
-	Status         string     `json:"status"`
-	SkipReason     *string    `json:"skip_reason"`
-	ErrorCode      *string    `json:"error_code"`
-	Reference      string     `json:"-"`
-	Attempts       int        `json:"-"`
-	QueuedAt       *time.Time `json:"queued_at"`
-	CompletedAt    *time.Time `json:"completed_at"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	GraphKitConnectionID uuid.UUID  `json:"-"`
+	SenderAttachedAt     *time.Time `json:"-"`
+	ID                   uuid.UUID  `json:"id"`
+	OrganizationID       uuid.UUID  `json:"-"`
+	GraphKitID           *string    `json:"-"`
+	AccountID            *uuid.UUID `json:"account_id"`
+	CampaignID           *uuid.UUID `json:"campaign_id"`
+	CampaignName         string     `json:"campaign_name,omitempty"`
+	ContactID            uuid.UUID  `json:"contact_id"`
+	SequenceID           *uuid.UUID `json:"step_id"`
+	Channel              string     `json:"channel"`
+	Type                 string     `json:"type"`
+	Status               string     `json:"status"`
+	SkipReason           *string    `json:"skip_reason"`
+	ErrorCode            *string    `json:"error_code"`
+	Reference            string     `json:"-"`
+	Attempts             int        `json:"-"`
+	QueuedAt             *time.Time `json:"queued_at"`
+	CompletedAt          *time.Time `json:"completed_at"`
+	CreatedAt            time.Time  `json:"created_at"`
+	UpdatedAt            time.Time  `json:"updated_at"`
 }
 
 // SocialStepRequest is one due social step of a campaign for one contact.

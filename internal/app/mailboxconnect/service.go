@@ -56,7 +56,6 @@ var (
 	ErrCursor        = errx.NewWithIdentifier(errx.BadRequest, "invalid_cursor", "cursor is not one this endpoint issued.")
 	ErrLimit         = errx.NewWithIdentifier(errx.BadRequest, "invalid_limit", fmt.Sprintf("limit must be between 1 and %d.", listMax))
 	ErrWarmup        = errx.NewWithIdentifier(errx.BadRequest, "connect_warmup", "warmup values must be positive, and reply_rate between 1 and 100.")
-	ErrPlanRequired  = errx.NewWithIdentifier(errx.Forbidden, "partnership_plan_required", "This workspace is no longer on the Partnership plan, so this sign-in link cannot connect a mailbox.")
 )
 
 // Mailboxes is the mailbox service surface a connect needs; email.EmailService satisfies it.
@@ -110,7 +109,6 @@ type Service struct {
 	warmup    WarmupScheduler
 	authority Authority
 	describe  Describer
-	tools     PartnerTools
 	cache     *cache.Cache
 	// publicBase is this deployment's public API origin, where links open.
 	publicBase string
@@ -490,14 +488,6 @@ func (s *Service) Finish(ctx context.Context, code, state, providerErr, binding 
 			return fail(errx.NewWithIdentifier(errx.Forbidden, "connect_link_creator_left", "Whoever created this link can no longer connect mailboxes to the workspace. Ask for a new link."))
 		}
 	}
-	// The link is held to the same plan as the API that made it.
-	if s.tools != nil {
-		if ok, xerr := s.tools.CanUsePartnerTools(ctx, l.OrganizationID); xerr != nil {
-			return fail(xerr)
-		} else if !ok {
-			return fail(ErrPlanRequired)
-		}
-	}
 	acc, xerr := s.mailboxes.LinkSigninFinish(ctx, l.CreatedBy.String(), l.OrganizationID, l.Provider, st.OAuthAppID, code, st.Verifier, l.ExpectedEmail)
 	if xerr != nil {
 		return fail(xerr)
@@ -557,11 +547,3 @@ func (s *Service) completeLink(ctx context.Context, linkID, accountID uuid.UUID,
 		errs.CaptureException(fmt.Errorf("complete connect link %s for mailbox %s: %w", linkID, accountID, err))
 	}
 }
-
-// PartnerTools reports a workspace that may use the Partnership tools; feature.FeatureGateService satisfies it.
-type PartnerTools interface {
-	CanUsePartnerTools(ctx context.Context, orgID uuid.UUID) (bool, *errx.Error)
-}
-
-// WirePartnerTools holds a link's completion to the plan its API requires.
-func (s *Service) WirePartnerTools(t PartnerTools) { s.tools = t }

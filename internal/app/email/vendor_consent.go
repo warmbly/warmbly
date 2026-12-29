@@ -260,7 +260,7 @@ func (s *emailService) finishVendorConsent(ctx context.Context, sess *models.Ven
 		} else if existing != nil {
 			return nil, errx.ErrEmailOnboardAlreadyExists
 		}
-		return s.createOAuthMailbox(ctx, sess.UserID.String(), &orgID, allowance, models.InboxProviderGoogle, tok, owner, nil)
+		return s.createOAuthMailbox(ctx, sess.UserID.String(), &orgID, allowance, models.InboxProviderGoogle, tok, owner, nil, 0)
 	}
 	// Nothing about the mailbox changes until every check above has passed and a long-lived token is in hand.
 	if strings.TrimSpace(tok.RefreshToken) == "" {

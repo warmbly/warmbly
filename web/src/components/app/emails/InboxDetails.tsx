@@ -14,16 +14,17 @@ import { DashboardImage } from "@/components/ui/dashboard-image";
 // validation. Read data: /analytics/accounts/:id and /analytics/warmup?email_id=.
 
 import React, { useMemo, useState } from "react";
-import { signatureToPlain } from "@/lib/email/signaturePlain";
+import { signatureToPlain, tidyPlain } from "@/lib/email/signaturePlain";
 import useBrowseState from "@/hooks/useBrowseState";
 import { mailboxTab, type MailboxTab } from "@/lib/browse-accounts-analytics";
-import { diagnosticSendingAllowed, diagnosticWarmupActive } from "@/lib/diagnosticParticipation";
+import { diagnosticSendingAllowed, diagnosticWarmupActive, MANAGED_RECEIVING_NOTICE, START_WARMUP_NOTICE } from "@/lib/diagnosticParticipation";
 import { cloudStandingUnavailable } from "@/lib/mailboxStatus";
 import { AnimatePresence, motion } from "framer-motion";
 import AdvisorStrip from "@/components/app/advisor/AdvisorStrip";
 import {
     XIcon,
     GaugeIcon,
+    ListOrderedIcon,
     MailCheckIcon,
     BarChart3Icon,
     FlameIcon,
@@ -83,6 +84,7 @@ import useEmailTrackingDomain from "@/lib/api/hooks/app/emails/useEmailTrackingD
 import useVerifyEmailTrackingDomain from "@/lib/api/hooks/app/emails/useVerifyEmailTrackingDomain";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import buildError from "@/lib/helper/buildError";
+import { useSetVendorAutoAdd, useVendorConnections } from "@/lib/api/hooks/app/emails/useMailboxVendors";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import reauthEmailOAuth from "@/lib/api/client/app/emails/reauthEmailOAuth";
 import onboardOAuthFinish from "@/lib/api/client/app/emails/onboardOAuthFinish";
@@ -98,6 +100,7 @@ import { PartnerEnablementNote } from "./PartnerEnablement";
 import { mailboxSource } from "@/lib/mailboxSource";
 import UpdateCredentialsDialog from "./UpdateCredentialsDialog";
 import MailboxPlacementTab from "@/components/app/placement/MailboxPlacementTab";
+import { MailboxCapacity } from "@/components/app/campaigns/SenderCapacity";
 import ScrollStrip from "@/components/ui/scroll-strip";
 import EmailEditor from "../EmailEditor";
 import SendingBehaviorTab from "./SendingBehaviorTab";
@@ -196,7 +199,15 @@ function LifecycleNotice({
 }) {
     const hold = useSendHold(mailboxId);
     const reserve = state.state === "reserve";
-    const copy = reserve
+    const managed = state.advisor_cap !== undefined;
+    const reduced = managed && state.state === "active";
+    const reason = state.advisor_reason === "mailbox_bounce_rate" ? "high bounce rates"
+        : state.advisor_reason === "mailbox_complaint_rate" ? "spam complaints"
+        : state.advisor_reason === "mailbox_spam_placement" ? "poor inbox placement"
+        : "a recent sending pause";
+    const copy = managed
+        ? `Advisor limited campaign sending after ${reason}. Autopilot needs at least three days and fresh healthy delivery data before raising the limit. Other sending limits still apply.`
+        : reserve
         ? "You are holding this mailbox out of campaigns. Warmup keeps running. Turn the hold off below to put it back into rotation."
         : hasHealthSignal
             ? "This mailbox is resting: campaigns are not sending from it while its warmup health recovers. It returns on its own once that health is back and has held steady for three days."
@@ -217,7 +228,7 @@ function LifecycleNotice({
                 <PauseIcon className="w-3.5 h-3.5 mt-px shrink-0 text-slate-500" />
                 <div className="min-w-0 flex-1">
                     <p className="text-[12.5px] font-medium text-slate-900">
-                        Not sending campaigns ({reserve ? "held" : state.state})
+                        {reduced ? `Advisor limit of ${state.advisor_cap} campaign emails per day` : managed ? "Advisor paused campaign sending" : `Not sending campaigns (${reserve ? "held" : state.state})`}
                     </p>
                     <p className="text-[11.5px] text-slate-600 leading-relaxed mt-0.5">
                         {copy}
@@ -230,7 +241,7 @@ function LifecycleNotice({
                             disabled={hold.isPending}
                             className="mt-2 h-7 px-2.5 inline-flex items-center rounded-md border border-slate-200 bg-white text-[12px] font-medium text-slate-700 hover:border-sky-400 hover:text-sky-700 disabled:opacity-50 transition-colors"
                         >
-                            {hold.isPending ? "Putting back…" : "Put back into campaigns"}
+                            {hold.isPending ? "Updating…" : managed ? "Remove Advisor limit" : "Put back into campaigns"}
                         </button>
                     )}
                 </div>
@@ -310,6 +321,38 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
     );
 }
 
+// A mailbox from a linked GraphKit workspace names the workspace and carries its auto-add switch.
+function LinkedVendorRows({ connectionId }: { connectionId: string | null }) {
+    const conns = useVendorConnections();
+    const autoAdd = useSetVendorAutoAdd();
+    const conn = conns.data?.data.find((c) => c.id === connectionId);
+    return (
+        <>
+            <Row label="Imported from">
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <ProviderLogo id="graphkit" size="sm" />
+                    <span className="truncate">GraphKit{conn ? ` · ${conn.label}` : ""}</span>
+                </span>
+            </Row>
+            {conn && conn.status === "active" && (
+                <Row label="Add new mailboxes on their own">
+                    <span className="inline-flex items-center gap-2">
+                        <span className="text-[11.5px] text-slate-500">{conn.auto_add ? "On" : "Off"}</span>
+                        <Toggle
+                            value={conn.auto_add}
+                            ariaLabel={`Add new mailboxes from ${conn.label} on their own`}
+                            disabled={autoAdd.isPending}
+                            onChange={(enabled) =>
+                                autoAdd.mutate({ id: conn.id, enabled }, { onError: (e) => toast.error(buildError(e as unknown as AppError)) })
+                            }
+                        />
+                    </span>
+                </Row>
+            )}
+        </>
+    );
+}
+
 function FieldShell({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
     return (
         <div>
@@ -359,6 +402,7 @@ function statusTone(status: string) {
 
 const TABS: { key: MailboxTab; label: string; icon: LucideIcon }[] = [
     { key: "overview", label: "Overview", icon: GaugeIcon },
+    { key: "capacity", label: "Capacity & queue", icon: ListOrderedIcon },
     { key: "deliverability", label: "Deliverability", icon: MailCheckIcon },
     { key: "analytics", label: "Analytics", icon: BarChart3Icon },
     { key: "warmup", label: "Warmup", icon: FlameIcon },
@@ -435,7 +479,8 @@ const LOCAL_PARTICIPATION: (keyof Inbox)[] = ["test_mode", "test_send_enabled", 
 function Detail({ mailbox, onClose, initialTab, tabIntentKey, onTabIntentConsumed, canWarmup = true }: { mailbox: Inbox; onClose: () => void; initialTab?: MailboxTab; tabIntentKey?: number; onTabIntentConsumed?: () => void; canWarmup?: boolean }) {
     const [savedTab, setTab] = useBrowseState<MailboxTab>(`emails.mailbox.${mailbox.id}.tab`, "overview", mailboxTab,
         initialTab === undefined ? undefined : { initialOverride: initialTab });
-    const tabs = mailbox.purchased ? PURCHASED_TABS : TABS;
+    const canViewCampaigns = usePermission("VIEW_CAMPAIGNS");
+    const tabs = (mailbox.purchased ? PURCHASED_TABS : TABS).filter((t) => t.key !== "capacity" || canViewCampaigns);
     const tab: MailboxTab = tabs.some((t) => t.key === savedTab) ? savedTab : "overview";
     React.useEffect(() => {
         if (initialTab !== undefined) {
@@ -617,6 +662,7 @@ function Detail({ mailbox, onClose, initialTab, tabIntentKey, onTabIntentConsume
             {/* Body */}
             <div className="flex-1 min-h-0 overflow-y-auto">
                 {tab === "overview" && <OverviewTab status={status.data} loading={status.isPending} mailbox={mailbox} warmup={warmup.data} warmupState={effectiveWarmup} onOpenSignin={() => setTab("settings")} />}
+                {tab === "capacity" && <MailboxCapacity accountId={mailbox.id} />}
                 {tab === "deliverability" && <MailboxPlacementTab mailboxId={mailbox.id} poolHealth={status.data?.warmup_health} />}
                 {tab === "analytics" && <AnalyticsTab warmup={warmup.data} replyTarget={warmupReplyTarget(mailbox.warmup_reply_rate)} loading={warmup.isPending} failed={warmup.isError} retry={() => void warmup.refetch()} />}
                 {tab === "warmup" && <WarmupTab form={form} update={update} status={status.data} mailbox={mailbox} canWarmup={canWarmup} warmup={effectiveWarmup} />}
@@ -921,13 +967,17 @@ function OverviewTab({ status, loading, mailbox, warmup, warmupState, onOpenSign
                         <span className="truncate">{mailboxConnectionLabel(mailbox)}</span>
                     </span>
                 </Row>
-                {mailbox.vendor && (
-                    <Row label="Imported from">
-                        <span className="inline-flex items-center gap-1.5 min-w-0">
-                            <ProviderLogo id={mailbox.vendor} size="sm" />
-                            <span className="truncate">{vendorLabel(mailbox.vendor)}</span>
-                        </span>
-                    </Row>
+                {mailbox.vendor === "graphkit" ? (
+                    <LinkedVendorRows connectionId={mailbox.vendor_connection_id ?? null} />
+                ) : (
+                    mailbox.vendor && (
+                        <Row label="Imported from">
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                                <ProviderLogo id={mailbox.vendor} size="sm" />
+                                <span className="truncate">{vendorLabel(mailbox.vendor)}</span>
+                            </span>
+                        </Row>
+                    )
                 )}
                 {mailbox.auth_method === "delegated" && <DelegatedGrantNotice mailbox={mailbox} />}
                 <Row label="Tracking domain">{mailbox.tracking_domain || <span className="text-slate-400">Not set</span>}</Row>
@@ -968,7 +1018,7 @@ function OverviewTab({ status, loading, mailbox, warmup, warmupState, onOpenSign
     );
 }
 
-// The reply target is held over the last seven UTC days, so that window is the one to compare it with.
+// The reply target is held each UTC day; a week of them shows whether it holds without one day's noise.
 function weekReplyShare(warmup?: WarmupAnalytics): number | null {
     const since = utcDay(new Date(Date.now() - 6 * 86_400_000));
     let sent = 0, replied = 0;
@@ -1420,7 +1470,7 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
             onError: (e) => toast.error(buildError(e as unknown as AppError)),
         });
         if (action === "start" || action === "resume") {
-            confirm.show("Authorize automated warmup sends and replies? Starting from Off also enables receiving tests with spam rescue, reads, importance and stars or flags where supported. Tests are disclosed automation, not organic engagement or a proven reputation boost. Provider policies still apply.", execute);
+            confirm.show(START_WARMUP_NOTICE, execute);
         } else execute();
     };
 
@@ -1556,6 +1606,7 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
                             <span>Allow receiving tests and automated mailbox actions</span>
                             <Toggle value={!!form.test_receive_enabled} onChange={(v) => update({ test_receive_enabled: v })} ariaLabel="Allow receiving tests and automated mailbox actions" />
                         </div>
+                        <p className="text-xs text-slate-500">{MANAGED_RECEIVING_NOTICE} Managed tests stay where they land and receive no automated replies. Disable receiving here to stop future tests.</p>
                     </>}
                     <p className="text-xs text-slate-500">Save to apply. Sending also requires an active schedule and sender role. Receiving also requires warmup to be on; a paused mailbox receives nothing. Receiving allows automated spam rescue, reads, importance and stars or flags where supported. Receive-only does not authorize replies. Actions are probabilistic, not human engagement or a guaranteed reputation improvement. Off also stops placement tests, not legitimate campaign mail.</p>
                     <label className="flex items-center justify-between gap-3 text-xs text-slate-700">
@@ -1693,7 +1744,7 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
                 {baseOverMax && (
                     <p className="text-[11px] text-rose-600 -mt-3">Starting volume can't exceed the maximum.</p>
                 )}
-                <FieldShell label="Reply rate" hint="Target share of this mailbox's warmup sends that are replies over the last 7 UTC days, when eligible mail is available. Anything below 50% aims at 50%, because providers junk a reply less often than a new thread. 0% turns replies off.">
+                <FieldShell label="Reply rate" hint="Target share of this mailbox's warmup sends that are replies each UTC day, when eligible mail is available. Anything below 50% aims at 50%, because providers junk a reply less often than a new thread. 0% turns replies off.">
                     <NumField value={form.warmup_reply_rate} onChange={(v) => update({ warmup_reply_rate: v })} suffix="%" min={cloudMin} />
                 </FieldShell>
                 {/* Warmbly Cloud writes its own content, so the segment only applies to warmup sent from here. */}
@@ -2543,7 +2594,7 @@ function SettingsTab({ form, update, mailbox, onDisconnected }: { form: Inbox; u
     // Whether the plain version follows the HTML is the editor's business;
     // signature_sync is whether the signature is added to sends at all.
     const [plainFollowsHtml, setPlainFollowsHtml] = useState(
-        () => !form.signature_plain.trim() || signatureToPlain(form.signature_html) === form.signature_plain.trim(),
+        () => !form.signature_plain.trim() || signatureToPlain(form.signature_html) === tidyPlain(form.signature_plain),
     );
     return (
         <div className="divide-y divide-slate-200/60">

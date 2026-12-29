@@ -6,13 +6,26 @@ import (
 	"strings"
 )
 
-// This bounded structural reader supports unencrypted PDFs with classic xref tables.
+const (
+	maxPDFObjects = 100_000
+	maxPDFValues  = 200_000
+)
+
 type pdfName string
+type pdfString struct{}
 type pdfRef struct{ id, gen int }
 type pdfDict map[string]any
-type pdfEntry struct{ offset, gen int }
+type pdfEntry struct {
+	offset, gen   int
+	stream, index int
+}
+
+func (e pdfEntry) inUse() bool { return e.offset > 0 || e.stream > 0 }
+
 type pdfReader struct {
 	data         []byte
+	size         int
+	supplements  map[int]bool
 	entries      map[int]pdfEntry
 	objects      map[int]any
 	loading      map[int]bool
@@ -20,8 +33,9 @@ type pdfReader struct {
 	resolutions  int
 }
 type pdfCursor struct {
-	p  *pdfReader
-	at int
+	p    *pdfReader
+	data []byte
+	at   int
 }
 
 func validPDF(b []byte) bool {
@@ -40,81 +54,62 @@ func validPDF(b []byte) bool {
 	if err != nil {
 		return false
 	}
-	p := &pdfReader{data: b, entries: map[int]pdfEntry{}, objects: map[int]any{}, loading: map[int]bool{}}
-	seen := map[int]bool{}
+	p := &pdfReader{
+		data: b, supplements: map[int]bool{}, entries: map[int]pdfEntry{},
+		objects: map[int]any{}, loading: map[int]bool{},
+	}
+	sections := map[int]bool{}
 	var root pdfRef
-	newerSize := 100_000
+	newerSize := maxPDFObjects
 	for revision := 0; ; revision++ {
-		if revision >= 32 || offset < 0 || offset >= len(b) || seen[offset] {
+		if revision >= 32 || offset <= 0 || offset >= len(b) || sections[offset] {
 			return false
 		}
-		seen[offset] = true
-		c := pdfCursor{p: p, at: offset}
-		if c.word() != "xref" {
+		sections[offset] = true
+		trailer, entries, ok := p.xref(offset)
+		if !ok {
 			return false
 		}
-		maxInUse := -1
-		for {
-			w := c.word()
-			if w == "trailer" {
-				break
-			}
-			first, e1 := strconv.Atoi(w)
-			count, e2 := strconv.Atoi(c.word())
-			if e1 != nil || e2 != nil || first < 0 || count < 0 || count > 100_000 || first > 100_000-count {
+		size, sized := pdfInt(trailer["Size"])
+		if !sized || size < 1 || size > newerSize || trailer["Encrypt"] != nil {
+			return false
+		}
+		for id, entry := range entries {
+			if entry.inUse() && (id == 0 || id >= size) {
 				return false
 			}
-			for i := 0; i < count; i++ {
-				off, e1 := strconv.Atoi(c.word())
-				gen, e2 := strconv.Atoi(c.word())
-				state := c.word()
-				if e1 != nil || e2 != nil || off < 0 || gen < 0 || gen > 65535 || (state != "n" && state != "f") {
-					return false
-				}
-				if state == "n" && first+i > maxInUse {
-					maxInUse = first + i
-				}
-				if _, exists := p.entries[first+i]; !exists {
-					if state == "n" {
-						if off >= len(b) {
-							return false
-						}
-						p.entries[first+i] = pdfEntry{off, gen}
-					} else {
-						p.entries[first+i] = pdfEntry{-1, gen}
-					}
-				}
+			if _, newer := p.entries[id]; !newer {
+				p.entries[id] = entry
 			}
-		}
-		value, ok := c.value(0)
-		trailer, dict := value.(pdfDict)
-		size, sized := pdfInt(trailer["Size"])
-		if !ok || !dict || !sized || size < 1 || size > newerSize || maxInUse >= size || trailer["Encrypt"] != nil || trailer["XRefStm"] != nil {
-			return false
 		}
 		// Allocated object numbers remain in Size across incremental revisions.
 		newerSize = size
 		if revision == 0 {
-			var yes bool
-			root, yes = trailer["Root"].(pdfRef)
-			if !yes {
+			root, ok = trailer["Root"].(pdfRef)
+			if !ok {
 				return false
 			}
+			p.size = size
 		}
-		prev, exists := trailer["Prev"]
-		if !exists {
+		prev := trailer["Prev"]
+		if prev == nil {
 			break
 		}
-		var yes bool
-		offset, yes = pdfInt(prev)
-		if !yes {
+		offset, ok = pdfInt(prev)
+		if !ok {
+			return false
+		}
+	}
+	for _, read := range p.supplements {
+		if !read {
 			return false
 		}
 	}
 	for id, e := range p.entries {
-		if e.offset >= 0 {
+		if e.inUse() {
 			v, ok := p.object(pdfRef{id, e.gen})
-			if !ok || !p.references(v) {
+			// Each xref stream's trailer belongs to the revision already read at its offset.
+			if !ok || (!sections[e.offset] && !p.supplements[e.offset] && !p.references(v)) {
 				return false
 			}
 		}
@@ -137,14 +132,14 @@ func pdfInt(v any) (int, bool) { n, ok := v.(int); return n, ok }
 func pdfSpace(b byte) bool     { return b == 0 || b == 9 || b == 10 || b == 12 || b == 13 || b == 32 }
 func pdfDelim(b byte) bool     { return pdfSpace(b) || strings.ContainsRune("()<>[]{}/%", rune(b)) }
 func (c *pdfCursor) skip() {
-	for c.at < len(c.p.data) && c.p.work <= maxExpanded {
+	for c.at < len(c.data) && c.p.work <= maxExpanded {
 		c.p.work++
-		if pdfSpace(c.p.data[c.at]) {
+		if pdfSpace(c.data[c.at]) {
 			c.at++
 			continue
 		}
-		if c.p.data[c.at] == '%' {
-			for c.at < len(c.p.data) && c.p.data[c.at] != '\r' && c.p.data[c.at] != '\n' {
+		if c.data[c.at] == '%' {
+			for c.at < len(c.data) && c.data[c.at] != '\r' && c.data[c.at] != '\n' {
 				c.at++
 				c.p.work++
 			}
@@ -156,22 +151,22 @@ func (c *pdfCursor) skip() {
 func (c *pdfCursor) word() string {
 	c.skip()
 	start := c.at
-	for c.at < len(c.p.data) && !pdfDelim(c.p.data[c.at]) {
+	for c.at < len(c.data) && !pdfDelim(c.data[c.at]) {
 		c.at++
 		c.p.work++
 	}
 	if c.p.work > maxExpanded || c.at-start > 128 {
 		return ""
 	}
-	return string(c.p.data[start:c.at])
+	return string(c.data[start:c.at])
 }
 func (c *pdfCursor) value(depth int) (any, bool) {
 	c.p.tokens++
-	if depth > 32 || c.p.tokens > 200_000 || c.p.work > maxExpanded {
+	if depth > 32 || c.p.tokens > maxPDFValues || c.p.work > maxExpanded {
 		return nil, false
 	}
 	c.skip()
-	b := c.p.data
+	b := c.data
 	if c.at >= len(b) {
 		return nil, false
 	}
@@ -221,7 +216,7 @@ func (c *pdfCursor) value(depth int) (any, bool) {
 			if ch == ')' {
 				level--
 				if level == 0 {
-					return nil, true
+					return pdfString{}, true
 				}
 			}
 			if level > 32 {
@@ -278,7 +273,7 @@ func (c *pdfCursor) value(depth int) (any, bool) {
 			c.at++
 			c.p.work++
 			if ch == '>' {
-				return nil, true
+				return pdfString{}, true
 			}
 			if !pdfSpace(ch) && !strings.ContainsRune("0123456789abcdefABCDEF", rune(ch)) {
 				return nil, false
@@ -312,7 +307,7 @@ func (c *pdfCursor) value(depth int) (any, bool) {
 }
 func (p *pdfReader) object(ref pdfRef) (any, bool) {
 	entry, ok := p.entries[ref.id]
-	if !ok || entry.offset < 0 || entry.gen != ref.gen || p.loading[ref.id] || len(p.loading) >= 32 {
+	if !ok || !entry.inUse() || entry.gen != ref.gen || p.loading[ref.id] || len(p.loading) >= 32 {
 		return nil, false
 	}
 	if v, ok := p.objects[ref.id]; ok {
@@ -320,7 +315,15 @@ func (p *pdfReader) object(ref pdfRef) (any, bool) {
 	}
 	p.loading[ref.id] = true
 	defer delete(p.loading, ref.id)
-	c := pdfCursor{p: p, at: entry.offset}
+	if entry.stream != 0 {
+		if p.entries[entry.stream].offset == 0 {
+			return nil, false
+		}
+		_, ok := p.object(pdfRef{id: entry.stream})
+		v, found := p.objects[ref.id]
+		return v, ok && found
+	}
+	c := pdfCursor{p: p, data: p.data, at: entry.offset}
 	if c.word() != strconv.Itoa(ref.id) || c.word() != strconv.Itoa(ref.gen) || c.word() != "obj" {
 		return nil, false
 	}
@@ -338,23 +341,11 @@ func (p *pdfReader) object(ref pdfRef) (any, bool) {
 		if !ok {
 			return nil, false
 		}
-		n, ok := pdfInt(length)
-		if !ok || n < 0 || c.at >= len(p.data) {
+		raw, ok := c.stream(length)
+		if !ok {
 			return nil, false
 		}
-		if p.data[c.at] == '\r' {
-			c.at++
-		}
-		if c.at < len(p.data) && p.data[c.at] == '\n' {
-			c.at++
-		} else if c.at == 0 || p.data[c.at-1] != '\r' {
-			return nil, false
-		}
-		if n > len(p.data)-c.at {
-			return nil, false
-		}
-		c.at += n
-		if c.word() != "endstream" {
+		if d["Type"] == pdfName("ObjStm") && !p.objectStream(ref, d, raw) {
 			return nil, false
 		}
 		end = c.word()
@@ -467,7 +458,7 @@ func (p *pdfReader) references(v any) bool {
 	switch v := v.(type) {
 	case pdfRef:
 		e, ok := p.entries[v.id]
-		return ok && e.offset >= 0 && e.gen == v.gen
+		return ok && e.inUse() && e.gen == v.gen
 	case pdfDict:
 		for _, v := range v {
 			if !p.references(v) {

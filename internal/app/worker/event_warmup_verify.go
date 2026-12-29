@@ -37,6 +37,10 @@ func (w *WorkerService) verifyWarmupRemoval(ctx context.Context, mail *wmail.WMa
 func locateWarmupMessage(ctx context.Context, mail *wmail.WMail, rfcMessageID string) (string, error) {
 	switch {
 	case mail.GoogleData != nil && mail.GoogleData.Client != nil:
+		// IMAP answers "present"; anything else can be a move between its folder searches, so the API's mailbox-wide search confirms it.
+		if outcome, err := gmailIMAPRemoval(ctx, mail.GoogleData.IMAP, rfcMessageID); err == nil && outcome == models.WarmupRemovalPresent {
+			return outcome, nil
+		}
 		return removalOutcome(mail.GoogleData.Client.LocateRFCMessageID(ctx, rfcMessageID))
 	case mail.GraphData != nil && mail.GraphData.Client != nil:
 		return removalOutcome(mail.GraphData.Client.LocateRFCMessageID(ctx, rfcMessageID))

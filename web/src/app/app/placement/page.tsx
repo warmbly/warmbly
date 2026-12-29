@@ -6,7 +6,7 @@ import React from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useSearchParams } from "@/hooks/useSearchParams";
 import { motion } from "framer-motion";
-import { InboxIcon, Layers3Icon, Loader2Icon, ListIcon, PlusIcon, XIcon } from "lucide-react";
+import { ChartColumnIcon, InboxIcon, Layers3Icon, Loader2Icon, ListIcon, PlusIcon, XIcon } from "lucide-react";
 import { EmptyBlock, Page, PageTopbar, SectionBar, TopbarAction } from "@/components/layout/Page";
 import ScrollStrip from "@/components/ui/scroll-strip";
 import { usePermission, showPermissionDenied } from "@/hooks/usePermission";
@@ -21,6 +21,7 @@ import { PANEL_LABEL, type PlacementBatch, type PlacementTest } from "@/lib/api/
 import type { AppError } from "@/lib/api/client/normalizeError";
 import buildError from "@/lib/helper/buildError";
 import NewPlacementTestDialog from "@/components/app/placement/tests/NewPlacementTestDialog";
+import { AutomaticInsights } from "@/components/app/placement/FirstConversations";
 import NewPlacementBatchDialog, { type NewPlacementBatchPrefill } from "@/components/app/placement/batches/NewPlacementBatchDialog";
 import { BatchProgressBar, BatchStatusChip } from "@/components/app/placement/batches/BatchParts";
 import { scopeSummary } from "@/components/app/placement/batches/placementBatches";
@@ -37,10 +38,11 @@ import { ORIGIN_LABEL, fmtDate, fmtRate, rateTone, usageLabel } from "@/componen
 import { cn } from "@/lib/utils";
 import { fmtUsdCost } from "@/lib/money";
 
-type Tab = "tests" | "batches" | "seeds";
+type Tab = "tests" | "insights" | "batches" | "seeds";
 
 const TABS: { key: Tab; label: string; icon: typeof ListIcon }[] = [
     { key: "tests", label: "Tests", icon: ListIcon },
+    { key: "insights", label: "Automatic insights", icon: ChartColumnIcon },
     { key: "batches", label: "Batches", icon: Layers3Icon },
     { key: "seeds", label: "Seed inboxes", icon: InboxIcon },
 ];
@@ -48,7 +50,7 @@ const TABS: { key: Tab; label: string; icon: typeof ListIcon }[] = [
 export default function PlacementPage() {
     const [params, setParams] = useSearchParams();
     const tabParam = params.get("tab");
-    const tab: Tab = tabParam === "seeds" || tabParam === "batches" ? tabParam : "tests";
+    const tab: Tab = tabParam === "seeds" || tabParam === "batches" || tabParam === "insights" ? tabParam : "tests";
     const campaignId = params.get("campaign_id");
     const canStart = usePermission("SEND_CAMPAIGNS");
     const overview = usePlacementOverview();
@@ -92,7 +94,7 @@ export default function PlacementPage() {
                 {exhausted && (
                     <span className="hidden md:inline text-[11px] text-slate-400">
                         {usage.price_per_test_usd > 0
-                            ? `More tests cost ${fmtUsdCost(usage.price_per_test_usd)} each. Your own seed inboxes are always free.`
+                            ? `More shared panel tests cost ${fmtUsdCost(usage.price_per_test_usd)} each. Your own seed inboxes are always free.`
                             : "Your own seed inboxes are never counted."}
                     </span>
                 )}
@@ -146,7 +148,9 @@ export default function PlacementPage() {
                 })}
             </ScrollStrip>
 
-            {tab === "seeds" ? (
+            {tab === "insights" ? (
+                <AutomaticInsights />
+            ) : tab === "seeds" ? (
                 <SeedInboxes />
             ) : tab === "batches" ? (
                 <>
@@ -154,7 +158,7 @@ export default function PlacementPage() {
                     <BatchesTable onNew={() => openBatch()} />
                 </>
             ) : (
-                <>
+                <div className="min-h-0 flex-1 overflow-y-auto">
                     {overview.data && <PanelStrip overview={overview.data} />}
                     <CoverageLine onTest={() => openBatch({ scope: "workspace", untestedDays: 30 })} />
                     <TestsTable
@@ -166,7 +170,7 @@ export default function PlacementPage() {
                         }}
                         onNew={openNew}
                     />
-                </>
+                </div>
             )}
 
             <NewPlacementTestDialog
@@ -225,7 +229,7 @@ function TestsTable({
             ) : list.tests.length === 0 ? (
                 <EmptyBlock
                     title={campaignId ? "No tests for this campaign yet" : "No placement tests yet"}
-                    body="Send a campaign step or your own copy to a panel of seed inboxes and see whether it reaches the inbox, a Gmail tab or spam."
+                    body="Choose a sender and a panel to test a specific message. Automatic insights already use qualifying warmup mail."
                     cta={
                         <button
                             type="button"
@@ -284,7 +288,7 @@ function TestRow({ test, onOpen }: { test: PlacementTest; onOpen: () => void }) 
         <tr
             onClick={onOpen}
             onKeyDown={(e) => {
-                if (e.key === "Enter") onOpen();
+                if (e.target === e.currentTarget && e.key === "Enter") onOpen();
             }}
             tabIndex={0}
             className="h-12 cursor-pointer hover:bg-slate-50/80 transition-colors outline-none focus-visible:bg-slate-50"
@@ -305,13 +309,16 @@ function TestRow({ test, onOpen }: { test: PlacementTest; onOpen: () => void }) 
                 <TrackingBadge test={test} />
             </td>
             <td className="px-3 py-2">
-                <StatusChip status={test.status} counts={s} />
+                <StatusChip status={test.status} counts={test.panel === "managed" ? undefined : s} />
+                {test.managed_incomplete && <span className="block text-[11px] text-slate-500">Incomplete sample</span>}
             </td>
             <td className="px-3 py-2 hidden sm:table-cell">
-                <PlacementBar counts={s} />
+                {test.panel === "managed" && (test.status === "running" || test.managed_incomplete)
+                    ? <span className="text-[11.5px] text-slate-500">{test.status === "running" ? "Awaiting full sample" : "No report"}</span>
+                    : <PlacementBar counts={s} />}
             </td>
-            <td className={cn("px-3 py-2 text-right font-mono text-[12px] tabular-nums", rateTone(s.inbox_rate))}>
-                {fmtRate(s.inbox_rate)}
+            <td className={cn("px-3 py-2 text-right font-mono text-[12px] tabular-nums", test.panel === "managed" ? "text-slate-700" : rateTone(s.inbox_rate))}>
+                {test.panel === "managed" ? (s.total && !s.pending ? `${s.inbox}/${s.total}` : "—") : fmtRate(s.inbox_rate)}
             </td>
             <td className="px-5 py-2 text-right hidden md:table-cell text-[11px] text-slate-400 whitespace-nowrap">
                 <Link to="/app/placement/$id" params={{ id: test.id }} onClick={(e) => e.stopPropagation()} className="hover:text-slate-700">

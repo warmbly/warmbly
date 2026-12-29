@@ -73,6 +73,9 @@ function Detail({ id, onOpenTest }: { id: string; onOpenTest: (id: string) => vo
                             <TestStatusBadge status={t.status} />
                             <StatusBadge>{PANEL_LABEL[t.panel] ?? t.panel} panel</StatusBadge>
                             <StatusBadge>{ORIGIN_LABEL[t.origin] ?? t.origin}</StatusBadge>
+                            {t.panel === "managed" && (t.gap_minutes || t.pace === "quick") && (
+                                <StatusBadge>{t.gap_minutes ? `${t.gap_minutes} min plus 20–60 seconds between emails` : "Quick pace"}</StatusBadge>
+                            )}
                             <StatusBadge>
                                 {t.open_tracking || t.link_tracking
                                     ? `tracked (${[t.open_tracking && "opens", t.link_tracking && "clicks"].filter(Boolean).join(", ")})`
@@ -108,11 +111,32 @@ function Detail({ id, onOpenTest }: { id: string; onOpenTest: (id: string) => vo
                             </Callout>
                         )}
 
-                        <SummaryGrid counts={t.summary} />
-
-                        <Section title="By provider">
-                            <FamiliesTable families={t.families ?? []} />
-                        </Section>
+                        {t.panel === "managed" ? (
+                            <Section title="Managed placement by provider">
+                                <p className="text-[13px] text-muted-foreground">
+                                    {t.status === "running"
+                                        ? `One run with ${t.summary.total} emails. Provider totals appear after the run finishes.`
+                                        : t.managed_incomplete
+                                          ? "The test ended without a full sample. Provider counts are unavailable."
+                                          : "Only provider totals are available. An unobserved copy has no matching receipt."}
+                                </p>
+                                {(t.families ?? []).map(({ family, label, counts }) => (
+                                    <div key={family} className="mt-2 text-[13px] tabular-nums">
+                                        <span className="font-medium">{label}</span> · {counts.total} sent · {counts.inbox} inbox
+                                        {" "}· {counts.promotions + counts.other} tabs · {counts.spam} spam
+                                        {" "}· {(counts.unknown ?? 0) + (counts.custom ?? 0) + (counts.archive ?? 0)} other
+                                        {" "}· {counts.missing} unobserved
+                                    </div>
+                                ))}
+                            </Section>
+                        ) : (
+                            <>
+                                <SummaryGrid counts={t.summary} />
+                                <Section title="By provider">
+                                    <FamiliesTable families={t.families ?? []} />
+                                </Section>
+                            </>
+                        )}
 
                         <Section
                             title={
@@ -153,12 +177,14 @@ function Detail({ id, onOpenTest }: { id: string; onOpenTest: (id: string) => vo
                             )}
                         </Section>
 
-                        <Section title="Copies">
-                            <ResultsTable results={t.results ?? []} />
-                        </Section>
+                        {t.panel !== "managed" && (
+                            <Section title="Copies">
+                                <ResultsTable results={t.results ?? []} />
+                            </Section>
+                        )}
 
                         <p className="border-t border-border pt-3 text-xs text-muted-foreground">
-                            {t.campaign_id ? "A campaign step" : "An ad-hoc template"}. Test id{" "}
+                            {t.panel === "managed" ? "Reviewed plain text" : t.campaign_id ? "A campaign step" : "An ad-hoc template"}. Test id{" "}
                             <span className="font-mono select-text">{t.id}</span>
                         </p>
                     </>

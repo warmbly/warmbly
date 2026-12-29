@@ -85,6 +85,24 @@ type PendingArrival struct {
 	Arrival   *models.JobEventNewEmail         `json:"arrival"`
 	Bounce    *models.JobEventInboundBounce    `json:"bounce,omitempty"`
 	Complaint *models.JobEventInboundComplaint `json:"complaint,omitempty"`
+	// Body travels separately on admission and never enters the delivery outbox.
+	Body *ArrivalBody `json:"-"`
+}
+
+type ArrivalBody struct {
+	Plain []byte `json:"plain"`
+	HTML  []byte `json:"html"`
+}
+
+type WarmupBodyRemoval struct {
+	WorkerID   uuid.UUID `json:"worker_id"`
+	MailboxID  uuid.UUID `json:"mailbox_id"`
+	InternalID uuid.UUID `json:"internal_id"`
+	MessageID  string    `json:"message_id"`
+}
+
+type WarmupBodyRemover interface {
+	RemoveWarmupBody(context.Context, WarmupBodyRemoval) (bool, error)
 }
 
 type ArrivalOutbox interface {

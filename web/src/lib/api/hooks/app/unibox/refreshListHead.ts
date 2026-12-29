@@ -45,9 +45,17 @@ export function mergeHead(old: SearchData | undefined, fresh: Page): SearchData 
     };
 }
 
+// A direct first-page refresh is invisible to QueryClient.isFetching.
+const pendingHeads = new WeakMap<QueryClient, number>();
+
+export function isSearchRefreshing(queryClient: QueryClient): boolean {
+    return pendingHeads.has(queryClient) || queryClient.isFetching({ queryKey: ["unibox", "search"] }) > 0;
+}
+
 async function refreshHead(queryClient: QueryClient, query: Query) {
     const [, , params] = query.queryKey as ["unibox", "search", UniboxSearchParams, string];
     const before = query.state.dataUpdatedAt;
+    pendingHeads.set(queryClient, (pendingHeads.get(queryClient) ?? 0) + 1);
     try {
         const fresh = await searchIncoming({ ...params, cursor: undefined, limit: HEAD_LIMIT });
         // Someone edited the list meanwhile (a row filed away); splicing an older read would put it back.
@@ -57,6 +65,10 @@ async function refreshHead(queryClient: QueryClient, query: Query) {
     } catch {
         // A failed head read falls back to the whole refetch it replaced.
         void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true });
+    } finally {
+        const remaining = (pendingHeads.get(queryClient) ?? 1) - 1;
+        if (remaining) pendingHeads.set(queryClient, remaining);
+        else pendingHeads.delete(queryClient);
     }
 }
 
@@ -72,8 +84,9 @@ export function createListHeadRefresh(queryClient: QueryClient, fallback: Invali
         if (!hidden) {
             for (const query of queryClient.getQueryCache().findAll({ ...filters, type: "active" })) {
                 const data = query.state.data as SearchData | undefined;
-                const [root, kind] = query.queryKey as unknown[];
-                if (root === "unibox" && kind === "search" && (data?.pages.length ?? 0) > 1) {
+                const [root, kind, params] = query.queryKey as [string, string, UniboxSearchParams?];
+                // A reply can move a thread to the end or remove it from Read on any loaded page.
+                if (root === "unibox" && kind === "search" && params?.sortBy !== "oldest" && params?.unseen !== false && (data?.pages.length ?? 0) > 1) {
                     heads.push(query);
                     headHashes.add(query.queryHash);
                 }

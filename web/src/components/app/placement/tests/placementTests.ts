@@ -9,10 +9,32 @@ import type {
     PlacementFolder,
     PlacementOverview,
     PlacementPanel,
+    PlacementPanelInfo,
     PlacementTest,
     PlacementTestStatus,
     PlacementWorkspaceSeed,
 } from "@/lib/api/models/app/placement/Placement";
+
+export const MANAGED_PROVIDERS = {
+    google_workspace: "Google Workspace",
+    microsoft365: "Microsoft 365",
+};
+
+export type ManagedAudience = "both" | keyof typeof MANAGED_PROVIDERS;
+
+export function managedAudiences(panel?: PlacementPanelInfo) {
+    const choices: { value: ManagedAudience; label: string; providers: string[] }[] = [
+        { value: "both", label: "Both providers", providers: Object.keys(MANAGED_PROVIDERS) },
+        { value: "google_workspace", label: MANAGED_PROVIDERS.google_workspace, providers: ["google_workspace"] },
+        { value: "microsoft365", label: MANAGED_PROVIDERS.microsoft365, providers: ["microsoft365"] },
+    ];
+    return choices.map((choice) => {
+        const counts = choice.providers.map((family) => panel?.families?.find((f) => f.family === family)?.seeds ?? 0);
+        const copies = counts.reduce((sum, n) => sum + n, 0);
+        const available = !!panel?.available && counts.every((n) => n > 0) && copies <= panel.seeds;
+        return { ...choice, copies, available };
+    });
+}
 
 export interface FolderStyle {
     label: string;
@@ -119,6 +141,10 @@ export function placementErrorMessage(
     ctx: { resetsOn?: Date | null; panel?: PlacementPanel; chosen?: boolean } = {},
 ): { field: PlacementErrorField; message: string } {
     switch (err?.code) {
+        case "placement_managed_unavailable":
+            return { field: "panel", message: err.message || "This sender cannot reach a full managed panel right now. Choose another sender or panel." };
+        case "placement_managed_copy":
+            return { field: "source", message: err.message || "Review the plain-text message and remove links, personal details and placeholders." };
         case "placement_not_entitled":
             return { field: "general", message: "Placement tests need an active trial or subscription." };
         case "placement_quota_exceeded":

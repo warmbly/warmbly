@@ -44,16 +44,14 @@ func (s *userService) CompleteProductTour(ctx context.Context, userID uuid.UUID)
 	return at, nil
 }
 
-// UpdateUndoSendSeconds persists the user's undo-send window. Bounds are
-// validated at the handler; the DB CHECK backstops.
-func (s *userService) UpdateUndoSendSeconds(ctx context.Context, userID uuid.UUID, seconds int) *errx.Error {
-	if err := s.userRepository.SetUndoSendSeconds(ctx, userID, seconds); err != nil {
-		return errx.InternalError()
+// UpdateSendPreferences retains the user's shortcut preference for older clients.
+func (s *userService) UpdateSendPreferences(ctx context.Context, userID uuid.UUID, seconds int, draftOnEmpty *bool) (bool, *errx.Error) {
+	enabled, err := s.userRepository.SetSendPreferences(ctx, userID, seconds, draftOnEmpty)
+	if err != nil {
+		return false, errx.InternalError()
 	}
-
 	s.cache.Del(ctx, getUserKey(userID))
-
-	return nil
+	return enabled, nil
 }
 
 // UpdateAvatar sets (or clears, with nil) the user's avatar URL. It must go

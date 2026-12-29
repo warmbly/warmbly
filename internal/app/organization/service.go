@@ -70,6 +70,7 @@ type OrganizationService interface {
 
 	// CRUD
 	Create(ctx context.Context, userID uuid.UUID, name, timezone string) (*models.Organization, *errx.Error)
+	CreateReferred(ctx context.Context, userID uuid.UUID, name, clickID string) (*models.Organization, *errx.Error)
 	CreateAgencyClient(ctx context.Context, userID uuid.UUID, name, timezone string) (*models.Organization, *errx.Error)
 	Get(ctx context.Context, orgID uuid.UUID) (*models.Organization, *errx.Error)
 	GetBySlug(ctx context.Context, slug string) (*models.Organization, *errx.Error)
@@ -299,16 +300,20 @@ func NewService(
 
 // Create creates a new organization and adds the user as owner
 func (s *organizationService) Create(ctx context.Context, userID uuid.UUID, name, timezone string) (*models.Organization, *errx.Error) {
-	return s.create(ctx, userID, name, timezone, true)
+	return s.create(ctx, userID, name, timezone, true, "")
+}
+
+func (s *organizationService) CreateReferred(ctx context.Context, userID uuid.UUID, name, clickID string) (*models.Organization, *errx.Error) {
+	return s.create(ctx, userID, name, "", true, models.NormalizePartnerClickID(clickID))
 }
 
 // CreateAgencyClient is Create for a workspace an agency runs: the daily
 // creation throttle applies, the owned-workspace cap does not.
 func (s *organizationService) CreateAgencyClient(ctx context.Context, userID uuid.UUID, name, timezone string) (*models.Organization, *errx.Error) {
-	return s.create(ctx, userID, name, timezone, false)
+	return s.create(ctx, userID, name, timezone, false, "")
 }
 
-func (s *organizationService) create(ctx context.Context, userID uuid.UUID, name, timezone string, ownedCap bool) (*models.Organization, *errx.Error) {
+func (s *organizationService) create(ctx context.Context, userID uuid.UUID, name, timezone string, ownedCap bool, clickID string) (*models.Organization, *errx.Error) {
 	name, nerr := displayname.Validate("Workspace name", name, displayname.Workspace, false)
 	if nerr != nil {
 		return nil, nerr
@@ -377,8 +382,14 @@ func (s *organizationService) create(ctx context.Context, userID uuid.UUID, name
 	slug := generateSlug(name)
 	org.Slug = &slug
 
-	if err := s.orgRepo.Create(ctx, org); err != nil {
-		errs.CaptureException(err)
+	var createErr error
+	if clickID != "" {
+		createErr = s.orgRepo.CreateReferred(ctx, org, clickID)
+	} else {
+		createErr = s.orgRepo.Create(ctx, org)
+	}
+	if createErr != nil {
+		errs.CaptureException(createErr)
 		return nil, errx.New(errx.Internal, "failed to create organization")
 	}
 
@@ -494,21 +505,13 @@ func (s *organizationService) GetBySlug(ctx context.Context, slug string) (*mode
 
 // Update updates an organization
 func (s *organizationService) Update(ctx context.Context, orgID uuid.UUID, req *models.UpdateOrganizationRequest) (*models.Organization, *errx.Error) {
-	org, err := s.orgRepo.GetByID(ctx, orgID)
-	if err != nil {
-		errs.CaptureException(err)
-		return nil, errx.New(errx.Internal, "failed to get organization")
-	}
-	if org == nil {
-		return nil, errx.ErrNotFound
-	}
-
+	patch := *req
 	if req.Name != nil {
 		name, nerr := displayname.Validate("Workspace name", *req.Name, displayname.Workspace, false)
 		if nerr != nil {
 			return nil, nerr
 		}
-		org.Name = name
+		patch.Name = &name
 	}
 	if req.Slug != nil {
 		if !slugPattern.MatchString(*req.Slug) {
@@ -519,44 +522,43 @@ func (s *organizationService) Update(ctx context.Context, orgID uuid.UUID, req *
 		if existing != nil && existing.ID != orgID {
 			return nil, errx.New(errx.Conflict, "slug already in use")
 		}
-		org.Slug = req.Slug
-	}
-	if req.PresenceShowOnline != nil {
-		org.PresenceShowOnline = *req.PresenceShowOnline
-	}
-	if req.PresenceShowActivity != nil {
-		org.PresenceShowActivity = *req.PresenceShowActivity
 	}
 	if req.ProductDescription != nil {
-		org.ProductDescription = strings.TrimSpace(*req.ProductDescription)
+		value := strings.TrimSpace(*req.ProductDescription)
+		patch.ProductDescription = &value
 	}
 	if req.ICPNotes != nil {
-		org.ICPNotes = strings.TrimSpace(*req.ICPNotes)
+		value := strings.TrimSpace(*req.ICPNotes)
+		patch.ICPNotes = &value
 	}
 	if req.VoiceProfile != nil {
-		org.VoiceProfile = strings.TrimSpace(*req.VoiceProfile)
+		value := strings.TrimSpace(*req.VoiceProfile)
+		patch.VoiceProfile = &value
 	}
-	if req.InboxAgentEnabled != nil {
-		org.InboxAgentEnabled = *req.InboxAgentEnabled
-	}
-	if req.AssistantSharedHistory != nil {
-		org.AssistantSharedHistory = *req.AssistantSharedHistory
+	if req.AILanguage != nil {
+		code := strings.ToLower(strings.TrimSpace(*req.AILanguage))
+		if code != "" && models.MailLanguageNames[code] == "" {
+			return nil, errx.New(errx.BadRequest, "Choose a supported AI language or leave it empty for automatic language selection.")
+		}
+		patch.AILanguage = &code
 	}
 	if req.Timezone != nil {
 		zone := strings.TrimSpace(*req.Timezone)
 		if zone != "" && !tz.Valid(zone) {
 			return nil, errx.ErrTimezone
 		}
-		org.Timezone = zone
+		patch.Timezone = &zone
 	}
 
-	org.UpdatedAt = time.Now()
-
-	if err := s.orgRepo.Update(ctx, org); err != nil {
+	org, err := s.orgRepo.Update(ctx, orgID, &patch)
+	if err != nil {
 		errs.CaptureException(err)
 		return nil, errx.New(errx.Internal, "failed to update organization")
 	}
 
+	if org == nil {
+		return nil, errx.ErrNotFound
+	}
 	return org, nil
 }
 

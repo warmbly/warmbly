@@ -63,7 +63,69 @@ func (h *Handler) AdminPutStoreConnection(c *gin.Context) {
 		return
 	}
 	h.auditStoreConnection(c, "store_connection_saved", map[string]any{
-		"api_url": out.APIURL, "mode": out.Mode, "api_key_changed": in.APIKey != "", "webhook_secret_changed": in.WebhookSecret != "",
+		"method": "api_key", "api_url": out.APIURL, "mode": out.Mode, "api_key_changed": in.APIKey != "",
+		"webhook_secret_changed": in.WebhookSecret != "", "webhook": webhookStatus(out),
+	})
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, out)
+}
+
+func webhookStatus(v *store.ConnectionView) string {
+	if v == nil || v.Webhook == nil {
+		return ""
+	}
+	return v.Webhook.Status
+}
+
+// AdminStartStoreConnect is POST /admin/store/connection/connect: opens a GraphKit connect session and returns the page to send the browser to.
+func (h *Handler) AdminStartStoreConnect(c *gin.Context) {
+	adminID := middleware.GetAdminUserID(c)
+	if adminID == nil {
+		errx.JSON(c, errx.ErrUnauthorized)
+		return
+	}
+	if !h.storeConnectionReady(c) {
+		return
+	}
+	var in store.ConnectStartInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		errx.JSON(c, errx.InvalidBody(err))
+		return
+	}
+	// GraphKit returns the browser, and the approval code, only to the admin panel that asked.
+	out, err := h.StoreService.StartConnect(c.Request.Context(), in, c.GetHeader("Origin"), *adminID)
+	if err != nil {
+		storeError(c, err)
+		return
+	}
+	h.auditStoreConnection(c, "store_connection_connect_started", map[string]any{"mode": out.Mode, "connect_session": out.ConnectSession})
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, out)
+}
+
+// AdminCompleteStoreConnect is POST /admin/store/connection/connect/complete: exchanges GraphKit's approval for a key, saves it and registers the webhook.
+func (h *Handler) AdminCompleteStoreConnect(c *gin.Context) {
+	adminID := middleware.GetAdminUserID(c)
+	if adminID == nil {
+		errx.JSON(c, errx.ErrUnauthorized)
+		return
+	}
+	if !h.storeConnectionReady(c) {
+		return
+	}
+	var in store.ConnectCompleteInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		errx.JSON(c, errx.InvalidBody(err))
+		return
+	}
+	out, err := h.StoreService.CompleteConnect(c.Request.Context(), in, *adminID)
+	if err != nil {
+		storeError(c, err)
+		return
+	}
+	h.auditStoreConnection(c, "store_connection_saved", map[string]any{
+		"method": "connect", "api_url": out.APIURL, "mode": out.Mode, "api_key_changed": true, "webhook": webhookStatus(out),
+		"connect_session": in.ConnectSession,
 	})
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, out)

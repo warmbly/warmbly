@@ -60,7 +60,7 @@ export function StatCard({
     }[accent];
     const inner = (
         <>
-            <div className="text-[10px] uppercase tracking-[0.14em] font-medium opacity-75 truncate">{label}</div>
+            <div className="text-[10px] uppercase tracking-[0.14em] font-medium opacity-75 wrap-anywhere">{label}</div>
             <div className="text-[18px] font-semibold tabular-nums mt-0.5">{value.toLocaleString()}</div>
         </>
     );

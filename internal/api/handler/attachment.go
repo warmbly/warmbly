@@ -144,7 +144,11 @@ func (h *Handler) UploadCampaignAttachment(c *gin.Context) {
 	}
 	validated, err := attachmenttype.Validate(filename, body)
 	if err != nil {
-		errx.JSON(c, errx.NewWithIdentifier(errx.BadRequest, "invalid_attachment", "Use a supported attachment with matching content and filename: PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, PNG, JPEG, GIF, WebP or ZIP. See the campaign attachment format limits."))
+		message := "Use a supported attachment with matching content and filename: PDF, DOCX, XLSX, PPTX, CSV, TSV, TXT, PNG, JPEG, GIF, WebP or ZIP. See the campaign attachment format limits."
+		if strings.EqualFold(path.Ext(filename), ".pdf") {
+			message = "Warmbly couldn't read this PDF. Export an unencrypted copy using PDF 1.4 (Acrobat 5) compatibility, then try again."
+		}
+		errx.JSON(c, errx.NewWithIdentifier(errx.BadRequest, "invalid_attachment", message))
 		return
 	}
 	mimeType := validated.MIME

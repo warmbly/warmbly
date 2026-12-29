@@ -14,6 +14,7 @@ import { shortDate as day, storeMailboxEnded } from "@/lib/buy/purchased";
 import { signInCsv, spacedCode, totpAt } from "@/lib/buy/signIn";
 import { cn } from "@/lib/utils";
 import CopyButton from "./CopyButton";
+import { MailboxRateNote } from "./MailboxRenewals";
 import { PressButton } from "./Press";
 import StorePaused from "./StorePaused";
 import { useCancelAtPeriodEnd, usePurchasedMailbox, useStorePausedStatus } from "./usePurchasedMailbox";
@@ -316,6 +317,7 @@ function Billing({ m }: { m: StoreMailbox }) {
                 <div className="text-[12.5px] text-slate-900">
                     <span className="font-medium">{fmtMonthly(m.monthly_micros)}</span>
                     <span className="text-slate-500">{ends ? ` · Ends ${ends}` : paid ? ` · Paid through ${paid}` : ""}</span>
+                    <MailboxRateNote mailbox={m} />
                 </div>
                 {!ends && !paused && (
                     <PressButton

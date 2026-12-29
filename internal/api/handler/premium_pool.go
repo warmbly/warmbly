@@ -36,6 +36,17 @@ func (h *Handler) GetPremiumPool(c *gin.Context) {
 		errx.JSON(c, xerr)
 		return
 	}
+	respondPremiumPoolStatus(c, st)
+}
+
+func respondPremiumPoolStatus(c *gin.Context, st *models.PremiumPoolStatus) {
+	// Older dashboards always price extra blocks and render every size as a mailbox count.
+	if c.Query("catalog") != "2" && st.Available {
+		st.Available, st.Purchasable = false, false
+		st.Reason = "Reload Billing to see the current Premium pool prices."
+		st.Sizes = []models.PremiumPoolSizeOffer{}
+		st.Block, st.BlockCents = models.PremiumPoolLegacyBlock, models.PremiumPoolLegacyBlockCents
+	}
 	c.JSON(http.StatusOK, st)
 }
 
@@ -59,7 +70,8 @@ func (h *Handler) PreviewPremiumPool(c *gin.Context) {
 }
 
 type setPremiumPoolRequest struct {
-	Size *int `json:"size" binding:"required"`
+	Size                *int   `json:"size" binding:"required"`
+	ExpectedChargeCents *int64 `json:"expected_charge_cents"`
 }
 
 // SetPremiumPool changes the workspace's Premium pool size and charges for it.
@@ -73,13 +85,13 @@ func (h *Handler) SetPremiumPool(c *gin.Context) {
 		errx.JSON(c, errx.NewWithIdentifier(errx.BadRequest, "premium_pool_invalid_size", "size is required."))
 		return
 	}
-	st, xerr := h.PremiumPoolService.SetSize(c.Request.Context(), orgID, *req.Size)
+	st, xerr := h.PremiumPoolService.SetSize(c.Request.Context(), orgID, *req.Size, req.ExpectedChargeCents)
 	if xerr != nil {
 		errx.JSON(c, xerr)
 		return
 	}
 	h.auditOrg(c, models.AuditActionUpdate, models.AuditEntitySubscription, nil, map[string]string{"premium_pool_size": strconv.Itoa(*req.Size)}, nil)
-	c.JSON(http.StatusOK, st)
+	respondPremiumPoolStatus(c, st)
 }
 
 type setPremiumPoolPreferenceRequest struct {

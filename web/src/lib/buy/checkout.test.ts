@@ -39,7 +39,7 @@ describe("checkout summary", () => {
         expect(shortfallLine(short, visa)).toBe("Your balance is short by $3.00. Add $10 and the order goes through at once, leaving $7.00 on your balance. Charged to Visa •••• 4242.");
         expect(shortfallLine(short, null)).toMatch(/Stripe takes your card on its own secure page/);
         expect(payLabel({ metered: true, due: 3_000_000, add: short.add })).toBe("Add $10 and pay");
-        expect(autoReloadLine({ kind: "offer", amount: plan.autoReload!.amount })).toBe("Keep my balance topped up · adds $10.00 (+3% processing fee) when it won't cover next month's mailboxes");
+        expect(autoReloadLine({ kind: "offer", amount: plan.autoReload!.amount, threshold: plan.autoReload!.threshold })).toBe("Keep my balance topped up · add at least $10.00 when my added funds fall below $3.00 (+3% processing fee).");
         expect(autoReloadLine({ kind: "on", amount: 10_000_000, threshold: 3_000_000 })).toBe("Balance tops up by $10.00 (+3% processing fee) when it falls below $3.00");
         // Rounding the card charge up to a preset leaves the difference on the balance.
         const rounded = withTopUp(plan, 100_000_000, 3_000_000);

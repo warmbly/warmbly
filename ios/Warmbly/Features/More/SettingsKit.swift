@@ -7,12 +7,31 @@ import SwiftUI
 
 /// Pages pushed from the hub.
 enum SettingsDestination: Hashable {
-    case profile, notifications, security, billing, team, templates, activity
+    case profile, notifications, security, invitations
+    case billing, team, templates, activity, organization, crm
+    /// Workspace usage and limit-increase requests; not billing.
+    case limits
+
+    /// Your own account, open in every workspace and to a restricted member.
+    var isPersonal: Bool {
+        switch self {
+        case .profile, .notifications, .security, .invitations: true
+        default: false
+        }
+    }
+
+    /// Pages whose changes refresh the hub; Notifications isn't one, its count arrives as the server confirms it.
+    var changesHub: Bool {
+        switch self {
+        case .security, .invitations, .billing, .team, .templates, .profile: true
+        case .notifications, .activity, .organization, .crm, .limits: false
+        }
+    }
 }
 
 /// Browsers the hub opens over everything.
 enum SettingsCover: String, Identifiable {
-    case mailboxes, analytics, deals, tasks, meetings
+    case mailboxes, analytics, deals, tasks, meetings, tools, agency
 
     var id: String { rawValue }
 }
@@ -43,37 +62,79 @@ enum SettingsPalette {
     static let billing = WTheme.warning
     static let appearance = Color.dynamic(light: 0x3A3A40, dark: 0x5A5A62)
     static let server = Color.dynamic(light: 0x71717A, dark: 0x71717A)
+    static let invitations = Tone.amber.color
+    static let organization = Color.dynamic(light: 0x475569, dark: 0x94A3B8)
+    static let agency = Tone.indigo.color
 }
 
 // MARK: - Hub data
 
 /// Everything the hub shows at a glance; each part loads only when the
-/// member can see it, and a part that fails simply stays quiet.
+/// member can see it, and a part that fails simply stays quiet. A part the
+/// member can no longer see is cleared, and a workspace switch starts over.
+/// The member, workspace, sign-in and server one hub read belongs to.
+struct SettingsHubOwner: Equatable, Sendable {
+    let userID: String
+    let orgID: String?
+    let identity: Int
+    let origin: String
+
+    /// Nil while nobody is signed in; every hub read is bound to this, and a different answer discards it.
+    @MainActor
+    static func current(_ env: AppEnvironment) async -> SettingsHubOwner? {
+        guard env.session.phase != .loggedOut, let userID = env.session.user?.id else { return nil }
+        let orgID = env.session.currentOrgID
+        let identity = await env.api.identity
+        guard env.session.phase != .loggedOut, env.session.user?.id == userID, env.session.currentOrgID == orgID else { return nil }
+        return SettingsHubOwner(userID: userID, orgID: orgID, identity: identity, origin: APIClient.originKey())
+    }
+
+    /// The same account, sign-in and server, whatever the workspace.
+    func sameAccount(_ other: SettingsHubOwner?) -> Bool {
+        guard let other else { return false }
+        return userID == other.userID && identity == other.identity && origin == other.origin
+    }
+}
+
 @MainActor
 @Observable
 final class SettingsHubStore {
     private(set) var subscription: SubscriptionInfo?
     private(set) var trial: TrialInfo?
-    private(set) var unreadNotifications = 0
+    /// The server's unread notification total; nil while unknown, never a guess.
+    private(set) var unreadNotifications: Int?
+    private(set) var pendingInvitations = 0
     private(set) var twoFAEnabled: Bool?
     private(set) var passkeyCount: Int?
+    /// Connected mailboxes: the list's total, or the allowance's count without View campaigns.
     private(set) var mailboxCount: Int?
-    private(set) var warmingCount = 0
-    private(set) var issueCount = 0
+    /// The count is only the rows read (no server total, more pages).
+    private(set) var mailboxCountIsFloor = false
+    /// Warming among the first page; nil when the list wasn't read.
+    private(set) var warmingCount: Int?
+    /// More mailboxes exist than the first page, so `warmingCount` is a floor.
+    private(set) var warmingIsFloor = false
+    /// Workspace-wide warning plus error mailboxes from the dashboard summary; nil is unknown.
+    private(set) var issueCount: Int?
+    /// The last mailbox read failed; figures from an earlier read may still show.
+    private(set) var mailboxError = false
     private(set) var weekSent: [Double] = []
     private(set) var deals: CRMDealsSummary?
     private(set) var tasks: CRMTasksSummary?
     private(set) var meetings: CRMMeetingsSummary?
     private(set) var templateCount: Int?
     private(set) var hasLoaded = false
-    private var isLoading = false
-
-    struct Access {
-        var emails: Bool
-        var analytics: Bool
-        var crm: Bool
-        var campaigns: Bool
-    }
+    /// Bumped by `reset`, so a load still running for the last workspace lands nowhere.
+    private var generation = 0
+    private var loadingGeneration: Int?
+    /// A load asked for while one runs folds into one more pass with the newest access.
+    private var loadAgain = false
+    private var latestAccess: HubAccess?
+    /// Whose figures are on screen; a different account, sign-in or server clears the personal ones too.
+    private var owner: SettingsHubOwner?
+    /// Bumped by each server-confirmed count from the Notifications feed, so a hub read begun earlier cannot replace it.
+    private var unreadStamp = 0
+    private var lastSignal: Int?
 
     var weekSentTotal: Int { Int(weekSent.reduce(0, +)) }
 
@@ -86,50 +147,206 @@ final class SettingsHubStore {
         return days <= 0 ? "Ends today" : days == 1 ? "1 day left" : "\(days) days left"
     }
 
+    /// What the Billing row says, by the view Billing opens with: a plan or trial only for a workspace its owner pays Warmbly for.
+    func billingValue(_ access: HubAccess, _ session: SessionStore) -> String? {
+        switch access.billingKind {
+        case .full: trialLabel ?? (hasLoaded ? planName() : nil)
+        case .partner: session.partnerManaged.map { $0.paused ? "Paused" : "Via \($0.brand)" }
+        case .balance: session.currentAgency == nil ? "Balance" : "Via agency"
+        case .off, .denied: nil
+        }
+    }
+
+    /// The caption over the Billing cell: "Plan" only where a plan is shown.
+    func billingCaption(_ access: HubAccess) -> String {
+        access.billingKind == .full ? "Plan" : "Billing"
+    }
+
     /// Factors protecting the account beyond its password.
     var securityFactors: Int { (twoFAEnabled == true ? 1 : 0) + ((passkeyCount ?? 0) > 0 ? 1 : 0) }
 
-    func load(_ api: APIClient, access: Access) async {
-        guard !isLoading else { return }
-        isLoading = true
-        defer { isLoading = false }
+    /// Forgets the account's own figures as well, for another member, sign-in or server.
+    private func resetPersonal() {
+        unreadNotifications = nil
+        pendingInvitations = 0
+        twoFAEnabled = nil
+        passkeyCount = nil
+        lastSignal = nil
+        unreadStamp += 1
+    }
 
-        async let sub: SubscriptionInfo? = try? api.get("subscription")
-        async let tr: TrialInfo? = try? api.get("subscription/trial")
+    /// Takes the server's unread count the Notifications feed just confirmed, for this account, sign-in and server only.
+    func applyUnreadSignal(_ reading: NotificationUnreadSignal.Reading?, env: AppEnvironment) {
+        guard let reading, reading.serial != lastSignal else { return }
+        let scope = reading.scope
+        guard env.session.phase != .loggedOut, env.session.user?.id == scope.userID,
+              scope.origin == APIClient.originKey() else { return }
+        // Only once the hub knows whose it is, and only for exactly that sign-in; an earlier one's reading never lands.
+        guard let owner, owner.userID == scope.userID, owner.identity == scope.identity, owner.origin == scope.origin else { return }
+        lastSignal = reading.serial
+        unreadStamp += 1
+        withAnimation(.snappy) { unreadNotifications = reading.unread }
+    }
+
+    /// Forgets the workspace's figures; the account's own stay.
+    func reset() {
+        generation += 1
+        loadingGeneration = nil
+        loadAgain = false
+        subscription = nil
+        trial = nil
+        mailboxCount = nil
+        mailboxCountIsFloor = false
+        warmingCount = nil
+        warmingIsFloor = false
+        issueCount = nil
+        mailboxError = false
+        weekSent = []
+        deals = nil
+        tasks = nil
+        meetings = nil
+        templateCount = nil
+        hasLoaded = false
+    }
+
+    /// Reads everything visible now; a load requested mid-run folds into one more pass with the newest access.
+    func load(_ env: AppEnvironment) async {
+        // Billing-on is revalidated with the hub (at most every five minutes); a changed answer changes `HubAccess`.
+        Task { await env.session.refreshServerBilling() }
+        latestAccess = HubAccess(env)
+        if loadingGeneration == generation {
+            loadAgain = true
+            return
+        }
+        let request = generation
+        loadingGeneration = request
+        defer { if loadingGeneration == request { loadingGeneration = nil } }
+        repeat {
+            loadAgain = false
+            guard let access = latestAccess else { return }
+            guard let current = await SettingsHubOwner.current(env), request == generation else { return }
+            if owner != current {
+                // Another account, sign-in or server starts over; another workspace keeps only your own figures.
+                if !current.sameAccount(owner) { resetPersonal() }
+                if !current.sameAccount(owner) || owner?.orgID != current.orgID { clearWorkspace() }
+                owner = current
+            }
+            await read(env.api, access: access, owner: current, request: request, env: env)
+        } while loadAgain && request == generation
+    }
+
+    /// The workspace's figures, without starting a new generation (the caller holds the current one).
+    private func clearWorkspace() {
+        subscription = nil
+        trial = nil
+        mailboxCount = nil
+        mailboxCountIsFloor = false
+        warmingCount = nil
+        warmingIsFloor = false
+        issueCount = nil
+        mailboxError = false
+        weekSent = []
+        deals = nil
+        tasks = nil
+        meetings = nil
+        templateCount = nil
+        hasLoaded = false
+    }
+
+    private func read(_ api: APIClient, access: HubAccess, owner: SettingsHubOwner, request: Int, env: AppEnvironment) async {
+        let stamp = unreadStamp
+        // Personal reads go to every member; workspace reads only where the member's roles reach.
         async let feed: MoreNotificationFeed? = try? api.get("auth/me/notifications", query: ["limit": "1", "unread": "1"])
+        async let invites: PersonalInvitationList? = try? api.get("invitations")
         async let twoFA: MoreTwoFAStatus? = try? api.get("auth/2fa/status")
         async let keys: [PasskeyCredential]? = try? api.get("auth/passkey/credentials")
-        async let accounts: ListResponse<EmailAccount>? = access.emails ? try? api.get("emails", query: ["limit": "200"]) : nil
-        async let statuses: ListResponse<AccountAnalytics>? = access.analytics ? try? api.get("analytics/accounts") : nil
+        // The plan and trial are read only where the hub names them (`BillingContext.showsPlan`).
+        let planShown = access.billingKind == .full
+        async let sub: SubscriptionInfo? = planShown ? try? api.get("subscription") : nil
+        async let tr: TrialInfo? = planShown ? try? api.get("subscription/trial") : nil
+        // The list needs View campaigns (else the allowance gives the count); health uses the workspace summary, not 200 rows.
+        async let accounts: ListResponse<EmailAccount>? = access.mailboxList ? try? api.get("emails", query: ["limit": "200"]) : nil
+        async let allowance: MailboxAllowance? = access.emails && !access.mailboxList ? try? api.get("emails/allowance") : nil
         async let dash: DashboardAnalytics? = access.analytics ? try? api.get("analytics/dashboard", query: ["period": "7d"]) : nil
         async let dealSummary: CRMDealsSummary? = access.crm ? try? api.post("crm/deals/summary", body: CRMDealSearchBody()) : nil
         async let taskSummary: CRMTasksSummary? = access.crm ? try? api.post("crm/tasks/summary", body: CRMTaskSearchBody()) : nil
         async let meetingSummary: CRMMeetingsSummary? = access.crm ? try? api.get("meetings/summary") : nil
         async let templates: CRMPage<EmailTemplate>? = access.campaigns ? try? api.get("templates") : nil
 
-        let (subValue, trialValue, feedValue, twoFAValue, keysValue) = await (sub, tr, feed, twoFA, keys)
-        let (accountPage, statusPage, dashValue) = await (accounts, statuses, dash)
+        let (feedValue, inviteValue, twoFAValue, keysValue) = await (feed, invites, twoFA, keys)
+        let (subValue, trialValue, accountPage, allowanceValue, dashValue) = await (sub, tr, accounts, allowance, dash)
         let (dealValue, taskValue, meetingValue, templatePage) = await (dealSummary, taskSummary, meetingSummary, templates)
+        guard request == generation else { return }
+        // Answers for another member, workspace, sign-in or server land nowhere.
+        guard await SettingsHubOwner.current(env) == owner, request == generation, self.owner == owner else { return }
 
         withAnimation(.snappy) {
-            subscription = subValue ?? subscription
-            trial = trialValue ?? trial
-            if let feedValue { unreadNotifications = feedValue.unread ?? 0 }
+            // The server's count, or unknown when it did not say; a count the feed confirmed since this read began stands.
+            if let feedValue, stamp == unreadStamp {
+                unreadNotifications = feedValue.unread.map { max(0, $0) }
+            }
+            if let inviteValue { pendingInvitations = inviteValue.data.filter { !$0.isExpired }.count }
             if let twoFAValue { twoFAEnabled = twoFAValue.enabled ?? false }
             if let keysValue { passkeyCount = keysValue.count }
-            if let accountPage {
-                mailboxCount = (accountPage.pagination?.total).map(Int.init) ?? accountPage.data.count
-                warmingCount = accountPage.data.filter(\.isWarmingActive).count
-                if let statusPage {
-                    let ids = Set(accountPage.data.map(\.id))
-                    issueCount = statusPage.data.filter { ids.contains($0.id) && $0.health?.hasIssue == true }.count
+            if planShown {
+                subscription = subValue ?? subscription
+                trial = trialValue ?? trial
+            } else {
+                subscription = nil
+                trial = nil
+            }
+            if !access.emails {
+                mailboxCount = nil
+                mailboxCountIsFloor = false
+                warmingCount = nil
+                warmingIsFloor = false
+                issueCount = nil
+                mailboxError = false
+            } else {
+                if access.mailboxList {
+                    if let accountPage {
+                        let more = accountPage.pagination?.nextCursor != nil || accountPage.pagination?.hasMore == true
+                        let total = (accountPage.pagination?.total).map(Int.init)
+                        mailboxCount = total ?? accountPage.data.count
+                        mailboxCountIsFloor = total == nil && more
+                        warmingCount = accountPage.data.filter(\.isWarmingActive).count
+                        warmingIsFloor = more
+                        mailboxError = false
+                    } else {
+                        mailboxError = true
+                    }
+                } else {
+                    warmingCount = nil
+                    warmingIsFloor = false
+                    mailboxCountIsFloor = false
+                    if let allowanceValue, let used = allowanceValue.used {
+                        mailboxCount = used
+                        mailboxError = false
+                    } else {
+                        mailboxError = true
+                    }
+                }
+                // A failed read keeps the earlier figure; a workspace or role change resets it first.
+                if !access.analytics {
+                    issueCount = nil
+                } else if let dashValue {
+                    let health = dashValue.accountHealth
+                    issueCount = health?.totalAccounts == nil
+                        ? nil
+                        : (health?.warningAccounts ?? 0) + (health?.errorAccounts ?? 0)
                 }
             }
-            if let dashValue { weekSent = Self.lastWeek(dashValue.dailyTrend ?? []) }
-            deals = dealValue ?? deals
-            tasks = taskValue ?? tasks
-            meetings = meetingValue ?? meetings
-            if let templatePage {
+            if !access.analytics {
+                weekSent = []
+            } else if let dashValue {
+                weekSent = Self.lastWeek(dashValue.dailyTrend ?? [])
+            }
+            deals = access.crm ? dealValue ?? deals : nil
+            tasks = access.crm ? taskValue ?? tasks : nil
+            meetings = access.crm ? meetingValue ?? meetings : nil
+            if !access.campaigns {
+                templateCount = nil
+            } else if let templatePage {
                 templateCount = (templatePage.pagination?.total).map(Int.init) ?? templatePage.items.count
             }
             hasLoaded = true

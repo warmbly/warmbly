@@ -12,6 +12,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Link, Navigate, useNavigate, useParams } from "@tanstack/react-router";
 import {
     AlertTriangleIcon,
+    ArrowLeftIcon,
     ArrowRightIcon,
     BlocksIcon,
     BotIcon,
@@ -26,6 +27,8 @@ import {
     WrenchIcon,
 } from "lucide-react";
 
+import GraphKitWorkspaceCard from "@/components/app/social/GraphKitWorkspaceCard";
+import { useGraphKitConnection } from "@/lib/api/hooks/app/social/useGraphKitConnection";
 import { Page, PageTopbar, TopbarAction } from "@/components/layout/Page";
 import { useSearchParams } from "@/hooks/useSearchParams";
 import ScrollStrip from "@/components/ui/scroll-strip";
@@ -150,7 +153,20 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
 
     const builtins = React.useMemo(() => catalog.map(builtinItem), [catalog]);
     const communityItems = React.useMemo(() => community.map(communityItem), [community]);
-    const allItems = React.useMemo(() => [...builtins, ...communityItems], [builtins, communityItems]);
+    const graphKit = useGraphKitConnection();
+    const graphKitConnected = graphKit.isEnabled ? graphKit.data && (!!graphKit.data.workspace_id || !!graphKit.data.social_workspace_name) : false;
+    const socialPaused = graphKit.isEnabled && (graphKit.data?.social_paused || (!!graphKit.data?.social_workspace_name && !graphKit.data.social_only));
+    const graphKitUnknown = graphKit.isEnabled && graphKitConnected === undefined;
+    const graphKitItem = React.useMemo<StoreItem>(() => ({
+        kind: "graphkit", key: "graphkit", name: "GraphKit", category: "ai",
+        tagline: socialPaused
+            ? graphKit.canManageMailboxes
+                ? "Social access is paused. Check access in Social accounts."
+                : "Social access is paused. Ask a member with Manage mailboxes to check access."
+            : "Use social accounts, mailboxes and campaigns in both apps. Give your agents access to both workspaces.",
+        connected: graphKitConnected,
+    }), [graphKitConnected, socialPaused, graphKit.canManageMailboxes]);
+    const allItems = React.useMemo(() => [graphKitItem, ...builtins, ...communityItems], [graphKitItem, builtins, communityItems]);
 
     const counts = React.useMemo(() => {
         const m: Partial<Record<string, number>> = {};
@@ -183,7 +199,7 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
     }, [wantsConnect, route, catalogQuery.isPending, connectionsQuery.isPending, entryByProvider, connByProvider, searchParams, setSearchParams]);
 
     const isConnected = React.useCallback(
-        (item: StoreItem) => (item.kind === "builtin" ? !!connByProvider[item.entry.provider] : item.app.installed),
+        (item: StoreItem) => item.kind === "graphkit" ? item.connected === true : item.kind === "builtin" ? !!connByProvider[item.entry.provider] : item.app.installed,
         [connByProvider],
     );
     const connectedCount = React.useMemo(() => allItems.filter(isConnected).length, [allItems, isConnected]);
@@ -205,7 +221,7 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
 
     // The card's own button: connect or manage a built-in in place, open a community app's page.
     function actOnItem(item: StoreItem) {
-        if (item.kind === "community") {
+        if (item.kind !== "builtin") {
             openItem(item);
             return;
         }
@@ -232,6 +248,27 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
     let content: React.ReactNode;
     if (catalogQuery.isPending) {
         content = <GridSkeleton />;
+    } else if (route.kind === "builtin" && route.provider === "graphkit") {
+        content = (
+            <div className="grid max-w-2xl gap-5">
+                <Link to={STORE_BASE} className="inline-flex min-h-8 items-center gap-1 justify-self-start text-[12px] text-slate-500 transition-colors hover:text-slate-900">
+                    <ArrowLeftIcon aria-hidden className="size-3.5" />
+                    Integrations
+                </Link>
+                <ViewHeader title="GraphKit" description={!graphKit.canManageMailboxes
+                    ? "Ask a member with Manage mailboxes and Manage billing to set up or restore social accounts and mailboxes."
+                    : graphKit.isEnabled && graphKit.data?.social_workspace_name
+                        ? "Manage your separate social connection in Social accounts. You can change it without affecting campaigns or mailboxes."
+                        : "Connect once to work across both apps. You can disconnect in Settings → Security → Authorized apps."} />
+                <GraphKitWorkspaceCard />
+                {graphKit.canManageMailboxes && (
+                    <div className="flex flex-wrap gap-4 text-[13px] font-medium text-sky-700">
+                        <Link to="/app/settings/social" className="hover:underline">Social accounts</Link>
+                        <Link to="/app/emails" className="hover:underline">Mailboxes</Link>
+                    </div>
+                )}
+            </div>
+        );
     } else if (route.kind === "builtin") {
         const entry = entryByProvider[route.provider];
         content = !entry ? (
@@ -276,13 +313,13 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
                 isConnected={isConnected}
                 cardProps={cardProps}
                 header={<ViewHeader title="Connected" description="Everything this workspace uses. Open one to manage it." />}
-                empty={
+                empty={graphKitUnknown ? <></> : (
                     <EmptyNote
                         title="Nothing connected yet"
                         body="Start with a CRM or a Slack alert. Most connect in one click."
                         action={{ label: "Discover integrations", onClick: () => go(STORE_BASE) }}
                     />
-                }
+                )}
             />
         );
     } else if (route.kind === "community") {
@@ -337,9 +374,10 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
                     </div>
                 )}
 
-                {recommendations.length > 0 && (
+                {(graphKitConnected === false || recommendations.length > 0) && (
                     <Section title="Recommended for you" description="For the gaps in what this workspace has connected.">
                         <CardGrid>
+                            {graphKitConnected === false && <AppCard {...cardProps(graphKitItem)} />}
                             {recommendations.map((it) => (
                                 <AppCard key={it.key} {...cardProps(it)} />
                             ))}
@@ -386,7 +424,7 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
             items: [
                 { key: "home", label: "Discover", to: STORE_BASE, icon: CompassIcon },
                 { key: "all", label: "All apps", to: `${STORE_BASE}/all`, icon: LayoutGridIcon, count: allItems.length },
-                { key: "connected", label: "Connected", to: `${STORE_BASE}/connected`, icon: PlugIcon, count: connectedCount },
+                { key: "connected", label: "Connected", to: `${STORE_BASE}/connected`, icon: PlugIcon, count: graphKitUnknown ? undefined : connectedCount },
             ],
         },
         {
@@ -469,6 +507,14 @@ function IntegrationsStore({ route, routeKey }: { route: Route; routeKey: string
                             transition={{ duration: 0.16, ease: "easeOut" }}
                             className="w-full max-w-[1400px] px-4 md:px-8 py-6 flex flex-col gap-8"
                         >
+                            {graphKitUnknown && (route.kind === "home" || route.kind === "connected" || route.kind === "all" || (route.kind === "category" && route.category === "ai")) && (
+                                graphKit.isError ? (
+                                    <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px] text-slate-700">
+                                        Couldn’t check your GraphKit connection.
+                                        <button type="button" className="min-h-8 font-medium text-sky-700 hover:underline" onClick={() => void graphKit.refetch()}>Try again</button>
+                                    </div>
+                                ) : <p role="status" className="text-[13px] text-slate-600">Checking your GraphKit connection…</p>
+                            )}
                             {content}
                         </motion.div>
                     </AnimatePresence>

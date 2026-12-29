@@ -23,7 +23,7 @@ func TestOAuthStartRejectsUntrustedReturnOrigin(t *testing.T) {
 		{"https://second.example.com/path", true},
 		{"https://second.example.com", false},
 	} {
-		if _, xerr := svc.OAuthStart(context.Background(), uuid.NewString(), &org, models.InboxProviderGoogle, "", tt.web, tt.origin); xerr != errx.ErrEmailOnboardReturnOrigin {
+		if _, xerr := svc.OAuthStart(context.Background(), uuid.NewString(), &org, models.InboxProviderGoogle, "", tt.web, tt.origin, 0); xerr != errx.ErrEmailOnboardReturnOrigin {
 			t.Fatalf("untrusted return origin should fail before storing state, got %v", xerr)
 		}
 	}

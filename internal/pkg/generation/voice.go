@@ -1,11 +1,34 @@
 package generation
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/warmlint"
 )
+
+type WorkspaceReader interface {
+	GetByID(context.Context, uuid.UUID) (*models.Organization, error)
+}
+
+func WorkspaceVoice(ctx context.Context, orgs WorkspaceReader, id uuid.UUID) VoiceContext {
+	if orgs != nil {
+		if org, err := orgs.GetByID(ctx, id); err == nil && org != nil {
+			return VoiceContext{Language: org.AILanguage, VoiceProfile: org.VoiceProfile, ProductDescription: org.ProductDescription, ICPNotes: org.ICPNotes}
+		}
+	}
+	return VoiceContext{}
+}
+
+func LanguageRules(code string) string {
+	if language := models.MailLanguageNames[code]; language != "" {
+		return "\n\nWrite human-readable text in " + language + " by default. Follow explicit language requests and preserve the original language when editing. Keep exact output tokens, tool names, JSON keys, identifiers, quotes and merge variables unchanged."
+	}
+	return ""
+}
 
 // humanWritingSystemPrompt encodes concrete, researched human-writing rules so
 // output reads like a real person typed it fast — NOT the vague "be human".
@@ -84,6 +107,7 @@ SELF-CHECK before returning: is it about the prospect's business rather than the
 // rules. All fields are optional; empty ones are omitted. Populated from the
 // org settings added in M4 (product_description, icp_notes, voice_profile).
 type VoiceContext struct {
+	Language string
 	// Tone is a caller-supplied one-liner (e.g. the writing assistant's tone
 	// field) layered on top of the humanizer rules.
 	Tone string
@@ -141,6 +165,7 @@ func BuildVoiceRules(vc VoiceContext) string {
 	var b strings.Builder
 	b.WriteString(humanWritingSystemPrompt)
 	b.WriteString(deliverabilityRules)
+	b.WriteString(LanguageRules(vc.Language))
 
 	if p := strings.TrimSpace(vc.ProductDescription); p != "" {
 		fmt.Fprintf(&b, "\n\nWHAT THE SENDER SELLS (background so you know how they can help; use only the part that matters to this prospect, in one sentence at most, never a feature list): %s", p)
@@ -195,6 +220,7 @@ func BuildComposeRules(vc VoiceContext) string {
 	var b strings.Builder
 	b.WriteString(composeRules)
 	b.WriteString(deliverabilityRules)
+	b.WriteString(LanguageRules(vc.Language))
 	if p := strings.TrimSpace(vc.ProductDescription); p != "" {
 		fmt.Fprintf(&b, "\n\nWHAT THE USER SELLS (context only, mention it plainly and only when relevant): %s", p)
 	}
@@ -282,6 +308,7 @@ func BuildEditRules(vc VoiceContext) string {
 	var b strings.Builder
 	b.WriteString(editRules)
 	b.WriteString(deliverabilityRules)
+	b.WriteString(LanguageRules(vc.Language))
 	if p := strings.TrimSpace(vc.ProductDescription); p != "" {
 		fmt.Fprintf(&b, "\n\nWHAT THE USER SELLS (background only, never a reason to add a pitch the passage did not have): %s", p)
 	}
@@ -318,6 +345,7 @@ func BuildAgentVoiceRules(vc VoiceContext) string {
 	var b strings.Builder
 	b.WriteString(agentVoiceHeader)
 	b.WriteString(deliverabilityRules)
+	b.WriteString(LanguageRules(vc.Language))
 	if p := strings.TrimSpace(vc.ProductDescription); p != "" {
 		fmt.Fprintf(&b, "\n\nWHAT THE USER SELLS (context only, do not pitch unless relevant): %s", p)
 	}
@@ -364,6 +392,7 @@ func BuildInlineSnippetRules(vc VoiceContext) string {
 	var b strings.Builder
 	b.WriteString(inlineSnippetRules)
 	b.WriteString(deliverabilityRules)
+	b.WriteString(LanguageRules(vc.Language))
 	if p := strings.TrimSpace(vc.ProductDescription); p != "" {
 		fmt.Fprintf(&b, "\n\nWHAT THE USER SELLS (context only, mention it plainly and only when relevant): %s", p)
 	}
@@ -385,7 +414,11 @@ func BuildInlineSnippetRules(vc VoiceContext) string {
 func BuildReplyRules(vc VoiceContext) string {
 	var b strings.Builder
 	b.WriteString(replyRules)
+	if vc.Language == "" {
+		b.WriteString("\n\nReply in the language of the latest incoming message unless the user asks for another language.")
+	}
 	b.WriteString(deliverabilityRules)
+	b.WriteString(LanguageRules(vc.Language))
 	if p := strings.TrimSpace(vc.ProductDescription); p != "" {
 		fmt.Fprintf(&b, "\n\nWHAT THE USER SELLS (context only, do not pitch unless relevant): %s", p)
 	}

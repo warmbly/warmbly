@@ -8,6 +8,8 @@ struct ContactRow: View {
     let contact: Contact
     var selecting = false
     var selected = false
+    /// The member's saved row layout; nil keeps the standard company and address line.
+    var details: [ContactRowDetail]? = nil
 
     @State private var flash = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -43,10 +45,23 @@ struct ContactRow: View {
                             .foregroundStyle(WTheme.inkTertiary)
                             .accessibilityLabel("Unsubscribed")
                     }
+                    if contact.email?.isEmpty == false {
+                        ContactVerificationBadge(state: contact.verification)
+                    }
                     Spacer(minLength: 8)
                     trailing
                 }
-                secondaryLine
+                if let details {
+                    if contact.hasName, let email = contact.email, !email.isEmpty {
+                        Text(email)
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(WTheme.inkSecondary)
+                            .lineLimit(1)
+                    }
+                    ContactRowDetailsLine(contact: contact, details: details)
+                } else {
+                    secondaryLine
+                }
                 if let categories = contact.categories, !categories.isEmpty {
                     chips(categories)
                         .padding(.top, 3)
@@ -167,7 +182,7 @@ struct ContactSection: Identifiable {
     let start: Int
     let contacts: [Contact]
 
-    static func build(_ contacts: [Contact], sort: ContactSort, now: Date = .now) -> [ContactSection] {
+    static func build(_ contacts: [Contact], sort: ContactSort?, now: Date = .now) -> [ContactSection] {
         var sections: [ContactSection] = []
         var current: (key: String, start: Int, rows: [Contact])?
         for (index, contact) in contacts.enumerated() {
@@ -187,11 +202,14 @@ struct ContactSection: Identifiable {
         return sections
     }
 
-    private static func heading(_ contact: Contact, sort: ContactSort, now: Date) -> String? {
-        switch sort {
+    private static func heading(_ contact: Contact, sort: ContactSort?, now: Date) -> String? {
+        guard let sort else { return nil }
+        return switch sort {
         case .firstName: letter(contact.firstName ?? contact.displayName)
         case .lastName: letter(contact.lastName ?? contact.displayName)
         case .email: letter(contact.email ?? "")
+        case .company: letter(contact.company ?? "")
+        case .phone, .mailHost: nil
         case .createdAt: contact.createdAt.map { period($0, now: now) }
         case .updatedAt: contact.updatedAt.map { period($0, now: now) }
         case .campaignCount: nil

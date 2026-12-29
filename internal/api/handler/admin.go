@@ -747,6 +747,13 @@ func (h *Handler) AdminListAdmins(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+// forgetCachedUser drops the account's cached /auth/me copy after an admin change, so the next read carries it.
+func (h *Handler) forgetCachedUser(c *gin.Context, userID uuid.UUID) {
+	if h.UserService != nil {
+		_ = h.UserService.ForgetUser(c.Request.Context(), userID)
+	}
+}
+
 // AdminGrantPermissions grants admin permissions to a user
 func (h *Handler) AdminGrantPermissions(c *gin.Context) {
 	adminID := middleware.GetAdminUserID(c)
@@ -772,6 +779,7 @@ func (h *Handler) AdminGrantPermissions(c *gin.Context) {
 		errx.JSON(c, xerr)
 		return
 	}
+	h.forgetCachedUser(c, userID)
 
 	c.JSON(http.StatusOK, gin.H{"message": "admin permissions granted successfully"})
 }
@@ -795,6 +803,7 @@ func (h *Handler) AdminRevokePermissions(c *gin.Context) {
 		errx.JSON(c, xerr)
 		return
 	}
+	h.forgetCachedUser(c, userID)
 
 	c.JSON(http.StatusOK, gin.H{"message": "admin permissions revoked successfully"})
 }

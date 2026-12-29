@@ -69,8 +69,11 @@ function jobState(job: MailboxImport): JobState {
             tone: "waiting",
         };
     }
-    const ok = c.connected + c.updated;
-    return { text: ok > 0 ? `${ok.toLocaleString()} connected` : "Done", tone: "done" };
+    const outcomes = [];
+    if (c.connected > 0) outcomes.push(`${c.connected.toLocaleString()} connected`);
+    if (c.updated > 0) outcomes.push(`${c.updated.toLocaleString()} updated`);
+    if (c.skipped > 0) outcomes.push(`${c.skipped.toLocaleString()} skipped`);
+    return { text: outcomes.join(" · ") || "Done", tone: c.connected || c.updated ? "done" : "muted" };
 }
 
 const TONE: Record<Tone, string> = {
@@ -185,7 +188,7 @@ function ImportEntry({ job, onOpen }: { job: MailboxImport; onOpen: () => void }
                             {importSourceName(job)} · {plural(job.total, "mailbox", "mailboxes")}
                         </span>
                     </span>
-                    <span className="mt-0.5 flex items-center gap-1.5 text-[11.5px]">
+                    <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11.5px]">
                         {st.tone === "working" || st.tone === "waiting" ? <Loader2Icon className="w-3 h-3 text-sky-600 animate-spin shrink-0" /> : null}
                         <span className={cn("tabular-nums", TONE[st.tone])}>{st.text}</span>
                         <span className="text-slate-400">· {timeAgo(job.created_at)}</span>

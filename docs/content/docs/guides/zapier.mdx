@@ -58,7 +58,7 @@ Facebook and Instagram Lead Ads, LinkedIn Lead Gen Forms and TikTok Lead Generat
 1. **Trigger:** *Facebook Lead Ads: New Lead* (or the LinkedIn or TikTok equivalent), picking the Page and form.
 2. **Action:** Warmbly *Create or Update Contact*. Map the form's email and name fields, put every other question into a custom field, and pick the labels. Then *Add to Campaign* with the campaign that follows up. Re-running the same lead updates the contact rather than duplicating it.
 
-Prefer to keep the mapping inside Warmbly? Use *Webhooks by Zapier: POST* to an [inbound webhook automation](/guides/automations/#lead-intake) instead, sending the lead as JSON. The automation's **Create or update contact** action maps the JSON keys onto contact fields with templates, and the same flow can tag, notify Slack and open a task.
+Prefer to keep the mapping inside Warmbly? Use *Webhooks by Zapier: POST* to an [inbound webhook automation](./automations.mdx#lead-intake) instead, sending the lead as JSON. The automation's **Create or update contact** action maps the JSON keys onto contact fields with templates, and the same flow can tag, notify Slack and open a task.
 
 The follow-up still runs through the campaign's mailboxes, so a burst of leads queues under each mailbox's daily cap and spacing rather than going out at once. Cold email tools do not ship a native Meta connector; this route is what their customers use too.
 
@@ -68,4 +68,4 @@ The follow-up still runs through the campaign's mailboxes, so a burst of leads q
 - **Adding a contact is idempotent by email.** Re-running Create or Update Contact with the same address updates the record and merges custom fields rather than duplicating.
 - If a connection stops working, reconnect in Zapier. Tokens refresh automatically; reconnecting re-runs consent.
 
-For lower-latency, event-driven delivery, use [webhooks](/guides/webhooks/) or the [developer websocket](/api/realtime/).
+For lower-latency, event-driven delivery, use [webhooks](./webhooks.mdx) or the [developer websocket](../api/realtime.mdx).

@@ -80,8 +80,15 @@ func recordsNoticeText(typ, name string, dr *graphkit.DomainRecords) (title, bod
 	if dr.Reminder > 0 {
 		title = "Reminder: " + name + " still needs " + n
 	}
+	// A subdomain's records are typed into its parent's zone, so they are named as that zone names them.
+	zone, label := name, ""
+	if parent := dr.Domain.ParentDomain; parent != nil && strings.HasSuffix(name, "."+*parent) {
+		zone, label = *parent, strings.TrimSuffix(name, "."+*parent)
+	}
 	var b strings.Builder
 	switch {
+	case label != "":
+		b.WriteString("Add these records for " + name + " in the DNS for " + zone + ":")
 	case p != nil:
 		b.WriteString("Add these records for " + name + " at " + p.Name + ", where its DNS is hosted:")
 	default:
@@ -89,15 +96,32 @@ func recordsNoticeText(typ, name string, dr *graphkit.DomainRecords) (title, bod
 	}
 	b.WriteString("\n")
 	for _, r := range missing {
-		b.WriteString("\n" + r.Type + "  " + r.Name)
+		b.WriteString("\n" + r.Type + "  " + zoneRecordName(r.Name, label))
 		if r.Priority != nil {
 			fmt.Fprintf(&b, "  (priority %d)", *r.Priority)
 		}
 		b.WriteString("\n" + r.Content + "\n")
 	}
-	b.WriteString("\n@ means " + name + " itself.")
+	if label != "" {
+		b.WriteString("\nNames are within " + zone + ", so " + label + " means " + name + ".")
+	} else {
+		b.WriteString("\n@ means " + name + " itself.")
+	}
 	if p != nil && p.HelpURL != nil {
 		b.WriteString(" " + p.Name + "'s guide: " + *p.HelpURL)
 	}
 	return title, b.String(), connect
+}
+
+// zoneRecordName is a record name as the parent's zone has it: "@" is the subdomain's label, anything else
+// sits under it. With no label the name is already the zone's.
+func zoneRecordName(name, label string) string {
+	switch {
+	case label == "":
+		return name
+	case name == "" || name == "@":
+		return label
+	default:
+		return name + "." + label
+	}
 }

@@ -823,6 +823,7 @@ func evaluateTampering(metrics *models.WarmupHealthMetrics, now time.Time) evalu
 	return evaluationDecision{State: models.WarmupHealthHealthy, Score: metrics.SpamPlacementRate}
 }
 
+// evaluateRateBands keeps the most severe finding of the three rates, the one checked first on a tie.
 func evaluateRateBands(metrics *models.WarmupHealthMetrics, now time.Time) evaluationDecision {
 	decision := evaluationDecision{
 		State: models.WarmupHealthHealthy,
@@ -834,7 +835,7 @@ func evaluateRateBands(metrics *models.WarmupHealthMetrics, now time.Time) evalu
 		switch {
 		case metrics.ComplaintRate >= complaintRateBlockPct:
 			until := now.Add(warmupBlockDuration)
-			return evaluationDecision{
+			decision = evaluationDecision{
 				State:        models.WarmupHealthBlocked,
 				BlockedUntil: &until,
 				Reason:       fmt.Sprintf("complaint rate %.2f%% exceeded block threshold over %d delivered", metrics.ComplaintRate, metrics.DeliveredLast30d),
@@ -842,7 +843,7 @@ func evaluateRateBands(metrics *models.WarmupHealthMetrics, now time.Time) evalu
 			}
 		case metrics.ComplaintRate >= complaintRateQuarantinePct:
 			until := now.Add(warmupQuarantineDuration)
-			return evaluationDecision{
+			decision = evaluationDecision{
 				State:        models.WarmupHealthQuarantined,
 				BlockedUntil: &until,
 				Reason:       fmt.Sprintf("complaint rate %.2f%% exceeded quarantine threshold", metrics.ComplaintRate),
@@ -862,20 +863,20 @@ func evaluateRateBands(metrics *models.WarmupHealthMetrics, now time.Time) evalu
 		switch {
 		case metrics.BounceRate >= bounceRateBlockPct:
 			until := now.Add(warmupBlockDuration)
-			return evaluationDecision{
+			decision = moreSevere(decision, evaluationDecision{
 				State:        models.WarmupHealthBlocked,
 				BlockedUntil: &until,
 				Reason:       fmt.Sprintf("bounce rate %.1f%% exceeded block threshold over %d delivered", metrics.BounceRate, metrics.DeliveredLast30d),
 				Score:        maxFloat(metrics.BounceRate, metrics.SpamPlacementRate),
-			}
+			})
 		case metrics.BounceRate >= bounceRateQuarantinePct:
 			until := now.Add(warmupQuarantineDuration)
-			return evaluationDecision{
+			decision = moreSevere(decision, evaluationDecision{
 				State:        models.WarmupHealthQuarantined,
 				BlockedUntil: &until,
 				Reason:       fmt.Sprintf("bounce rate %.1f%% exceeded quarantine threshold", metrics.BounceRate),
 				Score:        maxFloat(metrics.BounceRate, metrics.SpamPlacementRate),
-			}
+			})
 		}
 	}
 
@@ -887,20 +888,20 @@ func evaluateRateBands(metrics *models.WarmupHealthMetrics, now time.Time) evalu
 		switch {
 		case metrics.WarmupComplaintRate >= warmupComplaintBlockPct:
 			until := now.Add(warmupBlockDuration)
-			return evaluationDecision{
+			decision = moreSevere(decision, evaluationDecision{
 				State:        models.WarmupHealthBlocked,
 				BlockedUntil: &until,
 				Reason:       fmt.Sprintf("warmup user-complaint rate %.2f%% exceeded block threshold", metrics.WarmupComplaintRate),
 				Score:        maxFloat(metrics.WarmupComplaintRate*10, metrics.SpamPlacementRate),
-			}
+			})
 		case metrics.WarmupComplaintRate >= warmupComplaintQuarantinePct:
 			until := now.Add(warmupQuarantineDuration)
-			return evaluationDecision{
+			decision = moreSevere(decision, evaluationDecision{
 				State:        models.WarmupHealthQuarantined,
 				BlockedUntil: &until,
 				Reason:       fmt.Sprintf("warmup user-complaint rate %.2f%% exceeded quarantine threshold", metrics.WarmupComplaintRate),
 				Score:        maxFloat(metrics.WarmupComplaintRate*10, metrics.SpamPlacementRate),
-			}
+			})
 		case metrics.WarmupComplaintRate >= warmupComplaintWatchPct:
 			if decision.State == models.WarmupHealthHealthy {
 				decision = evaluationDecision{

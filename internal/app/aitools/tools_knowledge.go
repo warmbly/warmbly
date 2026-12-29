@@ -203,15 +203,17 @@ func describeAPI(_ context.Context, _ Invocation, args json.RawMessage) (string,
 	return jsonResult(cat.Describe(op))
 }
 
+type apiCall struct {
+	Method string          `json:"method"`
+	Path   string          `json:"path"`
+	Query  map[string]any  `json:"query"`
+	Body   json.RawMessage `json:"body"`
+}
+
 // callAPI runs one documented operation of the given kind through the caller's own API access.
 func callAPI(kind apicatalog.Kind) Handler {
 	return func(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
-		in, err := decodeArgs[struct {
-			Method string          `json:"method"`
-			Path   string          `json:"path"`
-			Query  map[string]any  `json:"query"`
-			Body   json.RawMessage `json:"body"`
-		}](args)
+		in, err := decodeArgs[apiCall](args)
 		if err != nil {
 			return "", err
 		}

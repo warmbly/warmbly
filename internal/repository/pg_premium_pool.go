@@ -195,11 +195,15 @@ func (r *premiumPoolRepository) Apply(ctx context.Context, admit, release []uuid
 		}
 	}
 	if len(admit) > 0 {
-		if _, err := tx.Exec(ctx, `UPDATE email_accounts SET warmup_top_admitted_at = NOW()
-			WHERE id = ANY($1::uuid[]) AND warmup_top_admitted_at IS NULL AND warmup_pool_type = 'premium'`, admit); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE warmup_pool_participants SET pool_id = $2 WHERE email_account_id = ANY($1::uuid[]) AND pool_id = $3`,
+		// Respect a Never preference saved after candidate selection.
+		if _, err := tx.Exec(ctx, `WITH admitted AS (
+			UPDATE email_accounts SET warmup_top_admitted_at = NOW()
+			 WHERE id = ANY($1::uuid[]) AND warmup_top_admitted_at IS NULL
+			   AND warmup_pool_type = 'premium' AND warmup_top_preference <> 'never'
+			 RETURNING id
+		)
+		UPDATE warmup_pool_participants SET pool_id = $2
+		 WHERE email_account_id IN (SELECT id FROM admitted) AND pool_id = $3`,
 			admit, models.WarmupPoolTopID, models.WarmupPoolPremiumID); err != nil {
 			return err
 		}

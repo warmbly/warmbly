@@ -9,5 +9,6 @@ export default async function getAuthorizeDetails(params: Record<string, string>
         method: "GET",
         url: `/oauth/authorize/details?${qs}`,
         authorization: true,
+        preserveJson: true,
     });
 }

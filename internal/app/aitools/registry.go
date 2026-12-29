@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/generation"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // Invocation is the identity + permission context a tool executes under. Tools
@@ -22,6 +23,11 @@ import (
 // caller) or API-key permission bits (developer / MCP caller) are enforced
 // before any handler runs.
 type Invocation struct {
+	Agent       string
+	Policy      models.AgentPolicy
+	Approved    bool
+	ToolSurface bool
+
 	OrgID    uuid.UUID
 	UserID   uuid.UUID
 	OrgPerms models.OrganizationPermission
@@ -35,6 +41,8 @@ type Invocation struct {
 	ActsForMember bool
 	// ViaOAuth marks an OAuth token, whose key edits are bounded by its member's role rather than by a calling key.
 	ViaOAuth bool
+	// GraphKitWorkspace is a live two-way workspace grant, verified by the OAuth handler.
+	GraphKitWorkspace bool
 	// FreshAuthed marks a member session that confirmed the account holder within the reauth window.
 	FreshAuthed bool
 	// ViaDashboardSession marks a person signed in to the dashboard, set only by that path; the
@@ -77,9 +85,13 @@ type Tool struct {
 	JWTOnly bool
 	// AlwaysAsk keeps the tool out of workspace "always allow" policies: it starts sending, or changes who has access.
 	AlwaysAsk bool
+	// DirectWrite is bound to the signed-in member, never to an unattended agent.
+	DirectWrite func(context.Context, Invocation, json.RawMessage) bool
 	// KeyOnly offers the tool to API-key and OAuth callers only: its arguments carry a secret,
 	// and the dashboard and Slack agents keep and show the arguments of every call.
 	KeyOnly bool
+	// Personal excludes unattended runs, agency keys and recursive connections.
+	Personal bool
 	// FreshAuth holds a member to the same recent confirmation the tool's REST route requires.
 	FreshAuth bool
 	// NeedsAPI marks a tool that calls the public API through Invocation.API.
@@ -102,6 +114,9 @@ func (t Tool) run(ctx context.Context, inv Invocation, args json.RawMessage) (st
 // allowed reports whether the invocation's permissions grant this tool. A zero
 // required-permission means "no extra gate" (still runs as the user).
 func (t Tool) allowed(inv Invocation) bool {
+	if t.Personal && !inv.personal() {
+		return false
+	}
 	if t.NeedsAPI && inv.API == nil {
 		return false
 	}
@@ -130,9 +145,11 @@ type DynamicToolSource interface {
 // Registry holds the tool set. It is built once at startup with the service
 // dependencies bound into each handler, then queried per invocation.
 type Registry struct {
-	tools   map[string]Tool
-	order   []string
-	dynamic []DynamicToolSource
+	Autonomy *repository.AgentAutonomyRepository
+	skills   SkillLookup
+	tools    map[string]Tool
+	order    []string
+	dynamic  []DynamicToolSource
 }
 
 // NewRegistry returns an empty registry.
@@ -183,14 +200,19 @@ func (r *Registry) ToolDefs(ctx context.Context, inv Invocation) []generation.To
 	defs := make([]generation.ToolDef, 0, len(permitted))
 	for _, t := range permitted {
 		t := t // capture
+		var direct func(context.Context, json.RawMessage) bool
+		if t.DirectWrite != nil && inv.ViaDashboardSession && !inv.IsAPIKey {
+			direct = func(ctx context.Context, args json.RawMessage) bool { return t.DirectWrite(ctx, inv, args) }
+		}
 		defs = append(defs, generation.ToolDef{
 			Name:        t.Name,
 			Description: t.Description,
 			InputSchema: t.InputSchema,
 			Risk:        t.Risk,
 			Deferred:    !CoreTools[t.Name],
+			DirectWrite: direct,
 			Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
-				return t.run(ctx, inv, args)
+				return r.run(ctx, inv, t, args)
 			},
 		})
 	}
@@ -206,6 +228,8 @@ func (r *Registry) ToolDefs(ctx context.Context, inv Invocation) []generation.To
 // CoreTools are always in front of the model; every other tool is found
 // through tool search, so the request stays small however large the registry grows.
 var CoreTools = map[string]bool{
+	"workspace_context": true, "get_agent_permissions": true,
+	"get_graphkit_connection": true, "find_graphkit_tools": true, "call_graphkit_tool": true,
 	"search_contacts": true, "get_contact": true,
 	"list_campaigns": true, "get_campaign": true, "get_campaign_stats": true, "get_dashboard_analytics": true,
 	"list_mailboxes": true, "get_mailbox": true,
@@ -258,7 +282,7 @@ func (r *Registry) bindNamed(inv Invocation, gate bool, names ...string) []gener
 			InputSchema: t.InputSchema,
 			Risk:        t.Risk,
 			Handler: func(ctx context.Context, args json.RawMessage) (string, error) {
-				return t.run(ctx, inv, args)
+				return r.run(ctx, inv, t, args)
 			},
 		})
 	}
@@ -299,5 +323,5 @@ func (r *Registry) Call(ctx context.Context, inv Invocation, name string, args j
 	if !t.allowed(inv) {
 		return "", ErrToolForbidden
 	}
-	return t.run(ctx, inv, args)
+	return r.run(ctx, inv, t, args)
 }

@@ -145,12 +145,8 @@ export default function DangerSettingsPage() {
                         body="Take this workspace out of its agency. It goes back to its own plan, and the agency's staff lose the access the agency gave them."
                         cta="Leave agency…"
                         onClick={askLeaveAgency}
-                        disabled={!access.isOwner || agency.can_leave === false}
-                        disabledReason={
-                            !access.isOwner
-                                ? "Only the workspace owner can take it out of its agency."
-                                : "You own the agency too. Remove this workspace under Agency > Settings > Clients instead."
-                        }
+                        disabled={!access.isOwner}
+                        disabledReason="Only the workspace owner can take it out of its agency."
                     />
                 </Section>
             )}

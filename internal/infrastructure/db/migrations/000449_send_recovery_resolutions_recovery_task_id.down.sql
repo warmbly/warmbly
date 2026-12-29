@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS public.send_recovery_resolutions_recovery_task_id_idx;

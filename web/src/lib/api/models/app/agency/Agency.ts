@@ -39,6 +39,8 @@ export interface Agency {
     role?: AgencyRole;
     client_count: number;
     has_billing: boolean;
+    /** False until the agency has a plan in force on an instance that bills agencies; clients need one. */
+    can_add_clients?: boolean;
     /** A plan the agency holds without a subscription, while it is in force; `plan` is then that plan. */
     granted?: { plan_id: string; until?: string };
     /** The agency's own billing period while its subscription is in force. */

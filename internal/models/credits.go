@@ -65,13 +65,14 @@ func CreditMetaFrom(ctx context.Context) CreditMeta {
 // Balances move only inside row-locked repository transactions backstopped by
 // CHECK constraints, so neither pool can go negative under concurrency.
 type CreditLedger struct {
-	OrgID          uuid.UUID
-	Monthly        Micro
-	Purchased      Micro
-	MonthResetAt   time.Time
-	TotalPurchased Micro
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	OrgID                   uuid.UUID
+	Monthly                 Micro
+	Purchased               Micro
+	MonthResetAt            time.Time
+	TotalPurchased          Micro
+	MailboxRenewalDebitedAt *time.Time
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
 }
 
 // Total is the spendable balance across both pools.
@@ -147,15 +148,16 @@ type AISpendSettings struct {
 	MemberLimitWeekly  *Micro    `json:"-"`
 	MemberLimitMonthly *Micro    `json:"-"`
 
-	LowBalanceThreshold   Micro      `json:"-"`
-	LowBalanceNotifiedAt  *time.Time `json:"-"`
-	BalanceOutNotifiedAt  *time.Time `json:"-"`
-	AutoReloadEnabled     bool       `json:"-"`
-	AutoReloadThreshold   Micro      `json:"-"`
-	AutoReloadAmount      Micro      `json:"-"`
-	AutoReloadMonthlyMax  Micro      `json:"-"`
-	AutoReloadFailureCode string     `json:"-"`
-	AutoReloadFailedAt    *time.Time `json:"-"`
+	LowBalanceThreshold    Micro      `json:"-"`
+	LowBalanceNotifiedAt   *time.Time `json:"-"`
+	BalanceOutNotifiedAt   *time.Time `json:"-"`
+	AutoReloadEnabled      bool       `json:"-"`
+	AutoReloadForMailboxes bool       `json:"-"`
+	AutoReloadThreshold    Micro      `json:"-"`
+	AutoReloadAmount       Micro      `json:"-"`
+	AutoReloadMonthlyMax   Micro      `json:"-"`
+	AutoReloadFailureCode  string     `json:"-"`
+	AutoReloadFailedAt     *time.Time `json:"-"`
 	// AIOverageEnabled lets AI spend money the workspace added once the plan's allowance is used up.
 	AIOverageEnabled bool `json:"-"`
 	// AIOverageMonthlyLimit is the most AI may take from added money per calendar month (UTC); nil is no cap.

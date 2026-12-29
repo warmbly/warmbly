@@ -430,41 +430,6 @@ struct OutlineButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - Web handoff
-
-/// Points at the web dashboard for work that needs a big screen (sequence
-/// editing, sender assignment, advanced tuning). Informational, not a link:
-/// there is deliberately no in-app browser for editing flows.
-struct WebHandoffBanner: View {
-    let text: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 11) {
-            Image(systemName: "macbook")
-                .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(WTheme.ink)
-                .frame(width: 30, height: 30)
-                .background(WTheme.fill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Best on a big screen")
-                    .font(.footnote.weight(.semibold))
-                Text(text)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(12)
-        .background(WTheme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                .foregroundStyle(WTheme.hairlineStrong)
-        )
-    }
-}
-
 // MARK: - Press feedback
 
 /// Gentle press-down scale for tappable cards and rows.

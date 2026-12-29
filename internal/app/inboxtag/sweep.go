@@ -431,7 +431,7 @@ func (w *followUpWalk) evaluate(ctx context.Context, st repository.ThreadFollowU
 		LastKind:       st.LastKind,
 	}, w.now)
 
-	if err := w.s.categories.SyncExclusiveLabels(ctx, w.orgID, st.ThreadID, FollowUpLabels, want); err != nil {
+	if err := w.s.categories.SyncExclusiveLabels(ctx, w.orgID, st, FollowUpLabels, want); err != nil {
 		return err
 	}
 	w.seen[st.ThreadID] = true

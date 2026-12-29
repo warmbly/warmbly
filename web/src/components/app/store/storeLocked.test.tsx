@@ -119,15 +119,15 @@ describe("AddAccountMenu", () => {
 describe("StoreLocked", () => {
     it("walks an instance admin through connecting GraphKit", () => {
         render(<StoreLocked status={{ ...base, can_configure: true, configure_url: "https://admin.example.test/setup#integrations" }} />);
-        expect(screen.getByText("This instance isn't set up for it yet. To buy domains and mailboxes, add a GraphKit API key.")).toBeInTheDocument();
-        expect(screen.getByRole("link", { name: /Add GraphKit API key/ })).toHaveAttribute("href", "https://admin.example.test/setup#integrations");
+        expect(screen.getByText("This instance isn't set up for it yet. To buy domains and mailboxes, connect it to GraphKit.")).toBeInTheDocument();
+        expect(screen.getByRole("link", { name: /Connect GraphKit/ })).toHaveAttribute("href", "https://admin.example.test/setup#integrations");
         expect(within(screen.getByRole("list", { name: "Setup steps" })).getAllByRole("listitem")).toHaveLength(3);
         expect(screen.queryByText(/Ask your instance operator/)).not.toBeInTheDocument();
     });
 
     it("shows the steps without a button when the admin panel's address is unknown", () => {
         render(<StoreLocked status={{ ...base, can_configure: true }} />);
-        expect(screen.queryByRole("link", { name: /Add GraphKit API key/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole("link", { name: /Connect GraphKit/ })).not.toBeInTheDocument();
         expect(screen.getByText(/admin panel's Setup and health page/)).toBeInTheDocument();
         expect(within(screen.getByRole("list", { name: "Setup steps" })).getAllByRole("listitem")).toHaveLength(3);
     });
@@ -136,7 +136,7 @@ describe("StoreLocked", () => {
         const writeText = vi.fn().mockResolvedValue(undefined);
         Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
         render(<StoreLocked status={base} />);
-        expect(screen.getByText("Ask your instance operator to add a GraphKit API key")).toBeInTheDocument();
+        expect(screen.getByText("Ask your instance operator to connect GraphKit")).toBeInTheDocument();
         expect(screen.queryByRole("list", { name: "Setup steps" })).not.toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: /Copy message/ }));
         await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining(STORE_SETUP_DOCS)));

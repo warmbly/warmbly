@@ -11,6 +11,7 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -126,9 +127,14 @@ func (s *Service) Create(ctx context.Context, orgID, userID uuid.UUID, r io.Read
 	return imp, nil
 }
 
+// errDraftChanged refuses a guarded write to a draft another write has moved on.
+var errDraftChanged = errx.NewWithIdentifier(errx.Conflict, "contact_import_draft_changed",
+	"this import changed since you last loaded it; reload it before saving or starting")
+
 // SaveDraft keeps a draft's in-progress mapping and options, so leaving the
-// page or reloading it resumes the import where it was. Checked on start, not here.
-func (s *Service) SaveDraft(ctx context.Context, orgID, id uuid.UUID, opts *models.ContactImportCommit) (*models.ContactImport, *errx.Error) {
+// page or reloading it resumes the import where it was. Checked on start, not
+// here. With expected set, only a draft still at that revision is written.
+func (s *Service) SaveDraft(ctx context.Context, orgID, id uuid.UUID, opts *models.ContactImportCommit, expected *time.Time) (*models.ContactImport, *errx.Error) {
 	if len(opts.Mapping) > maxDraftMapping {
 		return nil, errx.New(errx.BadRequest, "too many column mappings")
 	}
@@ -136,20 +142,24 @@ func (s *Service) SaveDraft(ctx context.Context, orgID, id uuid.UUID, opts *mode
 	if err != nil {
 		return nil, errx.InternalError()
 	}
-	saved, err := s.repo.SaveDraft(ctx, orgID, id, raw)
+	saved, err := s.repo.SaveDraft(ctx, orgID, id, raw, expected)
 	if err != nil {
 		return nil, errx.InternalError()
 	}
-	if !saved {
-		imp, xerr := s.Get(ctx, orgID, id)
-		if xerr != nil {
-			return nil, xerr
-		}
-		if imp.Status != models.ContactImportDraft {
-			return nil, errx.New(errx.Conflict, "this import has already started")
-		}
+	if saved != nil {
+		return saved, nil
 	}
-	return s.Get(ctx, orgID, id)
+	imp, xerr := s.Get(ctx, orgID, id)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if imp.Status != models.ContactImportDraft {
+		return nil, errx.New(errx.Conflict, "this import has already started")
+	}
+	if expected != nil {
+		return nil, errDraftChanged
+	}
+	return imp, nil
 }
 
 // maxDraftMapping bounds a saved draft mapping; a file has far fewer columns.
@@ -223,8 +233,10 @@ func (s *Service) Analyze(ctx context.Context, orgID, userID, id uuid.UUID, req 
 
 // Start queues a draft with its options; started reports whether this call
 // did. Starting one that has already started returns it unchanged, so a
-// retried request is harmless.
-func (s *Service) Start(ctx context.Context, orgID, userID, id uuid.UUID, opts *models.ContactImportCommit) (imp *models.ContactImport, started bool, xerr *errx.Error) {
+// retried request is harmless. With expected set, only a draft still at that
+// revision starts, and one already started answers as started only when it
+// runs these same options.
+func (s *Service) Start(ctx context.Context, orgID, userID, id uuid.UUID, opts *models.ContactImportCommit, expected *time.Time) (imp *models.ContactImport, started bool, xerr *errx.Error) {
 	imp, err := s.repo.Get(ctx, orgID, id)
 	if err != nil {
 		return nil, false, errx.InternalError()
@@ -234,10 +246,13 @@ func (s *Service) Start(ctx context.Context, orgID, userID, id uuid.UUID, opts *
 	}
 	switch imp.Status {
 	case models.ContactImportDraft:
+		if expected != nil && !imp.UpdatedAt.Equal(*expected) {
+			return nil, false, errDraftChanged
+		}
 	case models.ContactImportCancelled:
 		return nil, false, errx.New(errx.Conflict, "this import was cancelled; upload the file again")
 	default:
-		return imp, false, nil
+		return s.alreadyStarted(imp, opts, expected)
 	}
 	if xerr := s.contacts.ValidateImportOptions(ctx, userID.String(), orgID, opts); xerr != nil {
 		return nil, false, xerr
@@ -252,9 +267,26 @@ func (s *Service) Start(ctx context.Context, orgID, userID, id uuid.UUID, opts *
 	if err != nil {
 		return nil, false, errx.InternalError()
 	}
-	queued, err := s.repo.Queue(ctx, orgID, id, opts.HasHeader, columns, raw)
+	queued, err := s.repo.Queue(ctx, orgID, id, opts.HasHeader, columns, raw, expected)
+	if errors.Is(err, repository.ErrContactImportDraftChanged) {
+		return nil, false, errDraftChanged
+	}
 	if err != nil {
 		return nil, false, errx.InternalError()
+	}
+	if !queued && expected != nil {
+		// Someone else moved it between the read and the lock.
+		imp, xerr = s.Get(ctx, orgID, id)
+		if xerr != nil {
+			return nil, false, xerr
+		}
+		switch imp.Status {
+		case models.ContactImportDraft:
+			return nil, false, errDraftChanged
+		case models.ContactImportCancelled:
+			return nil, false, errx.New(errx.Conflict, "this import was cancelled; upload the file again")
+		}
+		return s.alreadyStarted(imp, opts, expected)
 	}
 	if queued {
 		if opts.HasHeader {
@@ -268,6 +300,22 @@ func (s *Service) Start(ctx context.Context, orgID, userID, id uuid.UUID, opts *
 	}
 	imp, xerr = s.Get(ctx, orgID, id)
 	return imp, queued && xerr == nil, xerr
+}
+
+// alreadyStarted answers a start for a non-draft import; a guarded caller hears it changed unless the run has exactly its options.
+func (s *Service) alreadyStarted(imp *models.ContactImport, opts *models.ContactImportCommit, expected *time.Time) (*models.ContactImport, bool, *errx.Error) {
+	if expected == nil {
+		return imp, false, nil
+	}
+	mine, err := json.Marshal(opts)
+	if err != nil {
+		return nil, false, errx.InternalError()
+	}
+	theirs, err := json.Marshal(imp.Options)
+	if err != nil || imp.Options == nil || !bytes.Equal(mine, theirs) {
+		return nil, false, errDraftChanged
+	}
+	return imp, false, nil
 }
 
 // Cancel stops an import. Rows already written stay written.

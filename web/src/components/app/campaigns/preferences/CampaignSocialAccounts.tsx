@@ -3,6 +3,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Avatar, StatusPill } from "@/components/app/social/parts";
 import ChannelMark from "@/components/app/social/ChannelMark";
 import { SocialSetupCard, SocialSetupLink } from "@/components/app/social/SocialSetup";
+import { invitesPaused } from "@/components/app/social/useAccountActions";
 import { useSocialAccounts, useSocialChannels } from "@/lib/api/hooks/app/social/useSocial";
 import type { SocialAccount, SocialChannel } from "@/lib/api/models/app/social/Social";
 import { CHANNELS, channelLabel } from "@/lib/social/channels";
@@ -56,6 +57,7 @@ export function SocialAccountsSection({ value, onChange, stepChannels = [] }: { 
                                         <span className="min-w-0 flex-1">
                                             <span className="block truncate text-[12.5px] font-medium text-slate-900">{a.display_name}</span>
                                             {(a.headline || a.username) && <span className="block truncate text-[11.5px] text-slate-500">{a.headline || a.username}</span>}
+                                            {invitesPaused(a) && <span className="block text-[11.5px] text-amber-800">{a.invite_pause}</span>}
                                         </span>
                                         <StatusPill status={a.status} className="shrink-0" />
                                     </label>

@@ -454,6 +454,8 @@ function useAreaMotion(target: number[][], repaint: () => void, reduced: boolean
     const run = React.useCallback(() => {
         cancelAnimationFrame(raf.current);
         const step = (now: number) => {
+            // A frame can land before the effect below sizes disp to the target; that effect starts the run again.
+            if (disp.current.length !== targetRef.current.length) return;
             let moving = false;
             if (revealT0.current > 0) {
                 const c = clamp01((now - revealT0.current) / 700);

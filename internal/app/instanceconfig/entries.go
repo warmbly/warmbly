@@ -175,7 +175,7 @@ var table = []Entry{
 	},
 	{
 		Key: "SEARCH_PROVIDER", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
-		Effect:     "Web search for the assistant, research and the lead finder: serper, searxng, ddgs, jina, brave, tavily or keenable, comma-separated to fall back in order. Empty runs without it.",
+		Effect:     "Web search for the assistant, research and the lead finder: serper, searxng, ddgs, jina, brave, tavily, keenable or firecrawl, comma-separated to fall back in order. Empty runs without it.",
 		DocsAnchor: docsAI,
 		Resolve:    envValue("SEARCH_PROVIDER"),
 	},
@@ -193,7 +193,7 @@ var table = []Entry{
 	},
 	{
 		Key: "WEB_READER", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
-		Effect:     "Reader services (crawl4ai, jina, ddgs, custom), tried in order, that fetch a page a site answered 401, 403, 406, 429 or 503 to. Used by the lead finder and fetch_url.",
+		Effect:     "Reader services (crawl4ai, jina, ddgs, firecrawl, custom), tried in order, that fetch a page a site answered 401, 403, 406, 429 or 503 to. Used by the lead finder and fetch_url.",
 		DocsAnchor: docsAI,
 		Resolve:    envValue("WEB_READER"),
 	},
@@ -202,6 +202,12 @@ var table = []Entry{
 		Effect:     "The Crawl4AI server the crawl4ai reader posts to.",
 		DocsAnchor: docsAI,
 		Resolve:    envValue("WEB_READER_CRAWL4AI_URL"),
+	},
+	{
+		Key: "WEB_READER_FIRECRAWL_URL", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "The Firecrawl endpoint the firecrawl reader posts to (defaults to https://api.firecrawl.dev).",
+		DocsAnchor: docsAI,
+		Resolve:    envValue("WEB_READER_FIRECRAWL_URL"),
 	},
 	{
 		Key: "WEB_READER_DDGS_URL", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
@@ -456,9 +462,21 @@ var table = []Entry{
 	},
 	{
 		Key: "AUTH_LOGIN_CODE", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
-		Effect:     "always emails a code on every login, new_device only on an unrecognised device, off never. A transport that does not deliver demotes always to new_device.",
+		Effect:     "always emails a code on every login, new_device only on an unrecognised device, off never. An account with TOTP on is asked for that code instead. A transport that does not deliver demotes always to new_device.",
 		DocsAnchor: docsSignIn, WhenUnset: SourceDerived,
 		Resolve: func(rt *Runtime) string { return policy(rt).LoginCode },
+	},
+	{
+		Key: "AUTH_EMAIL_SIGN_IN", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "true lets an emailed link or code sign someone in without a password. Off whenever the transport does not deliver or DISABLE_PASSWORD_LOGIN is on.",
+		DocsAnchor: docsSignIn, WhenUnset: SourceDerived,
+		Resolve: func(rt *Runtime) string { return yesNo(policy(rt).EmailSignIn) },
+	},
+	{
+		Key: "AUTH_SHOW_CODES", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "true shows emailed sign-in codes and links on the sign-in page. Honoured only with APP_ENV=dev and a localhost APP_URL.",
+		DocsAnchor: docsSignIn, WhenUnset: SourceDerived,
+		Resolve: func(rt *Runtime) string { return yesNo(policy(rt).ShowCodes) },
 	},
 	{
 		Key: "DISABLE_REGISTRATION", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
@@ -485,10 +503,16 @@ var table = []Entry{
 		Resolve: func(rt *Runtime) string { return yesNo(policy(rt).SSOAutoProvision) },
 	},
 	{
-		Key: "AUTH_IP_RATE_LIMIT", Group: GroupAuth, RuntimeChangeable: ChangePerRequest,
+		Key: "AUTH_IP_RATE_LIMIT", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
 		Effect:     "Unauthenticated auth requests allowed per IP per 15 minutes.",
 		DocsAnchor: docsSignIn,
 		Resolve:    envOr("AUTH_IP_RATE_LIMIT", "60"),
+	},
+	{
+		Key: "AGENT_SIGN_IN_IP_RATE_LIMIT", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Agent sign-ins one IP may start per hour.",
+		DocsAnchor: docsSignIn,
+		Resolve:    envOr("AGENT_SIGN_IN_IP_RATE_LIMIT", "20"),
 	},
 	{
 		Key: "WEBAUTHN_RP_ID", Group: GroupAuth, RuntimeChangeable: ChangeBootOnly,
@@ -684,6 +708,24 @@ var table = []Entry{
 		Resolve:    envValue("CREDENTIALS_ENCRYPTION_READ_KEYS"),
 	},
 	{
+		Key: "MAILBOX_CREDENTIALS_SEALING", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Choose instance or organization keys for storing mailbox credentials. Personal mailboxes use the instance key.",
+		DocsAnchor: docsEncryption, WhenUnset: SourceDefault,
+		Resolve: envOr("MAILBOX_CREDENTIALS_SEALING", "instance"),
+	},
+	{
+		Key: "MAILBOX_CREDENTIALS_BINDING", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Use on to bind credentials to each mailbox and field. Use unbind to convert them back before a rollback.",
+		DocsAnchor: docsEncryption, WhenUnset: SourceDefault,
+		Resolve: envOr("MAILBOX_CREDENTIALS_BINDING", "off"),
+	},
+	{
+		Key: "MAILBOX_CREDENTIALS_DELIVERY", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Use sealed to protect every mailbox assignment and token refresh on the event bus after upgrading all workers and consumers. Inherit follows the storage setting.",
+		DocsAnchor: docsEncryption, WhenUnset: SourceDefault,
+		Resolve: envOr("MAILBOX_CREDENTIALS_DELIVERY", "inherit"),
+	},
+	{
 		Key: "KMS_PROVIDER", Group: GroupEncryption, RuntimeChangeable: ChangeBootOnly,
 		Effect:     "local wraps organization keys with the master key below; aws wraps them with AWS KMS; brokered holds no key material and asks this instance to unwrap, which is what a node off this machine should run.",
 		DocsAnchor: docsEncryption,
@@ -722,8 +764,14 @@ var table = []Entry{
 
 	// Storage.
 	{
+		Key: "MESSAGE_BODY_STORE", Group: GroupStorage, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "auto copies inbox originals and switches new writes to Postgres when rollback supports both stores. blob pauses copying and keeps new writes in file storage. postgres requires compatible readers.",
+		DocsAnchor: docsStorage,
+		Resolve:    func(*Runtime) string { return config.MessageBodyStore() },
+	},
+	{
 		Key: "BLOB_PROVIDER", Group: GroupStorage, RuntimeChangeable: ChangeBootOnly,
-		Effect:     "filesystem stores email bodies, attachments and avatars on disk; s3 stores them in any S3-compatible bucket; brokered holds no bucket credential and asks this instance to sign each operation, which is what a node off this machine should run.",
+		Effect:     "filesystem keeps attachments, avatars and file-backed messages on disk. s3 uses a shared bucket. brokered lets remote nodes request signed operations without a bucket credential.",
 		DocsAnchor: docsStorage,
 		Resolve:    func(*Runtime) string { return config.BlobProvider() },
 	},

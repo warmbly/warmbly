@@ -51,12 +51,8 @@ func (r *capRepo) GetRotationReplay(context.Context, uuid.UUID, string, time.Dur
 }
 
 func (r *capRepo) RevokeGrantByPreviousRefresh(context.Context, uuid.UUID, string) ([]models.OAuthRevokedGrant, error) {
-	return nil, nil
-}
-
-func (r *capRepo) RevokeGrant(_ context.Context, id uuid.UUID, _ models.OAuthGrantRevokeReason) (*models.OAuthRevokedGrant, error) {
 	r.revoked = true
-	return &models.OAuthRevokedGrant{ID: id}, nil
+	return []models.OAuthRevokedGrant{{ID: r.grant.ID}}, nil
 }
 
 const capRedirect = "https://app.example/callback"

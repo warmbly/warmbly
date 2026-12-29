@@ -19,10 +19,11 @@ var errGmailIMAPCannot = errors.New("gmail imap: the folder this action needs is
 // errGmailIMAPNotFound is a Message-ID no searched folder holds.
 var errGmailIMAPNotFound = errors.New("gmail imap: message not found")
 
-// gmailIMAPAction is the recipient-side engagement a Google mailbox performs over IMAP.
+// gmailIMAPAction is a warmup action a Google mailbox performs over IMAP.
 func gmailIMAPAction(act string) bool {
 	switch act {
-	case models.WarmupActionRescueFromSpam, models.WarmupActionMarkRead, models.WarmupActionMarkImportant, models.WarmupActionStar:
+	case models.WarmupActionRescueFromSpam, models.WarmupActionMarkRead, models.WarmupActionMarkImportant, models.WarmupActionStar,
+		models.WarmupActionFile, models.WarmupActionDelete:
 		return true
 	}
 	return false
@@ -112,10 +113,10 @@ func (w *WorkerService) runGmailIMAPEngagement(ctx context.Context, mail *wmail.
 
 // gmailEngagement is one leg's view of a Gmail mailbox over IMAP.
 type gmailEngagement struct {
-	s                             wmail.GmailIMAPSession
-	id                            string
-	junk, all, important          string
-	placement, folder, filingDest string
+	s                                     wmail.GmailIMAPSession
+	id                                    string
+	junk, all, important, trash, sentMail string
+	placement, folder, filingDest         string
 	// at is where the message was last found, so a leg's later actions skip the search.
 	at struct {
 		folder string
@@ -130,7 +131,8 @@ func newGmailEngagement(s wmail.GmailIMAPSession, boxes []models.Mailbox, action
 		}
 		return ""
 	}
-	e := &gmailEngagement{s: s, id: action.RFCMessageID, junk: name(goimap.MailboxAttrJunk), all: name(goimap.MailboxAttrAll), important: name(goimap.MailboxAttrImportant)}
+	e := &gmailEngagement{s: s, id: action.RFCMessageID, junk: name(goimap.MailboxAttrJunk), all: name(goimap.MailboxAttrAll), important: name(goimap.MailboxAttrImportant),
+		trash: name(goimap.MailboxAttrTrash), sentMail: name(goimap.MailboxAttrSent)}
 	e.placement, e.folder = warmupFiling(action)
 	// Where a rescued message goes: the end state the API's RescueFromSpam leaves.
 	switch e.placement {
@@ -145,8 +147,13 @@ func newGmailEngagement(s wmail.GmailIMAPSession, boxes []models.Mailbox, action
 }
 
 func (e *gmailEngagement) do(ctx context.Context, act string, rescue *string) error {
-	if act == models.WarmupActionRescueFromSpam {
+	switch act {
+	case models.WarmupActionRescueFromSpam:
 		return e.rescue(ctx, rescue)
+	case models.WarmupActionFile:
+		return e.file(ctx)
+	case models.WarmupActionDelete:
+		return e.moveToTrash(ctx)
 	}
 	folder, uid, err := e.locate(ctx)
 	if err != nil {
@@ -229,4 +236,121 @@ func (e *gmailEngagement) locate(ctx context.Context) (string, uint32, error) {
 		}
 	}
 	return "", 0, errGmailIMAPNotFound
+}
+
+// file moves the recipient's copy out of the inbox to where the mailbox's placement files warmup.
+func (e *gmailEngagement) file(ctx context.Context) error {
+	if e.placement == models.WarmupPlacementInbox {
+		return nil
+	}
+	if e.filingDest == "" || e.all == "" {
+		return errGmailIMAPCannot
+	}
+	uid, err := e.s.FindUIDInFolder(ctx, "INBOX", e.id)
+	if err != nil {
+		return err
+	}
+	if uid != 0 {
+		moved, err := e.s.MoveToFolder(ctx, "INBOX", e.filingDest, uid)
+		if err != nil {
+			return err
+		}
+		if !moved {
+			return errGmailIMAPCannot
+		}
+		e.at.folder, e.at.uid = "", 0
+		return nil
+	}
+	// The sender's copy is filed by the API, which can take it out of Sent; IMAP cannot remove that label.
+	if e.sentMail == "" {
+		return errGmailIMAPCannot
+	}
+	if uid, err := e.s.FindUIDInFolder(ctx, e.sentMail, e.id); err != nil {
+		return err
+	} else if uid != 0 {
+		return errGmailIMAPCannot
+	}
+	if uid, err := e.s.FindUIDInFolder(ctx, e.all, e.id); err != nil {
+		return err
+	} else if uid != 0 {
+		return nil
+	}
+	return errGmailIMAPNotFound
+}
+
+// moveToTrash trashes every visible copy; finding none hands the delete to the API, since a copy can move between the two searches.
+func (e *gmailEngagement) moveToTrash(ctx context.Context) error {
+	if e.trash == "" || e.all == "" || e.junk == "" {
+		return errGmailIMAPCannot
+	}
+	moved := false
+	for _, name := range []string{e.all, e.junk} {
+		uid, err := e.s.FindUIDInFolder(ctx, name, e.id)
+		if err != nil {
+			return err
+		}
+		if uid == 0 {
+			continue
+		}
+		ok, err := e.s.MoveToFolder(ctx, name, e.trash, uid)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errGmailIMAPCannot
+		}
+		moved = true
+	}
+	if !moved {
+		return errGmailIMAPCannot
+	}
+	e.at.folder, e.at.uid = "", 0
+	return nil
+}
+
+// gmailIMAPRemoval answers a removal check from All Mail, Spam and Trash, which between them hold every copy.
+func gmailIMAPRemoval(ctx context.Context, g *wmail.GmailIMAP, rfcMessageID string) (string, error) {
+	if g == nil || g.Refused() != "" {
+		return "", errGmailIMAPCannot
+	}
+	outcome := ""
+	err := g.With(ctx, func(s wmail.GmailIMAPSession) error {
+		boxes, err := s.AllFolders(ctx)
+		if err != nil {
+			return err
+		}
+		name := func(attr goimap.MailboxAttr) string {
+			if b := imap.FindSpecialUse(boxes, attr); b != nil {
+				return b.Name
+			}
+			return ""
+		}
+		all, junk, trash := name(goimap.MailboxAttrAll), name(goimap.MailboxAttrJunk), name(goimap.MailboxAttrTrash)
+		if all == "" || junk == "" || trash == "" {
+			return errGmailIMAPCannot
+		}
+		for _, box := range []string{all, junk} {
+			uid, err := s.FindUIDInFolder(ctx, box, rfcMessageID)
+			if err != nil {
+				return err
+			}
+			if uid != 0 {
+				outcome = models.WarmupRemovalPresent
+				return nil
+			}
+		}
+		uid, err := s.FindUIDInFolder(ctx, trash, rfcMessageID)
+		if err != nil {
+			return err
+		}
+		outcome = models.WarmupRemovalGone
+		if uid != 0 {
+			outcome = models.WarmupRemovalTrashed
+		}
+		return nil
+	})
+	if reason := gmailIMAPRefusal(err); reason != "" {
+		g.Refuse(reason)
+	}
+	return outcome, err
 }

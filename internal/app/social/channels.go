@@ -33,7 +33,7 @@ func (s *Service) catalog(ctx context.Context) []graphkit.SocialChannel {
 	}
 	if s.available() {
 		rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		p, err := s.api().Pricing(rctx)
+		p, err := s.Store.API().Pricing(rctx)
 		cancel()
 		if err == nil && p != nil && p.Social != nil && len(p.Social.Channels) > 0 {
 			s.mu.Lock()
@@ -69,9 +69,9 @@ func builtinCatalog() []graphkit.SocialChannel {
 	return out
 }
 
-func nonNil(v []string) []string {
+func nonNil[T any](v []T) []T {
 	if v == nil {
-		return []string{}
+		return []T{}
 	}
 	return v
 }

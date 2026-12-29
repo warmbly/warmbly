@@ -40,7 +40,7 @@ func RegisterPlacementTools(r *Registry, svc PlacementTests, auditSvc audit.Audi
 
 	r.Register(Tool{
 		Name:        "list_placement_tests",
-		Description: "List the workspace's inbox placement tests, newest first, with where each test's copies landed (primary inbox, Gmail tabs, spam, never arrived). Use this to answer whether copy is landing in the inbox before or during a campaign.",
+		Description: "List the workspace's inbox placement tests, newest first, with primary inbox, tabs, spam and unobserved counts. Managed tests report provider totals only after a full sample finishes.",
 		InputSchema: objectSchema(map[string]any{
 			"campaign_id": strProp("Only this campaign's tests (UUID)."),
 			"limit":       intProp("Maximum tests to return (default 10, max 50)."),
@@ -53,7 +53,7 @@ func RegisterPlacementTools(r *Registry, svc PlacementTests, auditSvc audit.Audi
 
 	r.Register(Tool{
 		Name:        "get_placement_test",
-		Description: "Read one inbox placement test in full: where every copy landed per mail provider, the content check of the tested copy, and for a tracking comparison the untracked and tracked halves side by side.",
+		Description: "Read provider results, the content check and any tracking comparison for one placement test. Managed tests withhold individual copies and incomplete results.",
 		InputSchema: objectSchema(map[string]any{
 			"test_id": strProp("The placement test's UUID."),
 		}, "test_id"),
@@ -68,6 +68,7 @@ func RegisterPlacementTools(r *Registry, svc PlacementTests, auditSvc audit.Audi
 		Description: "Start an inbox placement test: send a campaign step (or an ad-hoc subject and body) from one of the workspace's mailboxes to a panel of seed inboxes and report where each copy lands. " +
 			"Every copy is a real send counted against that mailbox's daily limit, so only run it when the user asked for a placement test. Results arrive over the next minutes; read them with get_placement_test.",
 		InputSchema: objectSchema(map[string]any{
+			"max_spend_micros":  intProp("Maximum paid placement budget in millionths of a dollar. Defaults to zero."),
 			"sender_account_id": strProp("The mailbox to send from (UUID)."),
 			"campaign_id":       strProp("Test this campaign's copy (UUID)."),
 			"sequence_id":       strProp("The campaign step to test (UUID); requires campaign_id."),
@@ -114,16 +115,17 @@ func RegisterPlacementTools(r *Registry, svc PlacementTests, auditSvc audit.Audi
 		Description: "Start a placement batch: run the same placement test from many of the workspace's mailboxes (a campaign's senders or the whole workspace, optionally sampled). " +
 			"Every copy is a real send counted against its mailbox's daily limit, and the backend starts a few senders at a time, so a large batch takes hours. Only run it when the user asked for a fleet-wide placement test.",
 		InputSchema: objectSchema(map[string]any{
-			"scope":          enumProp("Whose mailboxes to test: a campaign's senders or every mailbox in the workspace.", "campaign", "workspace"),
-			"campaign_id":    strProp("The campaign whose senders to test and, with sequence_id, whose copy to send (UUID)."),
-			"sequence_id":    strProp("The campaign step to test (UUID); requires campaign_id."),
-			"subject":        strProp("Subject of an ad-hoc template, when not testing a campaign step."),
-			"body_plain":     strProp("Plain-text body of an ad-hoc template."),
-			"sample":         enumProp("all (default), random (sample_count mailboxes), percent (sample_percent of them, spread across providers), per_domain or per_provider (sample_count each).", "all", "random", "percent", "per_domain", "per_provider"),
-			"sample_count":   intProp("Mailboxes for a random sample, or per group for per_domain and per_provider."),
-			"sample_percent": intProp("Share of mailboxes for a percent sample, 1 to 100."),
-			"panel":          enumProp("Which seed inboxes to test on (default instance).", "instance", "workspace", "cloud"),
-			"tracking":       enumProp("Open and click tracking on the copies (default campaign).", "campaign", "on", "off", "compare"),
+			"max_spend_micros": intProp("Maximum paid placement budget in millionths of a dollar. Defaults to zero."),
+			"scope":            enumProp("Whose mailboxes to test: a campaign's senders or every mailbox in the workspace.", "campaign", "workspace"),
+			"campaign_id":      strProp("The campaign whose senders to test and, with sequence_id, whose copy to send (UUID)."),
+			"sequence_id":      strProp("The campaign step to test (UUID); requires campaign_id."),
+			"subject":          strProp("Subject of an ad-hoc template, when not testing a campaign step."),
+			"body_plain":       strProp("Plain-text body of an ad-hoc template."),
+			"sample":           enumProp("all (default), random (sample_count mailboxes), percent (sample_percent of them, spread across providers), per_domain or per_provider (sample_count each).", "all", "random", "percent", "per_domain", "per_provider"),
+			"sample_count":     intProp("Mailboxes for a random sample, or per group for per_domain and per_provider."),
+			"sample_percent":   intProp("Share of mailboxes for a percent sample, 1 to 100."),
+			"panel":            enumProp("Which seed inboxes to test on (default instance).", "instance", "workspace", "cloud"),
+			"tracking":         enumProp("Open and click tracking on the copies (default campaign).", "campaign", "on", "off", "compare"),
 		}, "scope"),
 		Risk:            generation.RiskSend,
 		RequiredOrgPerm: models.PermSendCampaigns,
@@ -205,20 +207,21 @@ func (p placementTools) getBatch(ctx context.Context, inv Invocation, args json.
 func (p placementTools) runBatch(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
 	// An API key may be limited to some mailboxes, which this path cannot
 	// see; the REST endpoint applies that limit.
-	if inv.IsAPIKey {
+	if inv.IsAPIKey && !inv.GraphKitWorkspace && !(inv.ToolSurface && inv.Policy.Allows(inv.Agent, "placement")) {
 		return "", errors.New("start a placement batch with POST /placement/batches, which applies this key's mailbox limits")
 	}
 	in, err := decodeArgs[struct {
-		Scope         string `json:"scope"`
-		CampaignID    string `json:"campaign_id"`
-		SequenceID    string `json:"sequence_id"`
-		Subject       string `json:"subject"`
-		BodyPlain     string `json:"body_plain"`
-		Sample        string `json:"sample"`
-		SampleCount   int    `json:"sample_count"`
-		SamplePercent int    `json:"sample_percent"`
-		Panel         string `json:"panel"`
-		Tracking      string `json:"tracking"`
+		MaxSpend      models.Micro `json:"max_spend_micros"`
+		Scope         string       `json:"scope"`
+		CampaignID    string       `json:"campaign_id"`
+		SequenceID    string       `json:"sequence_id"`
+		Subject       string       `json:"subject"`
+		BodyPlain     string       `json:"body_plain"`
+		Sample        string       `json:"sample"`
+		SampleCount   int          `json:"sample_count"`
+		SamplePercent int          `json:"sample_percent"`
+		Panel         string       `json:"panel"`
+		Tracking      string       `json:"tracking"`
 	}](args)
 	if err != nil {
 		return "", err
@@ -249,6 +252,7 @@ func (p placementTools) runBatch(ctx context.Context, inv Invocation, args json.
 		userID = &u
 	}
 	batch, xerr := p.svc.CreateBatch(ctx, placement.BatchInput{
+		MaxSpend:   in.MaxSpend,
 		OrgID:      inv.OrgID,
 		UserID:     userID,
 		Scope:      scope,
@@ -286,6 +290,9 @@ func placementSummary(v placement.TestView) map[string]any {
 		"created_at":    v.CreatedAt,
 		"summary":       v.Summary,
 		"by_provider":   v.Families,
+	}
+	if v.ManagedIncomplete {
+		out["managed_incomplete"] = true
 	}
 	if v.CampaignID != nil {
 		out["campaign_id"] = v.CampaignID.String()
@@ -365,22 +372,26 @@ func (p placementTools) get(ctx context.Context, inv Invocation, args json.RawMe
 
 func (p placementTools) run(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
 	// Same reason as runBatch: the key's mailbox limits are applied by the REST endpoint.
-	if inv.IsAPIKey {
+	if inv.IsAPIKey && !inv.GraphKitWorkspace && !(inv.ToolSurface && inv.Policy.Allows(inv.Agent, "placement")) {
 		return "", errors.New("start a placement test with POST /placement/tests, which applies this key's mailbox limits")
 	}
 	in, err := decodeArgs[struct {
-		SenderAccountID string   `json:"sender_account_id"`
-		CampaignID      string   `json:"campaign_id"`
-		SequenceID      string   `json:"sequence_id"`
-		Subject         string   `json:"subject"`
-		BodyPlain       string   `json:"body_plain"`
-		Tracking        string   `json:"tracking"`
-		Panel           string   `json:"panel"`
-		Pace            string   `json:"pace"`
-		Families        []string `json:"families"`
+		MaxSpend        models.Micro `json:"max_spend_micros"`
+		SenderAccountID string       `json:"sender_account_id"`
+		CampaignID      string       `json:"campaign_id"`
+		SequenceID      string       `json:"sequence_id"`
+		Subject         string       `json:"subject"`
+		BodyPlain       string       `json:"body_plain"`
+		Tracking        string       `json:"tracking"`
+		Panel           string       `json:"panel"`
+		Pace            string       `json:"pace"`
+		Families        []string     `json:"families"`
 	}](args)
 	if err != nil {
 		return "", err
+	}
+	if in.Panel == models.PlacementPanelManaged {
+		return "", errors.New("review the plain text and start a managed test in Placement tests or with POST /placement/tests")
 	}
 	sender, err := parseUUIDArg(in.SenderAccountID)
 	if err != nil {
@@ -407,6 +418,7 @@ func (p placementTools) run(ctx context.Context, inv Invocation, args json.RawMe
 		userID = &u
 	}
 	tests, xerr := p.svc.CreateTests(ctx, placement.CreateInput{
+		MaxSpend:        in.MaxSpend,
 		OrgID:           inv.OrgID,
 		UserID:          userID,
 		SenderAccountID: sender,

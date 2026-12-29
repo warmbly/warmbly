@@ -16,6 +16,7 @@ import (
 	"github.com/warmbly/warmbly/internal/pkg/tmplfuncs"
 	"github.com/warmbly/warmbly/internal/pkg/tmplvars"
 	"github.com/warmbly/warmbly/internal/pkg/warmpersona"
+	"github.com/warmbly/warmbly/pkg/personalization"
 )
 
 // Conversation represents a warmup conversation for AI generation
@@ -30,8 +31,18 @@ type Conversation struct {
 
 // TemplateContext holds typed per-send values, separate from contact fields.
 type TemplateContext struct {
-	Sender          TemplateSender
-	UnsubscribeLink string
+	Sender             TemplateSender
+	UnsubscribeLink    string
+	campaignID, stepID uuid.UUID
+	part               string
+	problems           *[]string
+}
+
+func (c TemplateContext) issue(reason string) string {
+	if c.problems != nil {
+		*c.problems = append(*c.problems, c.part+": "+reason)
+	}
+	return ""
 }
 
 // templateAction matches a single {{ ... }} action (no nested braces).
@@ -46,19 +57,11 @@ var tmplCache tmplfuncs.Cache
 
 // Standard fields and the typed Sender namespace take precedence over custom fields.
 func buildTemplateData(contact models.Contact, context TemplateContext) map[string]any {
-	data := make(map[string]any, len(contact.CustomFields)+7+tmplvars.AliasCount())
-	for k, v := range contact.CustomFields {
-		data[k] = v
+	fields := personalization.Contact{
+		FirstName: contact.FirstName, LastName: contact.LastName, Email: contact.Email,
+		Company: contact.Company, Phone: contact.Phone, UnsubscribeLink: context.UnsubscribeLink, Custom: contact.CustomFields,
 	}
-	data["FirstName"] = contact.FirstName
-	data["LastName"] = contact.LastName
-	data["Email"] = contact.Email
-	data["Company"] = contact.Company
-	data["Phone"] = contact.Phone
-	data["Sender"] = context.Sender
-	data[UnsubscribeLinkVar] = context.UnsubscribeLink
-	tmplvars.AddAliases(data, contact.CustomFields)
-	return data
+	return fields.Fields(context.Sender)
 }
 
 // normalizeTemplate is the one rewrite every campaign compile goes through.
@@ -108,12 +111,15 @@ func RenderTemplateWith(tmpl string, contact models.Contact, context TemplateCon
 	}
 
 	data := buildTemplateData(contact, context)
+	if plan, err := tmplvars.CompileCopy(tmpl); err != nil || plan != nil {
+		return context.renderCopy(tmpl, contact, data, plan, err, false)
+	}
 	t := compiledTemplate(tmpl)
 	if t == nil {
 		return fallbackRenderTemplate(tmpl, data)
 	}
 
-	out, err := tmplfuncs.Execute(t, data)
+	out, err := personalization.Execute(t, data)
 	if err != nil {
 		return fallbackRenderTemplate(tmpl, data)
 	}
@@ -128,12 +134,38 @@ func RenderHTMLTemplateWith(tmpl string, contact models.Contact, context Templat
 		return tmpl
 	}
 	data := buildTemplateData(contact, context)
+	if plan, err := tmplvars.CompileCopy(tmpl); err != nil || plan != nil {
+		return context.renderCopy(tmpl, contact, data, plan, err, true)
+	}
 	if body := compiledHTMLTemplate(tmpl); body != nil {
 		if out, err := tmplfuncs.Execute(body.t, data); err == nil {
 			return body.restore(out)
 		}
 	}
 	return fallbackRenderHTML(tmpl, data)
+}
+
+// Never fall back to printing individual actions after a failed expression.
+func (c TemplateContext) renderCopy(src string, contact models.Contact, data map[string]any, plan *tmplvars.Copy, err error, html bool) string {
+	if err != nil {
+		return c.issue(err.Error())
+	}
+	rng := spintaxRand(c.campaignID, contact.ID, c.stepID, c.part)
+	if err := plan.Bind(data, contact.CustomFields, contact.ID.String(), c.campaignID.String(), c.stepID.String(), rng.Intn); err != nil {
+		return c.issue(err.Error())
+	}
+	if html {
+		if t := compiledHTMLTemplate(src); t != nil {
+			if rendered, err := tmplfuncs.Execute(t.t, data); err == nil {
+				return t.restore(rendered)
+			}
+		}
+	} else if t := compiledTemplate(src); t != nil {
+		if rendered, err := personalization.Execute(t, data); err == nil {
+			return strings.ReplaceAll(rendered, "<no value>", "")
+		}
+	}
+	return c.issue("Could not render this template for the selected contact.")
 }
 
 // Recover standalone actions with the same engine, leaving broken control
@@ -220,11 +252,9 @@ func PreviewTemplates(subject, bodyHTML, bodyPlain string, contact models.Contac
 
 // previewTemplatesWith renders with the same sender context as a real send.
 func previewTemplatesWith(subject, bodyHTML, bodyPlain string, contact models.Contact, context TemplateContext) TemplatePreview {
-	p := TemplatePreview{
-		Subject:   expandSpintax(RenderTemplateWith(subject, contact, context)),
-		BodyHTML:  expandSpintax(RenderHTMLTemplateWith(bodyHTML, contact, context)),
-		BodyPlain: expandSpintax(RenderTemplateWith(bodyPlain, contact, context)),
-	}
+	var p TemplatePreview
+	context.problems = &p.Errors
+	p.Subject, p.BodyHTML, p.BodyPlain = renderLeadCopy(context.campaignID, context.stepID, contact, context, subject, bodyHTML, bodyPlain)
 	for _, f := range []struct{ name, raw string }{{"subject", subject}, {"body", bodyHTML}, {"plain text", bodyPlain}} {
 		if err := TemplateError(f.raw); err != nil {
 			p.Errors = append(p.Errors, f.name+": "+err.Error())

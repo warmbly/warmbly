@@ -192,9 +192,12 @@ func Expiry(cfg *tls.Config) time.Time {
 	return leaf.NotAfter
 }
 
+// readHeaderTimeout bounds the TLS handshake and the HTTP/1.1 request headers only; bodies, streams and idle keep-alives are untouched.
+const readHeaderTimeout = 10 * time.Second
+
 // Servers builds the plain server and, when enabled, the TLS server, both on one handler.
 func (c Config) Servers(addr string, handler http.Handler) (plain, secure *http.Server, err error) {
-	plain = &http.Server{Addr: c.PlainAddr(addr), Handler: handler}
+	plain = &http.Server{Addr: c.PlainAddr(addr), Handler: handler, ReadHeaderTimeout: readHeaderTimeout}
 	if !c.Enabled() {
 		return plain, nil, nil
 	}
@@ -202,7 +205,7 @@ func (c Config) Servers(addr string, handler http.Handler) (plain, secure *http.
 	if err != nil {
 		return nil, nil, err
 	}
-	secure = &http.Server{Addr: c.TLSAddr(), Handler: handler, TLSConfig: tlsConfig}
+	secure = &http.Server{Addr: c.TLSAddr(), Handler: handler, TLSConfig: tlsConfig, ReadHeaderTimeout: readHeaderTimeout}
 	return plain, secure, nil
 }
 

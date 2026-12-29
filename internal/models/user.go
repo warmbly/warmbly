@@ -32,7 +32,8 @@ type User struct {
 	// Seconds an instant send is held before it actually leaves, so
 	// the user can still cancel it. Bounds live in config
 	// (UndoSendSecondsMin/Max); default 30.
-	UndoSendSeconds int `json:"undo_send_seconds"`
+	UndoSendSeconds   int   `json:"undo_send_seconds"`
+	DraftOnEmptyReply *bool `json:"draft_on_empty_reply,omitempty"`
 
 	// Platform admin access, populated on the /auth/me load. AdminPermissions
 	// is the raw bitmask from users.admin_permissions; IsAdmin is the derived

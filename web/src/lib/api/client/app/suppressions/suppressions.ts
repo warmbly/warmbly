@@ -5,7 +5,7 @@ import type {
 } from "@/lib/api/models/app/suppressions/Suppression";
 import Request from "../../Request";
 
-export async function listSuppressions(q: string, cursor: string | null, limit: number): Promise<SuppressionListResult> {
+export async function listSuppressions(q: string, cursor: string | null, limit: number, signal?: AbortSignal): Promise<SuppressionListResult> {
     const params = new URLSearchParams();
     params.set("limit", String(limit));
     if (q) params.set("q", q);
@@ -14,6 +14,7 @@ export async function listSuppressions(q: string, cursor: string | null, limit: 
         method: "GET",
         url: `/suppressions?${params.toString()}`,
         authorization: true,
+        signal,
     });
 }
 

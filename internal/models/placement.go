@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/warmbly/warmbly/internal/pkg/mailhost"
 )
 
 // Seed panels a placement test can send to.
@@ -17,9 +19,31 @@ const (
 	// PlacementPanelCloud is Warmbly Cloud's panel, for a linked self-hosted
 	// instance.
 	PlacementPanelCloud = "cloud"
+	// Managed is restricted to single, on-demand tests on the hosted network.
+	PlacementPanelManaged       = "managed"
+	ManagedPlacementPerProvider = 4
+	ManagedDefaultGapMinutes    = 10
+	ManagedCollectionMinutes    = 30
 )
 
-// ValidPlacementPanel reports whether p names a seed panel.
+func ManagedPlacementProvider(family string) bool {
+	return family == string(mailhost.GoogleWorkspace) || family == string(mailhost.Microsoft365)
+}
+
+// Every selected provider needs a full sample at reservation and again at reporting.
+func ValidManagedSample(counts map[string]int, total int) bool {
+	if total == 0 || total != len(counts)*ManagedPlacementPerProvider {
+		return false
+	}
+	for family, count := range counts {
+		if !ManagedPlacementProvider(family) || count != ManagedPlacementPerProvider {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidPlacementPanel reports whether p names a dedicated panel usable by monitors and batches.
 func ValidPlacementPanel(p string) bool {
 	switch p {
 	case PlacementPanelInstance, PlacementPanelWorkspace, PlacementPanelCloud:
@@ -160,6 +184,7 @@ type PlacementTest struct {
 	RemoteInstanceID *uuid.UUID `json:"-"`
 	RemoteTestID     *uuid.UUID `json:"-"`
 	Pace             string     `json:"pace"`
+	GapMinutes       int        `json:"gap_minutes,omitempty"`
 	// CreditsCharged is what the test cost past the monthly free allowance.
 	// A paid test is settled once it finishes: CreditsRefunded is what came
 	// back because no copy was delivered, CreditsSettledAt when that was decided.

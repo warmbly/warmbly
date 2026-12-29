@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -40,7 +41,7 @@ import (
 
 // Mailboxes is the mailbox service's side of a delegated connect.
 type Mailboxes interface {
-	ConnectDelegated(ctx context.Context, userID string, orgID *uuid.UUID, data models.NewDelegatedAccount) (*models.Email, *errx.Error)
+	ConnectDelegated(ctx context.Context, userID string, orgID *uuid.UUID, data models.NewDelegatedAccount) (*models.Email, bool, *errx.Error)
 	ReactivateDelegated(ctx context.Context, accountID uuid.UUID) (*models.Email, *errx.Error)
 	Update(ctx context.Context, orgID, userID, emailAccountID string, udata *models.UpdateEmail) (*models.Email, *errx.Error)
 }
@@ -151,6 +152,7 @@ type Service struct {
 
 	// purchased brokers tokens for Google mailboxes bought in the store; nil without the store.
 	purchased PurchasedTokens
+	linked    LinkedTokens
 	// wakers run connects waiting on a tenant's consent once it is verified.
 	wakers []ConsentWaker
 	// consentAttempts and consentPause bound the wait for a fresh consent to reach the token endpoint.
@@ -503,21 +505,31 @@ func (s *Service) googleProfile(ctx context.Context, subject string) (string, er
 	return p.EmailAddress, nil
 }
 
+// directoryLimit is how many of a directory's accounts are read, for the domains it covers and for picking mailboxes alike.
+const directoryLimit = 10000
+
 func (s *Service) verifyGoogle(ctx context.Context, domain, admin string) (*models.DomainGrant, *errx.Error) {
 	if _, err := s.googleProfile(ctx, admin); err != nil {
 		return nil, s.googleErr(err)
 	}
-	users, err := s.googleDirectory(ctx, admin, 500)
+	users, err := s.googleDirectory(ctx, admin, directoryLimit)
 	if err != nil {
 		return nil, s.googleErr(err)
 	}
-	domains := map[string]bool{domain: true}
+	domains := googleDomains(users)
+	domains[domain] = true
+	return &models.DomainGrant{Provider: models.GrantProviderGoogle, Tenant: domain, AdminEmail: admin, Domains: sortedKeys(domains)}, nil
+}
+
+// googleDomains are the domains on a directory's addresses.
+func googleDomains(users []googleUser) map[string]bool {
+	domains := map[string]bool{}
 	for _, u := range users {
 		if at := strings.LastIndex(u.PrimaryEmail, "@"); at > 0 {
 			domains[strings.ToLower(u.PrimaryEmail[at+1:])] = true
 		}
 	}
-	return &models.DomainGrant{Provider: models.GrantProviderGoogle, Tenant: domain, AdminEmail: admin, Domains: sortedKeys(domains)}, nil
+	return domains
 }
 
 // unavailable is a failure that says nothing about the grant: a timeout, a 5xx, a dropped connection.
@@ -557,10 +569,15 @@ func (s *Service) googleErr(err error) *errx.Error {
 func (s *Service) verifyMicrosoft(ctx context.Context, tenant string) (*models.DomainGrant, *errx.Error) {
 	// The domains come from the users themselves: reading the organization
 	// would need a permission beyond Mail.ReadWrite, Mail.Send and User.Read.All.
-	users, err := s.microsoftUsers(ctx, tenant, 5000)
+	users, err := s.microsoftUsers(ctx, tenant, directoryLimit)
 	if err != nil {
 		return nil, s.microsoftErr(err)
 	}
+	return &models.DomainGrant{Provider: models.GrantProviderMicrosoft, Tenant: tenant, Domains: sortedKeys(microsoftDomains(users))}, nil
+}
+
+// microsoftDomains are the domains on a tenant's own users' addresses.
+func microsoftDomains(users []graphUser) map[string]bool {
 	domains := map[string]bool{}
 	for _, u := range users {
 		// A guest's own domain belongs to another organization.
@@ -573,7 +590,7 @@ func (s *Service) verifyMicrosoft(ctx context.Context, tenant string) (*models.D
 			}
 		}
 	}
-	return &models.DomainGrant{Provider: models.GrantProviderMicrosoft, Tenant: tenant, Domains: sortedKeys(domains)}, nil
+	return domains
 }
 
 func (s *Service) microsoftErr(err error) *errx.Error {
@@ -695,6 +712,7 @@ func (s *Service) Recheck(ctx context.Context, orgID, id uuid.UUID) (*models.Dom
 // check re-verifies one grant, records the verdict, and revives its mailboxes on recovery.
 func (s *Service) check(ctx context.Context, g *models.DomainGrant) *errx.Error {
 	var xerr *errx.Error
+	var seen *models.DomainGrant
 	switch g.Provider {
 	case models.GrantProviderGoogle:
 		// A purchased Workspace has no directory of the customer's to read; its tokens are brokered per mailbox,
@@ -709,13 +727,13 @@ func (s *Service) check(ctx context.Context, g *models.DomainGrant) *errx.Error 
 			return notConfigured("Google Workspace")
 		}
 		s.forget("g\x00" + g.AdminEmail)
-		_, xerr = s.verifyGoogle(ctx, g.Tenant, g.AdminEmail)
+		seen, xerr = s.verifyGoogle(ctx, g.Tenant, g.AdminEmail)
 	case models.GrantProviderMicrosoft:
 		if !s.microsoftEnabled() {
 			return notConfigured("Microsoft 365")
 		}
 		s.forget("m\x00" + g.Tenant)
-		_, xerr = s.verifyMicrosoft(ctx, g.Tenant)
+		seen, xerr = s.verifyMicrosoft(ctx, g.Tenant)
 	}
 	if xerr != nil {
 		// A provider that did not answer says nothing about the grant.
@@ -725,6 +743,11 @@ func (s *Service) check(ctx context.Context, g *models.DomainGrant) *errx.Error 
 		return xerr
 	}
 	_ = s.repo.SetStatus(ctx, g.ID, "active", "")
+	// The grant works either way, so its mailboxes restart below before a failed write is reported.
+	var widened *errx.Error
+	if seen != nil {
+		widened = s.widen(ctx, g, seen.Domains)
+	}
 	ids, err := s.repo.InactiveMailboxes(ctx, g.ID)
 	if err == nil {
 		for _, id := range ids {
@@ -736,6 +759,35 @@ func (s *Service) check(ctx context.Context, g *models.DomainGrant) *errx.Error 
 			}
 		}
 	}
+	return widened
+}
+
+// widen adds domains the directory now holds to a grant its administrator proved.
+// Any other grant was scoped to the domains the workspace showed are its own, and keeps them.
+func (s *Service) widen(ctx context.Context, g *models.DomainGrant, seen []string) *errx.Error {
+	if !g.CoversTenant {
+		return nil
+	}
+	var added []string
+	for _, d := range seen {
+		if !slices.Contains(g.Domains, d) {
+			added = append(added, d)
+		}
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	widened, err := s.repo.AddDomains(ctx, g.ID, added)
+	if err != nil {
+		log.Warn().Err(err).Str("grant_id", g.ID.String()).Msg("delegation: recording a grant's new domains failed")
+		return errx.InternalError()
+	}
+	// Deleted or narrowed since it was read: the new domains are not this workspace's to see.
+	if !widened {
+		return nil
+	}
+	g.Domains = append(slices.Clone(g.Domains), added...)
+	slices.Sort(g.Domains)
 	return nil
 }
 
@@ -745,7 +797,7 @@ func (s *Service) brokerReaches(ctx context.Context, g *models.DomainGrant, acco
 	if xerr != nil || d == nil || d.OrganizationID != g.OrganizationID || d.GrantID != g.ID || !covers(g, d.Email) {
 		return false
 	}
-	_, err := s.purchased.GoogleToken(ctx, g.OrganizationID, strings.ToLower(d.Email), []string{gmail.GmailModifyScope, gmail.GmailSettingsBasicScope})
+	_, err := s.brokerToken(ctx, g.OrganizationID, d.GraphKitConnectionID, strings.ToLower(d.Email), []string{gmail.GmailModifyScope, gmail.GmailSettingsBasicScope})
 	return err == nil
 }
 
@@ -771,7 +823,8 @@ func (s *Service) Delete(ctx context.Context, orgID, userID, id uuid.UUID) *errx
 	return nil
 }
 
-// Users lists the granted directory, marking who is already connected here.
+// Users lists the granted directory, marking who is already connected here. The read is live, so it also
+// picks up domains added to the tenant since the grant was last checked.
 func (s *Service) Users(ctx context.Context, orgID, id uuid.UUID) ([]models.DirectoryUser, *errx.Error) {
 	g, xerr := s.get(ctx, orgID, id)
 	if xerr != nil {
@@ -780,17 +833,23 @@ func (s *Service) Users(ctx context.Context, orgID, id uuid.UUID) ([]models.Dire
 	var out []models.DirectoryUser
 	switch g.Provider {
 	case models.GrantProviderGoogle:
-		users, err := s.googleDirectory(ctx, g.AdminEmail, 10000)
+		users, err := s.googleDirectory(ctx, g.AdminEmail, directoryLimit)
 		if err != nil {
 			return nil, s.googleErr(err)
+		}
+		if xerr := s.widen(ctx, g, sortedKeys(googleDomains(users))); xerr != nil {
+			return nil, xerr
 		}
 		for _, u := range users {
 			out = append(out, models.DirectoryUser{ID: strings.ToLower(u.PrimaryEmail), Email: u.PrimaryEmail, Name: u.Name.FullName, Enabled: !u.Suspended})
 		}
 	case models.GrantProviderMicrosoft:
-		users, err := s.microsoftUsers(ctx, g.Tenant, 10000)
+		users, err := s.microsoftUsers(ctx, g.Tenant, directoryLimit)
 		if err != nil {
 			return nil, s.microsoftErr(err)
+		}
+		if xerr := s.widen(ctx, g, sortedKeys(microsoftDomains(users))); xerr != nil {
+			return nil, xerr
 		}
 		for _, u := range users {
 			if u.Mail == "" || strings.EqualFold(u.UserType, "Guest") {
@@ -840,53 +899,51 @@ func (s *Service) GrantFor(ctx context.Context, orgID uuid.UUID, provider, domai
 	return s.repo.ForDomain(ctx, orgID, provider, domain)
 }
 
-// Connect proves a token works for one address under a grant and stores the mailbox.
-func (s *Service) Connect(ctx context.Context, orgID uuid.UUID, userID string, grantID uuid.UUID, email, name string) (*models.Email, *errx.Error) {
-	return s.connect(ctx, orgID, userID, grantID, email, name, false)
-}
-
-// connect is Connect; purchased marks a mailbox bought in the store, which the mailbox allowance does not bound.
-func (s *Service) connect(ctx context.Context, orgID uuid.UUID, userID string, grantID uuid.UUID, email, name string, purchased bool) (*models.Email, *errx.Error) {
-	g, xerr := s.get(ctx, orgID, grantID)
+// Connect proves the grant and returns the mailbox and whether it was updated in place.
+func (s *Service) Connect(ctx context.Context, orgID uuid.UUID, userID string, data models.NewDelegatedAccount) (*models.Email, bool, *errx.Error) {
+	g, xerr := s.get(ctx, orgID, data.GrantID)
 	if xerr != nil {
-		return nil, xerr
+		return nil, false, xerr
 	}
 	if g.Status != "active" {
-		return nil, errx.NewWithIdentifier(errx.BadRequest, ErrIDGrantInactive, "The administrator's grant for this domain stopped working. Check it, then retry.")
+		return nil, false, errx.NewWithIdentifier(errx.BadRequest, ErrIDGrantInactive, "The administrator's grant for this domain stopped working. Check it, then retry.")
 	}
-	email = strings.TrimSpace(email)
+	data.Email = strings.TrimSpace(data.Email)
 	domain := ""
-	if at := strings.LastIndex(email, "@"); at > 0 {
-		domain = strings.ToLower(email[at+1:])
+	if at := strings.LastIndex(data.Email, "@"); at > 0 {
+		domain = strings.ToLower(data.Email[at+1:])
 	}
-	if domain == "" || !covers(g, email) {
-		return nil, errx.NewWithIdentifier(errx.BadRequest, ErrIDNotCovered, "This address is not on a domain the grant covers.")
+	if domain == "" || !covers(g, data.Email) {
+		return nil, false, errx.NewWithIdentifier(errx.BadRequest, ErrIDNotCovered, "This address is not on a domain the grant covers.")
 	}
-	data := models.NewDelegatedAccount{Email: email, Name: name, GrantID: g.ID, Purchased: purchased}
 	switch g.Provider {
 	case models.GrantProviderGoogle:
 		var addr string
 		var err error
 		if g.Purchased && s.purchased != nil {
-			if xerr := s.provePurchased(ctx, orgID, strings.ToLower(email)); xerr != nil {
-				return nil, xerr
+			var connectionID uuid.UUID
+			if data.GraphKit != nil {
+				connectionID = data.GraphKit.ConnectionID
 			}
-			addr = strings.ToLower(email)
+			if xerr := s.provePurchased(ctx, orgID, connectionID, strings.ToLower(data.Email)); xerr != nil {
+				return nil, false, xerr
+			}
+			addr = strings.ToLower(data.Email)
 		} else {
-			addr, err = s.googleProfile(ctx, strings.ToLower(email))
+			addr, err = s.googleProfile(ctx, strings.ToLower(data.Email))
 		}
 		if err != nil {
-			return nil, s.googleErr(err)
+			return nil, false, s.googleErr(err)
 		}
 		data.Provider, data.Subject, data.Email = models.InboxProviderGoogle, strings.ToLower(addr), addr
 		data.MailHost = "google_workspace"
 	case models.GrantProviderMicrosoft:
-		u, err := s.microsoftResolve(ctx, g.Tenant, email)
+		u, err := s.microsoftResolve(ctx, g.Tenant, data.Email)
 		if err != nil {
-			return nil, s.microsoftErr(err)
+			return nil, false, s.microsoftErr(err)
 		}
 		if !u.AccountEnabled {
-			return nil, errx.NewWithIdentifier(errx.BadRequest, ErrIDMailboxUnreachable, "This Microsoft 365 account is disabled.")
+			return nil, false, errx.NewWithIdentifier(errx.BadRequest, ErrIDMailboxUnreachable, "This Microsoft 365 account is disabled.")
 		}
 		data.Provider, data.Subject, data.MailHost = models.InboxProviderOutlook, u.ID, "microsoft365"
 		if data.Name == "" {
@@ -937,7 +994,7 @@ func (s *Service) accessToken(ctx context.Context, accountID uuid.UUID, imap boo
 			if s.purchased == nil {
 				return nil, true, notConfigured("Google Workspace")
 			}
-			ts = s.purchasedGoogleSource(g.OrganizationID, strings.ToLower(d.Email), scopes...)
+			ts = s.purchasedGoogleSource(g.OrganizationID, d.GraphKitConnectionID, strings.ToLower(d.Email), scopes...)
 			break
 		}
 		if !s.googleEnabled() {
@@ -978,12 +1035,14 @@ func (s *Service) accessToken(ctx context.Context, accountID uuid.UUID, imap boo
 // StartHealth re-verifies every grant hourly, so a revoked one is noticed and a restored one revives its mailboxes.
 func (s *Service) StartHealth(ctx context.Context) {
 	jobrun.Loop(ctx, "mailbox_grant_health", time.Hour, false, func(ctx context.Context) error {
+		// Its failure is already captured, and says nothing about the grants.
+		_ = s.repo.SettleCoverage(ctx)
 		grants, err := s.repo.ListActive(ctx)
 		if err != nil {
 			return err
 		}
 		for i := range grants {
-			cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			cctx, cancel := context.WithTimeout(ctx, time.Minute)
 			_ = s.check(cctx, &grants[i])
 			cancel()
 		}

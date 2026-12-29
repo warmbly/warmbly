@@ -4,6 +4,9 @@ import { useAppStore, type Organization as StoreOrganization } from "@/stores";
 import { FieldError, TextInput } from "@/components/ui/field";
 import { WORKSPACE_NAME_MAX, nameError, normalizeName } from "@/lib/displayName";
 import { Textarea } from "@/components/ui/textarea";
+import { SelectMenu } from "@/components/ui/select-menu";
+import { MAIL_LANGUAGES } from "@/lib/api/models/app/outreach/OutreachSettings";
+import toast from "react-hot-toast/headless";
 import useUpdateOrganization from "@/lib/api/hooks/app/organizations/useUpdateOrganization";
 import type Organization from "@/lib/api/models/app/organizations/Organization";
 import { AvatarUploader } from "@/components/app/avatar/AvatarUploader";
@@ -21,7 +24,18 @@ import useAiMetered from "@/hooks/useAiMetered";
 import { fmtUsdAbout } from "@/lib/money";
 import { AI_ESTIMATE_USD } from "@/lib/aiEstimates";
 import AdvisorSettingsSection from "@/components/app/advisor/AdvisorSettingsSection";
+import { useUserProfile } from "@/hooks/context/user";
+import { Checkbox } from "@/components/ui/checkbox";
+import useUpdateCategory from "@/lib/api/hooks/app/categories/useUpdateCategory";
+import type Category from "@/lib/api/models/app/Category";
+import InboxReplyRules from "../_components/InboxReplyRules";
+import AgentControls from "../_components/AgentControls";
 import RemieToolPolicies from "../_components/RemieToolPolicies";
+
+const aiLanguages = [
+    { value: "", label: "Automatic" },
+    ...MAIL_LANGUAGES.map(({ code, name }) => ({ value: code, label: name })),
+];
 
 // Keyed on the workspace id, which is what makes a switch re-seed the editors
 // below. Each of them takes its initial value from the org it mounted with, and
@@ -33,6 +47,42 @@ import RemieToolPolicies from "../_components/RemieToolPolicies";
 export default function WorkspaceSettingsPage() {
     const currentOrg = useAppStore((s) => s.currentOrganization);
     return <WorkspaceSettings key={currentOrg?.id ?? "none"} org={currentOrg} />;
+}
+
+function ConversationLabels() {
+    const { user } = useUserProfile();
+    const canManage = usePermission("MANAGE_CONTACTS");
+    const labels = user.categories?.filter((label) => label.clear_on_reply !== undefined) ?? [];
+    if (!labels.length) return null;
+    return (
+        <Section
+            eyebrow="Clear labels on reply and archive"
+            description="Select the task labels to remove when a teammate replies or archives a conversation. Labels on contacts stay in place."
+        >
+            <div className="grid max-h-64 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2">
+                {labels.map((label) => (
+                    <TaskLabel key={label.id} label={label} disabled={!canManage} />
+                ))}
+            </div>
+        </Section>
+    );
+}
+
+function TaskLabel({ label, disabled }: { label: Category; disabled: boolean }) {
+    const update = useUpdateCategory(label.id);
+    return (
+        <label className="flex min-w-0 items-center gap-2 rounded-md p-1.5 text-[12px] text-slate-700 hover:bg-slate-50">
+            <Checkbox
+                disabled={disabled || update.isPending}
+                checked={!!label.clear_on_reply}
+                onChange={(e) => update.mutate({ clear_on_reply: e.target.checked }, {
+                    onError: () => toast.error(`Could not update ${label.title}`),
+                })}
+            />
+            <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: label.color }} />
+            <span className="truncate">{label.title}</span>
+        </label>
+    );
 }
 
 function WorkspaceSettings({ org: currentOrg }: { org: StoreOrganization | null }) {
@@ -99,19 +149,15 @@ function WorkspaceSettings({ org: currentOrg }: { org: StoreOrganization | null 
         if (value !== saved) void saveToThisWorkspace({ [key]: value });
     };
 
-    // Inbox agent opt-in (paid). When on, an inbound human reply gets an
-    // AI-drafted suggested reply awaiting review in the unibox.
-    const [inboxAgent, setInboxAgent] = React.useState(false);
+    const pending = updateOrg.isPending ? updateOrg.variables : undefined;
+    const inboxAgent = pending?.inbox_agent_enabled ?? orgQuery.data?.inbox_agent_enabled ?? false;
+    const saveAISetting = (patch: Partial<Organization>) => {
+        void saveToThisWorkspace(patch).catch(() => toast.error("Could not save this AI setting"));
+    };
     const [sharedHistory, setSharedHistory] = React.useState(false);
     React.useEffect(() => {
-        if (orgQuery.data) setInboxAgent(orgQuery.data.inbox_agent_enabled ?? false);
-        if (orgQuery.data) setSharedHistory(orgQuery.data.assistant_shared_history ?? false);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [orgQuery.data?.inbox_agent_enabled, orgQuery.data?.assistant_shared_history]);
-    const onToggleInboxAgent = (next: boolean) => {
-        setInboxAgent(next);
-        void saveToThisWorkspace({ inbox_agent_enabled: next });
-    };
+        setSharedHistory(orgQuery.data?.assistant_shared_history ?? false);
+    }, [orgQuery.data?.assistant_shared_history]);
     const onToggleSharedHistory = (next: boolean) => {
         setSharedHistory(next);
         void saveToThisWorkspace({ assistant_shared_history: next });
@@ -132,7 +178,10 @@ function WorkspaceSettings({ org: currentOrg }: { org: StoreOrganization | null 
     useRegisterUnsaved(autosave, () => setName(autosave.savedValue));
 
     React.useEffect(() => {
-        autosave.markSaved(currentOrg?.name ?? "");
+        const next = currentOrg?.name ?? "";
+        // An untouched field follows a rename made elsewhere; left on the old name, it would save it back.
+        if (!autosave.dirty) setName(next);
+        autosave.markSaved(next);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [currentOrg?.name]);
 
@@ -250,6 +299,19 @@ function WorkspaceSettings({ org: currentOrg }: { org: StoreOrganization | null 
                 description="Grounds every AI writing surface (Remie, reply drafts, research openers) so drafts sound like you and know what you sell. All optional."
             >
                 <Row
+                    label="AI writing language"
+                    description="Choose a language for AI writing across this workspace. Automatic lets replies follow the conversation."
+                >
+                    <SelectMenu
+                        aria-label="AI writing language"
+                        className="w-[180px]"
+                        options={aiLanguages}
+                        value={pending?.ai_language ?? orgQuery.data?.ai_language ?? ""}
+                        onChange={(ai_language) => saveAISetting({ ai_language })}
+                        disabled={!canManageSettings || !orgQuery.data || updateOrg.isPending}
+                    />
+                </Row>
+                <Row
                     label="What you sell"
                     description="One or two sentences on your product and the outcome it delivers."
                     align="start"
@@ -299,18 +361,38 @@ function WorkspaceSettings({ org: currentOrg }: { org: StoreOrganization | null 
                 </Row>
             </Section>
 
+            {orgID && canManageSettings && <AgentControls key={orgID} orgID={orgID} />}
+
             <Section
                 eyebrow="Inbox agent"
-                description={`On an inbound human reply, draft a suggested reply in your voice and hold it in the unibox for review. It never sends on its own.${metered ? ` Paid feature; each handled reply costs ${fmtUsdAbout(AI_ESTIMATE_USD.inboxAgentThread)}.` : ""}`}
+                description={`Suggest replies in your voice. Generated drafts wait for review. You can authorize an exact reply for specific requests.${metered ? ` Each generated draft costs ${fmtUsdAbout(AI_ESTIMATE_USD.inboxAgentThread)}.` : ""}`}
             >
                 <ToggleRow
                     label="Draft replies for me"
-                    description="When someone replies, the agent writes a suggested reply and attaches it to the thread under Agent drafts. You approve-and-send, edit, or discard it."
+                    description="Draft replies for campaign conversations in Unibox. Turning this off also clears automatic reply rules."
                     checked={inboxAgent}
-                    onChange={onToggleInboxAgent}
-                    disabled={!canManageSettings}
+                    onChange={(inbox_agent_enabled) => saveAISetting({ inbox_agent_enabled })}
+                    disabled={!canManageSettings || !orgQuery.data || updateOrg.isPending}
                 />
+                <ToggleRow
+                    label="Include other conversations we started"
+                    description="Also draft for human replies to messages sent by a workspace mailbox, including replies after a manual follow-up."
+                    checked={pending?.inbox_agent_all_replies ?? orgQuery.data?.inbox_agent_all_replies ?? false}
+                    onChange={(inbox_agent_all_replies) => saveAISetting({ inbox_agent_all_replies })}
+                    disabled={!canManageSettings || !inboxAgent || updateOrg.isPending}
+                />
+                {orgQuery.data?.inbox_agent_enabled && canManageSettings && (
+                    <InboxReplyRules
+                        key={JSON.stringify(orgQuery.data.inbox_reply_rules ?? {})}
+                        saved={orgQuery.data.inbox_reply_rules ?? {}}
+                        allReplies={!!orgQuery.data.inbox_agent_all_replies}
+                        disabled={updateOrg.isPending}
+                        save={(inbox_reply_rules) => saveToThisWorkspace({ inbox_reply_rules })}
+                    />
+                )}
             </Section>
+
+            <ConversationLabels />
 
             <Section
                 eyebrow="Remie"

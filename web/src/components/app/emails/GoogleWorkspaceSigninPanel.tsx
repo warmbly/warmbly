@@ -9,6 +9,8 @@ import { motion } from "framer-motion";
 import { CheckIcon, ExternalLinkIcon, KeyRoundIcon, Loader2Icon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react";
 
 import { Google } from "@/components/svg";
+import ConnectWarmupDays from "./ConnectWarmupDays";
+import type { ImportBatch } from "./import/useImportSettings";
 import { TextInput } from "@/components/ui/field";
 import { CopyValue } from "@/components/app/emails/import/parts";
 import { Crumbs, Instruction } from "@/components/app/emails/import/grants/GrantSetupSteps";
@@ -22,6 +24,7 @@ const THIRD_PARTY_PATH = ["Security", "API Controls", "App Access Control"];
 const ADDRESS_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function GoogleWorkspaceSigninPanel({
+    days,
     busy,
     viaCloud,
     clientId,
@@ -30,6 +33,7 @@ export default function GoogleWorkspaceSigninPanel({
     onPersonalGmail,
     onUseAppPassword,
 }: {
+    days: ImportBatch;
     busy: boolean;
     viaCloud: boolean;
     /** The OAuth client a Workspace admin trusts; absent when the instance did not report one. */
@@ -118,6 +122,7 @@ export default function GoogleWorkspaceSigninPanel({
                 <Scope>Refresh tokens are stored encrypted; revoke any time</Scope>
             </ul>
 
+            {!viaCloud && !personal && <ConnectWarmupDays batch={days} busy={busy} />}
             <div className="space-y-1.5">
                 <motion.button
                     type="button"

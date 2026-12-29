@@ -194,7 +194,7 @@ export function rescueSummary(t: { rescued: number; rescueConfirmed: number; res
     if (t.rescued === 0) return "nothing needed rescuing";
     const parts = [`of ${fmtNum(t.rescued)} requested`];
     if (t.rescueMissing > 0) parts.push(`${fmtNum(t.rescueMissing)} no longer there`);
-    if (t.rescueFailed > 0) parts.push(`${fmtNum(t.rescueFailed)} refused`);
+    if (t.rescueFailed > 0) parts.push(`${fmtNum(t.rescueFailed)} not completed`);
     const unreported = Math.max(0, t.rescued - t.rescueConfirmed - t.rescueMissing - t.rescueFailed);
     if (unreported > 0) parts.push(`${fmtNum(unreported)} no outcome reported`);
     return parts.join(" · ");

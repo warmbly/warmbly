@@ -84,5 +84,5 @@ func (s *emailService) LinkSigninFinish(ctx context.Context, userID string, orgI
 	} else if existing != nil {
 		return nil, errx.ErrEmailOnboardAlreadyExists
 	}
-	return s.createOAuthMailbox(ctx, userID, &orgID, allowance, provider, tok, owner, appID)
+	return s.createOAuthMailbox(ctx, userID, &orgID, allowance, provider, tok, owner, appID, 0)
 }

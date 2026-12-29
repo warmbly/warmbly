@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/warmbly/warmbly/internal/pkg/mailhost"
 )
 
 // MiniCategory is the lightweight shape we attach to contact responses
@@ -83,10 +85,26 @@ type Contact struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// RecipientESP is the provider family ESP matching compares against a
+// mailbox's email_provider: "gmail", "outlook", or "" for anything else,
+// which matches every mailbox. A contact the provider sweep has not reached
+// yet is read from its domain alone.
+func (c *Contact) RecipientESP() string {
+	esp := c.ESPProvider
+	if c.MailHost == "" && esp == "" {
+		esp = mailhost.ESPFamily(mailhost.KnownDomain(c.Email))
+	}
+	if esp == "gmail" || esp == "outlook" {
+		return esp
+	}
+	return ""
+}
+
 // ContactCampaignProgress is a contact's aggregate processing state inside one
 // campaign, derived from campaign_contact_progress (across all of the campaign's
 // steps) plus the contact's subscription flag.
 type ContactCampaignProgress struct {
+	ExternalReply *ExternalReply `json:"external_reply,omitempty"`
 	// Status is the single derived state shown in the Leads list:
 	//   pending      — a lead, but no email sent yet (queued)
 	//   active       — some but not all steps sent, still progressing through the flow
@@ -173,13 +191,15 @@ const (
 	// "send to risky emails" toggle off). Distinct from pending, which is a
 	// lead still waiting its turn.
 	LeadStatusUndeliverable = "undeliverable"
+	// LeadStatusSkipped is an unfinished lead whose inbox provider the campaign skips (an ESPRules skip).
+	LeadStatusSkipped = "skipped"
 )
 
 // ValidLeadStatus reports whether s is one of the derived lead-status values.
 // Used to gate the single-campaign Leads-view `lead_status` search filter.
 func ValidLeadStatus(s string) bool {
 	switch s {
-	case LeadStatusPending, LeadStatusActive, LeadStatusCompleted, LeadStatusReplied, LeadStatusBounced, LeadStatusFailed, LeadStatusUnsubscribed, LeadStatusPaused, LeadStatusUndeliverable:
+	case LeadStatusPending, LeadStatusActive, LeadStatusCompleted, LeadStatusReplied, LeadStatusBounced, LeadStatusFailed, LeadStatusUnsubscribed, LeadStatusPaused, LeadStatusUndeliverable, LeadStatusSkipped:
 		return true
 	default:
 		return false
@@ -228,7 +248,7 @@ type ContactsResult struct {
 
 // CampaignLeadCounts are per-status lead totals within a single campaign,
 // derived the same way as ContactCampaignProgress.Status (unsubscribed >
-// bounced > replied > failed > completed > paused > processing >
+// bounced > replied > failed > completed > paused > skipped > processing >
 // undeliverable > queued). Drives the Leads-view scope chips.
 type CampaignLeadCounts struct {
 	Total        int `json:"total"`
@@ -244,6 +264,8 @@ type CampaignLeadCounts struct {
 	Paused int `json:"paused"`
 	// Undeliverable: address verification refused it, so routing skips it.
 	Undeliverable int `json:"undeliverable"`
+	// Skipped: the campaign does not email this lead's inbox provider.
+	Skipped int `json:"skipped"`
 	// Engagement totals, matching the `engagement` search filter: leads sent
 	// at least one step, and of those the ones with a human open, a click, or
 	// a reply on any step.
@@ -533,11 +555,22 @@ type ContactSentEmailsResult struct {
 	Pagination Pagination         `json:"pagination"`
 }
 
+// ContactEmailLookup identifies one send. A nil allowlist permits all, an empty one permits none.
+type ContactEmailLookup struct {
+	ContactID        uuid.UUID
+	TaskID           uuid.UUID
+	AllowedAccounts  []uuid.UUID
+	AllowedCampaigns []uuid.UUID
+}
+
 // ContactTimelineEventType is a closed enum so the frontend can pick
 // the right icon / colour without parsing free text.
 type ContactTimelineEventType string
 
 const (
+	TimelineExternalReply       ContactTimelineEventType = "external_reply"
+	TimelineExternalReplyUndone ContactTimelineEventType = "external_reply_undone"
+
 	TimelineEmailSent      ContactTimelineEventType = "email_sent"
 	TimelineEmailOpened    ContactTimelineEventType = "email_opened"
 	TimelineEmailClicked   ContactTimelineEventType = "email_clicked"
@@ -591,7 +624,7 @@ const (
 	TimelineSourceSuppression    ContactTimelineSource = 10 // suppressed_recipients
 	TimelineSourceNote           ContactTimelineSource = 11 // contact_notes
 	TimelineSourceMeeting        ContactTimelineSource = 12 // meeting_bookings
-	TimelineSourceActivity       ContactTimelineSource = 13 // contact_activities
+	TimelineSourceActivity       ContactTimelineSource = 13 // contact_activities and manually recorded replies
 	TimelineSourcePageHit        ContactTimelineSource = 14 // website_page_hits
 )
 
@@ -905,6 +938,7 @@ const (
 var OfferedFilterTypes = []SearchContactsFilterType{
 	SearchContactsFilterTypeEqual, SearchContactsFilterTypeContains,
 	SearchContactsFilterTypeStartsWith, SearchContactsFilterTypeEndsWith,
+	SearchContactsFilterTypeNotEqual, SearchContactsFilterTypeNotContains,
 }
 
 type SearchContactsFilter struct {

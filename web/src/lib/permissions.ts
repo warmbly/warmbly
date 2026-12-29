@@ -53,7 +53,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
     { key: "TRANSFER_OWNERSHIP", bit: PERMISSION_BITS.TRANSFER_OWNERSHIP, label: "Transfer ownership", description: "Hand workspace ownership to another member.",            category: "people" },
     // Send
     { key: "MANAGE_EMAILS",      bit: PERMISSION_BITS.MANAGE_EMAILS,      label: "Manage mailboxes",  description: "Connect, disconnect and configure sending mailboxes.",    category: "send" },
-    { key: "SEND_CAMPAIGNS",     bit: PERMISSION_BITS.SEND_CAMPAIGNS,     label: "Send campaigns",    description: "Start, pause and resume campaigns.",                      category: "send" },
+    { key: "SEND_CAMPAIGNS",     bit: PERMISSION_BITS.SEND_CAMPAIGNS,     label: "Send campaigns",    description: "Start and resume campaigns. Pausing needs only Manage campaigns.",                      category: "send" },
     { key: "ACCESS_UNIBOX",      bit: PERMISSION_BITS.ACCESS_UNIBOX,      label: "Use unified inbox", description: "Read and reply from the shared inbox.",                   category: "send" },
     // Admin
     { key: "MANAGE_SETTINGS",    bit: PERMISSION_BITS.MANAGE_SETTINGS,    label: "Manage settings",   description: "Edit workspace-wide settings.",                           category: "admin" },

@@ -168,8 +168,12 @@ func (s *service) FixWithAgent(ctx context.Context, inv aitools.Invocation, id u
 	runCtx, cancel := context.WithTimeout(ctx, agentTimeout)
 	defer cancel()
 
+	system := agentFixSystem
+	if s.narrator != nil && s.narrator.voice != nil {
+		system += "\n\n" + s.narrator.voice.VoiceInstructions(runCtx, inv.OrgID)
+	}
 	res, err := s.agent.RunAgent(runCtx, generation.AgentRequest{
-		System:        agentFixSystem,
+		System:        system,
 		Messages:      []generation.AgentMessage{{Role: "user", Content: agentFixPrompt(f)}},
 		Tools:         tools,
 		Model:         model,

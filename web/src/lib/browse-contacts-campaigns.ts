@@ -23,7 +23,7 @@ export const contactFiltersSchema = z.object({
     min_campaigns: count.optional(), max_campaigns: count.optional(),
     created_after: isoDate.optional(), created_before: isoDate.optional(),
     updated_after: isoDate.optional(), updated_before: isoDate.optional(),
-    lead_status: z.enum(["pending", "active", "completed", "replied", "bounced", "failed", "unsubscribed", "paused", "undeliverable"]).optional(),
+    lead_status: z.enum(["pending", "active", "completed", "replied", "bounced", "failed", "unsubscribed", "paused", "undeliverable", "skipped"]).optional(),
     engagement: z.enum(["opened", "not_opened", "clicked", "not_clicked", "replied", "not_replied", "bounced"]).optional(),
 });
 export type ContactBrowseFilters = z.infer<typeof contactFiltersSchema>;

@@ -9,11 +9,14 @@ import {
     ChevronRightIcon,
     ExternalLinkIcon,
     KeyRoundIcon,
+    Link2Icon,
+    Link2OffIcon,
     Loader2Icon,
     MoreHorizontalIcon,
     PlugIcon,
     PlusIcon,
     RefreshCwIcon,
+    SparklesIcon,
     Trash2Icon,
 } from "lucide-react";
 import { Label, TextInput } from "@/components/ui/field";
@@ -24,11 +27,15 @@ import {
     PopoverMenuItem,
     PopoverMenuTrigger,
 } from "@/components/ui/popover-menu";
+import useWorkspaceWritable from "@/hooks/useWorkspaceWritable";
+import { useGraphKitConnection } from "@/lib/api/hooks/app/social/useGraphKitConnection";
 import { useConfirm } from "@/hooks/context/confirm";
 import { useGrantConfig } from "@/lib/api/hooks/app/emails/useMailboxGrants";
 import {
     useCreateVendorConnection,
     useDeleteVendorConnection,
+    useSetVendorAutoAdd,
+    useStartGraphKitLink,
     useStartVendorReconnect,
     useUpdateVendorConnection,
     useVendorReconnect,
@@ -40,10 +47,10 @@ import buildError from "@/lib/helper/buildError";
 import timeAgo from "@/lib/helper/timeAgo";
 import { cn } from "@/lib/utils";
 import { plural } from "../importFields";
-import { Banner, SecretInput, SectionLabel, SourceStatusPill } from "../parts";
+import { Banner, Pill, SecretInput, SectionLabel, SourceStatusPill } from "../parts";
 import { SkeletonCards } from "../Discovering";
 
-type Mode = { kind: "list" } | { kind: "vendors" } | { kind: "form"; vendor: VendorCatalogEntry; updating?: VendorConnection };
+type Mode = { kind: "list" } | { kind: "vendors"; restore?: VendorConnection } | { kind: "form"; vendor: VendorCatalogEntry; updating?: VendorConnection };
 
 function hostOf(url: string): string {
     try {
@@ -84,6 +91,30 @@ export default function VendorAccountStep({
 
     const del = useDeleteVendorConnection();
     const reconnect = useStartVendorReconnect();
+    const link = useStartGraphKitLink();
+    const showLinkedMailboxes = React.useCallback(() => setMode({ kind: "list" }), []);
+    const workspace = useGraphKitConnection(current.kind === "vendors" ? showLinkedMailboxes : undefined);
+    const autoAdd = useSetVendorAutoAdd();
+    const restore = current.kind === "vendors" ? current.restore : undefined;
+    const supportsMailboxLink = !catalogError && catalog.some((v) => v.id === "graphkit" && v.link);
+    const primaryUsesPicker = supportsMailboxLink && workspace.isSuccess && !workspace.data.mailboxes &&
+        !(workspace.data.workspace_id && workspace.data.can_link_mailboxes);
+    const keyVendors = catalog.filter((v) => !v.link);
+
+    const startLink = (account?: VendorConnection) => {
+        if (link.isPending) return;
+        link.mutate(account, { onError: (e) => toast.error(buildError(e as unknown as AppError)) });
+    };
+
+    const setAutoAdd = (conn: VendorConnection, enabled: boolean) => {
+        autoAdd.mutate(
+            { id: conn.id, enabled },
+            {
+                onSuccess: () => toast.success(enabled ? `New mailboxes in ${conn.label} are added on their own` : `Auto-add is off for ${conn.label}`),
+                onError: (e) => toast.error(buildError(e as unknown as AppError)),
+            },
+        );
+    };
 
     const leaveForm = (to: Mode) => {
         if (current.kind === "form" && formDirty) {
@@ -98,6 +129,18 @@ export default function VendorAccountStep({
     };
 
     const openUpdate = (conn: VendorConnection) => {
+        // A linked workspace has no key: it is linked again on GraphKit's page.
+        if (conn.vendor === "graphkit") {
+            if (conn.graphkit_account) {
+                if (supportsMailboxLink) startLink(conn);
+                else toast.error("Ask your instance administrator to enable GraphKit mailbox links.");
+            } else if (!primaryUsesPicker) {
+                setMode({ kind: "vendors", restore: conn });
+            } else {
+                startLink(conn);
+            }
+            return;
+        }
         const vendor = catalog.find((v) => v.id === conn.vendor);
         if (!vendor) {
             toast.error("This vendor is no longer supported here.");
@@ -108,6 +151,21 @@ export default function VendorAccountStep({
 
     const remove = (conn: VendorConnection) => {
         const name = vendorLabel(conn.vendor);
+        if (conn.vendor === "graphkit") {
+            confirm.show(
+                `Unlink ${conn.label}? This stops automatic imports from this account. Its mailboxes keep their history. To restore access through GraphKit, link the workspace and import those addresses again.`,
+                async () => {
+                    try {
+                        await del.mutateAsync(conn.id);
+                        if (selectedId === conn.id) onSelect(null, false);
+                        toast.success(`${conn.label} unlinked`);
+                    } catch (e) {
+                        toast.error(buildError(e as AppError));
+                    }
+                },
+            );
+            return;
+        }
         confirm.show(
             `Remove ${conn.label}? The ${plural(conn.mailboxes, "mailbox", "mailboxes")} it brought in stay connected. They just stop picking up new credentials from ${name} on their own, so a password changed at ${name} has to be updated here by hand.`,
             async () => {
@@ -176,6 +234,7 @@ export default function VendorAccountStep({
                                             }}
                                             onUpdate={() => openUpdate(conn)}
                                             onRemove={() => remove(conn)}
+                                            onAutoAdd={(on) => setAutoAdd(conn, on)}
                                         />
                                     ))}
                                 </div>
@@ -203,20 +262,21 @@ export default function VendorAccountStep({
                                     Your vendor accounts
                                 </button>
                             )}
-                            <div>
-                                <p className="text-[13px] font-medium text-slate-900">Which vendor are your mailboxes with?</p>
-                                <p className="text-[11.5px] text-slate-500 mt-0.5">
-                                    Paste an API key from the vendor and pick the mailboxes to bring in. Their passwords come straight from
-                                    the vendor.
-                                </p>
-                            </div>
+                            <p className="text-[13px] font-medium text-slate-900">Which vendor are your mailboxes with?</p>
+                            <GraphKitVendorRow
+                                workspace={workspace}
+                                accounts={connections}
+                                restore={restore}
+                                pending={link.isPending}
+                                onLink={(restore ? primaryUsesPicker : supportsMailboxLink) ? () => startLink(restore) : undefined}
+                            />
                             {catalogError ? (
                                 <Banner tone="red" title="Could not load the vendor list">
                                     {catalogError}
                                 </Banner>
                             ) : (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                    {catalog.map((v) => (
+                                    {keyVendors.map((v) => (
                                         <div
                                             key={v.id}
                                             className="group rounded-md border border-slate-200 hover:border-slate-300 hover:bg-slate-50/60 transition-colors flex items-center min-w-0"
@@ -278,6 +338,7 @@ function ConnectionRow({
     onUpdate,
     onRemove,
     onReconnect,
+    onAutoAdd,
 }: {
     conn: VendorConnection;
     /** The vendor can reconnect its Google mailboxes in place. */
@@ -287,7 +348,9 @@ function ConnectionRow({
     onUpdate: () => void;
     onRemove: () => void;
     onReconnect: () => void;
+    onAutoAdd: (on: boolean) => void;
 }) {
+    const linked = conn.vendor === "graphkit";
     const invalid = conn.status === "invalid";
     const canReconnect = signsIn && !invalid && conn.mailboxes > 0;
     const progress = useVendorReconnect(conn.id, canReconnect).data?.data ?? [];
@@ -300,7 +363,7 @@ function ConnectionRow({
             tabIndex={0}
             onClick={onOpen}
             onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                     e.preventDefault();
                     onOpen();
                 }
@@ -317,7 +380,7 @@ function ConnectionRow({
                     {conn.label !== vendorLabel(conn.vendor) && (
                         <span className="text-[11.5px] text-slate-500 truncate">{vendorLabel(conn.vendor)}</span>
                     )}
-                    <SourceStatusPill status={conn.status} />
+                    {linked && !invalid ? <Pill className="text-emerald-700 bg-emerald-50">Linked</Pill> : <SourceStatusPill status={conn.status} />}
                     {conn.agency_connection_id && (
                         <span
                             title="Your agency holds this account for its clients. Only the agency's staff can import from it."
@@ -329,11 +392,12 @@ function ConnectionRow({
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5 truncate">
                     {plural(conn.mailboxes, "mailbox", "mailboxes")} connected
-                    {conn.last_used_at ? ` · used ${timeAgo(conn.last_used_at)}` : ` · added ${timeAgo(conn.created_at)}`}
+                    {linked && !invalid && (conn.auto_add ? " · Auto-adds new mailboxes" : " · Auto-add off")}
+                    {!linked && conn.last_used_at ? ` · used ${timeAgo(conn.last_used_at)}` : ` · added ${timeAgo(conn.created_at)}`}
                 </div>
                 {invalid && (
                     <p className="text-[11.5px] text-red-700 mt-1 leading-snug">
-                        {conn.last_error || "The vendor no longer accepts this key."}
+                        {conn.last_error || (linked ? "This GraphKit workspace is no longer linked." : "The vendor no longer accepts this key.")}
                         {conn.agency_connection_id && " An owner or admin of the agency updates it under Agency > Mailboxes."}
                     </p>
                 )}
@@ -357,8 +421,8 @@ function ConnectionRow({
                         }}
                         className="h-6 px-2 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors"
                     >
-                        <KeyRoundIcon className="w-3 h-3" />
-                        Update key
+                        {linked ? <Link2Icon className="w-3 h-3" /> : <KeyRoundIcon className="w-3 h-3" />}
+                        {linked ? "Link again" : "Update key"}
                     </button>
                 )}
                 <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
@@ -374,7 +438,17 @@ function ConnectionRow({
                         </PopoverMenuTrigger>
                         <PopoverMenuContent minWidth={170}>
                             {/* The agency's key is changed once, at the agency, for every client that uses it. */}
-                            {!conn.agency_connection_id && (
+                            {linked && !invalid && (
+                                <PopoverMenuItem icon={<SparklesIcon className="w-3.5 h-3.5" />} onSelect={() => onAutoAdd(!conn.auto_add)}>
+                                    {conn.auto_add ? "Stop adding new mailboxes" : "Add new mailboxes on their own"}
+                                </PopoverMenuItem>
+                            )}
+                            {linked && (
+                                <PopoverMenuItem icon={<Link2Icon className="w-3.5 h-3.5" />} onSelect={onUpdate}>
+                                    Link again
+                                </PopoverMenuItem>
+                            )}
+                            {!linked && !conn.agency_connection_id && (
                                 <PopoverMenuItem icon={<KeyRoundIcon className="w-3.5 h-3.5" />} onSelect={onUpdate}>
                                     Update key
                                 </PopoverMenuItem>
@@ -384,14 +458,91 @@ function ConnectionRow({
                                     Reconnect all Google mailboxes
                                 </PopoverMenuItem>
                             )}
-                            <PopoverMenuItem danger icon={<Trash2Icon className="w-3.5 h-3.5" />} onSelect={onRemove}>
-                                Remove
+                            <PopoverMenuItem
+                                danger
+                                icon={linked ? <Link2OffIcon className="w-3.5 h-3.5" /> : <Trash2Icon className="w-3.5 h-3.5" />}
+                                onSelect={onRemove}
+                            >
+                                {linked ? "Unlink" : "Remove"}
                             </PopoverMenuItem>
                         </PopoverMenuContent>
                     </PopoverMenu>
                 </div>
                 <ChevronRightIcon className="w-3.5 h-3.5 text-slate-300 group-hover:text-slate-500 transition-colors" />
             </div>
+        </div>
+    );
+}
+
+const graphKitAction =
+    "ml-auto inline-flex min-h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 px-2.5 text-[12px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60";
+
+function GraphKitVendorRow({
+    workspace,
+    accounts,
+    restore,
+    pending,
+    onLink,
+}: {
+    workspace: ReturnType<typeof useGraphKitConnection>;
+    accounts: VendorConnection[];
+    restore?: VendorConnection;
+    pending: boolean;
+    onLink?: () => void;
+}) {
+    const { writable } = useWorkspaceWritable();
+    const row = workspace.data;
+    const linked = (restore ? [restore] : accounts).filter((c) => c.vendor === "graphkit" && c.status === "active" &&
+        (c.graphkit_account || !row?.workspace_id || !row.can_link_mailboxes || row.connected));
+    const workspaceName = linked.length === 1 ? <bdi>{linked[0].label}</bdi> : linked.length > 1 ? `${linked.length} workspaces` : null;
+    let detail: React.ReactNode;
+    let action: React.ReactNode;
+
+    if (workspace.isLoading) {
+        detail = "Checking connection…";
+    } else if (workspace.waiting && !workspace.isError) {
+        detail = "Finish connecting in the GraphKit tab.";
+        action = (
+            <button type="button" className={graphKitAction} onClick={workspace.stop}>
+                <Loader2Icon className="size-3 motion-safe:animate-spin" /> Stop waiting
+            </button>
+        );
+    } else if (!writable) {
+        detail = "This workspace is read-only.";
+    } else if (onLink) {
+        detail = restore ? <bdi>{restore.label}</bdi> : workspaceName || "Auto-adds new non-admin mailboxes by default.";
+        action = (
+            <button type="button" className={graphKitAction} disabled={pending} onClick={onLink}>
+                {pending && <Loader2Icon className="size-3 motion-safe:animate-spin" />}
+                {restore ? "Link again" : linked.length > 0 ? "Link another workspace" : "Link GraphKit"}
+            </button>
+        );
+    } else if (workspace.isError || row?.reason === "disconnecting") {
+        detail = workspace.isError ? "Couldn’t check your GraphKit connection." : workspace.connectReason;
+        action = <button type="button" className={graphKitAction} onClick={() => void workspace.refetch()}>Try again</button>;
+    } else if (row?.can_link_mailboxes && workspace.connectUrl) {
+        detail = workspaceName || <>Includes campaigns{row.can_link_social && " and social accounts"}. Agents can make changes directly.</>;
+        action = (
+            <a className={graphKitAction} href={workspace.connectUrl} target="_blank" rel="noopener noreferrer" onClick={workspace.start}>
+                {row.workspace_id ? "Reconnect GraphKit" : "Connect GraphKit"}
+                <ExternalLinkIcon aria-hidden className="size-3" />
+            </a>
+        );
+    } else if (workspaceName || workspace.connectReason) {
+        detail = workspaceName || workspace.connectReason;
+    } else {
+        return null;
+    }
+
+    return (
+        <div className="flex flex-wrap items-center gap-2.5 rounded-md border border-slate-200 px-2.5 py-2">
+            <ProviderLogo id="graphkit" size="lg" />
+            <div className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-2 gap-y-0.5" aria-live="polite">
+                <span className="text-[12.5px] font-medium text-slate-900">GraphKit</span>
+                {linked.length > 0 && <Pill className="text-emerald-700 bg-emerald-50">Linked</Pill>}
+                <span className="min-w-0 text-[11.5px] text-slate-500 [overflow-wrap:anywhere]">{detail}</span>
+            </div>
+            {action}
         </div>
     );
 }

@@ -12,38 +12,43 @@ import (
 // hasAccess is middleware.RequireAccess as an inline check, for a permission a
 // handler needs only when an optional request field is present.
 func (h *Handler) hasAccess(c *gin.Context, orgPerm models.OrganizationPermission, apiPerm uint64) *errx.Error {
+	refused := errx.ErrForbidden
 	switch middleware.GetAuthType(c) {
 	case middleware.AuthTypeAPIKey, middleware.AuthTypeOAuth:
 		if !models.HasAPIPermission(middleware.GetAPIKeyPermissions(c), apiPerm) {
 			return errx.New(errx.Forbidden, "insufficient API key permissions")
 		}
-		if middleware.GetAuthType(c) == middleware.AuthTypeOAuth {
-			if perms, ok := middleware.GetMemberPermissions(c); !ok || !perms.HasPermission(orgPerm) {
-				return errx.New(errx.Forbidden, "the member who authorized this app does not have this permission")
-			}
-		}
-		return nil
-	default:
 		if h.OrganizationService == nil {
 			return nil
 		}
-		userID, err := middleware.GetUserUUID(c)
-		if err != nil {
-			return errx.ErrUnauthorized
+		// A key or app acts for a member, so the member's own permission bounds it too.
+		refused = errx.New(errx.Forbidden, "the member this credential acts for does not have this permission")
+		if perms, ok := middleware.GetMemberPermissions(c); ok {
+			if !perms.HasPermission(orgPerm) {
+				return refused
+			}
+			return nil
 		}
-		orgID := middleware.GetOrganizationID(c)
-		if orgID == nil {
-			return errx.ErrNoOrganization
-		}
-		has, xerr := h.OrganizationService.HasPermission(c.Request.Context(), *orgID, userID, orgPerm)
-		if xerr != nil {
-			return xerr
-		}
-		if !has {
-			return errx.ErrForbidden
-		}
-		return nil
 	}
+	if h.OrganizationService == nil {
+		return errx.InternalError()
+	}
+	userID, err := middleware.GetUserUUID(c)
+	if err != nil {
+		return errx.ErrUnauthorized
+	}
+	orgID := middleware.GetOrganizationID(c)
+	if orgID == nil {
+		return errx.ErrNoOrganization
+	}
+	has, xerr := h.OrganizationService.HasPermission(c.Request.Context(), *orgID, userID, orgPerm)
+	if xerr != nil {
+		return xerr
+	}
+	if !has {
+		return refused
+	}
+	return nil
 }
 
 // bindOAuthMember holds an OAuth caller's tools to its member's permissions as well as its scopes.
@@ -53,7 +58,14 @@ func bindOAuthMember(c *gin.Context, inv *aitools.Invocation) {
 	}
 	inv.ActsForMember = true
 	inv.ViaOAuth = middleware.GetAuthType(c) == middleware.AuthTypeOAuth
+	if grant := middleware.GetOAuthGrantID(c); grant != nil {
+		inv.Agent = "oauth:" + grant.String()
+	}
 	inv.OrgPerms, _ = middleware.GetMemberPermissions(c)
+	// GraphKit manages its own callback through the grant-scoped REST routes.
+	if app := middleware.GetOAuthApplicationID(c); app != nil && models.GraphKitCallbackApp(*app) {
+		inv.APIPerms &^= models.APIPermWebhooks
+	}
 }
 
 // bindCallerKey names the workspace API key on the invocation so a key edit can be held to that key.
@@ -63,6 +75,7 @@ func bindCallerKey(c *gin.Context, inv *aitools.Invocation) {
 	}
 	if id := middleware.GetAPIKeyID(c); id != nil {
 		inv.CallerKeyID = *id
+		inv.Agent = "key:" + id.String()
 	}
 }
 

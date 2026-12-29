@@ -64,6 +64,7 @@ const (
 	WebhookEventInboxEmailUpdated  WebhookEventType = "inbox.email_updated"
 	WebhookEventInboxEmailDeleted  WebhookEventType = "inbox.email_deleted"
 	WebhookEventInboxReplyReceived WebhookEventType = "inbox.reply_received"
+	WebhookEventThreadArchived     WebhookEventType = "thread.archived"
 
 	// --- Email account (mailbox) lifecycle & health ---
 	WebhookEventEmailAccountDisconnected  WebhookEventType = "email_account.disconnected"
@@ -161,6 +162,7 @@ var AllWebhookEventTypes = []WebhookEventType{
 	WebhookEventInboxEmailUpdated,
 	WebhookEventInboxEmailDeleted,
 	WebhookEventInboxReplyReceived,
+	WebhookEventThreadArchived,
 	WebhookEventEmailAccountDisconnected,
 	WebhookEventEmailAccountError,
 	WebhookEventEmailAccountSynced,
@@ -315,6 +317,7 @@ func buildWebhookEventCatalog() []WebhookEventDescriptor {
 		{WebhookEventInboxEmailReceived, WebhookCatInbox, "A new email arrived in a connected mailbox."},
 		{WebhookEventInboxEmailUpdated, WebhookCatInbox, "Deprecated, never delivered: per-message inbox changes are not sent as webhooks."},
 		{WebhookEventInboxEmailDeleted, WebhookCatInbox, "Deprecated, never delivered: per-message inbox changes are not sent as webhooks."},
+		{WebhookEventThreadArchived, WebhookCatInbox, "A conversation was archived in Unibox or a connected mailbox."},
 		{WebhookEventInboxReplyReceived, WebhookCatInbox, "A person (not an auto-reply) answered a campaign email or an email sent from the inbox."},
 		{WebhookEventEmailAccountConnected, WebhookCatEmailAccount, "A mailbox was connected."},
 		{WebhookEventEmailAccountDisconnected, WebhookCatEmailAccount, "A mailbox stopped working and was paused (sign-in refused, account disabled, fair-use stop)."},
@@ -559,7 +562,10 @@ type WebhookEndpoint struct {
 	// stay within the owning app's allowed_webhook_domains on every write and
 	// delivery; nil for normal org-level endpoints.
 	OAuthApplicationID *uuid.UUID `json:"oauth_application_id,omitempty"`
-	CreatedBy          *uuid.UUID `json:"created_by,omitempty"`
+	// A connection-specific subscription ends with this grant.
+	OAuthGrantID *uuid.UUID `json:"-"`
+	ManagedBy    string     `json:"managed_by,omitempty"`
+	CreatedBy    *uuid.UUID `json:"created_by,omitempty"`
 	// VerifiedAt is non-nil once the endpoint proved it accepts our challenge.
 	// Only verified endpoints receive the real event stream.
 	VerifiedAt *time.Time `json:"verified_at,omitempty"`

@@ -14,6 +14,7 @@ import (
 
 type SequenceService interface {
 	Create(ctx context.Context, orgID, campaignID string) (*models.Sequence, *errx.Error)
+	Append(ctx context.Context, orgID, campaignID string, data *models.UpdateSequence) (*models.Sequence, *errx.Error)
 	Get(ctx context.Context, orgID, campaignID string) ([]models.Sequence, *errx.Error)
 	Update(ctx context.Context, orgID, campaignID, sequenceID string, data *models.UpdateSequence) (*models.Sequence, *errx.Error)
 	UpdateLayout(ctx context.Context, orgID, campaignID string, positions []models.SequencePosition) *errx.Error
@@ -85,7 +86,7 @@ func buildReorder(steps []models.Sequence, order []string) ([]repository.Sequenc
 		ordered = append(ordered, st)
 	}
 
-	branchIDs, ok := linearChain(steps)
+	branchIDs, ok := linearChain(steps, false)
 	if !ok {
 		return nil, errx.ErrSequenceOrderBranched
 	}
@@ -117,7 +118,7 @@ func buildReorder(steps []models.Sequence, order []string) ([]repository.Sequenc
 // linearChain reports whether steps, in position order, run straight through:
 // every step but the last has exactly one unconditional connection, to the next
 // step, and the last has none. It returns each step's connection id so a rewrite keeps it.
-func linearChain(steps []models.Sequence) (map[uuid.UUID]string, bool) {
+func linearChain(steps []models.Sequence, appending bool) (map[uuid.UUID]string, bool) {
 	ids := make(map[uuid.UUID]string, len(steps))
 	for i, st := range steps {
 		var bc models.BranchConditions
@@ -126,7 +127,16 @@ func linearChain(steps []models.Sequence) (map[uuid.UUID]string, bool) {
 				return nil, false
 			}
 		}
+		if appending && st.Kind == "action" {
+			var action models.ActionConfig
+			if json.Unmarshal(st.Action, &action) != nil || action.Type == "end" || action.Type == "switch" {
+				return nil, false
+			}
+		}
 		if i == len(steps)-1 {
+			if appending && len(bc.Branches) != 0 {
+				return nil, false
+			}
 			for _, br := range bc.Branches {
 				if len(br.Conditions) > 0 || br.TargetSequenceID != nil {
 					return nil, false

@@ -5,9 +5,15 @@ import { motion, useReducedMotion } from "framer-motion";
 import { PopoverMenu, PopoverMenuContent, PopoverMenuItem, PopoverMenuSeparator, PopoverMenuTrigger } from "@/components/ui/popover-menu";
 import { TopbarAction } from "@/components/layout/Page";
 import { storeSalesPaused, useStoreState } from "@/lib/api/hooks/app/store/useStore";
+import type { StoreStatus } from "@/lib/api/models/app/store/Store";
 import useWorkspaceWritable from "@/hooks/useWorkspaceWritable";
 import { fmtMonthly } from "@/lib/buy/money";
 import { HOVER_LIFT, PRESS_SPRING } from "@/lib/buy/motion";
+
+function buyLabel(status: StoreStatus) {
+    if (!status.metered || status.mailbox_monthly_micros <= 0) return "Buy new mailboxes";
+    return `Buy new mailboxes · from ${fmtMonthly(status.mailbox_monthly_micros)}`;
+}
 
 /** "Add account": a menu leading with buying when the store is on or still to be set up, the plain connect button otherwise. */
 export function AddAccountMenu({ onConnect }: { onConnect: () => void }) {
@@ -45,7 +51,7 @@ export function AddAccountMenu({ onConnect }: { onConnect: () => void }) {
                                 icon={<ShoppingBagIcon className="w-3.5 h-3.5 text-sky-600" />}
                                 description="A new domain with Google or Microsoft mailboxes, set up for you"
                             >
-                                Buy new mailboxes · {fmtMonthly(store.status.mailbox_monthly_micros)}
+                                {buyLabel(store.status)}
                             </PopoverMenuItem>
                         )}
                         <PopoverMenuItem
@@ -112,7 +118,7 @@ export function BuyMailboxesButton({ size = "md" }: { size?: "sm" | "md" }) {
                 }
             >
                 <ShoppingBagIcon className="w-3.5 h-3.5" />
-                Buy new mailboxes · {fmtMonthly(status.mailbox_monthly_micros)}
+                {buyLabel(status)}
             </Link>
         </motion.span>
     );

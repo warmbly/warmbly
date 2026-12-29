@@ -37,6 +37,20 @@ type Client struct {
 	Debug io.Writer
 }
 
+// TypedCommandPath selects routes that old servers cannot mistake for an unfiltered
+// list or a detached step. The raw API command keeps the exact URL its caller gave.
+func TypedCommandPath(path string, query url.Values) string {
+	switch {
+	case path == "/unibox" && query.Get("waiting_on_me") == "true":
+		query.Del("waiting_on_me")
+		return path + "/waiting-on-me"
+	case strings.HasPrefix(path, "/campaigns/") && strings.HasSuffix(path, "/steps") && query.Get("link") == "true":
+		query.Del("link")
+		return path + "/append"
+	}
+	return path
+}
+
 func New(baseURL, token, userAgent string) *Client {
 	return &Client{
 		BaseURL:   strings.TrimRight(baseURL, "/"),
@@ -252,6 +266,7 @@ type listEnvelope struct {
 // Paginate walks every page of a list endpoint and returns one merged
 // envelope: data holds every row, pagination reports no more pages. Endpoints
 // that do not use the cursor envelope come back unchanged after one call.
+// When a page after the first fails, its error comes back together with the rows already read, marked has_more.
 func (c *Client) Paginate(ctx context.Context, req Request, maxPages int) ([]byte, error) {
 	if maxPages <= 0 {
 		maxPages = 100
@@ -269,6 +284,7 @@ func (c *Client) Paginate(ctx context.Context, req Request, maxPages int) ([]byt
 	// Retries are budgeted across the whole walk, not per page: a limit that
 	// never clears has to end as an error rather than looping until maxPages.
 	retriesLeft := paginateRetries
+	var walkErr error
 
 	for page := 0; page < maxPages; page++ {
 		req.Query = query
@@ -280,7 +296,11 @@ func (c *Client) Paginate(ctx context.Context, req Request, maxPages int) ([]byt
 			// complete one.
 			wait, ok := retryAfter(err)
 			if !ok || retriesLeft == 0 {
-				return nil, err
+				if page == 0 {
+					return nil, err
+				}
+				walkErr = err
+				break
 			}
 			retriesLeft--
 			select {
@@ -332,7 +352,11 @@ func (c *Client) Paginate(ctx context.Context, req Request, maxPages int) ([]byt
 		envelope.Pagination.HasMore = true
 		envelope.Pagination.NextCursor = &nextCursor
 	}
-	return json.Marshal(envelope)
+	out, err := json.Marshal(envelope)
+	if err != nil {
+		return nil, err
+	}
+	return out, walkErr
 }
 
 // retryAfter reports how long a rate-limited or briefly unavailable (503 with

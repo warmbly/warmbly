@@ -47,7 +47,7 @@ func (r *advisorRepository) LoadSnapshot(ctx context.Context, orgID uuid.UUID, n
 		Lists:          map[uuid.UUID]AdvisorListStats{},
 	}
 
-	mailboxes, err := r.loadMailboxes(ctx, orgID, now)
+	mailboxes, err := r.SenderHealth(ctx, orgID, now)
 	if err != nil {
 		// Mailboxes are the one section worth failing on: almost every detector
 		// is scoped to a mailbox, and an empty list would look like "org has no
@@ -68,7 +68,7 @@ func (r *advisorRepository) LoadSnapshot(ctx context.Context, orgID uuid.UUID, n
 	return snap, nil
 }
 
-func (r *advisorRepository) loadMailboxes(ctx context.Context, orgID uuid.UUID, now time.Time) ([]AdvisorMailbox, error) {
+func (r *advisorRepository) SenderHealth(ctx context.Context, orgID uuid.UUID, now time.Time) ([]AdvisorMailbox, error) {
 	// Bounce/complaint attribution runs through tasks: deliverability_events
 	// carries task_id, not email_account_id, so a mailbox's complaints are the
 	// events whose task was sent by it.
@@ -100,7 +100,8 @@ func (r *advisorRepository) loadMailboxes(ctx context.Context, orgID uuid.UUID, 
 			(NOT cstatus.cloud_only AND COALESCE(p.blocked_until > NOW(), false)) AS pool_blocked,
 			COALESCE(err.n, 0),
 			COALESCE(camp.active, false), COALESCE(camp.tracked, false),
-			ea.send_lifecycle,
+			ea.send_lifecycle, ea.send_lifecycle_since, ea.advisor_cold_cap, ea.advisor_cold_since,
+			COALESCE(fresh.major, 0), COALESCE(fresh.major_spam, 0),
 			inb.delivered, inb.arrived, inb.lost_by, bnc.orgs
 		FROM email_accounts ea
 		LEFT JOIN cloud_link_mailboxes enr ON enr.email_account_id = ea.id
@@ -139,6 +140,10 @@ func (r *advisorRepository) loadMailboxes(ctx context.Context, orgID uuid.UUID, 
 		) w ON true
 		LEFT JOIN LATERAL (` + placementEvidenceSQL("ea.id", "$2") + `
 		) ws ON true
+		LEFT JOIN LATERAL (
+			SELECT f.major, f.major_spam FROM (` + placementEvidenceSQL("ea.id", "GREATEST($2, ea.advisor_cold_since)") + `) f
+			WHERE ea.advisor_cold_cap IS NOT NULL
+		) fresh ON true
 		LEFT JOIN LATERAL (` + warmupKnownStandingSQL("ea.id") + `
 		) p ON true
 		-- Unknown Cloud evidence reads as unavailable unless a real hold stands beside it.
@@ -218,7 +223,8 @@ func (r *advisorRepository) loadMailboxes(ctx context.Context, orgID uuid.UUID, 
 			&m.WarmupPlacement.OtherDelivered, &m.WarmupPlacement.OtherSpam,
 			&m.PoolHealth, &m.PoolHealthScore, &m.PoolHealthReason, &m.PoolBlocked,
 			&m.UnresolvedErrs, &m.InActiveCampaign, &m.TrackedOnMailboxHost,
-			&m.SendLifecycle,
+			&m.SendLifecycle, &m.LifecycleSince, &m.AdvisorCap, &m.AdvisorSince,
+			&m.AdvisorPlacement.MajorDelivered, &m.AdvisorPlacement.MajorSpam,
 			&m.WarmupDelivered7d, &m.WarmupArrived7d, &m.WarmupLostBy7d, &m.WarmupBouncedBy7d,
 		); err != nil {
 			return nil, err

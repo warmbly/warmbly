@@ -8,6 +8,7 @@
 // All 28px tall, hairline border, 12.5px text, 12px horizontal padding,
 // focus ring tuned to sky-200 so it blends with the rest of the chrome.
 
+import { useFitTextarea } from "@/hooks/useFitTextarea";
 import React from "react";
 import { SearchIcon, XIcon, ChevronUpIcon, ChevronDownIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -107,30 +108,7 @@ export function MultilineInput({
     "aria-label"?: string;
 }) {
     const ref = React.useRef<HTMLTextAreaElement>(null);
-    const fit = React.useCallback(() => {
-        const el = ref.current;
-        if (!el) return;
-        el.style.height = "auto";
-        const style = getComputedStyle(el);
-        const line = parseFloat(style.lineHeight) || 18;
-        const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-        const border = el.offsetHeight - el.clientHeight;
-        el.style.height = `${Math.min(el.scrollHeight, line * maxRows + padding) + border}px`;
-    }, [maxRows]);
-    React.useLayoutEffect(fit, [value, fit]);
-    // A narrower field wraps onto more lines; refit on width changes only, since fitting sets the height.
-    React.useEffect(() => {
-        const el = ref.current;
-        if (!el || typeof ResizeObserver === "undefined") return;
-        let width = el.clientWidth;
-        const observer = new ResizeObserver(() => {
-            if (el.clientWidth === width) return;
-            width = el.clientWidth;
-            fit();
-        });
-        observer.observe(el);
-        return () => observer.disconnect();
-    }, [fit]);
+    useFitTextarea(ref, value, maxRows);
     return (
         <textarea
             ref={ref}

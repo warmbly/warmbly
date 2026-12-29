@@ -1,8 +1,11 @@
 package handler
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -10,6 +13,7 @@ import (
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/app/delegation"
 	"github.com/warmbly/warmbly/internal/app/mailboximport"
+	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 )
@@ -78,7 +82,7 @@ func (h *Handler) StartGoogleMailboxGrant(c *gin.Context) {
 		errx.Handle(c, errx.ErrInvalid)
 		return
 	}
-	start, xerr := h.DelegationService.StartGoogle(c.Request.Context(), orgID, userID, req.Domain, req.AdminEmail)
+	start, xerr := h.DelegationService.StartGoogle(nativeReturnContext(c), orgID, userID, req.Domain, req.AdminEmail)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
@@ -107,18 +111,67 @@ func (h *Handler) FinishGoogleMailboxGrant(c *gin.Context) {
 	c.JSON(http.StatusCreated, g)
 }
 
-// StartMicrosoftMailboxGrant is POST /emails/grants/microsoft/start: the admin consent URL.
+type startMicrosoftGrantRequest struct {
+	GrantID *uuid.UUID `json:"grant_id"`
+}
+
+// StartMicrosoftMailboxGrant is POST /emails/grants/microsoft/start: the admin consent URL. An
+// optional grant_id approves that grant's organization again and refuses any other.
 func (h *Handler) StartMicrosoftMailboxGrant(c *gin.Context) {
 	orgID, userID, ok := h.grantsReady(c)
 	if !ok {
 		return
 	}
-	u, state, xerr := h.DelegationService.StartMicrosoft(c.Request.Context(), orgID, userID)
+	var req startMicrosoftGrantRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		errx.Handle(c, errx.InvalidBody(err))
+		return
+	}
+	u, state, xerr := h.DelegationService.StartMicrosoft(nativeReturnContext(c), orgID, userID, req.GrantID)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"url": u, "state": state})
+}
+
+type microsoftConsentLinkRequest struct {
+	Domain string `json:"domain"`
+}
+
+// microsoftConsentLinkResponse is a single-use consent URL, or url null and consented true when the tenant's grant already works.
+type microsoftConsentLinkResponse struct {
+	URL       *string    `json:"url"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Consented bool       `json:"consented"`
+}
+
+// CreateMicrosoftConsentLink is POST /emails/grants/microsoft/consent-links: an hour-long, single-use
+// link through which a Global Administrator of the domain's tenant approves Warmbly with no Warmbly
+// session. The grant appears in GET /emails/grants once they have; nothing changes until then.
+func (h *Handler) CreateMicrosoftConsentLink(c *gin.Context) {
+	orgID, userID, ok := h.grantsReady(c)
+	if !ok {
+		return
+	}
+	var req microsoftConsentLinkRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		errx.Handle(c, errx.InvalidBody(err))
+		return
+	}
+	back := strings.TrimRight(config.DashboardBaseURL(c.Request.Context()), "/") + "/app/emails/domains"
+	consent, xerr := h.DelegationService.StartWorkspaceMicrosoftConsent(c.Request.Context(), orgID, userID, req.Domain, back)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	if consent.Consented {
+		c.JSON(http.StatusOK, microsoftConsentLinkResponse{Consented: true})
+		return
+	}
+	u, at := consent.URL, consent.ExpiresAt.UTC()
+	c.JSON(http.StatusOK, microsoftConsentLinkResponse{URL: &u, ExpiresAt: &at})
 }
 
 type finishMicrosoftGrantRequest struct {
@@ -183,9 +236,15 @@ func (h *Handler) CheckMailboxGrant(c *gin.Context) {
 	}
 	g, xerr := h.DelegationService.Recheck(c.Request.Context(), orgID, id)
 	if xerr != nil {
+		// A refused check stops the grant's mailboxes, and one that passed but could not save its domains may have
+		// restarted them; every teammate's view has to show either.
+		if now, _ := h.DelegationService.Get(c.Request.Context(), orgID, id); now != nil && (now.Status == "invalid" || xerr.Code == errx.Internal) {
+			h.auditOrg(c, models.AuditActionTest, models.AuditEntityMailboxGrant, &id, nil, map[string]string{"status": now.Status})
+		}
 		errx.Handle(c, xerr)
 		return
 	}
+	h.auditOrg(c, models.AuditActionTest, models.AuditEntityMailboxGrant, &id, nil, map[string]string{"status": g.Status})
 	c.JSON(http.StatusOK, g)
 }
 
@@ -264,6 +323,7 @@ func (h *Handler) ConnectMailboxGrantUsers(c *gin.Context) {
 	}
 	imp, xerr := h.MailboxImportService.CreateFromList(c.Request.Context(), mailboximport.ListInput{
 		OrgID: orgID, UserID: userID, Source: "workspace", Vendor: g.Provider, Label: label, Rows: rows, Options: req.Options,
+		CanWriteEmails: canWriteMailboxSettings(c),
 	})
 	if xerr != nil {
 		errx.Handle(c, xerr)

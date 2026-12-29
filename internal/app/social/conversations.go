@@ -227,7 +227,7 @@ func (s *Service) ListConversations(ctx context.Context, orgID uuid.UUID, f Conv
 
 // pullConversations fetches each live account's latest conversations from GraphKit, at most once a minute per workspace.
 func (s *Service) pullConversations(ctx context.Context, orgID uuid.UUID) {
-	if !s.available() {
+	if !s.availableFor(ctx, orgID) {
 		return
 	}
 	s.mu.Lock()
@@ -251,7 +251,7 @@ func (s *Service) pullConversations(ctx context.Context, orgID uuid.UUID) {
 	pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	for i := range accounts {
-		page, err := s.api().ListConversations(pctx, ext(orgID), graphkit.ConversationFilter{AccountID: accounts[i].GraphKitID, Limit: 50})
+		page, err := s.api(pctx, orgID).ListConversations(pctx, ext(orgID), graphkit.ConversationFilter{AccountID: accounts[i].GraphKitID, Limit: 50})
 		if err != nil {
 			log.Debug().Err(err).Str("account_id", accounts[i].ID.String()).Msg("social: pulling conversations failed")
 			return
@@ -303,9 +303,9 @@ func (s *Service) ListMessages(ctx context.Context, orgID, id uuid.UUID, cursor 
 	if err != nil {
 		return nil, err
 	}
-	if after == nil && s.available() {
+	if after == nil && s.availableFor(ctx, orgID) {
 		pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		page, gerr := s.api().ListMessages(pctx, ext(orgID), conv.GraphKitID, "", 50)
+		page, gerr := s.api(pctx, orgID).ListMessages(pctx, ext(orgID), conv.GraphKitID, "", 50)
 		cancel()
 		if gerr == nil {
 			for i := range page.Data {
@@ -408,7 +408,7 @@ func (s *Service) Reply(ctx context.Context, orgID, userID, id uuid.UUID, in Rep
 	if _, err := s.live(ctx, orgID, conv.AccountID); err != nil {
 		return nil, err
 	}
-	sent, err := s.api().SendMessage(ctx, ext(orgID), conv.GraphKitID, input, opKey("message.send"))
+	sent, err := s.api(ctx, orgID).SendMessage(ctx, ext(orgID), conv.GraphKitID, input, opKey("message.send"))
 	if err != nil {
 		return nil, s.upstream(ctx, "social.message.send", err)
 	}
@@ -447,7 +447,7 @@ func (s *Service) MarkRead(ctx context.Context, orgID, id uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.api().MarkConversationRead(ctx, ext(orgID), conv.GraphKitID, opKey("conversation.read")); err != nil {
+	if _, err := s.api(ctx, orgID).MarkConversationRead(ctx, ext(orgID), conv.GraphKitID, opKey("conversation.read")); err != nil {
 		return s.upstream(ctx, "social.conversation.read", err)
 	}
 	if err := s.Repo.MarkConversationRead(ctx, orgID, conv.ID); err != nil {

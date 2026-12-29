@@ -62,6 +62,10 @@ type ConnectionView struct {
 	UpdatedBy        *uuid.UUID `json:"updated_by"`
 	// PurchasesWithoutConnection is set while the store is off and purchases made here are still live.
 	PurchasesWithoutConnection *Disconnected `json:"purchases_without_connection"`
+	// Webhook says what a save did about GraphKit's webhook; only on a save's answer.
+	Webhook *WebhookRegistration `json:"webhook,omitempty"`
+	// Organization is the GraphKit organization a one-click connect approved; only on that answer.
+	Organization string `json:"organization,omitempty"`
 }
 
 // ConnectionInput is what the operator typed; an empty secret keeps the stored one.
@@ -288,12 +292,23 @@ func (s *Service) TestConnection(ctx context.Context, in ConnectionInput) (*Conn
 }
 
 func probe(ctx context.Context, cfg config.GraphKit) (*ConnectionTest, error) {
+	_, out, err := probeAPI(ctx, cfg)
+	return out, err
+}
+
+// probeAPI is probe that also hands back the client it checked, for the webhook registration that follows a save.
+func probeAPI(ctx context.Context, cfg config.GraphKit) (graphkit.API, *ConnectionTest, error) {
 	var api graphkit.API
 	if cfg.Fake() {
 		api = graphkit.NewFake()
 	} else {
 		api = graphkit.New(cfg.APIURL, cfg.APIKey, graphkit.WithRetries(1, 300*time.Millisecond))
 	}
+	out, err := checkAPI(ctx, api)
+	return api, out, err
+}
+
+func checkAPI(ctx context.Context, api graphkit.API) (*ConnectionTest, error) {
 	pctx, cancel := context.WithTimeout(ctx, connectionTestTimeout)
 	defer cancel()
 	bal, err := api.Balance(pctx)
@@ -342,8 +357,19 @@ func (s *Service) SaveConnection(ctx context.Context, in ConnectionInput, by uui
 	if err != nil {
 		return nil, err
 	}
-	if _, err := probe(ctx, cfg); err != nil {
+	return s.saveChecked(ctx, repo, cfg, stored, strings.TrimSpace(in.WebhookSecret) != "", by)
+}
+
+// saveChecked checks cfg against GraphKit, registers the webhook unless a secret was typed, stores it sealed and switches the store onto it.
+func (s *Service) saveChecked(ctx context.Context, repo ConnectionSettings, cfg config.GraphKit, stored *repository.StoreConnection,
+	typedSecret bool, by uuid.UUID) (*ConnectionView, error) {
+	api, _, err := probeAPI(ctx, cfg)
+	if err != nil {
 		return nil, err
+	}
+	hook := &WebhookRegistration{Status: WebhookManual, URL: config.BackendPublicURL() + WebhookPath}
+	if !typedSecret {
+		hook = s.registerWebhook(ctx, api, &cfg, stored)
 	}
 	row := repository.StoreConnection{APIURL: cfg.APIURL, APIKey: cfg.APIKey, WebhookSecret: cfg.WebhookSecret,
 		WebhookSecretPrevious: cfg.WebhookSecretPrevious, WebhookSecretRotatedAt: cfg.WebhookSecretRotatedAt, UpdatedBy: &by}
@@ -353,8 +379,13 @@ func (s *Service) SaveConnection(ctx context.Context, in ConnectionInput, by uui
 	if err := s.Connect(cfg, SourceSettings); err != nil {
 		return nil, err
 	}
-	log.Info().Str("mode", s.Mode()).Msg("store: connected to GraphKit from the admin panel")
-	return s.ConnectionView(ctx)
+	log.Info().Str("mode", s.Mode()).Str("webhook", hook.Status).Msg("store: connected to GraphKit from the admin panel")
+	view, err := s.ConnectionView(ctx)
+	if err != nil {
+		return nil, err
+	}
+	view.Webhook = hook
+	return view, nil
 }
 
 // ClearConnection deletes the stored connection and turns the store off; purchases stay recorded.

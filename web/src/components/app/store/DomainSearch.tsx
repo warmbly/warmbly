@@ -2,11 +2,12 @@
 // workspace already owns is a quiet link that opens in place, never a tab.
 import React from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { CheckIcon, ChevronDownIcon, GlobeIcon, Loader2Icon, PlusIcon, SearchIcon, SparklesIcon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, CornerDownRightIcon, GlobeIcon, Loader2Icon, PlusIcon, SearchIcon, SparklesIcon, XIcon } from "lucide-react";
 import useDebouncedValue from "@/hooks/useDebouncedValue";
 import { useSearchParams } from "@/hooks/useSearchParams";
 import { useDomainSearch } from "@/lib/api/hooks/app/store/useStore";
 import type { DomainSearchResult, StoreDomain } from "@/lib/api/models/app/store/Store";
+import { splitSubdomain, subdomainLabelProblem } from "@/lib/buy/cart";
 import { OWN_DOMAIN_PARAM } from "@/lib/buy/connection";
 import { storeErrorMessage } from "@/lib/buy/errors";
 import { fmtMicros, fmtYearly } from "@/lib/buy/money";
@@ -41,13 +42,16 @@ export default function DomainSearch({
     inOrder,
     onToggle,
     onToggleOwned,
+    onAddSubdomain,
     atCost,
     hasOrder,
 }: {
     query: string;
     onQuery: (q: string) => void;
     inOrder: (domain: string) => boolean;
-    onToggle: (r: DomainSearchResult) => void;
+    /** Adds or removes a domain; `withLabel` adds that subdomain under it in the same press. */
+    onToggle: (r: DomainSearchResult, withLabel?: string) => void;
+    onAddSubdomain: (label: string, parent: string) => void;
     onToggleOwned: (d: StoreDomain) => void;
     atCost: boolean;
     /** The order has domains, so the empty-search welcome steps aside for it. */
@@ -69,7 +73,11 @@ export default function DomainSearch({
         );
     }, [params, setParams]);
     const [showAll, setShowAll] = React.useState(false);
-    const term = searchTerm(query);
+    // A subdomain is never registered: the search asks for its parent and offers the subdomain under it.
+    const sub = splitSubdomain(searchTerm(query));
+    const term = sub ? sub.parent : searchTerm(query);
+    const subProblem = sub ? subdomainLabelProblem({ domains: [] }, sub.parent, sub.label) : null;
+    const withLabel = sub && !subProblem && !inOrder(`${sub.label}.${sub.parent}`) ? sub.label : undefined;
     const debounced = useDebouncedValue(term, 280);
     const search = useDomainSearch(debounced);
     const results = term.length >= 2 ? search.data?.data : undefined;
@@ -164,6 +172,16 @@ export default function DomainSearch({
                     <p className="py-8 text-center text-[12.5px] text-slate-500">Nothing came up for {term}. Try a shorter word.</p>
                 ) : shown ? (
                     <>
+                        {sub && (
+                            <SubdomainNote
+                                label={sub.label}
+                                parent={sub.parent}
+                                problem={subProblem}
+                                inOrder={inOrder}
+                                parentResult={results?.find((r) => r.domain === sub.parent)}
+                                onAdd={() => onAddSubdomain(sub.label, sub.parent)}
+                            />
+                        )}
                         <motion.ul
                             key={search.data?.query ?? debounced}
                             initial="hidden"
@@ -173,7 +191,14 @@ export default function DomainSearch({
                             className={cn("grid gap-px rounded-xl border border-slate-200 overflow-hidden bg-slate-100 transition-opacity", shown.length > 1 && "2xl:grid-cols-2", settling && "opacity-70")}
                         >
                             {shown.map((r) => (
-                                <ResultRow key={r.domain} r={r} added={inOrder(r.domain)} onToggle={() => onToggle(r)} atCost={atCost} />
+                                <ResultRow
+                                    key={r.domain}
+                                    r={r}
+                                    added={inOrder(r.domain)}
+                                    withSub={r.domain === sub?.parent && !inOrder(r.domain) ? withLabel : undefined}
+                                    onToggle={() => onToggle(r, r.domain === sub?.parent ? withLabel : undefined)}
+                                    atCost={atCost}
+                                />
                             ))}
                             {shown.length > 1 && shown.length % 2 === 1 && <li aria-hidden="true" className="hidden 2xl:block bg-white" />}
                         </motion.ul>
@@ -201,7 +226,89 @@ export default function DomainSearch({
     );
 }
 
-function ResultRow({ r, added, onToggle, atCost }: { r: DomainSearchResult; added: boolean; onToggle: () => void; atCost: boolean }) {
+/** What a search for sales.acme.com means: acme.com is bought or already in the order, and sales goes under it. */
+function SubdomainNote({
+    label,
+    parent,
+    problem,
+    inOrder,
+    parentResult,
+    onAdd,
+}: {
+    label: string;
+    parent: string;
+    problem: string | null;
+    inOrder: (domain: string) => boolean;
+    parentResult: DomainSearchResult | undefined;
+    onAdd: () => void;
+}) {
+    const full = `${label}.${parent}`;
+    let text: React.ReactNode;
+    let action: React.ReactNode = null;
+    if (problem) {
+        text = (
+            <>
+                {full} is a subdomain of {parent}. {problem}
+            </>
+        );
+    } else if (inOrder(full)) {
+        text = (
+            <>
+                <span className="font-medium text-slate-800">{full}</span> is in your order, under {parent}.
+            </>
+        );
+    } else if (inOrder(parent)) {
+        text = (
+            <>
+                <span className="font-medium text-slate-800">{full}</span> can go under {parent}, which is in your order, with mailboxes of its own.
+            </>
+        );
+        action = (
+            <button
+                type="button"
+                onClick={onAdd}
+                className="shrink-0 h-7 px-2.5 rounded-full inline-flex items-center gap-1 border border-slate-200 bg-white text-[12px] font-medium text-slate-800 hover:border-sky-300 hover:text-sky-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
+            >
+                <PlusIcon className="w-3 h-3" /> Add {label}
+            </button>
+        );
+    } else if (parentResult && !parentResult.available) {
+        text = (
+            <>
+                <span className="font-medium text-slate-800">{full}</span> is a subdomain of {parent}, which is not for sale. If {parent} is yours, add it with Use a domain
+                I already own, then add {label} on its card.
+            </>
+        );
+    } else {
+        text = (
+            <>
+                <span className="font-medium text-slate-800">{full}</span> is a subdomain, so you buy {parent} and {label} comes with it, with mailboxes of its own.
+            </>
+        );
+    }
+    return (
+        <div role="status" className="mb-2 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 flex items-center gap-2.5">
+            {inOrder(full) ? <CheckIcon className="w-3.5 h-3.5 text-sky-600 shrink-0" /> : <CornerDownRightIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+            <p className="flex-1 min-w-0 text-[12px] text-slate-600 leading-snug [overflow-wrap:anywhere]">{text}</p>
+            {action}
+        </div>
+    );
+}
+
+function ResultRow({
+    r,
+    added,
+    withSub,
+    onToggle,
+    atCost,
+}: {
+    r: DomainSearchResult;
+    added: boolean;
+    /** The subdomain label that comes along when this domain is added. */
+    withSub?: string;
+    onToggle: () => void;
+    atCost: boolean;
+}) {
     const reduced = useReducedMotion();
     const dot = r.tld.length + 1;
     const name = r.display_name || r.domain;
@@ -222,6 +329,11 @@ function ResultRow({ r, added, onToggle, atCost }: { r: DomainSearchResult; adde
                         <span className={cn("whitespace-nowrap", r.available ? "text-slate-500" : undefined)}>{tld}</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0 text-[11px] text-slate-500">
+                        {r.available && withSub && (
+                            <span className="shrink-0 h-4 px-1.5 rounded-full bg-slate-50 border border-slate-200 text-slate-600 text-[10px] font-medium inline-flex items-center">
+                                With {withSub}.{r.domain}
+                            </span>
+                        )}
                         {r.exact && (
                             <span className="shrink-0 h-4 px-1.5 rounded-full bg-sky-50 border border-sky-100 text-sky-700 text-[10px] font-medium inline-flex items-center">
                                 Exact match
@@ -237,7 +349,7 @@ function ResultRow({ r, added, onToggle, atCost }: { r: DomainSearchResult; adde
                 {r.available && (
                     <>
                         <span className="hidden sm:inline text-[12.5px] text-slate-900 tabular-nums font-medium">{fmtMicros(r.price_micros)}</span>
-                        <AddButton added={added} onClick={onToggle} label={r.domain} price={fmtMicros(r.price_micros)} />
+                        <AddButton added={added} onClick={onToggle} label={withSub ? `${r.domain} with ${withSub}.${r.domain}` : r.domain} price={fmtMicros(r.price_micros)} />
                     </>
                 )}
             </div>
