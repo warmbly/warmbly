@@ -67,12 +67,15 @@ export default function EspCoveragePanel({
     rules,
     pool,
     loading,
+    onRetry,
     campaignId,
 }: {
     mode: Mode;
     rules: EspRules;
     pool: Inbox[];
     loading: boolean;
+    // Set when the mailbox list could not be loaded whole; asks for the missing part again.
+    onRetry?: () => void;
     // The campaign whose leads are counted by provider; none on a draft.
     campaignId?: string;
 }) {
@@ -84,6 +87,20 @@ export default function EspCoveragePanel({
     const leads = leadSearch.data?.pages[0]?.lead_counts?.providers;
     const familyLeads: Record<EspFamily, number | undefined> = { google: leads?.gmail, microsoft: leads?.outlook, other: leads?.other };
 
+    if (onRetry) {
+        return (
+            <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-4">
+                <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                    Not every mailbox could be loaded, so provider matching is not shown.{" "}
+                    <button type="button" onClick={onRetry} className="font-medium text-sky-700 hover:text-sky-900 underline underline-offset-2">
+                        Try again
+                    </button>
+                </p>
+            </div>
+        );
+    }
+
+    // The counts and verdicts below are about the whole pool, so they wait for every page.
     if (loading) {
         return (
             <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-4">
