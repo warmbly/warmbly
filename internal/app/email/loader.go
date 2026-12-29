@@ -513,7 +513,7 @@ type addWorkerEmailPreload struct {
 }
 
 // preloadAddWorkerEmail reads everything that needs its own connection, so the transport snapshot never waits on the pool while holding one.
-func (s *emailService) preloadAddWorkerEmail(ctx context.Context, acc *models.Email) (*addWorkerEmailPreload, error) {
+func (s *emailService) preloadAddWorkerEmail(ctx context.Context, snapshots repository.EmailTransportSnapshot, acc *models.Email) (*addWorkerEmailPreload, error) {
 	userID, err := uuid.Parse(acc.UserID)
 	if err != nil {
 		return nil, err
@@ -542,10 +542,16 @@ func (s *emailService) preloadAddWorkerEmail(ctx context.Context, acc *models.Em
 			p.managed = link.Managed
 		}
 	}
-	if acc.AuthMethod != models.MailAuthDelegated && !p.managed && acc.OrganizationID != nil && s.mailCreds.SealsForOrganizations() {
-		// Opening the credentials inside the snapshot then finds the key in memory. Not every load needs it, so the step that does reports a failure.
-		if _, err := s.mailCreds.Cipher(ctx, *acc.OrganizationID); err != nil {
-			log.Warn().Err(err).Str("email_id", acc.ID.String()).Msg("mailbox load: organization key not ready ahead of the snapshot")
+	if acc.AuthMethod != models.MailAuthDelegated && !p.managed && acc.OrganizationID != nil {
+		uses, err := snapshots.CredentialsUseOrganizationKey(ctx, acc.ID)
+		if err != nil {
+			return nil, fmt.Errorf("mailbox credential key lookup: %w", err)
+		}
+		if uses {
+			// Opening the credentials inside the snapshot then finds the key in memory.
+			if _, err := s.mailCreds.Cipher(ctx, *acc.OrganizationID); err != nil {
+				return nil, fmt.Errorf("organization key for mailbox credentials: %w", err)
+			}
 		}
 	}
 	return p, nil
@@ -564,7 +570,7 @@ func (s *emailService) buildAddWorkerEmail(ctx context.Context, acc *models.Emai
 
 func (s *emailService) readAddWorkerEmail(ctx context.Context, acc *models.Email) (*models.AddWorkerEmail, error) {
 	if snapshots, ok := s.emailRepository.(repository.EmailTransportSnapshot); ok {
-		preload, err := s.preloadAddWorkerEmail(ctx, acc)
+		preload, err := s.preloadAddWorkerEmail(ctx, snapshots, acc)
 		if err != nil {
 			return nil, err
 		}
