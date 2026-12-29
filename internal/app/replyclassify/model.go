@@ -139,21 +139,25 @@ func modelBody(in Input) string {
 	return string(body)
 }
 
-// normalizeModelLabel reduces the model's free text to one of the three allowed
-// labels, tolerating stray punctuation/whitespace and reasoning a backend
-// returns inline before a closing </think> tag. The label must be the whole
-// answer: anything else, such as a second label, is rejected so the caller
-// falls back to "unknown".
+// normalizeModelLabel reads the label a model's answer opens with, past any reasoning
+// before a closing </think> tag. An answer that also names another label is refused.
 func normalizeModelLabel(s string) string {
 	s = strings.ToLower(s)
 	if i := strings.LastIndex(s, "</think>"); i >= 0 {
 		s = s[i+len("</think>"):]
 	}
-	s = strings.TrimFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
-	switch s {
-	case ClassPositive, ClassNegative, ClassNeutral:
-		return s
-	default:
-		return ""
+	label := ""
+	for i, word := range strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) }) {
+		switch word {
+		case ClassPositive, ClassNegative, ClassNeutral:
+			if label != "" && word != label {
+				return ""
+			}
+			label = word
+		}
+		if i == 0 && label == "" {
+			return ""
+		}
 	}
+	return label
 }
