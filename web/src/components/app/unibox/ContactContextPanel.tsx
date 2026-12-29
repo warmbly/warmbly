@@ -125,6 +125,7 @@ export default function ContactContextPanel({
     const detailQ = useContact(contactId ?? "", !!contactId);
     const detail = detailQ.data;
     const dealsQ = useContactDeals(contactId ?? "");
+    const deals = Array.isArray(dealsQ.data) ? dealsQ.data : [];
     const tasksQ = useCRMTasks({ contact_id: contactId, limit: 50 }, !!contactId);
     const notesQ = useContactNotes(contactId ?? "");
     const dealDefault = usePipelinesDefault();
@@ -284,7 +285,7 @@ export default function ContactContextPanel({
                         {/* Deals */}
                         <DealsSection
                             contactId={contact.id}
-                            deals={dealsQ.data ?? []}
+                            deals={deals}
                             loading={dealsQ.isPending}
                             defaultName={contact.company || name}
                             campaignId={campaigns[0]?.id}
@@ -302,7 +303,7 @@ export default function ContactContextPanel({
                             defaultTitle={`Follow up with ${name}`}
                             contactName={name}
                             company={contact.company}
-                            dealId={(dealsQ.data ?? []).find((d) => d.status === "open")?.id}
+                            dealId={deals.find((d) => d.status === "open")?.id}
                             external={isExternal}
                         />
 

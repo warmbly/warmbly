@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"github.com/warmbly/warmbly/internal/notify/templates"
 )
 
 const authEmailSendTimeout = 10 * time.Second
@@ -31,4 +33,22 @@ func (s *authService) sendAuthEmail(ctx context.Context, to, subject, message st
 	defer cancel()
 
 	return s.emailNotificationService.Send(ctx, []string{to}, nil, nil, subject, message)
+}
+
+// sendCodeEmail sends a message whose code the answer may also carry, so with
+// ShowCodes a mail server that is down stops nobody.
+func (s *authService) sendCodeEmail(ctx context.Context, to, code, message string) error {
+	err := s.sendAuthEmail(ctx, to, templates.CodeSubject(code), message)
+	if s.policy.ShowCodes {
+		return nil
+	}
+	return err
+}
+
+// devOnly is v on a development instance that shows codes, and empty elsewhere.
+func (s *authService) devOnly(v string) string {
+	if s.policy.ShowCodes {
+		return v
+	}
+	return ""
 }

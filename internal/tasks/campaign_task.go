@@ -421,6 +421,30 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 		return nil
 	}
 
+	// Provider rules are re-read like the hold above, for every kind of step: a skip saved after routing still stops it.
+	providerSkipped, perr := s.campaignProgressRepo.ProviderSkipped(ctx, campaign.ID, contact.ID)
+	if perr != nil {
+		errs.CaptureException(perr)
+		s.taskRepo.RecordTaskFailure(ctx, taskID, "Could not read the campaign's provider rules", perr.Error())
+		s.retryCampaignTickLater(ctx, taskRecord)
+		executionStatus = "failed"
+		return errx.InternalError()
+	}
+	if providerSkipped {
+		_ = s.taskRepo.UpdateTaskStatusWithLock(ctx, taskID, "skipped_suppressed")
+		if s.campaignLogRepo != nil {
+			_ = s.campaignLogRepo.CreateLog(ctx, &repository.CampaignLogEntry{
+				CampaignID: campaign.ID,
+				EventType:  "suppressed",
+				Message:    fmt.Sprintf("Skipped by this campaign's provider rules: %s", contactLabel(contact)),
+				Metadata:   map[string]interface{}{"reason": "provider_skipped"},
+			})
+		}
+		_ = s.createCampaignTask(ctx, campaign.ID, accountID, nextTime)
+		executionStatus = "completed"
+		return nil
+	}
+
 	// Pre-send verification gate: drop addresses already known to be invalid
 	// (bad syntax / no MX / 550 RCPT) before a worker sends and earns a hard
 	// bounce. 'invalid' is always dropped; 'risky' is dropped only when the

@@ -124,6 +124,16 @@ func inferredAppBaseURL() string {
 	return publicScheme(host) + "://" + host
 }
 
+// LoopbackURL reports whether a URL names this machine and nothing else.
+func LoopbackURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "localhost" || host == "127.0.0.1" || host == "::1" || strings.HasSuffix(host, ".localhost")
+}
+
 // WebsocketURL is the realtime gateway clients connect to. It is deployment
 // configuration rather than a secret, which is why GET /v1/auth/config serves
 // it: a CLI or a developer client cannot otherwise find the socket on a
@@ -167,6 +177,11 @@ func NormalizeWebsocketURL(value string) string {
 // GetPasswordResetURL carries the token in the fragment, which no server log or Referer receives.
 func GetPasswordResetURL(sessionToken, origin string) string {
 	return dashboardBaseURL(origin) + "/auth/reset-password/confirm#session=" + url.QueryEscape(sessionToken)
+}
+
+// GetEmailSignInURL carries the secret in the fragment, so no request line, log or Referer ever holds it.
+func GetEmailSignInURL(id, secret, origin string) string {
+	return dashboardBaseURL(origin) + "/auth/email#id=" + url.QueryEscape(id) + "&secret=" + url.QueryEscape(secret)
 }
 
 // GetInviteURL uses a trusted initiating dashboard, or the primary dashboard.

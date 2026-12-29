@@ -178,7 +178,10 @@ function WorkspaceSettings({ org: currentOrg }: { org: StoreOrganization | null 
     useRegisterUnsaved(autosave, () => setName(autosave.savedValue));
 
     React.useEffect(() => {
-        autosave.markSaved(currentOrg?.name ?? "");
+        const next = currentOrg?.name ?? "";
+        // An untouched field follows a rename made elsewhere; left on the old name, it would save it back.
+        if (!autosave.dirty) setName(next);
+        autosave.markSaved(next);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [currentOrg?.name]);
 

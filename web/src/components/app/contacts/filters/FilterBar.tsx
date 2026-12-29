@@ -57,6 +57,7 @@ const LEAD_STATUS: { id: LeadStatus; label: string }[] = [
     { id: "failed", label: "Failed" },
     { id: "paused", label: "Paused" },
     { id: "undeliverable", label: "Undeliverable" },
+    { id: "skipped", label: "Skipped" },
 ];
 
 const ENGAGEMENT: { id: LeadEngagement; label: string }[] = [
@@ -110,6 +111,7 @@ export default function FilterBar({
     waiting,
     loading,
     error,
+    skippedStatus,
     onSaveAsSegment,
 }: {
     browseName: string;
@@ -124,6 +126,8 @@ export default function FilterBar({
     waiting?: boolean;
     loading?: boolean;
     error?: boolean;
+    // Whether the backend knows the Skipped lead status; an older one refuses it.
+    skippedStatus?: boolean;
     onSaveAsSegment?: () => void;
 }) {
     const { user } = useUserProfile();
@@ -408,7 +412,7 @@ export default function FilterBar({
                     setOpenKey={setOpenKey}
                     value={filters.lead_status}
                     onChange={(v) => setFilters((s) => ({ ...s, lead_status: v }))}
-                    options={LEAD_STATUS}
+                    options={skippedStatus || filters.lead_status === "skipped" ? LEAD_STATUS : LEAD_STATUS.filter((o) => o.id !== "skipped")}
                     onRemove={() => removeExtra("lead_status")}
                 />
             )}

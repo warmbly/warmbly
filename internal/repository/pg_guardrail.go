@@ -58,8 +58,9 @@ func (r *guardrailRepository) ListGuardrailCampaigns(ctx context.Context, limit 
 	}
 
 	// Counts are windowed by each campaign's own guardrail_window_days, with 0
-	// meaning "the campaign's whole history". Bounces and replies are attributed
-	// through campaign_contact_progress; complaints come from
+	// meaning "the campaign's whole history". Bounces (an address that failed or
+	// a provider refusing the sender) and replies are attributed through
+	// campaign_contact_progress; complaints come from
 	// deliverability_events, which is where ESP feedback loops land.
 	query := `
 		SELECT c.id, c.organization_id, c.user_id, c.name,
@@ -71,7 +72,7 @@ func (r *guardrailRepository) ListGuardrailCampaigns(ctx context.Context, limit 
 		LEFT JOIN LATERAL (
 			SELECT
 				COUNT(*)                                            AS sent,
-				COUNT(*) FILTER (WHERE ccp.bounced_at IS NOT NULL)  AS bounced,
+				COUNT(*) FILTER (WHERE ` + progressPauseBounced + `) AS bounced,
 				COUNT(*) FILTER (WHERE ccp.replied_at IS NOT NULL)  AS replied
 			FROM campaign_contact_progress ccp
 			WHERE ccp.campaign_id = c.id

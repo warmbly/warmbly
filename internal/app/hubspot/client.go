@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/warmbly/warmbly/internal/infrastructure/cache"
+	"github.com/warmbly/warmbly/internal/pkg/climit"
 )
 
 const apiBase = "https://api.hubapi.com"
@@ -248,11 +249,8 @@ func (l *limiter) take(ctx context.Context, portal string) (bool, time.Duration)
 	untilNext := time.Duration(int64(limitWindow)*(slot+1) - now.UnixNano())
 	if l.rc != nil {
 		key := fmt.Sprintf("hubspot:rl:%s:%d", portal, slot)
-		n, err := l.rc.Incr(ctx, key).Result()
+		n, err := climit.Limit(ctx, l.rc, key, limitWindow+time.Second)
 		if err == nil {
-			if n == 1 {
-				l.rc.Expire(ctx, key, limitWindow+time.Second)
-			}
 			return n <= requestsPerWindow, untilNext
 		}
 	}

@@ -97,7 +97,7 @@ export const PLAN_CATALOG: Record<PlanID, PlanDef> = {
         priceMonthly: 89,
         priceAnnual: 71,
         sendsPerDay: 3_000,
-        bullets: ["Everything in Starter", "CRM with pipelines, deals and tasks", "API and signed webhooks"],
+        bullets: ["Everything in Starter", "1 LinkedIn account included", "CRM with pipelines, deals and tasks", "API and signed webhooks"],
         accent: "orange",
         isolatedSending: false,
     },
@@ -110,7 +110,7 @@ export const PLAN_CATALOG: Record<PlanID, PlanDef> = {
         sendsPerDay: 15_000,
         bullets: [
             "Everything in Grow",
-            "1 free LinkedIn or other social account",
+            "5 LinkedIn accounts included",
             "Sending kept apart from other customers",
             "Team roles and audit log",
             "250 Premium pool slots included",

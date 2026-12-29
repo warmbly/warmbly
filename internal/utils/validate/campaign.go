@@ -2,6 +2,7 @@ package validate
 
 import (
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/mailhost"
 )
 
 // Campaign name and description bounds, in bytes.
@@ -152,6 +154,60 @@ func CampaignESPMatchMode(s string) *errx.Error {
 		return nil
 	}
 	return errx.ErrInvalid
+}
+
+// espRuleMailboxesMax bounds one rule's hand-picked mailboxes.
+const espRuleMailboxesMax = 500
+
+// CampaignESPRules returns the rules with defaults filled in and lists deduplicated.
+// Whether the mailboxes belong to the workspace is the repository's check.
+func CampaignESPRules(in models.ESPRules) (models.ESPRules, *errx.Error) {
+	known := func(p string) bool {
+		return slices.Contains(models.ESPFamilies, p) || (p != "" && mailhost.Valid(p))
+	}
+	out := make(models.ESPRules, len(in))
+	for key, r := range in {
+		fail := func(msg string) (models.ESPRules, *errx.Error) {
+			return nil, errx.New(errx.BadRequest, fmt.Sprintf("esp_rules.%s: %s", key, msg))
+		}
+		if !known(key) {
+			return nil, errx.New(errx.BadRequest, fmt.Sprintf("esp_rules: %q is not a provider; use google, microsoft, other or a mail_host value", key))
+		}
+		switch r.Action {
+		case "":
+			r.Action = models.ESPRuleDefault
+		case models.ESPRuleDefault, models.ESPRuleAny, models.ESPRulePrefer, models.ESPRuleOnly, models.ESPRuleNever, models.ESPRuleSkip:
+		default:
+			return fail("action must be one of default, any, prefer, only, never or skip")
+		}
+		if i := slices.IndexFunc(r.Senders, func(p string) bool { return !known(p) }); i >= 0 {
+			return fail(fmt.Sprintf("%q is not a sending provider; use google, microsoft, other or a mail_host value", r.Senders[i]))
+		}
+		picked := len(r.Senders) + len(r.Mailboxes)
+		switch {
+		case r.Action.SelectsSenders() && picked == 0:
+			return fail(fmt.Sprintf("%q needs at least one entry in senders or mailboxes", r.Action))
+		case !r.Action.SelectsSenders() && picked > 0:
+			return fail("senders and mailboxes apply to prefer, only and never")
+		case len(r.Mailboxes) > espRuleMailboxesMax:
+			return fail(fmt.Sprintf("at most %d mailboxes", espRuleMailboxesMax))
+		case r.DailyLimit < 0 || r.DailyLimit > config.LimitMax:
+			return fail(fmt.Sprintf("daily_limit must be between 0 and %d", config.LimitMax))
+		case r.Action == models.ESPRuleSkip && r.DailyLimit > 0:
+			return fail("a skipped provider has no daily_limit")
+		}
+		slices.Sort(r.Senders)
+		r.Senders = slices.Compact(r.Senders)
+		r.Mailboxes = models.ESPRules{key: r}.MailboxIDs()
+		out[key] = r
+	}
+	if !slices.ContainsFunc(mailhost.Hosts(), func(h mailhost.Host) bool {
+		_, r, ok := out.ForHost(h)
+		return !ok || r.Action != models.ESPRuleSkip
+	}) {
+		return nil, errx.New(errx.BadRequest, "esp_rules skip every provider, so the campaign would email nobody; leave at least one")
+	}
+	return out, nil
 }
 
 func CampaignMaxPerCompany(v int) *errx.Error {

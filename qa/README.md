@@ -295,6 +295,18 @@ docker exec wqa-<worktree>-redis redis-cli FLUSHDB
 QA_CAMPAIGN_ESTIMATE_FIXTURES=1 pnpm proof campaign-estimate
 ```
 
+## Provider rules proof fixtures
+
+`flows/campaign-provider-rules.flow.ts` is opt-in: apply `fixtures/campaign-provider-rules.sql` to this worktree's
+rich-seed database before every recording. It spreads a seeded campaign's leads over Google, Microsoft and Yahoo
+inboxes and clears the rules the flow saves. Clear the stack's private Redis afterwards.
+
+```bash
+docker exec -i warmbly-postgres-1 psql -U warmbly -d warmbly_qa_<worktree> < fixtures/campaign-provider-rules.sql
+docker exec wqa-<worktree>-redis redis-cli FLUSHDB
+QA_PROVIDER_RULES_FIXTURES=1 pnpm proof campaign-provider-rules
+```
+
 ## Sign-in methods proof fixtures
 
 `flows/signin-methods.flow.ts` is opt-in: apply `fixtures/signin-methods.sql` to

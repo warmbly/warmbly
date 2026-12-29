@@ -10,7 +10,7 @@ const REPORT = process.env.QA_PORTAL_REPORT ?? "";
 const CLIENT = { email: "casey@client.example", password: "password123" };
 
 async function loginCode(email: string, since: number): Promise<string> {
-  const query = encodeURIComponent(`to:"${email}" subject:"Your Login Code"`);
+  const query = encodeURIComponent(`to:"${email}" subject:"is your"`);
   for (let i = 0; i < 40; i++) {
     const res = await fetch(`${env.mailpitURL}/api/v1/search?query=${query}&limit=5`);
     if (res.ok) {
@@ -29,16 +29,17 @@ async function loginCode(email: string, since: number): Promise<string> {
 
 async function signIn(page: Page) {
   await page.getByPlaceholder("name@company.com").fill(CLIENT.email);
-  const cont = page.getByRole("button", { name: "Continue" });
-  if (await cont.isVisible()) await cont.click();
+  const usePassword = page.getByRole("button", { name: "Use a password" });
+  if (await usePassword.isVisible()) await usePassword.click();
   await page.getByPlaceholder("Enter your password").fill(CLIENT.password);
   const since = Date.now();
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   const code = await loginCode(CLIENT.email, since);
   await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
   await page.getByRole("textbox").first().pressSequentially(code, { delay: 60 });
-  const verify = page.getByRole("button", { name: "Verify" });
-  if (await verify.isVisible()) await verify.click();
+  // Six digits submit themselves, unless the screen also offers to remember the device.
+  const submit = page.getByRole("button", { name: "Continue", exact: true });
+  if (await submit.isVisible()) await submit.click();
 }
 
 test.describe("agency clients", () => {

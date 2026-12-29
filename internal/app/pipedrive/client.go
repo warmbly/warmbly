@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/warmbly/warmbly/internal/infrastructure/cache"
+	"github.com/warmbly/warmbly/internal/pkg/climit"
 )
 
 // Pipedrive allows at least 80 requests per two seconds per token on every
@@ -343,11 +344,8 @@ func (l *limiter) take(ctx context.Context, key string, budget int) (bool, time.
 	untilNext := time.Duration(int64(limitWindow)*(slot+1) - now.UnixNano())
 	if l.rc != nil {
 		k := fmt.Sprintf("pipedrive:rl:%s:%d", key, slot)
-		n, err := l.rc.Incr(ctx, k).Result()
+		n, err := climit.Limit(ctx, l.rc, k, limitWindow+time.Second)
 		if err == nil {
-			if n == 1 {
-				l.rc.Expire(ctx, k, limitWindow+time.Second)
-			}
 			return n <= int64(budget), untilNext
 		}
 	}

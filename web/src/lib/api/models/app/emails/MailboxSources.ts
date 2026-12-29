@@ -129,6 +129,8 @@ export interface DomainGrant {
     verified_at?: Date | null;
     created_at: Date;
     mailboxes: number;
+    /** Proved by the tenant's administrator, so domains added to it later are covered too. Absent on an older backend. */
+    covers_tenant?: boolean;
 }
 
 /** One account in a granted domain or tenant. */

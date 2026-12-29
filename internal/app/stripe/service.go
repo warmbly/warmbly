@@ -148,6 +148,7 @@ type PartnerAttribution interface {
 	Referred(context.Context, uuid.UUID) (bool, error)
 	RecordPayment(context.Context, models.PartnerPayment) error
 	RefundPayment(context.Context, uuid.UUID, string) error
+	HoldPayment(ctx context.Context, invoiceID string) error
 }
 
 type stripeService struct {
@@ -768,6 +769,8 @@ func (s *stripeService) processWorkspaceEvent(ctx context.Context, event *stripe
 		processErr = s.handlePaymentIntentSucceeded(ctx, event)
 	case "charge.refunded":
 		processErr = s.handleChargeRefunded(ctx, event, false)
+	case "charge.dispute.funds_withdrawn", "charge.dispute.closed":
+		processErr = s.handleChargeDispute(ctx, event)
 	case "setup_intent.succeeded":
 		processErr = s.handleSetupIntentSucceeded(ctx, event)
 	}
@@ -1414,6 +1417,22 @@ func (s *stripeService) handleChargeRefunded(ctx context.Context, event *stripe.
 			errs.CaptureException(err)
 			return errx.New(errx.Internal, "failed to queue partner refund")
 		}
+	}
+	return nil
+}
+
+// handleChargeDispute keeps an affiliate from earning on a payment the bank took back.
+func (s *stripeService) handleChargeDispute(ctx context.Context, event *stripe.Event) *errx.Error {
+	if s.partners == nil {
+		return nil
+	}
+	var d stripe.Dispute
+	if err := json.Unmarshal(event.Data.Raw, &d); err != nil {
+		return errx.New(errx.Internal, "failed to parse dispute")
+	}
+	if err := s.partnerDispute(ctx, d.ID); err != nil {
+		errs.CaptureException(err)
+		return errx.New(errx.Internal, "failed to apply partner dispute")
 	}
 	return nil
 }

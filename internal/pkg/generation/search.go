@@ -30,18 +30,18 @@ type SearchResult struct {
 
 // SearchClient is the pluggable web-search backend the search_web tool (M2)
 // calls. Kept an interface so the hosted product and self-hosters can swap
-// backends (Serper, SearXNG, DDGS, Jina, Brave, Tavily, Keenable, Firecrawl, SearchApi) without touching the tool.
+// backends (Serper, SearXNG, DDGS, Jina, Brave, Tavily, Keenable, Firecrawl, TinySearch, upAPI, SearchApi) without touching the tool.
 type SearchClient interface {
 	Search(ctx context.Context, query string, limit int) ([]SearchResult, error)
 }
 
 // SearchProviders are the web-search backends NewSearchClient speaks.
-var SearchProviders = []string{"serper", "searxng", "ddgs", "jina", "brave", "tavily", "keenable", "firecrawl", "searchapi"}
+var SearchProviders = []string{"serper", "searxng", "ddgs", "jina", "brave", "tavily", "keenable", "firecrawl", "tinyfish", "upapi", "searchapi"}
 
 // NewSearchClient builds the configured search backend, or nil when search is
 // disabled (empty provider). apiURL overrides the backend endpoint (required for
 // the self-hosted searxng and ddgs); apiKey is the backend key (serper, brave,
-// tavily and searchapi need one, jina search does too; keenable works without one, and
+// tavily, tinyfish, upapi and searchapi need one, jina search does too; keenable works without one, and
 // firecrawl does on a self-hosted server).
 func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 	provider = strings.ToLower(strings.TrimSpace(provider))
@@ -109,6 +109,22 @@ func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 		// A server's base URL and its full search endpoint both work.
 		endpoint = strings.TrimSuffix(endpoint, "/v2/search") + "/v2/search"
 		return &firecrawlClient{endpoint: endpoint, apiKey: apiKey, http: hc}
+	case "tinyfish":
+		if endpoint == "" {
+			endpoint = "https://api.search.tinyfish.ai"
+		}
+		if apiKey == "" {
+			return nil
+		}
+		return &tinyfishClient{endpoint: endpoint, apiKey: apiKey, http: hc}
+	case "upapi":
+		if endpoint == "" {
+			endpoint = "https://api.upapi.io/web-search.post"
+		}
+		if apiKey == "" {
+			return nil
+		}
+		return &upapiClient{endpoint: endpoint, apiKey: apiKey, http: hc}
 	case "searchapi":
 		if endpoint == "" {
 			endpoint = "https://www.searchapi.io/api/v1/search"
@@ -584,6 +600,87 @@ func (c *firecrawlClient) Search(ctx context.Context, query string, limit int) (
 		if snip == "" {
 			snip = truncateRunes(strings.Join(strings.Fields(r.Markdown), " "), 500)
 		}
+		out = append(out, SearchResult{Title: r.Title, URL: r.URL, Snippet: snip})
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// tinyfishClient calls TinySearch, TinyFish's web search API. It takes no
+// result count and answers one page of up to 10, so the limit cuts the page.
+type tinyfishClient struct {
+	endpoint string
+	apiKey   string
+	http     *http.Client
+}
+
+func (c *tinyfishClient) Search(ctx context.Context, query string, limit int) ([]SearchResult, error) {
+	limit = clampSearchLimit(limit)
+	q := url.Values{"query": {query}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+"/?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-API-Key", c.apiKey)
+	req.Header.Set("X-TF-Client-Name", "warmbly")
+	var parsed struct {
+		Results []struct {
+			Title   string `json:"title"`
+			URL     string `json:"url"`
+			Snippet string `json:"snippet"`
+		} `json:"results"`
+	}
+	if err := searchJSON(c.http, req, "tinyfish", &parsed); err != nil {
+		return nil, err
+	}
+	out := make([]SearchResult, 0, limit)
+	for _, r := range parsed.Results {
+		if strings.TrimSpace(r.URL) == "" {
+			continue
+		}
+		out = append(out, SearchResult{Title: r.Title, URL: r.URL, Snippet: r.Snippet})
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// upapiClient calls upAPI's web search operation with the account's API key.
+type upapiClient struct {
+	endpoint string
+	apiKey   string
+	http     *http.Client
+}
+
+func (c *upapiClient) Search(ctx context.Context, query string, limit int) ([]SearchResult, error) {
+	limit = clampSearchLimit(limit)
+	body, _ := json.Marshal(map[string]any{"query": query, "maxResults": limit})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Api-Key", c.apiKey)
+	var parsed struct {
+		Results []struct {
+			Title   string `json:"title"`
+			URL     string `json:"url"`
+			Snippet string `json:"snippet"`
+		} `json:"results"`
+	}
+	if err := searchJSON(c.http, req, "upapi", &parsed); err != nil {
+		return nil, err
+	}
+	out := make([]SearchResult, 0, limit)
+	for _, r := range parsed.Results {
+		if r.Title == "" || r.URL == "" {
+			continue
+		}
+		snip := truncateRunes(strings.Join(strings.Fields(r.Snippet), " "), 500)
 		out = append(out, SearchResult{Title: r.Title, URL: r.URL, Snippet: snip})
 		if len(out) >= limit {
 			break

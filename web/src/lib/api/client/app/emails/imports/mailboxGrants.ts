@@ -41,8 +41,14 @@ export async function finishGoogleGrant(body: GoogleGrantFinish): Promise<Domain
 }
 
 // The admin consent URL a Global Administrator opens, and the state its callback echoes back.
-export async function startMicrosoftGrant(): Promise<{ url: string; state: string }> {
-    return await Request<{ url: string; state: string }>({ method: "POST", url: "/emails/grants/microsoft/start", authorization: true });
+// With a grant, only that grant's organization can approve.
+export async function startMicrosoftGrant(grantId?: string): Promise<{ url: string; state: string }> {
+    return await Request<{ url: string; state: string }>({
+        method: "POST",
+        url: "/emails/grants/microsoft/start",
+        data: grantId ? { grant_id: grantId } : undefined,
+        authorization: true,
+    });
 }
 
 export async function finishMicrosoftGrant(body: { state: string; code: string }): Promise<DomainGrant> {
