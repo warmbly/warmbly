@@ -16,6 +16,7 @@ type Info struct {
 	Longitude float64
 	// AccuracyRadiusKm is MaxMind's own confidence in that point. A wide
 	// radius means the coordinates are too vague to reason about distance.
+	// Databases that do not carry one, such as IP2Location's, leave it zero.
 	AccuracyRadiusKm uint16
 }
 
@@ -42,23 +43,7 @@ func (c *Client) Lookup(ip netip.Addr) (*Info, error) {
 	db, release := c.reader()
 	defer release()
 	if db != nil {
-		cityRecord, err := db.City(ip)
-		if err == nil && cityRecord != nil {
-			info.City = cityRecord.City.Names.English
-			if len(cityRecord.Subdivisions) > 0 {
-				info.Region = cityRecord.Subdivisions[0].Names.English
-			}
-			info.Country = cityRecord.Country.Names.English
-			info.CountryCode = cityRecord.Country.ISOCode
-			info.PostalCode = cityRecord.Postal.Code
-			// Nil coordinates mean the database has no position for this
-			// address, which is different from a position at 0,0.
-			if cityRecord.Location.Latitude != nil && cityRecord.Location.Longitude != nil {
-				info.Latitude = *cityRecord.Location.Latitude
-				info.Longitude = *cityRecord.Location.Longitude
-			}
-			info.AccuracyRadiusKm = cityRecord.Location.AccuracyRadius
-		}
+		*info = db.lookup(ip)
 	}
 
 	if info.City == "" {

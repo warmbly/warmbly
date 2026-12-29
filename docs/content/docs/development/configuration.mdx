@@ -618,6 +618,8 @@ is.
 
 Any URL serving a MaxMind-format database works, and the shape is read from the content rather than the file name, so a `.tar.gz`, a `.mmdb.gz` and a bare `.mmdb` are all accepted. A credential in the userinfo, as above, is sent as HTTP basic authentication. DB-IP's free [Lite databases](https://db-ip.com/db/lite.php) need no account at all and are published in the same format under `dbip-city-lite` and `dbip-asn-lite`; their country data is comparable and their city data is weaker.
 
+IP2Location LITE DB11 is another option that needs no account. Its MMDB edition uses the GeoLite2-City layout, and its BIN edition is read directly, so either file works at `GEODB_PATH`. Both are published as ZIP archives, and `GEODB_URL` unpacks those too, so it can point straight at `https://download.ip2location.com/lite/ip2location/db11/IP2LOCATION-LITE-DB11.IPV6.BIN.ZIP` (or the `.MMDB.ZIP`). Registration is optional. The database is licensed under CC BY-SA 4.0, which asks for attribution, for example: "Your product uses the IP2Location LITE database for IP geolocation."
+
 Two things to know:
 
 - **Nothing waits for it.** The service starts with location lookups answering `Unknown` and picks the database up when it arrives, so a mirror that is slow or gone costs city labels rather than a deploy's health check.
@@ -949,9 +951,9 @@ Salesforce reads `SALESFORCE_OAUTH_CLIENT_ID` and `SALESFORCE_OAUTH_CLIENT_SECRE
 | `AI_MODEL`, `AI_MODEL_TRIAL`, `AI_MODEL_PAID` | Select a model for all providers, including native Anthropic. The matching trial or paid override wins, then `AI_MODEL`, then the provider preset | provider preset |
 | `AI_BASE_URL` | Required for `custom`. Any OpenAI compatible endpoint | unset |
 | `AI_FREE` | Treats AI usage as uncharged | derived |
-| `SEARCH_PROVIDER` | Web search for the assistant, contact research, AI variables and the lead finder: `serper`, `searxng`, `ddgs`, `jina`, `brave`, `tavily`, `keenable` or `firecrawl`. A comma-separated list (`ddgs,jina`) is tried in order, and a provider that errors or finds nothing hands the query to the next | unset |
+| `SEARCH_PROVIDER` | Web search for the assistant, contact research, AI variables and the lead finder: `serper`, `searxng`, `ddgs`, `jina`, `brave`, `tavily`, `keenable`, `firecrawl`, `tinyfish` (TinySearch), `upapi` or `searchapi`. A comma-separated list (`ddgs,jina`) is tried in order, and a provider that errors or finds nothing hands the query to the next | unset |
 | `SEARCH_API_URL`, `SEARCH_API_KEY` | Endpoint and key of the first provider in `SEARCH_PROVIDER`. A single-provider setup needs nothing else | unset |
-| `SEARCH_<PROVIDER>_URL`, `SEARCH_<PROVIDER>_API_KEY` | Per-provider endpoint and key, for example `SEARCH_DDGS_URL=http://ddgs:4479` and `SEARCH_JINA_API_KEY`. `searxng` and `ddgs` need a URL (your own server); `serper`, `jina`, `brave` and `tavily` need a key and default to their public endpoints; `firecrawl` needs a key for its hosted API, or only `SEARCH_FIRECRAWL_URL` for a self-hosted server without one (`http://firecrawl:3002`); `keenable` works without a key (one lifts its rate limit) | unset |
+| `SEARCH_<PROVIDER>_URL`, `SEARCH_<PROVIDER>_API_KEY` | Per-provider endpoint and key, for example `SEARCH_DDGS_URL=http://ddgs:4479` and `SEARCH_JINA_API_KEY`. `searxng` and `ddgs` need a URL (your own server); `serper`, `jina`, `brave`, `tavily`, `tinyfish`, `upapi` and `searchapi` need a key and default to their public endpoints; `firecrawl` needs a key for its hosted API, or only `SEARCH_FIRECRAWL_URL` for a self-hosted server without one (`http://firecrawl:3002`); `keenable` works without a key (one lifts its rate limit) | unset |
 | `WEB_READER` | Reader services tried in order when a site answers `401`, `403`, `406`, `429` or `503` to the lead finder or the assistant's `fetch_url`: `crawl4ai`, `jina`, `ddgs`, `firecrawl`, `custom`. A comma-separated list (`crawl4ai,jina`). The lead finder still obeys robots.txt and never hands a reader a page it disallows; `fetch_url` reads only the page the assistant asked for, as it does without a reader | unset |
 | `WEB_READER_CRAWL4AI_URL`, `WEB_READER_CRAWL4AI_API_KEY` | A Crawl4AI server (`http://crawl4ai:11235`) and its bearer token, if it has one | unset |
 | `WEB_READER_JINA_URL`, `WEB_READER_JINA_API_KEY` | Jina Reader. Works without a key at Jina's free rate limit; the URL points at a self-hosted copy | `https://r.jina.ai` |
@@ -969,6 +971,8 @@ An empty `AI_PROVIDER` with a set `AI_API_KEY` falls back to `api.openai.com`, s
 </Callout>
 
 Model compatibility needs no configuration. Backends disagree about the request shape: newer OpenAI models want `max_completion_tokens` rather than `max_tokens`, refuse any temperature but the default, and some refuse function tools unless reasoning is switched off, while most OpenAI compatible backends only know the older shape. The provider learns this from the first rejection of each parameter and remembers it, so a model is walked to a working shape on its first call and every later call starts there.
+
+A reasoning model works for reply classification too. The one-word sentiment call allows enough tokens for the model to think before it answers, and an answer that arrives after inline `<think>` reasoning is read from the text after the closing tag. A model that still returns no label leaves the reply unclassified, as before.
 
 A model call whose connection cannot be opened, or that the provider refuses with `408`, `429`, `500`, `502`, `503`, `504` or Anthropic's `529` overloaded, is tried up to three times in all: one and then two seconds apart, or after the provider's `Retry-After` when it asks for 10 seconds or less. A longer `Retry-After` is reported at once. An answer that has started is never requested again, so a stream that breaks midway reports the error after the words it already delivered.
 

@@ -314,6 +314,8 @@ A landing at any other mail host never holds the ramp. Those hosts each run thei
 
 Nothing needs to be switched on and no health band has to trip first. That matters because the bands need a sample before they can judge a mailbox at all (twenty verified warmup deliveries in seven days, a hundred delivered in thirty), which a mailbox in its first fortnight has not reached. Without this, the mailbox landing in spam on day three would keep adding an email a day until it had sent enough to be judged.
 
+The ramp also stands still while a [failing domain](./deliverability.mdx) stops a mailbox from sending. Once the domain passes again, warmup continues from the volume it had reached, and the days it could not send are not made up.
+
 Placement slowdown and ramp pause have different windows. The drawer shows observed targets/holds. Lifecycle actions retain ramp history and restrictive holds rather than erasing negative evidence.
 
 <Callout type="info" title="Warmup and campaigns coexist">

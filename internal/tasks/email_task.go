@@ -145,6 +145,9 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		if s.warmupHealth != nil {
 			_ = s.warmupHealth.EnsurePoolMembershipWithRole(ctx, account.ID, poolType, "recipient_only")
 		}
+		if err := s.emailRepo.HoldWarmupRamp(ctx, account.ID); err != nil {
+			return errx.InternalError()
+		}
 		log.Warn().
 			Str("task_id", taskID.String()).
 			Str("email_account_id", account.ID.String()).
@@ -160,6 +163,15 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		}
 		executionStatus = "completed"
 		return nil
+	}
+
+	// The domain passes, so a hold ends here and its days leave the ramp before any volume is read from it.
+	start, err := s.emailRepo.ReleaseWarmupRamp(ctx, account.ID)
+	if err != nil {
+		return errx.InternalError()
+	}
+	if start != nil {
+		account.Warmup = start
 	}
 
 	// A suspended workspace stops warming too: warmup is outbound mail from the

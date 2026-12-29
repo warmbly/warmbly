@@ -63190,8 +63190,9 @@
     "/social/accounts/{id}/resume-invites": {
       "post": {
         "operationId": "social_resume_invites",
-        "summary": "Resume LinkedIn invitations",
-        "description": "Resumes new invitations on an active LinkedIn account with an invite pause. Only invitations sent after this action count toward the next acceptance check. Scope MANAGE_SOCIAL, org permission manage_emails.",
+        "summary": "Return a LinkedIn account (deprecated)",
+        "description": "Invitations no longer pause for low acceptance, so this returns the account unchanged. Scope MANAGE_SOCIAL, org permission manage_emails.",
+        "deprecated": true,
         "tags": [
           "social"
         ],
@@ -63246,7 +63247,7 @@
             }
           },
           "402": {
-            "description": "social_unpaid. Pay the outstanding month before resuming invitations.",
+            "description": "social_unpaid. Only the previous release answers this, for an account paused because its month went unpaid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -63276,7 +63277,7 @@
             }
           },
           "409": {
-            "description": "social_state_conflict or account_unavailable. The account must be active with invitations paused.",
+            "description": "account_unavailable: the account was removed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -92272,7 +92273,8 @@
           },
           "invite_pause": {
             "type": "string",
-            "description": "Present while LinkedIn invitations are paused. Includes the accepted count, total, rate and threshold at the time of the pause. Other actions continue on active accounts."
+            "deprecated": true,
+            "description": "No longer returned. Invitations do not pause for low acceptance."
           },
           "display_name": {
             "type": "string"

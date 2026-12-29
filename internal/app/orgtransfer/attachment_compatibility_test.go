@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/warmbly/warmbly/internal/infrastructure/storage"
 	"github.com/warmbly/warmbly/internal/models"
 )
@@ -21,6 +22,14 @@ type attachmentScopeTx struct {
 func (tx attachmentScopeTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
 	return &attachmentScopeRows{campaign: tx.campaign}, nil
 }
+
+func (attachmentScopeTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+
+func (tx attachmentScopeTx) Begin(context.Context) (pgx.Tx, error) { return tx, nil }
+func (attachmentScopeTx) Commit(context.Context) error             { return nil }
+func (attachmentScopeTx) Rollback(context.Context) error           { return nil }
 
 type attachmentScopeRows struct {
 	pgx.Rows
