@@ -2,11 +2,12 @@
 // its structured data and the markdown copies for agents cannot disagree.
 // Prices and volumes mirror web/src/lib/plans.ts.
 
-import { mailboxPrice, mailboxPriceLadder, mailboxRate, money, socialLine, socialPrice, socialPricing } from './addons';
+import { linkedInAccounts, linkedInIncluded, mailboxPrice, mailboxPriceLadder, mailboxRate, money, socialLine, socialPrice, socialPricing } from './addons';
 
 // What a mailbox bought in the app costs a month on each plan tier.
 const boxes = (n: number) => `Mailboxes bought in the app at ${mailboxRate(n)}`;
-const socialRate = `${money(socialPrice.standard)}/month each`;
+const socialRate = (n: number) => `${money(n)}/month each`;
+const socialIncluded = (n: number) => `${n} included, ${money(socialPrice.standard)}/month per extra account`;
 
 export interface PlanBenefit {
   icon: 'flame' | 'linkedin';
@@ -14,9 +15,13 @@ export interface PlanBenefit {
   anchor: string;
 }
 
+export const growBenefits: PlanBenefit[] = [
+  { icon: 'linkedin', label: linkedInAccounts(linkedInIncluded.grow), anchor: '#social-accounts' },
+];
+
 export const businessBenefits: PlanBenefit[] = [
   { icon: 'flame', label: '250 Premium pool slots', anchor: '#premium-pool' },
-  { icon: 'linkedin', label: '1 free social account', anchor: '#social-accounts' },
+  { icon: 'linkedin', label: linkedInAccounts(linkedInIncluded.business), anchor: '#social-accounts' },
 ];
 
 export interface Plan {
@@ -35,7 +40,7 @@ export interface Plan {
 
 export const plans: Plan[] = [
   { name: 'Starter', price: 29, annual: 23, perDay: 150, sends: '150', href: 'https://app.warmbly.com/auth/register?plan=starter', summary: 'For small teams starting cold outreach.' },
-  { name: 'Grow', price: 89, annual: 71, perDay: 3_000, sends: '3,000', href: 'https://app.warmbly.com/auth/register?plan=grow', summary: 'For teams sending from many mailboxes.' },
+  { name: 'Grow', price: 89, annual: 71, perDay: 3_000, sends: '3,000', href: 'https://app.warmbly.com/auth/register?plan=grow', summary: 'For teams sending from many mailboxes.', included: growBenefits },
   { name: 'Business', price: 329, annual: 263, perDay: 15_000, sends: '15,000', href: 'https://app.warmbly.com/auth/register?plan=business', summary: 'For established teams at real volume.', featured: true, included: businessBenefits },
   { name: 'Enterprise', price: null, annual: null, perDay: null, sends: '15,000+', href: '/contact/?topic=sales', summary: 'Custom volume, contract and support.' },
 ];
@@ -74,7 +79,7 @@ export const matrix: { group: string; rows: string[][] }[] = [
     group: 'Outreach',
     rows: [
       ['Sequences with branching', Y, Y, Y, Y],
-      ['LinkedIn and social accounts', socialRate, socialRate, `1 included, ${money(socialPrice.standard)}/month per extra account`, socialRate],
+      ['LinkedIn accounts', socialRate(socialPrice.standard), socialIncluded(linkedInIncluded.grow), socialIncluded(linkedInIncluded.business), socialRate(socialPrice.enterprise)],
       ['Unified inbox with reply labels', Y, Y, Y, Y],
       ['Automations', Y, Y, Y, Y],
     ],

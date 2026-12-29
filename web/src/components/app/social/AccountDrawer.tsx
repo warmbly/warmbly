@@ -29,11 +29,10 @@ import { fmtMonthly } from "@/lib/buy/money";
 import { cn } from "@/lib/utils";
 import { actionLabel, channelLabel, profileUrl } from "@/lib/social/channels";
 import { usePermission } from "@/hooks/usePermission";
-import useWorkspaceWritable from "@/hooks/useWorkspaceWritable";
 import { SocialCapacityPanel } from "./SenderCapacity";
 import ChannelMark from "./ChannelMark";
 import { actionPlural, Avatar, BillingLine, fmtDay, LicenceChips, limitKeys, Meter, StatusPill, usageFor } from "./parts";
-import useAccountActions, { canPause, canResume, invitesPaused, needsReconnect } from "./useAccountActions";
+import useAccountActions, { canPause, canResume, needsReconnect } from "./useAccountActions";
 
 export type DrawerTab = "overview" | "capacity" | "settings" | "billing";
 
@@ -222,8 +221,6 @@ function hoursSummary(h: SocialWorkingHours | null, tz: string): string {
 
 function OverviewTab({ account, onReconnect }: { account: SocialAccount; onReconnect: () => void }) {
     const actions = useAccountActions();
-    const canManage = usePermission("MANAGE_EMAILS");
-    const { writable, reason } = useWorkspaceWritable();
     const invite = usageFor(account, "invite");
     const acceptance = account.acceptance_rate;
     const unsupported = Object.entries(account.capabilities ?? {}).filter(([, c]) => c && !c.supported);
@@ -244,30 +241,6 @@ function OverviewTab({ account, onReconnect }: { account: SocialAccount; onRecon
                             <RotateCcwIcon className="w-3 h-3" /> Reconnect
                         </button>
                     )}
-                </div>
-            )}
-
-            {invitesPaused(account) && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2.5 flex items-start gap-2.5">
-                    <AlertTriangleIcon aria-hidden="true" className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
-                    <div className="min-w-0 space-y-1.5">
-                        <p role="status" className="text-[12px] font-medium text-amber-950">{account.invite_pause}</p>
-                        <p className="text-[11.5px] text-amber-900 leading-snug">
-                            Messages and follow-ups to existing connections continue. Review your audience before resuming. The next check counts only invites sent after you resume.
-                        </p>
-                        {canManage && (
-                            <button
-                                type="button"
-                                disabled={!writable || actions.pending}
-                                title={reason}
-                                onClick={() => actions.resumeInvites(account)}
-                                className="h-7 px-2.5 rounded-md bg-amber-700 hover:bg-amber-800 text-white text-[12px] font-medium inline-flex items-center gap-1 disabled:opacity-50"
-                            >
-                                <PlayIcon className="w-3 h-3" /> Resume invites
-                            </button>
-                        )}
-                        {reason && <p className="text-[11.5px] text-amber-900">{reason}</p>}
-                    </div>
                 </div>
             )}
 
@@ -311,7 +284,7 @@ function OverviewTab({ account, onReconnect }: { account: SocialAccount; onRecon
                 <div className="rounded-lg border border-slate-200 px-3">
                     <Fact label="Status" value={<StatusPill status={account.status} />} />
                     {linkedin && account.pending_invites != null && <Fact label="Invites waiting for an answer" value={account.pending_invites.toLocaleString()} />}
-                    {linkedin && !invitesPaused(account) && acceptance != null && <Fact label="Invites accepted" value={`${Math.round(acceptance <= 1 ? acceptance * 100 : acceptance)}%`} />}
+                    {linkedin && acceptance != null && <Fact label="Invites accepted" value={`${Math.round(acceptance <= 1 ? acceptance * 100 : acceptance)}%`} />}
                     {linkedin && account.inmail_credits && (
                         <Fact
                             label="InMail credits"
@@ -598,14 +571,14 @@ function BillingTab({ account }: { account: SocialAccount }) {
         );
     }
     const paid = !b.included && !!b.monthly_micros;
-    const price = b.included ? "Included with Business" : b.monthly_micros ? fmtMonthly(b.monthly_micros) : "Not charged";
+    const price = b.included ? "Included in your plan" : b.monthly_micros ? fmtMonthly(b.monthly_micros) : "Not charged";
     return (
         <div className="space-y-3">
             {b.unpaid_since && (
                 <div role="status" className="rounded-lg border border-red-200 bg-red-50/70 px-3 py-2.5 text-[11.5px] text-red-800 leading-relaxed">
                     The monthly payment for this account failed on {fmtDay(b.unpaid_since)}.{" "}
                     {b.included
-                        ? "The account is still marked unpaid. Warmbly will apply your Business allowance on the next billing check."
+                        ? "The account is still marked unpaid. Warmbly will apply your plan’s allowance on the next billing check."
                         : "Add money to your balance or update your card under Billing. The account pauses if it stays unpaid."}
                 </div>
             )}
@@ -618,7 +591,7 @@ function BillingTab({ account }: { account: SocialAccount }) {
             {paid && <BillingLine account={account} />}
             <p className="text-[11.5px] text-slate-500 leading-relaxed">
                 {b.included
-                    ? "Business covers your longest-connected social account. If you remove it, the next oldest account is included at renewal."
+                    ? "Your plan covers your longest-connected accounts. If you remove this one and pay for another, the oldest paid account is included from its next renewal."
                     : paid
                       ? "Each month Warmbly uses your balance first, then charges your card for the rest. Removing the account stops renewal. Any prepaid month that hasn’t started is refunded."
                       : "Nothing is taken from your balance or card for this account."}

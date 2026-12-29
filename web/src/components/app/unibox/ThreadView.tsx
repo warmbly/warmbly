@@ -94,6 +94,7 @@ function toUniboxEmail(m: UniboxThreadMessage): UniboxEmail {
     thread_id: m.thread_id,
     account_id: m.email_id,
     answers_mailbox_id: m.answers_mailbox_id,
+    sent_copy: m.sent_copy,
     message_id: m.message_id,
     reply_parent_id: m.reply_parent_id,
     exclude_from_reply: m.exclude_from_reply,
@@ -719,7 +720,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
             // thread does not fetch every body at once.
             defaultExpanded={(!incomplete && i === messages.length - 1) || !email.is_seen}
             outbound={
-              !!mailboxEmail && bareEmail(email.from).toLowerCase() === mailboxEmail
+              email.sent_copy ?? (!!mailboxEmail && bareEmail(email.from).toLowerCase() === mailboxEmail)
             }
             answersMailbox={
               email.answers_mailbox_id

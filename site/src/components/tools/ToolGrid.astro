@@ -1,0 +1,20 @@
+---
+import Icon from '../Icon.astro';
+import { toolHref, type Tool } from '../../lib/tools/registry';
+
+interface Props { tools: Tool[]; as?: 'h2' | 'h3'; class?: string }
+const { tools, as: Tag = 'h3', class: className = 'sm:grid-cols-2 lg:grid-cols-3' } = Astro.props;
+---
+<ul class={`grid gap-3 ${className}`}>
+  {tools.map((t) => (
+    <li>
+      <a href={toolHref(t)} class="group flex h-full flex-col rounded-[6px] bg-white p-6 ring-1 ring-slate-200 transition-colors hover:ring-slate-300">
+        <span class="grid size-10 place-items-center rounded-lg border border-slate-200 text-slate-600 transition-colors group-hover:text-sky-600"><Icon name={t.icon} size={18} /></span>
+        <Tag class="mt-5 flex items-center gap-1.5 text-[17px] font-medium tracking-[-0.01em] text-slate-900">
+          {t.name} <Icon name="arrowRight" size={13} class="text-slate-400 transition-transform group-hover:translate-x-0.5" />
+        </Tag>
+        <p class="mt-1.5 text-[15px] leading-[1.55] text-slate-600">{t.blurb}</p>
+      </a>
+    </li>
+  ))}
+</ul>

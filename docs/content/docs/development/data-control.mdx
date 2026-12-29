@@ -145,6 +145,8 @@ None of them change a number anyone reads. Campaign progress keeps its own summa
 
 The history feeds are the same: a campaign's stats and sent mail are not in its activity feed, and an old notification that was never read stops counting toward the unread badge when it goes. A webhook delivery past its window can no longer be redelivered from the log.
 
+The workspace keeps the last removal time and stored email value for each address removed from the suppression list. These records live in Postgres until the workspace is deleted and travel with Contacts. They let [suppression repair](./warmblyctl.mdx#org-repair-suppressions) respect a removal after the audit log expires.
+
 A few bookkeeping tables are trimmed on fixed windows with no setting: worker health samples are kept 7 days, and a send's queued follow-up effects 7 days after they ran, unless that send could still be applied again. The marks the consumer uses to count each open or click once are not pruned by any window. The send record itself (each task and its message, which tracking, threading and campaign stats read), the message map and synced mail have no window and stay until their mailbox, campaign or workspace is deleted.
 
 <Callout type="warn" title="Shortening a window deletes on the next sweep">
@@ -286,6 +288,12 @@ While an erasure is outstanding its row holds a copy of the mailbox's OAuth refr
 The queue is the `mailbox_erasures` table, and it holds only work still owed: a finished erasure is removed rather than kept, because the row names the address the customer asked to have forgotten. A failure is retried with a widening backoff, capped at six hours, and never abandoned, so an unreachable provider or store delays the erasure instead of losing it. Anything still outstanding after a day is reported by the `mailbox_erasure` job, visible under scheduled jobs in the admin panel.
 
 This runs on the control plane, which is the only place holding both the credential key and a credential for the blob store. A worker cannot do it: it signs one object at a time through the control plane and holds no bucket credential at all.
+
+### Deleting a workspace's files
+
+Deleting a workspace, or an account together with the workspaces it owns, also queues the files the workspace uploaded: every campaign attachment (under `attachments/<campaign>/`) and every email body image (under `email-images/<workspace>/`). The `workspace_object_erasure` job deletes them from the blob store. Importing an archive that restores one of those files cancels its deletion. It runs once a minute, normally on one backend however many there are, and each run works up to 200 files, earliest due first. If a backend cannot reach the schedule store it runs the slot anyway, so two runs can overlap; each leases its own files, so none is worked twice. Files that fell due earlier, including another workspace's, go before these, so a backlog delays the first deletion and a workspace with many files takes several runs. Failures get the same backoff, alerting and one-day report as mailbox erasure. The queue is the `workspace_object_erasures` table, and a row goes as soon as its file does.
+
+Only a file under the workspace's own prefix is queued. A row naming a key anywhere else, which an imported archive could carry, is skipped, so deleting one workspace never removes another's file. Workspace and agency logos, form assets and workspace export archives are not covered yet.
 
 ### Set them at install time
 
@@ -564,7 +572,8 @@ evidence unavailable when the node has no enrollment-issued log credential.
 For a node installed with the normal join script, obtain a fresh join token
 through Fleet settings (or the existing administrator CLI) and rerun the
 instance's `/join.sh` with the same URL, role and `--config-dir`, retaining the
-original name, region and image-repository options. The script reads
+original name, region and image-repository options. Paste the token when the
+script asks, or pass it with `--token-file`. The script reads
 `WARMBLY_NODE_ID` from the existing `node.env` and sends that UUID in the join
 request. Keep that file and configuration directory in place: removing them
 would enroll a different identity. Do not delete/disconnect the fleet node or

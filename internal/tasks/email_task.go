@@ -145,6 +145,9 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		if s.warmupHealth != nil {
 			_ = s.warmupHealth.EnsurePoolMembershipWithRole(ctx, account.ID, poolType, "recipient_only")
 		}
+		if err := s.emailRepo.HoldWarmupRamp(ctx, account.ID); err != nil {
+			return errx.InternalError()
+		}
 		log.Warn().
 			Str("task_id", taskID.String()).
 			Str("email_account_id", account.ID.String()).
@@ -160,6 +163,15 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		}
 		executionStatus = "completed"
 		return nil
+	}
+
+	// The domain passes, so a hold ends here and its days leave the ramp before any volume is read from it.
+	start, err := s.emailRepo.ReleaseWarmupRamp(ctx, account.ID)
+	if err != nil {
+		return errx.InternalError()
+	}
+	if start != nil {
+		account.Warmup = start
 	}
 
 	// A suspended workspace stops warming too: warmup is outbound mail from the
@@ -184,6 +196,11 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		canParticipate, err := s.warmupRepo.IsPoolEligible(ctx, account.ID, poolType, true)
 		if err != nil {
 			return errx.InternalError()
+		}
+		if !canParticipate && s.promoteDemotedSender(ctx, account.ID, poolType) {
+			if canParticipate, err = s.warmupRepo.IsPoolEligible(ctx, account.ID, poolType, true); err != nil {
+				return errx.InternalError()
+			}
 		}
 		if !canParticipate {
 			_ = s.taskRepo.UpdateTaskStatus(ctx, taskID, "skipped_warmup_protected")
@@ -962,6 +979,15 @@ func (s *tasksService) hasPremiumWarmup(ctx context.Context, orgID uuid.UUID) (b
 	}
 	isPaid, xerr := s.featureGate.HasPremiumWarmup(ctx, orgID)
 	return isPaid, xerr == nil
+}
+
+// promoteDemotedSender gives a recipient_only mailbox its sender role back once its task has passed every gate that demotes it.
+func (s *tasksService) promoteDemotedSender(ctx context.Context, accountID uuid.UUID, poolType string) bool {
+	role, err := s.warmupRepo.ParticipantRole(ctx, accountID)
+	if err != nil || role != "recipient_only" {
+		return false
+	}
+	return s.warmupHealth.EnsurePoolMembershipWithRole(ctx, accountID, poolType, "sender_receiver") == nil
 }
 
 func (s *tasksService) scheduleWarmupRecovery(ctx context.Context, accountID uuid.UUID, poolType string) {

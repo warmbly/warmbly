@@ -158,8 +158,8 @@ func (s *service) ExportTo(
 			return err
 		}
 		if buf == nil {
-			// Leave older archive layouts untouched when there are no sealed originals.
-			if t.Name == mailboxBodiesTable {
+			// Omit empty versioned tables to preserve older layouts.
+			if t.Name == mailboxBodiesTable || t.Name == suppressionLiftsTable {
 				return nil
 			}
 			if _, err := zw.Create(dataPath(t.Name)); err != nil {
@@ -177,6 +177,8 @@ func (s *service) ExportTo(
 				manifest.FormatVersion = max(manifest.FormatVersion, models.OrgTransferFormatVersionMailboxBodies)
 			case "campaign_external_replies":
 				manifest.FormatVersion = max(manifest.FormatVersion, models.OrgTransferFormatVersionExternalReplies)
+			case suppressionLiftsTable:
+				manifest.FormatVersion = max(manifest.FormatVersion, models.OrgTransferFormatVersionSuppressionLifts)
 			}
 		}
 		return nil
@@ -196,8 +198,19 @@ func (s *service) ExportTo(
 			return nil, fmt.Errorf("inspect campaign_external_replies: %w", err)
 		}
 	}
+	var suppressionCols, liftCols []repository.ColumnInfo
+	if slices.Contains(groups, models.OrgDataGroupContacts) {
+		suppressionCols, err = s.repo.TableColumns(ctx, "suppressed_recipients")
+		if err != nil {
+			return nil, fmt.Errorf("inspect suppressed_recipients: %w", err)
+		}
+		liftCols, err = s.repo.TableColumns(ctx, suppressionLiftsTable)
+		if err != nil {
+			return nil, fmt.Errorf("inspect %s: %w", suppressionLiftsTable, err)
+		}
+	}
 	for i, t := range tables {
-		if t.Name == mailboxBodiesTable || t.Name == "campaign_external_replies" {
+		if t.Name == mailboxBodiesTable || t.Name == "campaign_external_replies" || t.Name == "suppressed_recipients" || t.Name == suppressionLiftsTable {
 			continue
 		}
 		cols, err := s.repo.TableColumns(ctx, t.Name)
@@ -219,6 +232,17 @@ func (s *service) ExportTo(
 			// A reply and its lead pauses must reflect the same committed transaction.
 			if t.Name == "campaign_leads" && len(replyCols) > 0 {
 				return writeTable(stream, TableByName["campaign_external_replies"], replyCols)
+			}
+			// A contact's subscription flag, its block and its removal history must agree.
+			if t.Name == "contacts" {
+				if len(suppressionCols) > 0 {
+					if err := writeTable(stream, TableByName["suppressed_recipients"], suppressionCols); err != nil {
+						return err
+					}
+				}
+				if len(liftCols) > 0 {
+					return writeTable(stream, TableByName[suppressionLiftsTable], liftCols)
+				}
 			}
 			return nil
 		})

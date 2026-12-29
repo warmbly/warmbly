@@ -117,6 +117,11 @@ var scopeActionRoutes = map[string]ScopeAction{
 	"POST /v1/campaigns/:id/stop":                                       {models.PermSendCampaigns, ScopeCheckCampaignParam},
 }
 
+// scopeActionAlternatives are action routes a second permission also opens.
+var scopeActionAlternatives = map[string]models.OrganizationPermission{
+	"POST /v1/campaigns/:id/stop": models.PermManageCampaigns,
+}
+
 // ScopeAwareRoutes lists grant-aware and target-authorized routes for the route-table test.
 func ScopeAwareRoutes() []string {
 	out := make([]string, 0, len(scopeAwareRoutes)+len(organizationPolicyRoutes)+len(scopeActionRoutes))
@@ -184,7 +189,7 @@ func (h *Handler) ResourceScopeGate() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		if acts && !scope.CanAct(action.Perm) {
+		if acts && !scope.CanAct(action.Perm) && !scope.CanAct(scopeActionAlternatives[route]) {
 			errx.JSON(c, errScopeActionRefused)
 			c.Abort()
 			return
@@ -192,6 +197,17 @@ func (h *Handler) ResourceScopeGate() gin.HandlerFunc {
 		c.Set(ResourceScopeKey, scope)
 		c.Next()
 	}
+}
+
+// actsInScope reports whether a restricted member may write to this route with perm, so one grant
+// answers for the credential, the role and the scope together. Reads and unrestricted callers pass.
+func actsInScope(c *gin.Context, perm models.OrganizationPermission) bool {
+	scope := GetResourceScope(c)
+	if scope == nil {
+		return true
+	}
+	_, acts := scopeActionRoutes[c.Request.Method+" "+c.FullPath()]
+	return !acts || scope.CanAct(perm)
 }
 
 // grantList is a restricted member's grants as an allowlist, which is never empty.

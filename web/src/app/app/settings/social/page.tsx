@@ -14,8 +14,8 @@ import AccountDrawer, { type DrawerTab } from "@/components/app/social/AccountDr
 import ChannelMark from "@/components/app/social/ChannelMark";
 import ConnectDialog from "@/components/app/social/ConnectDialog";
 import GraphKitLinkCard from "@/components/app/social/GraphKitLinkCard";
-import { Avatar, BillingLine, LicenceChips, Meter, StatusPill, TIER_LABEL, limitKeys, usageFor } from "@/components/app/social/parts";
-import useAccountActions, { canPause, canResume, invitesPaused, needsReconnect } from "@/components/app/social/useAccountActions";
+import { Avatar, BillingLine, LicenceChips, Meter, StatusPill, TIER_LABEL, includedAccounts, limitKeys, usageFor } from "@/components/app/social/parts";
+import useAccountActions, { canPause, canResume, needsReconnect } from "@/components/app/social/useAccountActions";
 import { usePermission } from "@/hooks/usePermission";
 import useWorkspaceWritable from "@/hooks/useWorkspaceWritable";
 import { useSearchParams } from "@/hooks/useSearchParams";
@@ -40,7 +40,7 @@ function priceLine(s: SocialStatus | undefined): string {
     if (!s) return "Accounts on LinkedIn, Instagram, WhatsApp, Telegram and Facebook that run beside your mailboxes.";
     if (s.mode === "linked") return `Linked to ${s.linked_workspace?.name ?? "GraphKit"}, which bills for the accounts.`;
     if (s.metered === false) return "Accounts are not charged on this instance.";
-    if (s.price.included_accounts) return `Business includes one social account. Each additional account costs ${fmtMonthly(s.price.monthly_micros)}.`;
+    if (s.price.included_accounts) return `Your plan includes ${includedAccounts(s.price.included_accounts)}. Each additional account costs ${fmtMonthly(s.price.monthly_micros)}.`;
     return `${fmtMonthly(s.price.monthly_micros)} per account on any channel · ${TIER_LABEL[s.price.tier] ?? s.price.tier} pricing.`;
 }
 
@@ -423,19 +423,6 @@ function AccountRow({
             <td className="pr-4">
                 <div className="flex flex-col items-start gap-1">
                     <StatusPill status={a.status} />
-                    {invitesPaused(a) && (
-                        <button
-                            type="button"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                onOpen("overview");
-                            }}
-                            aria-label={`Invites paused for ${a.display_name || "this LinkedIn account"}. View details`}
-                            className="text-[11px] text-amber-800 hover:underline font-medium whitespace-nowrap"
-                        >
-                            Invites paused
-                        </button>
-                    )}
                     {needsReconnect(a) && a.status !== "restricted" && (
                         <button
                             type="button"
@@ -539,7 +526,7 @@ function EmptyState({
                 </div>
                 <p className="text-[11.5px] text-slate-500 leading-relaxed">
                     {status.price.included_accounts
-                        ? "Choose any one channel for the account included with Business."
+                        ? `Your plan includes ${includedAccounts(status.price.included_accounts)}. You can connect any of these channels instead.`
                         : priceLine(status)}
                     {consent.length > 0 && ` ${channelList(consent)} only reach contacts who agreed to hear from you there.`}
                 </p>

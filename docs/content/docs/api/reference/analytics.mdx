@@ -709,7 +709,7 @@ Returns the organization-wide activity trail for the caller's current organizati
 
 | Parameter | In | Type | Description |
 | --- | --- | --- | --- |
-| `limit` | query | int | Page size. Defaults to `50`; must be between `10` and `200` or a `400` is returned. |
+| `limit` | query | int | Page size. Defaults to `50`; must be between `1` and `200` or a `400` is returned. |
 | `cursor` | query | string (uuid) | Opaque cursor from `pagination.next_cursor`. Invalid cursors return `400`. |
 | `actor_id` | query | string (uuid) | Filter to a single acting member. |
 | `entity_id` | query | string (uuid) | Filter to a single entity. |

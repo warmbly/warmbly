@@ -105,6 +105,10 @@ vi.mock("./TemplatePicker", () => ({
 }));
 const confirmShow = vi.hoisted(() => vi.fn((_text: string, onSubmit: () => void) => onSubmit()));
 vi.mock("@/hooks/context/confirm", () => ({ useConfirm: () => ({ show: confirmShow }) }));
+vi.mock("@tanstack/react-router", async (original) => ({
+    ...await original<Record<string, unknown>>(),
+    Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
+}));
 vi.mock("./InsertBookingLink", () => ({ default: () => null }));
 vi.mock("./compose/ContactRecipientField", () => ({ default: () => null }));
 vi.mock("@/components/ui/DateTimePicker", () => ({ DateTimePicker: () => null }));

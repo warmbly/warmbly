@@ -17,6 +17,7 @@ import (
 	"github.com/warmbly/warmbly/internal/infrastructure/cache"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/observability/errs"
+	"github.com/warmbly/warmbly/internal/pkg/climit"
 	"github.com/warmbly/warmbly/internal/pkg/displayname"
 	"github.com/warmbly/warmbly/internal/pkg/safehttp"
 	"github.com/warmbly/warmbly/internal/repository"
@@ -208,12 +209,9 @@ func (s *Service) Allow(ctx context.Context, c *Caller) bool {
 	}
 	// One budget for the partner, across all of its keys and both modes.
 	key := "partner:rl:" + c.Partner.ID.String() + ":" + s.now().UTC().Format("150405")
-	n, err := s.Cache.Incr(ctx, key).Result()
+	n, err := climit.Limit(ctx, s.Cache, key, 2*time.Second)
 	if err != nil {
 		return true
-	}
-	if n == 1 {
-		_ = s.Cache.Expire(ctx, key, 2*time.Second).Err()
 	}
 	return n <= int64(limit)
 }

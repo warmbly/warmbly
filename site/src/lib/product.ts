@@ -2,7 +2,7 @@
 // files (/llms.txt, /llms-full.txt, the .md page copies). Keep every line
 // true of the product as shipped; the docs are the source for each one.
 import { agencyPlans, plans, premiumPoolOptions, type Plan } from './plans';
-import { businessSocial, mailboxPriceLadder, socialPricing } from './addons';
+import { includedLinkedIn, mailboxPriceLadder, socialPricing } from './addons';
 
 export const SITE = 'https://warmbly.com';
 export const DOCS = 'https://docs.warmbly.com';
@@ -19,7 +19,7 @@ export const featureList = [
   'Google Workspace, Microsoft 365 and any IMAP/SMTP mailbox',
   `Domains and Google Workspace or Microsoft 365 mailboxes bought in the app, set up and connected with warmup on, at ${mailboxPriceLadder}, with domains at cost`,
   'Multi-step sequences with branching, sending windows and per-mailbox daily caps (50 a day by default)',
-  `Social steps run alongside email in your campaigns. ${businessSocial}`,
+  `Social steps run alongside email in your campaigns. ${includedLinkedIn}`,
   'LinkedIn lead search across people search, Sales Navigator and Recruiter, included with every LinkedIn account',
   'Unified inbox across every mailbox and social account, with reply labels and an AI agent that drafts replies for approval',
   'Automations, analytics and a built-in CRM with pipelines, deals and tasks',

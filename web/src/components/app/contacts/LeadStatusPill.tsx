@@ -12,6 +12,7 @@ export default function LeadStatusPill({ status }: { status: LeadStatus }) {
         unsubscribed: { label: "Unsubscribed", cls: "bg-slate-100 text-slate-600" },
         paused: { label: "Paused", cls: "bg-violet-50 text-violet-700" },
         undeliverable: { label: "Undeliverable", cls: "bg-amber-50 text-amber-700" },
+        skipped: { label: "Skipped", cls: "bg-slate-100 text-slate-600" },
     };
     const m = map[status] ?? { label: status, cls: "bg-slate-100 text-slate-600" };
     return (

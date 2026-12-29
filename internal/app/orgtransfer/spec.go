@@ -170,6 +170,7 @@ func (t *Table) OwnerScope() string {
 }
 
 const mailboxBodiesTable = "mailbox_message_bodies"
+const suppressionLiftsTable = "suppression_lifts"
 
 // Scope fragments. Written as subqueries rather than joins so every scope is a
 // plain WHERE clause and the reader can stay a single generic SELECT.
@@ -571,6 +572,11 @@ var Tables = []Table{
 		Name: "suppressed_recipients", Group: models.OrgDataGroupContacts,
 		Scope: scopeOrg,
 		Note:  "Suppression must travel, or the destination re-mails people who already opted out.",
+	},
+	{
+		Name: suppressionLiftsTable, Group: models.OrgDataGroupContacts,
+		Scope: scopeOrg,
+		Note:  "Address repairs respect removals made before the move.",
 	},
 	{
 		Name: "campaign_folders", Group: models.OrgDataGroupCampaigns,
@@ -1319,6 +1325,7 @@ var ExcludedTables = map[string]string{
 	"warmup_thread_messages":           "Message identifiers this instance recognised as turns of a warmup conversation, so the reply to each is recognised too. The destination syncs provider mail afresh and rebuilds it from the warmup tokens, which do travel.",
 	"sessions":                         "Live login sessions. They are bound to the source instance's signing key and must not survive a move.",
 	"mailbox_erasures":                 "Erasure still owed for a mailbox this instance deleted: a grant to revoke at the provider, and message bodies to remove from this instance's blob store. Both name work on the instance that wrote the row, and the mailboxes are already gone.",
+	"workspace_object_erasures":        "Files still owed deletion from this instance's blob store for a workspace it deleted. The work belongs to the instance that wrote the row, and the workspace is already gone.",
 	"login_history":                    "Where people signed in from, kept only to compare a new sign-in against recent ones. It belongs to the person rather than the workspace, and a destination must build its own baseline before it can call anything anomalous.",
 	"mailbox_imports":                  "Mailbox imports in progress or recently finished. They are work this instance is doing, and their rows hold credentials in flight, which live on only as the mailboxes they created.",
 	"mailbox_import_rows":              "The rows of a mailbox import, with credentials sealed until each row is connected. They follow mailbox_imports, which does not travel.",

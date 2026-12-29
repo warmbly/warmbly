@@ -206,6 +206,9 @@ func searchedHosts(results []generation.SearchResult) []string {
 			continue
 		}
 		host := strings.ToLower(u.Hostname())
+		if r.Host != "" {
+			host = strings.ToLower(r.Host)
+		}
 		reg := registrable(host)
 		label, _, _ := strings.Cut(reg, ".")
 		if host == "" || reg == "" || directoryLabels[label] || containsStr(out, host) {

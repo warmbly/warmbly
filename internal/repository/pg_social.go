@@ -20,6 +20,13 @@ const SocialContactBackfillKey = "social.contact_backfill"
 
 var ErrSocialSeatChanged = errors.New("social account allowance changed or already reserved")
 
+// SocialSeatPlan is the plan a workspace's seats are priced at and how many of them it includes.
+type SocialSeatPlan struct {
+	PlanID     uuid.UUID
+	Enterprise bool
+	Included   int
+}
+
 // SocialSessionCursor orders retryable sessions with the same update time.
 type SocialSessionCursor struct {
 	UpdatedAt time.Time
@@ -48,8 +55,12 @@ type SocialRepository interface {
 	// SetSeatBilling starts a store-billed seat's month: paid through until, collected by key for micros.
 	SetSeatBilling(ctx context.Context, orgID, id uuid.UUID, mode string, monthly models.Micro, paidThrough *time.Time, paidKey *string, paidMicros models.Micro) error
 
-	SeatPlan(ctx context.Context, orgID uuid.UUID) (uuid.UUID, bool, error)
-	FirstSeat(ctx context.Context, orgID uuid.UUID) (uuid.UUID, *time.Time, error)
+	// SeatPlan is what prices the workspace's seats, zero when it has no subscription.
+	SeatPlan(ctx context.Context, orgID uuid.UUID) (SocialSeatPlan, error)
+	// IncludedSeats are the live seats the plan covers, never more than its allowance.
+	IncludedSeats(ctx context.Context, orgID uuid.UUID) ([]uuid.UUID, error)
+	// FirstSeatAt is when the oldest billed seat connected, nil when there is none.
+	FirstSeatAt(ctx context.Context, orgID uuid.UUID) (*time.Time, error)
 	OrgsWithSeats(ctx context.Context, limit int) ([]uuid.UUID, error)
 	PendingSeatKeys(ctx context.Context, orgID uuid.UUID, reservedBefore time.Time) ([]string, error)
 	// ReserveSeats reserves under key, at price, the seats due before dueBefore and the unpaid ones last tried before retryBefore.
@@ -389,8 +400,7 @@ func upsertSocialAccount(ctx context.Context, tx pgx.Tx, a *models.SocialAccount
 	)
 	SELECT `+socialAccountColumns+`, true, EXISTS (
 		SELECT 1 FROM social_accounts prior WHERE prior.organization_id=$2 AND prior.graphkit_id=$4
-		  AND ((prior.status='active') <> (saved.status='active')
-		    OR (saved.channel='linkedin' AND (prior.snapshot->>'invite_pause' IS NULL) <> (saved.snapshot->>'invite_pause' IS NULL)))
+		  AND (prior.status='active') <> (saved.status='active')
 	) FROM saved
 	UNION ALL
 	SELECT `+socialAccountColumns+`, false, false FROM social_accounts
@@ -455,24 +465,30 @@ func (r *socialRepository) SetSeatBilling(ctx context.Context, orgID, id uuid.UU
 
 // ---- seat billing ---------------------------------------------------------
 
-func (r *socialRepository) SeatPlan(ctx context.Context, orgID uuid.UUID) (uuid.UUID, bool, error) {
-	var id uuid.UUID
-	var included bool
-	err := r.db.QueryRow(ctx, `SELECT plan_id, includes_account FROM social_billing_plan($1)`, orgID).Scan(&id, &included)
+func (r *socialRepository) SeatPlan(ctx context.Context, orgID uuid.UUID) (SocialSeatPlan, error) {
+	var p SocialSeatPlan
+	err := r.db.QueryRow(ctx, `SELECT plan_id, enterprise, accounts FROM social_account_allowance($1)`, orgID).Scan(&p.PlanID, &p.Enterprise, &p.Included)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, false, nil
+		return SocialSeatPlan{}, nil
 	}
-	return id, included, err
+	return p, err
 }
 
-func (r *socialRepository) FirstSeat(ctx context.Context, orgID uuid.UUID) (uuid.UUID, *time.Time, error) {
-	var id uuid.UUID
-	var started *time.Time
-	err := r.db.QueryRow(ctx, `SELECT id, started FROM first_social_seat($1)`, orgID).Scan(&id, &started)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, nil, nil
+func (r *socialRepository) IncludedSeats(ctx context.Context, orgID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := r.db.Query(ctx, `SELECT id FROM included_social_seats($1)`, orgID)
+	if err != nil {
+		return nil, err
 	}
-	return id, started, err
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+func (r *socialRepository) FirstSeatAt(ctx context.Context, orgID uuid.UUID) (*time.Time, error) {
+	var started *time.Time
+	err := r.db.QueryRow(ctx, `SELECT started FROM first_social_seat($1)`, orgID).Scan(&started)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return started, err
 }
 
 func (r *socialRepository) OrgsWithSeats(ctx context.Context, limit int) ([]uuid.UUID, error) {
@@ -520,7 +536,7 @@ const reserveSocialSeats = `UPDATE social_accounts SET pending_charge_key = $4,
 		pending_charge_micros = CASE WHEN ` + socialPaymentDue + ` THEN $5::bigint END,
 		monthly_retail_micros = $5, deferred_paid_through = NULL, ` + reserveBillingTime + `, updated_at = now()
 		WHERE ` + reservableSocialSeats + ` AND (` + socialPaymentDue + ` OR (billing_failures > 0
-			AND id = (SELECT f.id FROM first_social_seat($1) f, social_billing_plan($1) p WHERE p.includes_account)))
+			AND id IN (SELECT i.id FROM included_social_seats($1) i)))
 		RETURNING id, channel, status, pending_charge_key IS NOT DISTINCT FROM $4`
 
 type seatQuerier interface {
@@ -588,8 +604,7 @@ func (r *socialRepository) ClaimUnpaidRemoval(ctx context.Context, a *models.Soc
 	err := r.db.QueryRow(ctx, `UPDATE social_accounts SET unpaid_removal_at = statement_timestamp()
 		WHERE organization_id = $1 AND id = $2 AND billing_mode = 'store' AND removed_at IS NULL
 			AND paid_through = $3 AND unpaid_since IS NOT DISTINCT FROM $4 AND billing_failures > 0 AND pending_charge_key IS NULL
-			AND (unpaid_removal_at < $5 OR (unpaid_removal_at IS NULL AND NOT
-				(lock_social_allowance($1) AND id IS NOT DISTINCT FROM (SELECT id FROM first_social_seat($1)))))
+			AND (unpaid_removal_at < $5 OR (unpaid_removal_at IS NULL AND NOT social_seat_included($1, id)))
 		RETURNING unpaid_removal_at`, a.OrganizationID, a.ID, a.PaidThrough, a.UnpaidSince, retryBefore).Scan(&claim)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -686,14 +701,20 @@ func (r *socialRepository) CreateSession(ctx context.Context, s *models.SocialCo
 	if err := lockSocialSource(ctx, tx, s.OrganizationID, SocialSource{}); err != nil {
 		return err
 	}
-	var included, occupied, connecting bool
-	if err := tx.QueryRow(ctx, `SELECT lock_social_allowance($1), EXISTS (SELECT 1 FROM first_social_seat($1)),
-		EXISTS (SELECT 1 FROM social_connect_sessions WHERE organization_id = $1 AND kind = 'connect'
-			AND account_id IS NULL AND (status IN ('sign_in', 'checkpoint')
-				OR (status = 'succeeded' AND charged_micros > 0 AND refunded_at IS NULL)))`, s.OrganizationID).Scan(&included, &occupied, &connecting); err != nil {
+	// A separate statement, so the counts below see the plan as it is once the lock is held.
+	if _, err := tx.Exec(ctx, `SELECT lock_social_allowance($1)`, s.OrganizationID); err != nil {
 		return err
 	}
-	if !included || occupied != (s.ChargedMicros > 0) || (!occupied && connecting) {
+	var allowance, covered, connecting int
+	if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT accounts FROM social_account_allowance($1)), 0),
+		(SELECT count(*) FROM included_social_seats($1)),
+		(SELECT count(*) FROM social_connect_sessions WHERE organization_id = $1 AND kind = 'connect'
+			AND account_id IS NULL AND (status IN ('sign_in', 'checkpoint')
+				OR (status = 'succeeded' AND charged_micros > 0 AND refunded_at IS NULL)))`, s.OrganizationID).Scan(&allowance, &covered, &connecting); err != nil {
+		return err
+	}
+	free := covered < allowance
+	if allowance == 0 || free == (s.ChargedMicros > 0) || (free && covered+connecting >= allowance) {
 		return ErrSocialSeatChanged
 	}
 	if _, err := tx.Exec(ctx, insert, args...); err != nil {
@@ -780,7 +801,11 @@ func (r *socialRepository) UpsertConversation(ctx context.Context, c *models.Soc
 	return scanSocialConversation(r.db.QueryRow(ctx, `INSERT INTO social_conversations (id, organization_id, social_account_id,
 			graphkit_id, contact_id, participant, kind, unread_count, last_message_at, last_message_preview, channel)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		ON CONFLICT (graphkit_id) DO UPDATE SET participant = EXCLUDED.participant, kind = EXCLUDED.kind,
+		ON CONFLICT (graphkit_id) DO UPDATE SET
+			participant = CASE WHEN COALESCE(EXCLUDED.participant->>'full_name', '') = ''
+				THEN social_conversations.participant || COALESCE((SELECT jsonb_object_agg(p.key, p.value) FROM jsonb_each(EXCLUDED.participant) p
+					WHERE p.value NOT IN ('""', 'null')), '{}')
+				ELSE EXCLUDED.participant END, kind = EXCLUDED.kind,
 			unread_count = EXCLUDED.unread_count, contact_id = COALESCE(EXCLUDED.contact_id, social_conversations.contact_id),
 			last_message_at = GREATEST(social_conversations.last_message_at, EXCLUDED.last_message_at),
 			last_message_preview = CASE WHEN EXCLUDED.last_message_at IS NOT NULL AND (social_conversations.last_message_at IS NULL

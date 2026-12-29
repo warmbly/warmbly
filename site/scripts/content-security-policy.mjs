@@ -25,6 +25,8 @@ export function inlineHashes(html) {
 
 // The partner program's click endpoint, reached only when PUBLIC_TOLT_TRACKING is set.
 export const PARTNER_CLICK_ORIGIN = 'https://api.warmbly.com';
+// Public DNS over HTTPS, asked by the free domain checkers (src/lib/tools/dns.ts).
+export const DNS_ORIGIN = 'https://cloudflare-dns.com';
 
 export function contentSecurityPolicy(scripts, analyticsHost, partnerClicks = false) {
   const analytics = [];
@@ -47,7 +49,7 @@ export function contentSecurityPolicy(scripts, analyticsHost, partnerClicks = fa
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' data: ${analytics.join(' ')}`,
     "font-src 'self'",
-    `connect-src 'self' https://cloudflareinsights.com ${[...analytics, ...(partnerClicks ? [PARTNER_CLICK_ORIGIN] : [])].join(' ')}`,
+    `connect-src 'self' https://cloudflareinsights.com ${DNS_ORIGIN} ${[...analytics, ...(partnerClicks ? [PARTNER_CLICK_ORIGIN] : [])].join(' ')}`,
     "worker-src 'self' blob:",
   ].join('; ');
 }

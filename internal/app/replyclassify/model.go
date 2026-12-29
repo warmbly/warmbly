@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Layer 3: the OPTIONAL model classifier. It rides the platform LLM provider
@@ -22,6 +23,10 @@ import (
 
 // modelTimeout bounds the single Layer-3 completion.
 const modelTimeout = 8 * time.Second
+
+// ModelMaxTokens caps the Layer-3 completion. A reasoning model spends tokens
+// thinking before its one-word answer; other models stop after the word.
+const ModelMaxTokens = 256
 
 const modelSystemPrompt = "You classify the sentiment of a reply to a cold sales email. " +
 	"Reply with exactly one lowercase word and nothing else: positive (interested, wants to talk, " +
@@ -134,20 +139,25 @@ func modelBody(in Input) string {
 	return string(body)
 }
 
-// normalizeModelLabel reduces the model's free text to one of the three allowed
-// labels, tolerating stray punctuation/whitespace. Anything else is rejected so
-// the caller falls back to "unknown".
+// normalizeModelLabel reads the label a model's answer opens with, past any reasoning
+// before a closing </think> tag. An answer that also names another label is refused.
 func normalizeModelLabel(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	s = strings.Trim(s, ".\"' \n\t")
-	switch {
-	case strings.HasPrefix(s, ClassPositive):
-		return ClassPositive
-	case strings.HasPrefix(s, ClassNegative):
-		return ClassNegative
-	case strings.HasPrefix(s, ClassNeutral):
-		return ClassNeutral
-	default:
-		return ""
+	s = strings.ToLower(s)
+	if i := strings.LastIndex(s, "</think>"); i >= 0 {
+		s = s[i+len("</think>"):]
 	}
+	label := ""
+	for i, word := range strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) }) {
+		switch word {
+		case ClassPositive, ClassNegative, ClassNeutral:
+			if label != "" && word != label {
+				return ""
+			}
+			label = word
+		}
+		if i == 0 && label == "" {
+			return ""
+		}
+	}
+	return label
 }

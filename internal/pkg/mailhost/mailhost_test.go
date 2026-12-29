@@ -592,3 +592,23 @@ func TestForMailbox(t *testing.T) {
 		}
 	}
 }
+
+func TestForHost(t *testing.T) {
+	cases := []struct {
+		domain string
+		h      Host
+		want   Host
+		smtp   string
+	}{
+		{"Acme.io.", GoogleWorkspace, GoogleWorkspace, "smtp.gmail.com"},
+		{"gmail.com", GoogleWorkspace, Gmail, "smtp.gmail.com"},
+		{"acme.io", Microsoft365, Microsoft365, "smtp.office365.com"},
+		{"hotmail.com", Microsoft365, Outlook, "smtp-mail.outlook.com"},
+	}
+	for _, c := range cases {
+		d := ForHost(c.domain, c.h)
+		if d.Host != c.want || d.Source != SourceKnown || d.Settings == nil || d.Settings.SMTP.Host != c.smtp || d.Domain != NormalizeDomain(c.domain) {
+			t.Errorf("ForHost(%q, %s) = %+v", c.domain, c.h, d)
+		}
+	}
+}

@@ -15,12 +15,19 @@ import {
     startGoogleGrant,
 } from "@/lib/api/client/app/emails/imports/mailboxGrants";
 import type { MailboxImport } from "@/lib/api/models/app/emails/MailboxImport";
-import type { DirectoryUser, DomainGrant, GoogleGrantFinish, GrantConnectRequest } from "@/lib/api/models/app/emails/MailboxSources";
+import {
+    domainOf,
+    type DirectoryUser,
+    type DomainGrant,
+    type GoogleGrantFinish,
+    type GrantConnectRequest,
+} from "@/lib/api/models/app/emails/MailboxSources";
 import { sourceMutationKey } from "./mailboxSourceBusy";
 import { SENDING_DOMAINS_KEY } from "./useSendingDomains";
 import { MAILBOX_SIGNIN_KEY } from "./useMailboxSignin";
 
 export const GRANTS_KEY = ["mailbox-grants"] as const;
+const GRANT_LIST_KEY = [...GRANTS_KEY, "list"] as const;
 export const SIGNIN_MIGRATION_KEY = [...GRANTS_KEY, "migration"] as const;
 // Mutations the sign-in migration dialog waits for before it can close.
 export const SIGNIN_MIGRATION_MUTATION = ["signin-migration"] as const;
@@ -38,7 +45,7 @@ export function useGrantConfig(enabled = true) {
 
 export function useGrants(enabled = true) {
     return useQuery({
-        queryKey: [...GRANTS_KEY, "list"],
+        queryKey: GRANT_LIST_KEY,
         queryFn: listGrants,
         enabled,
         staleTime: 15_000,
@@ -60,13 +67,22 @@ export function useSigninMigration(enabled = true) {
     });
 }
 
-// Each read asks Google or Microsoft for the directory, so it is not refetched on focus.
+// Each read asks Google or Microsoft for the directory: always on opening a grant, never on focus.
 export function useGrantUsers(id: string | null) {
+    const qc = useQueryClient();
     return useQuery({
         queryKey: grantUsersKey(id ?? ""),
-        queryFn: () => listGrantUsers(id!),
+        queryFn: async () => {
+            const users = await listGrantUsers(id!);
+            // The read can add the tenant's new domains to the grant, which the list shows.
+            const known = qc.getQueryData<{ data: DomainGrant[] }>(GRANT_LIST_KEY)?.data.find((g) => g.id === id)?.domains;
+            if (known && users.data.some((u) => !known.includes(domainOf(u.email)))) {
+                void qc.invalidateQueries({ queryKey: GRANT_LIST_KEY });
+            }
+            return users;
+        },
         enabled: !!id,
-        staleTime: 60_000,
+        staleTime: 0,
         refetchOnWindowFocus: false,
         retry: false,
     });
@@ -76,9 +92,11 @@ export function useGrantUsers(id: string | null) {
 export function useStoreGrant() {
     const qc = useQueryClient();
     return (g: DomainGrant) => {
-        qc.setQueryData<{ data: DomainGrant[] }>([...GRANTS_KEY, "list"], (prev) =>
-            prev ? { data: [g, ...prev.data.filter((x) => x.id !== g.id)] } : prev,
-        );
+        qc.setQueryData<{ data: DomainGrant[] }>(GRANT_LIST_KEY, (prev) => {
+            if (!prev) return prev;
+            const held = prev.data.some((x) => x.id === g.id);
+            return { data: held ? prev.data.map((x) => (x.id === g.id ? g : x)) : [...prev.data, g] };
+        });
         qc.invalidateQueries({ queryKey: GRANTS_KEY });
     };
 }
@@ -109,6 +127,11 @@ export function useCheckGrant() {
         onSuccess: (g) => {
             store(g);
             // A recovered grant restarts its mailboxes.
+            qc.invalidateQueries({ queryKey: ["emails", "list"] });
+        },
+        // A refused check answers with an error and leaves the grant invalid, its mailboxes stopped.
+        onError: () => {
+            qc.invalidateQueries({ queryKey: GRANTS_KEY });
             qc.invalidateQueries({ queryKey: ["emails", "list"] });
         },
     });

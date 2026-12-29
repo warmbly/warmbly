@@ -17,48 +17,58 @@ const (
 	overviewComputeTimeout = 30 * time.Second
 )
 
-// overviewScope is every input the overview reads and so the cache key; a new narrowing input belongs here.
+// overviewScope is every input a shared count reads and so the cache key; a new narrowing input belongs here.
 type overviewScope struct {
 	OrgID uuid.UUID
+	// OneMailbox narrows the unread count to MailboxID, whatever id the caller named.
+	OneMailbox bool
+	MailboxID  uuid.UUID
 }
 
-type overviewFlight struct {
+type countFlight[V any] struct {
 	started time.Time
 	done    chan struct{}
 	cancel  context.CancelFunc
-	// waiters counts callers still waiting; guarded by overviewCache.mu.
+	// waiters counts callers still waiting; guarded by countCache.mu.
 	waiters int
-	val     *models.UniboxOverview
+	val     V
 	err     error
 }
 
-type overviewEntry struct {
+type countEntry[V any] struct {
 	started time.Time
-	val     *models.UniboxOverview
+	val     V
 }
 
-// overviewCache shares one computation per scope and serves it until overviewFreshFor after it started; values are read-only.
-type overviewCache struct {
-	compute func(context.Context, overviewScope) (*models.UniboxOverview, error)
+// countCache shares one computation per scope and serves it until overviewFreshFor after it started; values are read-only.
+type countCache[V any] struct {
+	compute func(context.Context, overviewScope) (V, error)
 	now     func() time.Time
 
 	mu        sync.Mutex
-	entries   map[overviewScope]overviewEntry
-	flights   map[overviewScope]*overviewFlight
+	entries   map[overviewScope]countEntry[V]
+	flights   map[overviewScope]*countFlight[V]
 	lastSweep time.Time
 }
 
+// overviewCache is the cache the overview is read through.
+type overviewCache = countCache[*models.UniboxOverview]
+
 func newOverviewCache(compute func(context.Context, overviewScope) (*models.UniboxOverview, error)) *overviewCache {
-	return &overviewCache{
+	return newCountCache(compute)
+}
+
+func newCountCache[V any](compute func(context.Context, overviewScope) (V, error)) *countCache[V] {
+	return &countCache[V]{
 		compute: compute,
 		now:     time.Now,
-		entries: map[overviewScope]overviewEntry{},
-		flights: map[overviewScope]*overviewFlight{},
+		entries: map[overviewScope]countEntry[V]{},
+		flights: map[overviewScope]*countFlight[V]{},
 	}
 }
 
 // get joins or starts a fresh computation; it returns on ctx's end while the computation carries on for others.
-func (c *overviewCache) get(ctx context.Context, scope overviewScope) (*models.UniboxOverview, error) {
+func (c *countCache[V]) get(ctx context.Context, scope overviewScope) (V, error) {
 	c.mu.Lock()
 	now := c.now()
 	if e, ok := c.entries[scope]; ok && now.Sub(e.started) < overviewFreshFor {
@@ -72,7 +82,7 @@ func (c *overviewCache) get(ctx context.Context, scope overviewScope) (*models.U
 	f, ok := c.flights[scope]
 	if !ok {
 		flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), overviewComputeTimeout)
-		f = &overviewFlight{started: now, done: make(chan struct{}), cancel: cancel}
+		f = &countFlight[V]{started: now, done: make(chan struct{}), cancel: cancel}
 		c.flights[scope] = f
 		go c.run(flightCtx, scope, f)
 	}
@@ -84,12 +94,13 @@ func (c *overviewCache) get(ctx context.Context, scope overviewScope) (*models.U
 		return f.val, f.err
 	case <-ctx.Done():
 		c.leave(scope, f)
-		return nil, ctx.Err()
+		var none V
+		return none, ctx.Err()
 	}
 }
 
 // leave drops a departing caller; the last one out cancels the flight and stops new callers joining it.
-func (c *overviewCache) leave(scope overviewScope, f *overviewFlight) {
+func (c *countCache[V]) leave(scope overviewScope, f *countFlight[V]) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	f.waiters--
@@ -102,7 +113,7 @@ func (c *overviewCache) leave(scope overviewScope, f *overviewFlight) {
 	f.cancel()
 }
 
-func (c *overviewCache) run(ctx context.Context, scope overviewScope, f *overviewFlight) {
+func (c *countCache[V]) run(ctx context.Context, scope overviewScope, f *countFlight[V]) {
 	defer f.cancel()
 	val, err := c.safeCompute(ctx, scope)
 
@@ -112,7 +123,7 @@ func (c *overviewCache) run(ctx context.Context, scope overviewScope, f *overvie
 	if c.flights[scope] == f {
 		delete(c.flights, scope)
 		if err == nil && ctx.Err() == nil {
-			c.entries[scope] = overviewEntry{started: f.started, val: val}
+			c.entries[scope] = countEntry[V]{started: f.started, val: val}
 		}
 	}
 	c.sweepLocked()
@@ -120,17 +131,18 @@ func (c *overviewCache) run(ctx context.Context, scope overviewScope, f *overvie
 	close(f.done)
 }
 
-func (c *overviewCache) safeCompute(ctx context.Context, scope overviewScope) (val *models.UniboxOverview, err error) {
+func (c *countCache[V]) safeCompute(ctx context.Context, scope overviewScope) (val V, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			val, err = nil, fmt.Errorf("unibox overview: panic: %v", r)
+			var none V
+			val, err = none, fmt.Errorf("unibox count: panic: %v", r)
 		}
 	}()
 	return c.compute(ctx, scope)
 }
 
 // forget makes the organization's next read compute afresh; callers already waiting keep their flight.
-func (c *overviewCache) forget(orgID uuid.UUID) {
+func (c *countCache[V]) forget(orgID uuid.UUID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for scope := range c.entries {
@@ -146,7 +158,7 @@ func (c *overviewCache) forget(orgID uuid.UUID) {
 }
 
 // sweepLocked evicts expired entries, at most once per freshness window.
-func (c *overviewCache) sweepLocked() {
+func (c *countCache[V]) sweepLocked() {
 	now := c.now()
 	if now.Sub(c.lastSweep) < overviewFreshFor {
 		return

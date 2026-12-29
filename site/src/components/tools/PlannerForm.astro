@@ -1,0 +1,55 @@
+---
+import { plan, planning, plannerDefaults } from '../../lib/tools/planner';
+const initial = plan(plannerDefaults);
+const sliders = [
+  { name: 'contacts', label: 'New contacts per month', min: 100, max: 30000, step: 100, value: plannerDefaults.contacts },
+  { name: 'steps', label: 'Emails per contact, with follow-ups', min: 1, max: 8, step: 1, value: plannerDefaults.steps },
+  { name: 'cap', label: 'Cold emails per mailbox per day', min: 10, max: 50, step: 5, value: plannerDefaults.cap, hint: '30 to 50 suits a warmed mailbox. Plan 10 to 20 for a new one.' },
+  { name: 'perDomain', label: 'Mailboxes per domain', min: 1, max: 5, step: 1, value: plannerDefaults.perDomain },
+];
+const lines: [string, string][] = [
+  ['Emails per month', initial.monthly],
+  ['Emails per working day', initial.daily],
+  ['Mailboxes sending each day', initial.active],
+  ['Spare, warming or resting', initial.spare],
+  ['Lost if one domain goes bad', initial.atRisk],
+];
+const keys = ['monthly', 'daily', 'active', 'spare', 'atRisk'];
+---
+<div class="grid lg:grid-cols-[1fr_1.1fr]">
+  <form class="border-b border-slate-200/80 p-5 sm:p-8 lg:border-r lg:border-b-0">
+    <fieldset disabled class="min-w-0 space-y-7">
+      {sliders.map((s) => (
+        <div>
+          <div class="flex items-baseline justify-between gap-3">
+            <label for={s.name} class="text-[14px] font-medium text-slate-900">{s.label}</label>
+            <output for={s.name} class="text-[16px] font-medium tabular-nums text-slate-900">{s.value.toLocaleString('en-US')}</output>
+          </div>
+          <input id={s.name} name={s.name} type="range" min={s.min} max={s.max} step={s.step} value={s.value} aria-describedby={s.hint && `h-${s.name}`} class="mt-1 h-8 w-full cursor-pointer accent-sky-600" />
+          {s.hint && <p id={`h-${s.name}`} class="text-[13px] text-slate-500">{s.hint}</p>}
+        </div>
+      ))}
+    </fieldset>
+  </form>
+  <div class="bg-slate-50/60 p-5 sm:p-8">
+    <div role="status" class="grid grid-cols-2 gap-6">
+      <div>
+        <p class="text-[14px] text-slate-600">Mailboxes to set up</p>
+        <p data-out="mailboxes" class="mt-2 text-[clamp(2.25rem,8vw,3.75rem)] font-medium leading-none tracking-[-0.055em] tabular-nums text-slate-900">{initial.mailboxes}</p>
+      </div>
+      <div>
+        <p class="text-[14px] text-slate-600">Sending domains</p>
+        <p data-out="domains" class="mt-2 text-[clamp(2.25rem,8vw,3.75rem)] font-medium leading-none tracking-[-0.055em] tabular-nums text-slate-900">{initial.domains}</p>
+      </div>
+    </div>
+    <dl class="mt-8 divide-y divide-slate-200/70 border-y border-slate-200/70 text-[14.5px]">
+      {lines.map(([label, value], i) => (
+        <div class="flex flex-wrap justify-between gap-x-4 gap-y-0.5 py-3"><dt class="text-slate-600">{label}</dt><dd data-out={keys[i]} class="font-medium tabular-nums text-slate-900">{value}</dd></div>
+      ))}
+      <div class="flex flex-wrap justify-between gap-x-4 gap-y-0.5 py-3"><dt class="text-slate-600">Ready if you start warming today</dt><dd data-ready class="font-medium text-slate-900">In {planning.weeksMin} to {planning.weeksMax} weeks</dd></div>
+    </dl>
+    <p class="mt-5 text-[13.5px] leading-[1.6] text-slate-500">
+      Assumes {planning.workingDays} working days a month and 25% spare mailboxes. Warmup starts at {planning.warmupStart} emails a day and grows by {planning.warmupStep} a day up to {planning.warmupCeiling}.
+    </p>
+  </div>
+</div>
