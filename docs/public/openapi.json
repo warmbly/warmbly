@@ -63246,6 +63246,16 @@
               }
             }
           },
+          "402": {
+            "description": "social_unpaid. Only the previous release answers this, for an account paused because its month went unpaid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "403": {
             "description": "Forbidden: missing scope or member permission.",
             "content": {
@@ -92255,6 +92265,11 @@
               "string",
               "null"
             ]
+          },
+          "invite_pause": {
+            "type": "string",
+            "deprecated": true,
+            "description": "No longer returned. Invitations do not pause for low acceptance."
           },
           "display_name": {
             "type": "string"
