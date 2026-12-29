@@ -1,0 +1,152 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Icon from '../components/Icon.astro';
+import Photo from '../components/Photo.astro';
+import CTA from '../components/CTA.astro';
+import Faq from '../components/page/Faq.astro';
+import Rule from '../components/page/Rule.astro';
+import SectionIntro from '../components/page/SectionIntro.astro';
+import ReferralTrail from '../components/affiliates/ReferralTrail.astro';
+import Calculator from '../components/affiliates/Calculator.astro';
+import Steps from '../components/affiliates/Steps.astro';
+import WarmupScene from '../components/scenes/WarmupScene.astro';
+import InboxScene from '../components/scenes/InboxScene.astro';
+import { affiliatePlans, commissionPercent, defaultCustomers, earnings } from '../lib/affiliateCalc';
+import { MAILBOX_PRICE, socialPrice } from '../lib/addons';
+import { usd } from '../lib/plans';
+
+const apply = 'https://partners.warmbly.com/signup';
+const login = 'https://partners.warmbly.com/login';
+const business = affiliatePlans.find((p) => p.name === 'Business')!;
+const grow = affiliatePlans.find((p) => p.name === 'Grow')!;
+const monthly = earnings(business, defaultCustomers, false);
+const example = earnings(grow, 1, false);
+const purchases = [
+  { icon: 'layers', item: 'Grow subscription', price: grow.monthly, eligible: true },
+  { icon: 'mail', item: '10 mailboxes', price: MAILBOX_PRICE * 10, eligible: false },
+  { icon: 'linkedin', item: '1 extra LinkedIn account', price: socialPrice.standard, eligible: false },
+];
+const spend = purchases.reduce((sum, item) => sum + item.price, 0);
+const faq: [string, string][] = [
+  ['What do I need to apply?', 'Tell us what you do, share a website or public profile, and describe your audience and how you plan to recommend Warmbly. We review each application.'],
+  ['Which plans earn commission?', 'Starter, Grow and Business base subscriptions qualify. Agency and Agency Pro are excluded. Mailboxes, domains, social accounts, AI credits, Premium pool upgrades and other add-ons or top-ups earn no commission.'],
+  ['How do you track a referral?', 'We carry the referral ID from your link through signup in the URL, without cookies. If someone comes back later, they’ll need your link again or a URL that still includes the referral ID.'],
+  ['Does a free trial count?', 'You can refer someone who starts a free trial. You start earning when they make an eligible payment. Free trials and self-hosted installations alone earn no commission.'],
+  ['What happens if a customer pays yearly?', `The yearly price already includes a discount. For example, a customer who pays ${usd(grow.yearly)} for a year of Grow earns you ${earnings(grow, 1, true).amount} on that payment. The same payment doesn’t earn another commission each month.`],
+  ['Can I refer myself?', 'No. You can’t earn commission on your own purchases, including through another account, email or payment card. The purchase itself still goes through. Your customers can have more than one account.'],
+  ['What if a customer upgrades?', 'If a customer pays extra to switch to a higher workspace plan during the first year, you earn commission on the additional base plan amount after credits and discounts.'],
+  ['What if someone cancels or gets a refund?', 'Commissions stop when payments stop. A full refund, or a payment dispute lost for the full amount, reverses the commission on that payment. We hold the commission while a dispute is open and review partial refunds and partial losses individually.'],
+];
+const featureTitle = 'mt-6 text-[21px] tracking-[-0.02em] md:text-[23px]';
+const featureText = 'mt-2 max-w-xl text-[16px] leading-[1.55] text-slate-500 md:text-[17px]';
+const link = 'mt-4 inline-flex items-center gap-2 font-medium text-sky-700 hover:text-sky-900';
+---
+<Layout
+  title={`Warmbly Affiliate Program | Earn ${commissionPercent}% for 12 Months`}
+  description={`Refer teams to Warmbly and earn ${commissionPercent}% of eligible workspace subscription payments for 12 months. Estimate your earnings and apply to become an affiliate.`}
+  breadcrumbs={[{ name: 'Affiliates', href: '/affiliates/' }]}
+>
+  <section class="container-page grid items-center gap-6 pb-14 pt-14 md:pb-20 md:pt-24 lg:grid-cols-[1.45fr_1fr]">
+    <div>
+      <a href="#calculator" class="group inline-flex min-h-8 max-w-full items-center gap-2 rounded-full border border-slate-200 bg-white py-1 pl-1 pr-3 text-[12px] text-slate-600 transition-colors hover:border-slate-300 sm:text-[13px]">
+        <span class="inline-flex min-h-6 items-center gap-1.5 rounded-full bg-slate-900 px-2.5 text-[11.5px] font-medium text-white">
+          <Icon name="link" size={12} /> Affiliate program
+        </span>
+        Estimate earnings
+        <Icon name="arrowRight" size={13} class="shrink-0 rotate-90 transition-transform group-hover:translate-y-0.5" />
+      </a>
+      <h1 class="mt-7 text-[clamp(2.15rem,9vw,2.75rem)] font-medium leading-[0.99] tracking-[-0.05em] text-slate-900 sm:text-[60px] md:mt-8 md:text-[76px] lg:text-[clamp(3.75rem,5.55vw,4.75rem)]">
+        Share Warmbly.<br />Earn {commissionPercent}% for a year.
+      </h1>
+      <p class="mt-6 max-w-2xl text-[17px] leading-[1.5] text-slate-500 md:text-[20px]">
+        Help teams get started with cold email. When they sign up through your link, you earn {commissionPercent}% of their Starter, Grow or Business subscription payments for the first 12 months.
+      </p>
+      <div class="mt-9 flex flex-wrap items-center gap-3">
+        <a href={apply} class="inline-flex min-h-11 items-center gap-2 rounded-full bg-slate-900 px-5 text-[15px] font-medium text-white transition-colors hover:bg-slate-800">
+          Become an affiliate <Icon name="arrowRight" size={14} />
+        </a>
+        <a href={login} class="inline-flex min-h-11 items-center gap-2 rounded-full border border-slate-200 bg-white px-5 text-[15px] text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-50">
+          Partner login <Icon name="arrowUpRight" size={14} />
+        </a>
+      </div>
+      <p class="mt-5 text-[14px] leading-relaxed text-slate-500">
+        {defaultCustomers} customers paying {usd(business.monthly)}/month for Business earn you <strong class="font-medium text-slate-900">{monthly.amount} a month.</strong>
+      </p>
+    </div>
+    <ReferralTrail />
+  </section>
+
+  <Calculator />
+  <Rule class="mt-16 md:mt-20" />
+  <Steps />
+  <Rule />
+
+  <section class="container-page grid items-center gap-12 py-20 md:py-28 lg:grid-cols-2 lg:gap-20">
+    <div>
+      <SectionIntro lead="The commission." title="What counts when a team buys more than a plan?" />
+      <p class="mt-6 max-w-xl text-[17px] leading-[1.6] text-slate-500 md:text-[19px]">
+        Say a customer on Grow buys ten mailboxes and adds a LinkedIn account beyond the one Grow includes. They spend {usd(spend)} that month before tax. You earn {commissionPercent}% of the {usd(grow.monthly)} subscription, or <strong class="font-medium text-slate-900">{example.amount}</strong>.
+      </p>
+      <p class="mt-4 max-w-xl text-[17px] leading-[1.6] text-slate-500 md:text-[19px]">
+        If they keep Grow for a full year at that price, you earn {example.total}. They can add or remove mailboxes without changing your commission.
+      </p>
+      <a href="/pricing/" class={link}>Compare workspace plans <Icon name="arrowRight" size={16} /></a>
+    </div>
+    <div class="relative isolate overflow-hidden rounded-[6px] bg-slate-100 px-3 py-8 sm:p-14 lg:p-10 xl:p-16">
+      <Photo name="sheer-blue" sizes="(min-width: 1024px) 50vw, 100vw" class="absolute inset-0 -z-10 size-full object-cover" />
+      <div class="mx-auto max-w-[450px] rounded-xl bg-white px-4 py-6 shadow-[0_30px_75px_-30px_rgba(15,23,42,0.38)] ring-1 ring-slate-900/5 sm:p-8">
+        <h3 class="text-lg font-medium tracking-tight">One customer’s monthly spend</h3>
+        <dl class="mt-4 divide-y divide-slate-100">
+          {purchases.map((row) => (
+            <div class="flex items-center justify-between gap-2 py-4">
+              <dt class="flex items-center gap-3 text-sm font-medium">
+                <span class="hidden size-10 shrink-0 place-items-center rounded-lg border border-slate-200 text-slate-500 min-[400px]:grid"><Icon name={row.icon} size={17} /></span>
+                <span>{row.item}<span class={`mt-0.5 block text-xs font-normal ${row.eligible ? 'text-emerald-700' : 'text-slate-500'}`}>{row.eligible ? 'Earns commission' : 'Excluded'}</span></span>
+              </dt>
+              <dd class="tabular-nums">{usd(row.price)}</dd>
+            </div>
+          ))}
+        </dl>
+        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-slate-300 pt-5">
+          <div class="text-sm font-medium">Your commission <span class="mt-1 block font-normal text-slate-500">{usd(grow.monthly)} × {commissionPercent}%</span></div>
+          <div class="text-[28px] font-medium tracking-tight text-emerald-700">+{example.amount}</div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <Rule />
+
+  <section class="container-page py-20 md:py-28">
+    <h2 class="max-w-4xl text-[36px] font-medium leading-[1.04] tracking-[-0.045em] md:text-[58px]">
+      <span class="text-slate-400">What to share.</span> Two ideas for your first walkthrough.
+    </h2>
+    <div class="mt-12 grid gap-x-3 gap-y-12 md:mt-16 md:grid-cols-2">
+      <article>
+        <WarmupScene />
+        <h3 class={featureTitle}>Show how to warm up a new mailbox</h3>
+        <p class={featureText}>Walk a founder through connecting a mailbox, checking its daily volume and reading the warmup report before their first campaign.</p>
+        <a class={link} href="/warmup/">Explore warmup <Icon name="arrowRight" size={15} /></a>
+      </article>
+      <article>
+        <InboxScene />
+        <h3 class={featureTitle}>Follow a reply from inbox to meeting</h3>
+        <p class={featureText}>Record how you handle replies across multiple mailboxes. Find an interested lead, answer their question and suggest a time to talk.</p>
+        <a class={link} href="/inbox/">Explore the unified inbox <Icon name="arrowRight" size={15} /></a>
+      </article>
+    </div>
+  </section>
+  <Rule />
+  <Faq lead="Questions." title="More about the program." items={faq}>
+    <a class={link} href="/contact/">Ask the team <Icon name="arrowRight" size={15} /></a>
+  </Faq>
+  <Rule />
+  <CTA
+    title="Bring your audience to Warmbly."
+    description={`Tell us who you reach and how you plan to share Warmbly. Earn ${commissionPercent}% of eligible subscription payments for the first year.`}
+    primaryLabel="Become an affiliate"
+    primaryHref={apply}
+    secondaryLabel="Partner login"
+    secondaryHref={login}
+    photo="lake-mist"
+  />
+</Layout>

@@ -288,6 +288,7 @@ func (h *Handler) IngestDeliverabilityEvent(c *gin.Context) {
 		errx.JSON(c, errx.InvalidBody(err))
 		return
 	}
+	req.AllowedMailboxes = middleware.AllowedEmailAccounts(c)
 	if xerr := h.AdvancedService.IngestDeliverabilityEvent(c.Request.Context(), *orgID, &req); xerr != nil {
 		errx.JSON(c, xerr)
 		return

@@ -8,6 +8,8 @@ export default function useReplaceCampaignSenders(campaignId: string) {
         mutationFn: (senders: CampaignSenderInput[]) => replaceCampaignSenders(campaignId, senders),
         onSuccess: (data: CampaignSender[]) => {
             queryClient.setQueryData(["campaigns", campaignId, "senders"], data);
+            void queryClient.invalidateQueries({ queryKey: ["campaigns", "sender-capacity"] });
+            void queryClient.invalidateQueries({ queryKey: ["campaigns"], predicate: (q) => q.queryKey[2] === "send-plan" });
         },
     });
 }

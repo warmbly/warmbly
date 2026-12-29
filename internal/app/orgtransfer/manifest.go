@@ -146,7 +146,15 @@ func (m *Manifest) Validate() error {
 		return fmt.Errorf("archive names no organization")
 	}
 	hasBodies := false
+	hasLifts := false
 	for _, table := range m.Tables {
+		if table.Name == suppressionLiftsTable {
+			if hasLifts || table.Rows < 0 || table.Group != models.OrgDataGroupContacts ||
+				(table.Rows > 0 && m.FormatVersion < models.OrgTransferFormatVersionSuppressionLifts) {
+				return fmt.Errorf("invalid suppression removal manifest")
+			}
+			hasLifts = true
+		}
 		if table.Name != mailboxBodiesTable {
 			continue
 		}

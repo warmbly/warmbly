@@ -176,7 +176,17 @@ See [Personalization & expressions](./expressions.mdx) for the full templating l
 
 ## Filtering the list
 
-A filter bar sits above the contact list. **Label**, **Segment**, **Status** and **Campaign** are always there; open one, tick values, and the list updates immediately with the matching count next to the bar. **Add filter** adds a custom-field condition (field, contains, does not contain, is, is not, starts with or ends with, then a value; a contact without the field counts as not containing it and not being it), a date-added or last-updated range, a number-of-campaigns range, the address verification verdict, the [email provider](#email-provider) and, on a campaign's Leads tab, lead status and engagement. Each active filter is a pill you can reopen to change or remove with its cross; **Clear** drops them all, and **Save as segment** turns the current set into a [segment](./segments.mdx). Free-text search, sort and the column chooser stay in the toolbar.
+Use **Label**, **Segment**, **Status** or **Campaign** above the contact list to narrow the results. **Add filter** also lets you filter by a custom field, date added, last update, number of campaigns, address verification or [email provider](#email-provider). On a campaign's Leads tab you can also filter by lead status and engagement.
+
+Choose **Add filter** → **Custom field**, pick a field and select a condition. If you have more than six fields, type part of the name to find one. Enter a value to see the list and match count update. If you lose your connection, a new search waits and resumes when you reconnect. Press **Enter** or choose **Done** to close the editor. The field, condition and value stay visible in the filter bar.
+
+- **Contains**, **Does not contain**, **Starts with** and **Ends with** ignore case. For example, **Audience does not contain Agency** excludes both `Agency` and `agency partner`.
+- **Is** and **Is not** compare the whole value, including capitalization. **Audience is not Agency** keeps `agency partner` and `agency`.
+- **Does not contain** and **Is not** both keep contacts with no value for the field.
+
+Select a filter to edit it or use its cross to remove it. **Clear** removes all filters.
+
+Choose **Save as segment** to open the [segment](./segments.mdx) editor with your conditions. If you entered a value without a valid field name, Warmbly reopens that filter. Correct the name or remove the filter, then choose **Save as segment** again. Review the audience before saving because segment text comparisons ignore case.
 
 Free-text search matches first name, last name, email, company and phone. Every word you type has to match one of those, so `Test Demo` finds the contact whose first name is Test and last name is Demo, and `Demo Acme` finds everyone named Demo at Acme. Words can be in any order, and only the first six count.
 
@@ -294,6 +304,8 @@ A new contact is also an event. `contact.created` goes to your [webhooks](./webh
 
 ## Activity timeline
 
+On a campaign card in **Activity**, use [Mark as replied](./campaigns.mdx#mark-a-lead-as-replied) to record a response outside the tracked conversation. The **Replies** filter includes manual replies and undos, with the channel, campaign, time and teammate who made the change. Anyone who can view the contact can read the note.
+
 To see what you sent a lead, open **Activity** and select **View email** on an **Email sent** row. With Inbox access, you can read the subject, sender, recipients and body from the sending mailbox's saved Sent copy. Editing a campaign later leaves that copy unchanged. Opening it preserves the mailbox's read state, and links and remote images stay disabled.
 
 If the copy is still syncing, keep the row open. It updates when the message arrives. You can also choose **Try again**. When only a preview is available, the drawer labels it. If Warmbly can't identify the original send or the mailbox no longer holds a synced copy, the activity still shows the recorded details.
@@ -404,6 +416,42 @@ Suppression also happens automatically when a recipient unsubscribes or replies 
 This is the safe default response to a bad signal: stop sending rather than keep collecting bounces and complaints. See [unsubscribe and suppression](./unsubscribe.mdx) for the full picture and [Deliverability](./deliverability.mdx) for the signals behind it.
 
 </Fold>
+
+## On iPhone and iPad
+
+The [iOS app](./mobile.mdx) uses the same contacts and permissions as the dashboard.
+
+### Add contacts
+
+Tap **Add contacts** and choose **Add one contact**, **Paste a list** or **Import a file**. A single contact can carry a name, company, phone, custom fields and one social profile. A pasted list or file adds up to 1,000 rows from UTF-8 CSV or TSV of up to 2 MB with up to 100 columns. A larger file is refused rather than cut short, so use **More > Import and export** for big lists, spreadsheets and social profile columns. An address that is already a contact updates that contact instead of adding a second one.
+
+Under **Organize**, you can label the new contacts and put them in a segment or campaign. Started from a segment or campaign, they join it. A running campaign can email them in its next sending window, so you confirm before anything is added.
+
+In an [Inbox](./unibox.mdx) conversation whose address matches no contact, **Add as contact** saves that one address with the name you check. Nothing else is set.
+
+### Imports
+
+**Contact data** lists **Your unfinished imports**, **Drafts without an uploader** and the workspace's **Import history**. Imports belong to the workspace, so the history shows every member's started runs. A draft has imported nothing yet and is removed 24 hours after its file was uploaded. Edits to it save to the server. If a teammate uploaded the draft, the app asks before you open it, because your changes replace theirs. If an upload gets no answer, check the imports listed before you upload the file again.
+
+While mapping, you can filter to unmapped columns, search headings, destinations and values, and pick one of your existing custom fields. **Keep as custom fields** lists the ignored columns it would add and changes only those. **Preview contacts** shows the first rows as contacts. It is not a check of the whole file. On a finished import, filter the failed rows by line number, email or reason. The filter only searches the rows listed, and the download always has every failed row.
+
+### One contact
+
+A contact's page shows where it **Came from** and when it was **First seen**, when Warmbly knows. **Social profiles** holds a handle on LinkedIn, Facebook, Instagram, WhatsApp or Telegram with the consent you actually hold for that channel. Changing a handle clears the consent recorded for the old one. **Deals** lists the contact's deals and tasks, and you can complete or reopen a task there. **Contact tools** opens verification, segments, research, social activity and the **Connected CRM** record when HubSpot or Pipedrive is the workspace CRM. Editing a Warmbly contact is separate from editing that linked CRM record.
+
+**Timeline** has the same search, nine event groups and optional first and last day as the dashboard's **Activity** tab. Both days count, in your device's time zone. The filters search the events already loaded, so with a narrow filter the app reads up to about 250 events looking for matches, then waits for **Load more**. The count says how many of the loaded events match. The filters stay while you switch between the contact's tabs and are cleared when you leave the contact. With Inbox access, an expanded **Email sent** row offers **View sent email**, the same read-only copy the **Emails** tab opens. When the workspace's plan doesn't include the inbox, both tabs say so instead of opening it.
+
+**Book a call** appears when the workspace has a secure Calendly or Cal.com booking link. Choose a page and check what is sent with it. The contact's name, email and contact ID go to the booking provider when you open the page.
+
+### Select, change and export
+
+Tick rows, or choose **Matching** to act on every contact the search matches when the action runs, minus any you untick. A selection by search covers up to 250,000 contacts, and the number can move as data changes. From the selection you can include contacts in a segment, push up to 500 to a connected CRM, verify addresses, mark them deliverable or undeliverable, research them, or enrich up to 5,000 with [Apollo](./apollo.mdx). Each action shows what changes and any cost before it starts. If Warmbly doesn't answer, sending the same request again asks for the first answer instead of repeating the change.
+
+**Export** writes CSV, XLSX or JSON for the selected rows, the current filter or every contact, up to 50,000 per file. Social handle and consent columns are optional and off by default. An empty consent column means none was recorded, and exporting never records consent. Lead status and engagement columns appear only when the export covers exactly one campaign's leads.
+
+### Tasks
+
+The **Tasks** page links to the full task list with its search and scope applied. There you can filter, sort, open the summary and choose **List** or **By due date**. By due date sorts the loaded tasks into **Overdue**, **Today**, **Tomorrow**, **This week**, **Later** and **No due date** by calendar day in your device's time zone, with a count on each group. A finished task from an earlier day sits under **Overdue** without the overdue mark. Only loaded tasks are grouped, so **Load more** places the rest. While selecting, each group can tick or untick its loaded tasks and shows how many of them are selected. It never reaches tasks that aren't loaded, and a group that would pass the 1,000 tasks you can tick one by one changes nothing. Use **Select all N matching** for more.
 
 ## Where to go next
 

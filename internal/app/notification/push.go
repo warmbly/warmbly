@@ -114,7 +114,7 @@ func (s *service) deliverPush(userID uuid.UUID, category models.NotificationCate
 		return
 	}
 	if ok {
-		_ = s.sendPush(ctx, userID, category, apnsAlert(category, p.Title, p.Body, p.Link, 1))
+		_ = s.sendPush(ctx, userID, category, apnsAlert(category, userID, p.OrganizationID, p.Title, p.Body, p.Link, 1))
 		return
 	}
 
@@ -208,10 +208,10 @@ func (s *service) sendDigest(ctx context.Context, member string) {
 	if len(items) == 0 {
 		return
 	}
-	n := apnsAlert(category, items[0].Title, items[0].Body, items[0].Link, 1)
+	n := apnsAlert(category, userID, items[0].OrganizationID, items[0].Title, items[0].Body, items[0].Link, 1)
 	if len(items) > 1 {
 		last := items[len(items)-1]
-		n = apnsAlert(category, digestTitle(category, len(items)), "Latest: "+last.Title, last.Link, len(items))
+		n = apnsAlert(category, userID, last.OrganizationID, digestTitle(category, len(items)), "Latest: "+last.Title, last.Link, len(items))
 		n.CollapseID = "digest:" + string(category)
 	}
 	if err := s.sendPush(ctx, userID, category, n); err != nil {
@@ -260,8 +260,12 @@ func (s *service) pushMessageEligibility(ctx context.Context, category models.No
 	return s.messageEligibility(ctx, category, p.MessageID)
 }
 
-func apnsAlert(category models.NotificationCategory, title, body, link string, count int) apns.Notification {
-	custom := map[string]any{"category": string(category), "count": count}
+// apnsAlert addresses the recipient and, when known, the workspace of the item its link opens.
+func apnsAlert(category models.NotificationCategory, userID uuid.UUID, orgID *uuid.UUID, title, body, link string, count int) apns.Notification {
+	custom := map[string]any{"category": string(category), "count": count, "user_id": userID.String()}
+	if orgID != nil && *orgID != uuid.Nil {
+		custom["organization_id"] = orgID.String()
+	}
 	if link != "" {
 		custom["link"] = link
 	}

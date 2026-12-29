@@ -9,6 +9,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/app/balance"
 	"github.com/warmbly/warmbly/internal/app/credits"
+	"github.com/warmbly/warmbly/internal/app/instancesettings"
 	"github.com/warmbly/warmbly/internal/models"
 )
 
@@ -30,8 +31,12 @@ func (s *Service) reloadSettings(ctx context.Context, orgID uuid.UUID) *models.A
 }
 
 // cardFloor is the least a card is charged now: the store's minimum, or the reload amount when reload is on.
-func (s *Service) cardFloor(ctx context.Context, cfg *models.AISpendSettings) int64 {
-	floor := s.retail(ctx).MinCardCharge()
+func (s *Service) cardFloor(ctx context.Context, cfg *models.AISpendSettings, mailboxRenewal bool) int64 {
+	r := s.retail(ctx)
+	if mailboxRenewal && (cfg == nil || !cfg.AutoReloadEnabled) {
+		return mailboxRenewalTerms(r).MinCardChargeMicros
+	}
+	floor := r.MinCardCharge()
 	if cfg != nil && cfg.AutoReloadEnabled {
 		floor = max(floor, int64(cfg.AutoReloadAmount))
 	}
@@ -170,26 +175,44 @@ func (s *Service) syncAutoReload(ctx context.Context, orgID uuid.UUID) {
 	}
 }
 
-// reloadBeforeBundle tops the balance up in the days before a billing run, so
-// the run is paid from the balance rather than by a card charge on the day.
-func (s *Service) reloadBeforeBundle(ctx context.Context, orgID uuid.UUID, acct *models.StoreAccount) {
-	if !s.metered() || s.Cards == nil || acct == nil || acct.NextBillAnchor == nil {
-		return
+func mailboxRenewalTerms(r instancesettings.StoreRetail) MailboxRenewalTerms {
+	return MailboxRenewalTerms{
+		LeadDays:            max(7, r.MailboxBillLead()),
+		MinCardChargeMicros: ceilCent(max(int64(credits.AutoReloadMin), r.MinCardCharge())),
 	}
-	run := acct.NextBillAnchor.Add(-s.billLead(ctx))
-	now := s.now()
-	if now.Before(run.Add(-preBundleReload)) || !now.Before(run) {
-		return
+}
+
+// prepareBundle reloads when enabled and reports whether to collect the mailbox bill early.
+func (s *Service) prepareBundle(ctx context.Context, acct *models.StoreAccount, remaining, lead time.Duration, window time.Time) bool {
+	if !s.metered() {
+		return false
 	}
-	if cfg := s.reloadSettings(ctx, orgID); cfg == nil || !cfg.AutoReloadEnabled {
-		return
+	if !acct.AutoReloadEnabled {
+		return remaining <= mailboxRenewalTerms(s.retail(ctx)).lead()
 	}
-	next := s.nextBundle(ctx, acct)
-	if next == nil {
-		return
+	if s.Cards == nil || remaining > lead+preBundleReload {
+		return false
 	}
-	// Use the same card lock, monthly limit and pending charge as the balance check.
-	if err := s.Cards.ReloadForBundle(ctx, orgID); err != nil {
-		log.Info().Str("org_id", orgID.String()).Str("reason", reasonOf(err)).Msg("store: reload before the mailbox bundle failed")
+	// A known mailbox bill needs no seat forecast to trigger the balance check.
+	rows, err := s.Repo.MailboxesDue(ctx, acct.OrganizationID, window, s.now())
+	if err != nil {
+		return false
 	}
+	if len(rows) == 0 {
+		sc := s.socialAddon()
+		if sc == nil {
+			return false
+		}
+		if seats, err := sc.SeatsDue(ctx, acct.OrganizationID, window); err != nil || seats.Count == 0 {
+			return false
+		}
+	}
+	if err := s.Cards.ReloadForBundle(ctx, acct.OrganizationID); err != nil {
+		log.Info().Str("org_id", acct.OrganizationID.String()).Str("reason", reasonOf(err)).Msg("store: reload before the mailbox bundle failed")
+	}
+	return false
+}
+
+func (t MailboxRenewalTerms) lead() time.Duration {
+	return time.Duration(t.LeadDays) * 24 * time.Hour
 }

@@ -248,6 +248,7 @@ func (h *Handler) ListCampaignSegments(c *gin.Context) {
 // linked segments are enrolled as leads immediately and kept current; a
 // detached segment's leads are withdrawn again unless the campaign has already
 // written to them or somebody added them by hand.
+// initial_segment_ids links only a draft with no links yet, else 409.
 func (h *Handler) SetCampaignSegments(c *gin.Context) {
 	orgID, campaignID, ok := campaignSegmentScope(c)
 	if !ok {
@@ -258,9 +259,17 @@ func (h *Handler) SetCampaignSegments(c *gin.Context) {
 		errx.Handle(c, errx.InvalidBody(err))
 		return
 	}
-	// An omitted field must not read as "detach everything"; only an
-	// explicit [] does that.
-	if in.SegmentIDs == nil {
+	if in.InitialSegmentIDs != nil {
+		if in.SegmentIDs != nil {
+			errx.Handle(c, errx.New(errx.BadRequest, "send either segment_ids or initial_segment_ids, not both"))
+			return
+		}
+		if len(in.InitialSegmentIDs) == 0 {
+			errx.Handle(c, errx.New(errx.BadRequest, "initial_segment_ids must name at least one segment"))
+			return
+		}
+	} else if in.SegmentIDs == nil {
+		// An omitted field must not read as "detach everything"; only an explicit [] does that.
 		errx.Handle(c, errx.New(errx.BadRequest, "segment_ids is required; send [] to detach all segments"))
 		return
 	}

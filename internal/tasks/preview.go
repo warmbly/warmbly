@@ -25,6 +25,7 @@ type EmailPreviewInput struct {
 	// SequenceID names the step being previewed, so the attachment list is the
 	// one that step sends. Zero lists the campaign-wide files only.
 	SequenceID uuid.UUID
+	SavedCopy  bool
 }
 
 // EmailPreviewFrom is the sender as the recipient will see it.
@@ -52,7 +53,10 @@ type EmailPreview struct {
 	// Lead reports the contact is a lead of the campaign, so its AI copy can be written ahead.
 	Lead bool `json:"lead,omitempty"`
 	// Personalized reports the lead has their own copy of this step, which they get instead.
-	Personalized bool `json:"personalized,omitempty"`
+	Personalized bool       `json:"personalized,omitempty"`
+	SavedCopy    bool       `json:"saved_copy,omitempty"`
+	VariantID    *uuid.UUID `json:"variant_id,omitempty"`
+	Missing      []string   `json:"missing,omitempty"`
 }
 
 // PreviewEmail renders a step the way the send path assembles it for one
@@ -76,8 +80,26 @@ func (s *tasksService) PreviewEmail(ctx context.Context, orgID uuid.UUID, in Ema
 		textOnly = in.Campaign.TextOnly
 	}
 
+	var variantID *uuid.UUID
+	var sentSubject string
+	if in.SavedCopy {
+		step, ok := s.savedPreviewStep(ctx, orgID, in)
+		if !ok {
+			return &EmailPreview{TemplatePreview: TemplatePreview{Errors: []string{"Unable to read this contact's saved email step."}}}
+		}
+		in.Subject, in.BodyHTML, in.BodyPlain = step.subject, step.bodyHTML, step.bodyPlain
+		variantID, sentSubject = step.variantID, step.sentSubject
+	}
 	context := templateContext(in.Account, unsubURL)
+	if in.Campaign != nil {
+		context.campaignID = in.Campaign.ID
+	}
+	context.stepID = in.SequenceID
 	out := &EmailPreview{TemplatePreview: previewTemplatesWith(in.Subject, in.BodyHTML, in.BodyPlain, in.Contact, context)}
+	out.SavedCopy, out.VariantID = in.SavedCopy, variantID
+	if in.SavedCopy {
+		out.Missing = missingFor(map[string]string{"FirstName": in.Contact.FirstName, "LastName": in.Contact.LastName, "Company": in.Contact.Company, "Phone": in.Contact.Phone, "Email": in.Contact.Email}, in.Subject, in.BodyHTML, in.BodyPlain)
+	}
 	resolved := s.previewLead(ctx, out, in)
 	blocks := s.AIBlockIDs(in.BodyHTML)
 	for _, b := range blocks {
@@ -85,6 +107,9 @@ func (s *tasksService) PreviewEmail(ctx context.Context, orgID uuid.UUID, in Ema
 		out.AIBlocks = append(out.AIBlocks, models.LeadEmailAIBlock{ID: b.ID, Name: b.Name, Written: ok})
 	}
 	out.Subject, out.BodyHTML, out.BodyPlain = previewAIVariables(out.Subject, out.BodyHTML, out.BodyPlain, resolved, blocks)
+	if sentSubject != "" {
+		out.Subject = sentSubject
+	}
 	out.BodyHTML, out.BodyPlain = finishBody(out.BodyHTML, out.BodyPlain, textOnly, in.Account, optOut, unsubURL)
 	// Linted on what the author wrote, sized on what ships: the findings have
 	// to name the markup they can go and fix, but Gmail measures the wire. A
@@ -107,6 +132,46 @@ func (s *tasksService) PreviewEmail(ctx context.Context, orgID uuid.UUID, in Ema
 		}
 	}
 	return out
+}
+
+type savedPreview struct {
+	leadStepSource
+	sentSubject string
+}
+
+func (s *tasksService) savedPreviewStep(ctx context.Context, orgID uuid.UUID, in EmailPreviewInput) (savedPreview, bool) {
+	if in.Campaign == nil || in.SequenceID == uuid.Nil || in.Contact.ID == uuid.Nil {
+		return savedPreview{}, false
+	}
+	steps, err := s.campaignRepo.GetSequencesByCampaignID(ctx, in.Campaign.ID)
+	if err != nil {
+		return savedPreview{}, false
+	}
+	for i, step := range steps {
+		if step.ID != in.SequenceID || !isEmailStep(&step) {
+			continue
+		}
+		src, err := s.leadStepCopy(ctx, orgID, in.Campaign.ID, in.Contact.ID, &step, true)
+		if err != nil {
+			return savedPreview{}, false
+		}
+		out := savedPreview{leadStepSource: src}
+		if step.ThreadReply {
+			parent := s.threadParent(ctx, in.Campaign.ID, in.Contact.ID, &step)
+			switch {
+			case parent != nil && parent.SubjectSent && parent.Subject != "":
+				out.sentSubject, out.subject = parent.Subject, ""
+			case parent != nil && parent.Subject != "":
+				out.subject = parent.Subject
+			case strings.TrimSpace(step.Subject) == "":
+				if inherited := models.StepSubject(steps, i); inherited != step.Subject {
+					out.subject = inherited
+				}
+			}
+		}
+		return out, true
+	}
+	return savedPreview{}, false
 }
 
 // previewLead reads what a real lead of the campaign has for the step: whether

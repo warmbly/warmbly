@@ -1,10 +1,12 @@
 import type Campaign from "@/lib/api/models/app/campaigns/Campaign";
+import type { EspRules } from "@/lib/api/models/app/campaigns/Campaign";
+import type { SenderAllocation } from "@/lib/api/models/app/campaigns/SenderCapacity";
 import Request from "../../Request";
 
 // Wire shape for POST /campaigns. Everything other than `name` is optional;
 // the backend fills defaults for anything we don't send. The wizard sends
 // the full payload in one shot so we never leave a half-configured campaign.
-export interface CreateCampaignInput {
+export interface CreateCampaignInput extends Partial<SenderAllocation> {
     name: string;
     description?: string;
 
@@ -12,6 +14,8 @@ export interface CreateCampaignInput {
     stop_on_reply?: boolean;
     stop_on_meeting?: boolean;
     stop_on_company_reply?: boolean;
+    max_per_company?: number;
+    exclude_contacted?: boolean;
     open_tracking?: boolean;
     link_tracking?: boolean;
     utm_tracking?: boolean;
@@ -49,6 +53,7 @@ export interface CreateCampaignInput {
     ramp_ceiling?: number;
     warmup_graduation?: boolean;
     esp_match_mode?: 'off' | 'prefer' | 'strict';
+    esp_rules?: EspRules;
     max_new_leads_per_day?: number;
     prioritize_new_leads?: boolean;
     // Minutes to hold a contact's first email after they enter the campaign.

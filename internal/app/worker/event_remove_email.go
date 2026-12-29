@@ -27,6 +27,7 @@ func (w *WorkerService) HandleRemoveEmail(ctx context.Context, e *models.RemoveW
 		}
 	}
 
+	w.loadTLSFailures.Delete(id)
 	mail := w.mailManager.Get(id)
 	if mail == nil {
 		// Already gone - idempotent

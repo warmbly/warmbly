@@ -228,7 +228,7 @@ func (r *approveDraftRepo) GetDraft(context.Context, uuid.UUID, uuid.UUID) (*mod
 	return r.stale, nil
 }
 
-func (r *approveDraftRepo) ClaimDraftForApproval(_ context.Context, _, _ uuid.UUID, allowed []uuid.UUID) (*models.AIThreadDraft, error) {
+func (r *approveDraftRepo) ClaimDraftForApproval(_ context.Context, _, _ uuid.UUID, allowed []uuid.UUID, _ *string) (*models.AIThreadDraft, error) {
 	r.allowed = allowed
 	return r.claimed, nil
 }

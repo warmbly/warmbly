@@ -41,7 +41,7 @@ Under Email delivery, pick how often unread notifications are emailed to you.
 
 ## How the bell and feed work
 
-The bell in the dashboard chrome shows your unread count. Every time you open it, it starts on **Unread**, showing only notifications you have not read, newest first. If there is nothing new, it shows "You're all caught up." Switch to **All** to see recent history, including items already read. Each notification has a title, optional detail, and a link to the thing it is about. Reading one clears it from **Unread** and the count.
+The bell in the dashboard header carries a dot while you have unread notifications; hover it for the count. Every time you open it, it starts on **Unread**, showing only notifications you have not read, newest first. If there is nothing new, it shows "You're all caught up." Switch to **All** to see recent history, including items already read. Each notification has a title, optional detail, and a link to the thing it is about. Reading one clears it from **Unread** and the count.
 
 **Feeds are per user**, not shared across the workspace, so two teammates see different things depending on what they own and what they enabled.
 
@@ -136,6 +136,18 @@ Notification emails carry only text Warmbly wrote or your workspace chose. A rep
 Each person also has a rolling 24-hour budget of notification emails (25 by default, configurable when self-hosting). Past it, alerts stay in the feed. With bundling, normal use never approaches this.
 
 For event-specific routing with custom messages, branching, or multiple destinations, use [Automations](./automations.mdx) instead.
+
+</Fold>
+
+<Fold>
+
+## On iPhone and iPad
+
+In the [iOS app](./mobile.mdx), open **Notifications** under **More** on iPhone or in the **Settings** sidebar on iPad. The feed opens on **Unread**. Switch to **All** for recent history. The app shows the 50 most recent alerts at a time. Tap an alert to open what it's about and mark it read. Press and hold one to choose **Mark as read**, or choose **Read all** to clear the feed. The app icon badge counts your unread notifications. Inbox conversation counts are separate and belong to the workspace you have open.
+
+Below the feed, **Delivered to** lists the channels. **In the app** is always on. **Push**, **Email** and **Slack** each apply to every kind of alert you keep on. When a channel is on for only some alerts, its row says so. Under **Email bundling**, **Send at most** sets the bundling window from the range your server allows. Sign-in alerts always send right away. **Your Slack account** opens your own [Slack link](./slack.mdx#slack-in-the-ios-app).
+
+Your account preferences and the iOS permission are separate. If notifications are off for Warmbly in iOS, the app offers **Turn on in iOS Settings**. Logging out asks the server to stop push for this device first. If you're offline or your session already ended, the server may not hear about it. To end a lost device's session, use **Profile > Signed-in devices** on another device.
 
 </Fold>
 

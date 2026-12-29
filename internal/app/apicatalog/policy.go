@@ -105,6 +105,7 @@ var readPosts = map[string]bool{
 	"POST /campaign-template-preview":                   true,
 	"POST /campaigns-estimate":                          true,
 	"POST /campaigns/{id}/preflight":                    true,
+	"POST /campaigns/{id}/leads/bulk/holds":             true,
 	"POST /placement/batches/preview":                   true,
 	"POST /templates/score":                             true,
 	"POST /templates/{id}/render":                       true,

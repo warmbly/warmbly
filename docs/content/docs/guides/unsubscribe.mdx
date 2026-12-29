@@ -77,6 +77,8 @@ An email written in the visual composer has no layout of its own, and the line i
 
 **Unsubscribe link** is the right choice when your list skews toward consumers, when your legal team asks for a link, or when your volume is high enough that provider bulk-sender rules apply. The link is unique to the recipient and campaign, opaque so it cannot be guessed or altered, and valid for a year after the send. Clicking it opens a plain confirmation page with one button. Nothing happens until the button is pressed, because link scanners and preview fetchers follow every link in an email. The page then offers a way back for anyone who unsubscribed by mistake.
 
+When a recipient resubscribes, the workspace records their decision and restores the contact's **Subscribed** flag together. A separate team or provider block still applies. [Address repair](../development/warmblyctl.mdx#org-repair-suppressions) leaves older entries for that address for review.
+
 The address is short on purpose: `https://t.yourdomain.com/unsubscribe/Xk3mP9qR2tLwAb7dEfGhIj`. It matters because the plain-text half of an email has nowhere to hide a URL, so this is the one address a recipient can end up reading in full, and a long one there looks like a tracking parameter rather than a way out. Every step of a sequence reuses the same address for the same recipient, so an old email in someone's archive opens the same page as the latest one.
 
 The token carries 128 bits from a cryptographic random source, which is more than a random UUID holds and shorter than one, so it cannot be guessed or walked. It names nobody: there is no contact id, campaign id or address in it, and the page it opens says nothing about who the recipient is or who sent the mail. Opening the link changes nothing on its own, because link scanners and mail-security gateways fetch every URL in a message; only pressing the button does.
@@ -156,7 +158,13 @@ The list is workspace-wide. An entry stops the address in every campaign, in new
 
 **Adding entries.** Press **Add** and paste addresses or domains, one per line or as a column from a spreadsheet. A bare domain (`acme.com` or `@acme.com`) suppresses every address at it, which is the usual way to keep customers, partners and your own company out of outreach. An optional reason is kept with each entry.
 
-**Removing entries.** Each entry has a **Remove** action, and a suppressed contact's drawer shows the same. Removing an entry the recipient made themselves, by unsubscribing, complaining or bouncing, is confirmed with a stronger warning and recorded in the audit log with who lifted it and why the address was listed. Removing an address also restores the contact's **Subscribed** flag, so the two never disagree.
+An address copied from a mail client can keep its name. The dialog shows `Jane Doe <jane@acme.com>`, `<jane@acme.com>` and `jane@acme.com (Jane (work))` as `jane@acme.com`. If a name or comment includes a second address, paste just the address you want to add.
+
+Internal addresses such as `jane@intranet` work too. A name or comment that mentions a different address, such as `jane@intranet (ops@hq)`, makes the entry ambiguous. Paste each address separately. If an address already has an active unsubscribe, complaint or bounce, the dialog reports it as unchanged. The original block keeps its reason and expiry. No additional team block is created for that address.
+
+Check that each saved entry shows a plain address or domain before sending. On a self-hosted instance, [`warmblyctl org repair-suppressions`](../development/warmblyctl.mdx#org-repair-suppressions) can check existing entries and flag any that need your review.
+
+**Removing entries.** Each entry has a **Remove** action, and a suppressed contact's drawer shows the same. Removing an entry the recipient made themselves, by unsubscribing, complaining or bouncing, is confirmed with a stronger warning and recorded in the audit log with who lifted it and why the address was listed. Removing a team entry restores **Subscribed** only for contacts that entry switched off. Contacts who were already off or opted out later stay off. Older entries without a record of what changed leave the flag alone.
 
 **Contacts and the Subscribed flag.** The contact's own **Subscribed** toggle is a second gate: a contact switched off is skipped by every campaign even with no suppression entry. An opt-out sets both, so a contact who unsubscribed reads as unsubscribed everywhere.
 
@@ -171,6 +179,16 @@ Suppression entries travel with a [workspace export](./workspace-export-import.m
 An opt-out fires the `campaign.unsubscribed` [webhook](./webhooks.mdx) with a `source` of `one_click` (the mail client's button), `link` (the link in the email), `reply` (a reply asking to stop) or `action` (a sequence's **Unsubscribe** step).
 
 The suppression list is available over the API as `GET /suppressions`, `POST /suppressions` and `DELETE /suppressions/:id`. See [deliverability and ops](../api/reference/deliverability-ops.mdx#list-the-suppression-list).
+
+</Fold>
+
+<Fold>
+
+## On iPhone and iPad
+
+Open **Workspace tools > Sending rules > Opt-out line** and choose **Reply to opt out**, **Unsubscribe link** or **Nothing**. You can change the wording, and **Preview** shows exactly what is added after the signature. Under **Bounces and suppression**, choose which unsubscribes, complaints and invalid addresses are suppressed. Editing needs permission to manage settings.
+
+These are the workspace's rules. A campaign follows them unless it has its own, set from its **Advanced settings** with **Edit this campaign's rules**.
 
 </Fold>
 

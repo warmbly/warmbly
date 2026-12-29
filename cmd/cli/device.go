@@ -29,6 +29,17 @@ type deviceStart struct {
 	Interval                int    `json:"interval"`
 }
 
+// approvalURL is the link to open, with the code filled in where the server offers that.
+func (d deviceStart) approvalURL() string {
+	if d.VerificationURLComplete != "" {
+		return d.VerificationURLComplete
+	}
+	return d.VerificationURL
+}
+
+// errStillPending ends a bounded wait nobody has answered yet.
+var errStillPending = errors.New("the sign-in has not been approved yet")
+
 type devicePoll struct {
 	Status           string   `json:"status"`
 	Token            string   `json:"token"`
@@ -43,9 +54,9 @@ type devicePoll struct {
 
 // startDeviceFlow opens the handshake. The client is anonymous: there is
 // nothing to authenticate with yet.
-func startDeviceFlow(ctx context.Context, client *api.Client, hostname string, scopes uint64) (*deviceStart, error) {
+func startDeviceFlow(ctx context.Context, client *api.Client, name, hostname string, scopes uint64) (*deviceStart, error) {
 	body, err := json.Marshal(models.CLIAuthStartRequest{
-		ClientName: "Warmbly CLI",
+		ClientName: name,
 		Hostname:   hostname,
 		CLIVersion: version.String(),
 		Scopes:     scopes,
@@ -78,20 +89,27 @@ func startDeviceFlow(ctx context.Context, client *api.Client, hostname string, s
 
 // pollDeviceFlow waits for the browser half. It stops on approval, denial,
 // expiry, or the context being cancelled, and never faster than the interval
-// the server asked for.
-func pollDeviceFlow(ctx context.Context, client *api.Client, start *deviceStart) (*devicePoll, error) {
+// the server asked for. A limit above zero returns errStillPending once it has
+// passed, always between two polls, because the approved one hands over the key.
+func pollDeviceFlow(ctx context.Context, client *api.Client, start *deviceStart, limit time.Duration) (*devicePoll, error) {
 	body, err := json.Marshal(map[string]string{"device_code": start.DeviceCode})
 	if err != nil {
 		return nil, err
 	}
 	interval := time.Duration(start.Interval) * time.Second
-	deadline := time.Now().Add(time.Duration(start.ExpiresIn) * time.Second)
+	began := time.Now()
+	deadline := began.Add(time.Duration(start.ExpiresIn) * time.Second)
 
-	for {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(interval):
+	for first := true; ; first = false {
+		if !first {
+			if limit > 0 && time.Since(began)+interval > limit {
+				return nil, errStillPending
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(interval):
+			}
 		}
 		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("the code %s expired before it was approved. Run `warmbly auth login` again.", start.UserCode)

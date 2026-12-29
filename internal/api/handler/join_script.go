@@ -16,7 +16,9 @@ var joinScript string
 
 // ServeJoinScript is the front door for adding a machine to the fleet:
 //
-//	curl -fsSL https://<instance>/join.sh | sh -s -- --url ... --token ... --role worker
+//	curl -fsSL https://<instance>/join.sh | sh -s -- --url ... --role worker
+//
+// It prompts for the join token, or reads it from --token-file.
 //
 // Unauthenticated on purpose. The script itself is not a secret and does
 // nothing without a valid join token; requiring credentials to read it would

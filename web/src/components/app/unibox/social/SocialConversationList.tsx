@@ -179,7 +179,8 @@ function ConversationRow({ conversation: c, selected, onOpen }: { conversation: 
     const unread = c.unread_count > 0;
     const viewers = useResourceViewers(`social:${c.id}`);
     const replier = viewers.find((v) => v.action === "replying");
-    const name = c.participant.full_name || c.participant.handle || `${channelLabel(c.channel)} contact`;
+    const name = c.participant.full_name || c.participant.public_id || `${channelLabel(c.channel)} contact`;
+    const subtitle = c.participant.headline || (c.participant.full_name && c.participant.public_id);
     return (
         <button
             type="button"
@@ -206,7 +207,7 @@ function ConversationRow({ conversation: c, selected, onOpen }: { conversation: 
                     )}
                     <span className={cn("ml-auto shrink-0 text-[11px] tabular-nums", unread ? "font-medium text-sky-700" : "text-slate-400")}>{relativeTime(c.last_message_at ?? c.updated_at)}</span>
                 </span>
-                {(c.participant.headline || c.participant.handle) && <span className="block truncate text-[11.5px] text-slate-400">{c.participant.headline || c.participant.handle}</span>}
+                {subtitle && <span className="block truncate text-[11.5px] text-slate-400">{subtitle}</span>}
                 <span className={cn("mt-0.5 block truncate text-[12px]", unread ? "font-medium text-slate-800" : "text-slate-500")}>{c.last_message_preview || "No messages yet"}</span>
             </span>
         </button>

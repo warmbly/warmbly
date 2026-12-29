@@ -7,6 +7,8 @@ The Advisor checks your workspace for problems that quietly hurt cold outreach, 
 
 It only speaks up when something is hurting deliverability or stopping mail from going out, and never about a choice that is yours to make. A one-email campaign, a long follow-up gap, a single copy variant or a high cap on a mailbox with clean numbers is left alone.
 
+On [iPhone and iPad](./mobile.mdx), open **Workspace tools > Advisor**. Choose a recommendation to read the reason, review a proposed fix or snooze it. Campaigns, Mailboxes, Contacts and Analytics deliverability also show a summary line above the list and a flag on affected rows. Tap either to see those findings. The app reads up to 200 open findings per list, so a count shows a plus sign when there may be more. Members need **View analytics** and full workspace access to see them.
+
 ## Fix a finding
 
 <Steps>
@@ -166,7 +168,19 @@ Under **Settings > Workspace**, off by default. It only takes fixes that are bou
 - widening a gap that is too short
 - turning on one-click unsubscribe
 
-**It never pauses sending, edits copy, starts or resumes warmup, or acts without an undo.** Eligible findings are marked **Auto** on the card whether or not it is on, so the set is visible before you enable it. It acts as the member who enabled it, with their permissions, logged as them, and stops if that person leaves. At most ten fixes per evaluation.
+Cards marked **Auto** show the reversible settings changes. Autopilot acts as the member who enabled it and stops when they leave. The limit is ten changes per evaluation. Existing workspaces keep these settings until they switch agent modes.
+
+#### Automatic delivery optimization
+
+With Autopilot on and **Optimize delivery** allowed for **Advisor**, a member with campaign management, campaign viewing and analytics access can also delegate [A/B winner selection](../api/mcp.mdx#diagnose-and-optimize-delivery). Advisor reviews active campaigns during its evaluations. A significant winner needs at least 30 deliveries per arm, or the campaign minimum when higher. A paused arm, disabled testing or a muted Campaign category prevents an Advisor promotion. Promotions count toward the same ten changes per evaluation. Campaigns with their own automatic winner selection keep that independent setting.
+
+To let Advisor manage mailbox capacity as well, enable Autopilot and allow **Optimize delivery** for **Advisor** in **Settings > Workspace > Agents & automation**. You need workspace-wide mailbox and settings access. Pausing agents or withdrawing this access stops further adjustments. An existing limit stays in place until recovery or manual release.
+
+- A high bounce, complaint or spam placement finding halves a mailbox's configured daily campaign cap, with a minimum of one. A critical finding takes it out of campaign rotation. This applies to open findings for active campaign senders. Snoozed, dismissed and muted findings do not trigger a new limit.
+- Warmup stays unchanged. The scheduler uses the remaining eligible mailboxes in that campaign within their own limits. It waits if no capacity remains. Advisor never releases a manual hold or starts a paused campaign.
+- Recovery requires passing authentication, healthy warmup standing, no current mailbox errors, no complaints and bounce rates below the warning threshold. After at least three days, Advisor also needs at least 20 verified deliveries to major providers since the change within the last week, with under 10% spam placement in both samples. A paused mailbox restarts at up to 20 campaign emails a day. Another clean sample and three days remove the temporary cap. Missing evidence keeps the limit in place.
+- Open the [mailbox drawer](./mailboxes.mdx#putting-a-resting-mailbox-back-yourself) to see the reason and remove a temporary limit. If the finding remains open it can trigger again. To prevent that, snooze or dismiss it before releasing the limit.
+- Each change appears in recent agent activity and the audit log. While there are affected mailboxes, the enabling member gets a summary at most once per UTC day through their Team activity notification preferences. These checks use existing evidence and incur no AI or placement test charges.
 
 </Fold>
 

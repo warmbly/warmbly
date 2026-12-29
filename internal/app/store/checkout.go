@@ -164,20 +164,26 @@ func (s *Service) payment(ctx context.Context, orgID uuid.UUID, due, addMonthly 
 	if !s.metered() {
 		return Payment{}
 	}
-	cfg := s.reloadSettings(ctx, orgID)
-	p := s.chargePlan(ctx, orgID, cfg, due, false)
-	if cfg != nil {
+	src, _ := s.paymentSource(ctx, orgID)
+	p := s.chargePlan(ctx, orgID, src, due, chargeOptions{})
+	if cfg := src.settings; cfg != nil {
 		ar := s.reloadPlan(ctx, orgID, cfg, p.Card != nil, addMonthly)
 		p.AutoReload = &ar
 	}
 	return p
 }
 
-func (s *Service) chargePlan(ctx context.Context, orgID uuid.UUID, cfg *models.AISpendSettings, due int64, renewal bool) Payment {
-	bal, card := s.balanceAndCard(ctx, orgID)
-	p := plan(due, bal, card != nil, s.cardFloor(ctx, cfg))
+func (s *Service) chargePlan(ctx context.Context, orgID uuid.UUID, src paymentSource, due int64, opts chargeOptions) Payment {
+	cfg, card := src.settings, src.Card
+	floor := opts.reservedCardFloor
+	if floor > 0 {
+		cfg = nil
+	} else {
+		floor = s.cardFloor(ctx, cfg, opts.mailboxRenewal)
+	}
+	p := plan(due, src.BalanceMicros, card != nil, floor)
 	// A managed renewal pays the current bill without collecting next month's funds.
-	if p.CardChargeMicros > 0 && card != nil && cfg != nil && !(renewal && cfg.AutoReloadForMailboxes) {
+	if p.CardChargeMicros > 0 && card != nil && cfg != nil && !(opts.bundle && cfg.AutoReloadForMailboxes) {
 		extra := s.reloadHeadroom(ctx, orgID, cfg, p.CardChargeMicros-due)
 		p.CardChargeMicros += extra
 		p.BalanceAfterMicros += extra
@@ -434,7 +440,7 @@ func (s *Service) charge(ctx context.Context, row *models.StoreOrder, snap quote
 		// The request that started this order may still be charging it.
 		return errx.NewWithIdentifier(errx.Conflict, CodeChargeInProgress, "This order is already being placed. Try again in a minute.")
 	}
-	if err := s.collect(ctx, orgID, owed, row.ChargeKey, describe(snap.Lines, row.CreatedAt), false); err != nil {
+	if err := s.collect(ctx, orgID, owed, row.ChargeKey, describe(snap.Lines, row.CreatedAt), chargeOptions{}); err != nil {
 		// A card payment still going through keeps the order, so the retry resumes the same charge.
 		if created && owed == snap.DueNowMicros && errCode(err) != CodePaymentProcessing {
 			_ = s.Repo.DeleteUnchargedOrder(bg, orgID, row.ID)
@@ -474,6 +480,13 @@ func (s *Service) abandonCharge(ctx context.Context, row *models.StoreOrder, sna
 	_ = s.Repo.MarkOrderFailed(ctx, row.OrganizationID, row.ID, CodeInsufficientBalance, back, true)
 }
 
+type chargeOptions struct {
+	offSession        bool
+	bundle            bool
+	mailboxRenewal    bool
+	reservedCardFloor int64
+}
+
 // collect is the one path every store charge takes before its debit: what
 // the balance covers stays there, and the saved card is charged for the rest
 // in the same pass, whatever the workspace's automatic reload says. The card
@@ -482,18 +495,28 @@ func (s *Service) abandonCharge(ctx context.Context, row *models.StoreOrder, sna
 // the same card charge, and never charges the card twice. offSession is a
 // renewal nobody is present for. An agency's client is charged on its own
 // balance (with what the agency lets it draw) and its own card.
-func (s *Service) collect(ctx context.Context, orgID uuid.UUID, due int64, key, description string, offSession bool) error {
+func (s *Service) collect(ctx context.Context, orgID uuid.UUID, due int64, key, description string, opts chargeOptions) error {
 	if !s.metered() || due <= 0 {
 		return nil
 	}
-	pay := s.chargePlan(ctx, orgID, s.reloadSettings(ctx, orgID), due, strings.HasPrefix(key, models.MailboxRenewalKeyPrefix))
-	if pay.CardChargeMicros == 0 {
+	src, err := s.paymentSource(ctx, orgID)
+	if src.BalanceMicros >= due {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
+	pay := s.chargePlan(ctx, orgID, src, due, opts)
 	if s.Cards == nil || pay.NeedsPaymentMethod {
 		return &PaymentMethodError{ShortMicros: pay.CardChargeMicros}
 	}
-	res, err := s.Cards.ChargeStore(ctx, orgID, micro(pay.CardChargeMicros), "store:card:"+key, description, offSession)
+	if strings.HasPrefix(key, resumeChargePrefix) && due > pay.CardChargeMicros {
+		// Hold only the part the invoice cannot cover while the bank processes the charge.
+		if _, err := s.Credits.ChargeAmount(ctx, orgID, micro(due-pay.CardChargeMicros), description, key+":funds"); err != nil {
+			return err
+		}
+	}
+	res, err := s.Cards.ChargeStore(ctx, orgID, micro(pay.CardChargeMicros), "store:card:"+key, description, opts.offSession)
 	var declined *balance.DeclinedError
 	switch {
 	case errors.As(err, &declined):

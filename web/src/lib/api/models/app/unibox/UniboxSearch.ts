@@ -41,6 +41,8 @@ export interface UniboxSearchParams {
    * mailboxes carrying it, intersected with `accountIds` when both are set.
    */
   tagId?: string;
+  /** Conversations linked to a send from this campaign. */
+  campaignId?: string;
   unseen?: boolean; // true = unread, false = read, omitted = both
   /**
    * Snoozed scope. true = only snoozed threads; undefined = exclude

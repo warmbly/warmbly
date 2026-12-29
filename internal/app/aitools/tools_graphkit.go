@@ -35,12 +35,14 @@ func (d Deps) registerGraphKitTools(r *Registry) {
 	register("list_graphkit_mailboxes",
 		"Check the GraphKit link and list active mailboxes. available_non_admin and available_admin count all pages. Follow next_offset. Use source IDs for import, import_id for progress and email_account_id with via_connection=true for batch changes.",
 		objectSchema(map[string]any{
-			"offset": intProp("Start at next_offset from the previous page. Defaults to zero."),
-			"limit":  intProp("Page size from 1 to 100. Defaults to 50."),
+			"vendor_id": strProp("Choose one vendor_id from connections when several workspaces are linked."),
+			"offset":    intProp("Start at next_offset from the previous page. Defaults to zero."),
+			"limit":     intProp("Page size from 1 to 100. Defaults to 50."),
 		}), generation.RiskRead, listGraphKitMailboxes)
 	register("import_graphkit_mailboxes",
 		"Import active, unconnected GraphKit mailboxes with warmup off. Choose all_non_admin or up to 500 mailbox_ids. Include admins only on request. Ask in chat if the requested count would require admins. Follow the returned id with get_graphkit_import.",
 		objectSchema(map[string]any{
+			"vendor_id":     strProp("The vendor_id used to list these addresses. Required with multiple active links."),
 			"all_non_admin": boolProp("Include every eligible non-admin mailbox. If more than 500 qualify, use batches of up to 500 mailbox_ids instead."),
 			"mailbox_ids":   arrProp("Specific IDs from list_graphkit_mailboxes.", strProp("A GraphKit mailbox ID.")),
 		}), generation.RiskWrite, importGraphKitMailboxes)
@@ -162,7 +164,14 @@ func graphKitLinkStep(step string) Handler {
 	}
 }
 
+type graphKitChoice struct {
+	ID      uuid.UUID `json:"vendor_id"`
+	Label   string    `json:"label"`
+	AutoAdd bool      `json:"auto_add"`
+}
+
 type graphKitSources struct {
+	Connections []graphKitChoice `json:"connections,omitempty"`
 	models.VendorMailboxPage
 	Linked  bool      `json:"linked"`
 	ID      uuid.UUID `json:"vendor_id,omitzero"`
@@ -172,7 +181,7 @@ type graphKitSources struct {
 
 var errGraphKitLinkRequired = errors.New("link the GraphKit workspace first with prepare_graphkit_mailbox_link")
 
-func graphKitVendor(ctx context.Context, inv Invocation) (graphKitSources, error) {
+func graphKitVendor(ctx context.Context, inv Invocation, id uuid.UUID) (graphKitSources, error) {
 	out := graphKitSources{VendorMailboxPage: models.VendorMailboxPage{Data: []models.VendorMailbox{}}}
 	status, resp, err := inv.API.Do(ctx, http.MethodGet, "/emails/vendors", nil, nil)
 	if err != nil {
@@ -189,18 +198,27 @@ func graphKitVendor(ctx context.Context, inv Invocation) (graphKitSources, error
 		return out, err
 	}
 	for _, v := range vendors.Data {
-		if v.Vendor == mailvendor.VendorGraphKit && v.Status == "active" {
-			out.ID, out.Linked, out.Label, out.AutoAdd = v.ID, true, v.Label, v.AutoAdd
-			break
+		if v.Vendor == mailvendor.VendorGraphKit && v.Status == "active" && (id == uuid.Nil || id == v.ID) {
+			out.Connections = append(out.Connections, graphKitChoice{ID: v.ID, Label: v.Label, AutoAdd: v.AutoAdd})
 		}
+	}
+	out.Linked = len(out.Connections) > 0
+	if !out.Linked && id != uuid.Nil {
+		return out, errors.New("choose an active GraphKit vendor_id from list_graphkit_mailboxes")
+	}
+	if len(out.Connections) == 1 {
+		v := out.Connections[0]
+		out.ID, out.Label, out.AutoAdd = v.ID, v.Label, v.AutoAdd
+		out.Connections = nil
 	}
 	return out, nil
 }
 
 func listGraphKitMailboxes(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
 	in, err := decodeArgs[struct {
-		Offset int `json:"offset"`
-		Limit  int `json:"limit"`
+		VendorID uuid.UUID `json:"vendor_id"`
+		Offset   int       `json:"offset"`
+		Limit    int       `json:"limit"`
 	}](args)
 	if err != nil || in.Offset < 0 || in.Limit < 0 || in.Limit > 100 {
 		return "", ErrInvalidArgs
@@ -208,11 +226,11 @@ func listGraphKitMailboxes(ctx context.Context, inv Invocation, args json.RawMes
 	if in.Limit == 0 {
 		in.Limit = 50
 	}
-	out, err := graphKitVendor(ctx, inv)
+	out, err := graphKitVendor(ctx, inv, in.VendorID)
 	if err != nil {
 		return "", err
 	}
-	if !out.Linked {
+	if out.ID == uuid.Nil {
 		return jsonResult(out)
 	}
 	query := url.Values{"offset": {strconv.Itoa(in.Offset)}, "limit": {strconv.Itoa(in.Limit)}, "status": {"active"}}
@@ -237,18 +255,22 @@ func listGraphKitMailboxes(ctx context.Context, inv Invocation, args json.RawMes
 
 func importGraphKitMailboxes(ctx context.Context, inv Invocation, args json.RawMessage) (string, error) {
 	in, err := decodeArgs[struct {
-		IDs []string `json:"mailbox_ids"`
-		All bool     `json:"all_non_admin"`
+		VendorID uuid.UUID `json:"vendor_id"`
+		IDs      []string  `json:"mailbox_ids"`
+		All      bool      `json:"all_non_admin"`
 	}](args)
 	if err != nil || in.All == (len(in.IDs) > 0) || len(in.IDs) > 500 {
 		return "", errors.New("choose all_non_admin=true or 1 to 500 mailbox_ids")
 	}
-	sources, err := graphKitVendor(ctx, inv)
+	sources, err := graphKitVendor(ctx, inv, in.VendorID)
 	if err != nil {
 		return "", err
 	}
 	if !sources.Linked {
 		return "", errGraphKitLinkRequired
+	}
+	if sources.ID == uuid.Nil {
+		return "", errors.New("choose one vendor_id from list_graphkit_mailboxes before importing")
 	}
 	body, err := json.Marshal(map[string]any{"mailbox_ids": in.IDs, "new_only": true, "all_non_admin": in.All, "options": map[string]any{
 		"on_existing": "skip", "settings": map[string]bool{"warmup": false},

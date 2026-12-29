@@ -49,8 +49,10 @@ At first boot the user data:
    `join.sh` never rewrites that file.
 4. Reads the join token from Parameter Store, downloads `join.sh` from the
    Warmbly instance and runs it with `--role worker`. The node is named
-   `<name>-fleet-<instance id>`. The token is held in memory only and is not
-   written to disk or user data.
+   `<name>-fleet-<instance id>`. The token is piped to the script with
+   `--token-file -`, so it is not written to disk or user data and is not on a
+   command line. An instance whose `join.sh` predates that option gets the
+   token as `--token`.
 
 If the join keeps failing for about 15 minutes, the instance powers off and
 terminates, and the group launches a replacement.
@@ -88,13 +90,17 @@ Issuing a token revokes the previous one. Once the backend keeps the parameter,
 read the token from it to join a machine by hand rather than running
 `warmblyctl fleet join-token`, which would make the backend issue another.
 
-Without `FLEET_JOIN_TOKEN_PARAMETER`, issue a token and store it yourself:
+Without `FLEET_JOIN_TOKEN_PARAMETER`, issue a token and store it yourself. The pipe keeps it out of shell history and
+the process list:
 
 ```sh
-warmblyctl fleet join-token --ttl 720h
-aws ssm put-parameter --region us-east-1 --type SecureString --overwrite \
-  --name /warmbly-production/fleet/join-token --value '<token>'
+warmblyctl fleet join-token --ttl 720h | tr -d '\n' \
+  | aws ssm put-parameter --region us-east-1 --type SecureString --overwrite \
+      --name /warmbly-production/fleet/join-token --value file:///dev/stdin
 ```
+
+When `warmblyctl` and `aws` are on different machines, save the token to a file
+with mode `0600`, pass `--value file://<path>`, and delete the file afterwards.
 
 A join token works for at most 30 days, so store a new one before the old one
 expires, for example every three weeks, or scale-out stops producing working

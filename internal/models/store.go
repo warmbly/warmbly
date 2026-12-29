@@ -9,6 +9,8 @@ import (
 
 // MailboxRenewalKeyPrefix identifies a monthly bundle debit in the credit ledger.
 const MailboxRenewalKeyPrefix = "store:mailboxes:"
+const EarlyMailboxRenewalPrefix = MailboxRenewalKeyPrefix + "early:"
+const MailboxResumePrefix = "store:month:resume:"
 
 // Store order statuses. "charging" is before GraphKit accepted the order.
 const (
@@ -41,8 +43,9 @@ type StoreAccount struct {
 	IdentityDigest    string
 	PlanNoticeAt      *time.Time
 	// BillDay is the day of the month mailboxes are billed (1-28); 0 until the first mailbox.
-	BillDay        int
-	NextBillAnchor *time.Time
+	BillDay           int
+	NextBillAnchor    *time.Time
+	AutoReloadEnabled bool // Current workspace setting, including manually configured reloads.
 	// The automatic reload the store manages: decided once, managed until the workspace edits it by hand.
 	ReloadDecided   bool
 	ReloadManaged   bool

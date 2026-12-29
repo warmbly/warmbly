@@ -9,6 +9,7 @@ export default function useAgentDrafts(threadId: string) {
         queryKey: ["unibox", "agent-drafts", threadId],
         queryFn: ({ signal }) => listAgentDrafts(threadId, signal),
         staleTime: 15_000,
+        refetchInterval: ({ state }) => state.data?.data?.some((d) => d.automatic_reply && d.status === "pending") ? 5_000 : false,
         refetchOnWindowFocus: true,
     })
 }

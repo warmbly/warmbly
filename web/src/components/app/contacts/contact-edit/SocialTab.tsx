@@ -333,7 +333,7 @@ function Activity({ contactId }: { contactId: string }) {
                                     className="flex items-start gap-2.5 px-3 py-2.5 hover:bg-slate-50"
                                 >
                                     <span className="relative shrink-0">
-                                        <Avatar src={c.participant.picture_url} name={c.participant.full_name || c.participant.handle || channelLabel(c.channel)} size={28} />
+                                        <Avatar src={c.participant.picture_url} name={c.participant.full_name || c.participant.public_id || channelLabel(c.channel)} size={28} />
                                         <span className="absolute -bottom-0.5 -right-0.5 rounded-[4px] bg-white p-px">
                                             <ChannelMark channel={c.channel} className="size-3" />
                                         </span>
@@ -341,7 +341,7 @@ function Activity({ contactId }: { contactId: string }) {
                                     <span className="min-w-0 flex-1">
                                         <span className="flex items-center gap-2">
                                             <span className={cn("min-w-0 truncate text-[12.5px]", c.unread_count > 0 ? "font-semibold text-slate-900" : "text-slate-800")}>
-                                                {c.participant.full_name || c.participant.handle || `${channelLabel(c.channel)} contact`}
+                                                {c.participant.full_name || c.participant.public_id || `${channelLabel(c.channel)} contact`}
                                             </span>
                                             {c.unread_count > 0 && <span className="shrink-0 rounded-full bg-sky-500 px-1.5 text-[10px] font-medium text-white tabular-nums">{c.unread_count}</span>}
                                             <span className="ml-auto shrink-0 text-[11px] text-slate-400">{fmtRelative(c.last_message_at)}</span>

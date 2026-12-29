@@ -184,31 +184,40 @@ struct WAvatar: View {
 
 // MARK: - Presence UI
 
-/// Header avatar stack: amber ring = editing/replying, emerald ring = viewing.
+/// Header avatar stack: amber ring = editing/replying, emerald ring = viewing. Tap to see who is online and where.
 struct PresenceAvatars: View {
     @Environment(AppEnvironment.self) private var env
     var maxShown = 4
+    @State private var showTeam = false
 
     var body: some View {
         let others = env.realtime.presence.online.filter { $0.id != env.session.user?.id }
         if !others.isEmpty {
-            HStack(spacing: -7) {
-                ForEach(others.prefix(maxShown)) { member in
-                    WAvatar(
-                        name: member.primary?.name ?? "?",
-                        imageURL: member.primary?.avatar,
-                        seed: member.id,
-                        size: 26
-                    )
-                    .overlay(Circle().stroke(ringColor(member), lineWidth: 1.5))
+            Button { showTeam = true } label: {
+                HStack(spacing: -7) {
+                    ForEach(others.prefix(maxShown)) { member in
+                        WAvatar(
+                            name: member.primary?.name ?? "?",
+                            imageURL: member.primary?.avatar,
+                            seed: member.id,
+                            size: 26
+                        )
+                        .overlay(Circle().stroke(ringColor(member), lineWidth: 1.5))
+                    }
+                    if others.count > maxShown {
+                        Text("+\(others.count - maxShown)")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 26, height: 26)
+                            .background(Tone.slate.background, in: Circle())
+                    }
                 }
-                if others.count > maxShown {
-                    Text("+\(others.count - maxShown)")
-                        .font(.system(size: 10, weight: .semibold))
-                        .frame(width: 26, height: 26)
-                        .background(Tone.slate.background, in: Circle())
-                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(others.count == 1 ? "1 teammate online" : "\(others.count) teammates online")
+            .accessibilityHint("Shows who is online and what they are working on")
+            .sheet(isPresented: $showTeam) { TeamPresenceSheet() }
         }
     }
 
@@ -218,25 +227,38 @@ struct PresenceAvatars: View {
     }
 }
 
-/// "Who else is on this record" pill for detail screens.
+/// "Who else is on this record" pill for detail screens; tap to list them and what each is doing.
 struct ResourceViewers: View {
     @Environment(AppEnvironment.self) private var env
     let resource: String
+    @State private var showList = false
 
     var body: some View {
         let viewers = env.realtime.presence.viewers(of: resource, excluding: env.session.user?.id)
         if !viewers.isEmpty {
-            HStack(spacing: 4) {
-                ForEach(viewers.prefix(3)) { member in
-                    WAvatar(name: member.primary?.name ?? "?", imageURL: member.primary?.avatar, seed: member.id, size: 20)
+            Button { showList = true } label: {
+                HStack(spacing: 4) {
+                    ForEach(viewers.prefix(3)) { member in
+                        WAvatar(name: member.primary?.name ?? "?", imageURL: member.primary?.avatar, seed: member.id, size: 20)
+                    }
+                    Text(label(for: viewers))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(hot(viewers) ? WTheme.presenceEditing : WTheme.presenceViewing)
+                        .lineLimit(1)
                 }
-                Text(label(for: viewers))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(hot(viewers) ? WTheme.presenceEditing : WTheme.presenceViewing)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background((hot(viewers) ? Tone.amber : Tone.emerald).background, in: Capsule())
+                .contentShape(Capsule())
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background((hot(viewers) ? Tone.amber : Tone.emerald).background, in: Capsule())
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label(for: viewers))
+            .accessibilityHint("Lists teammates on this record")
+            .popover(isPresented: $showList) {
+                ResourceViewersList(resource: resource)
+                    .presentationCompactAdaptation(.sheet)
+            }
         }
     }
 
@@ -253,24 +275,36 @@ struct ResourceViewers: View {
             default: return "\(name) is viewing"
             }
         }
-        return "\(viewers.count) viewing"
+        let editing = viewers.filter { $0.primary?.action == "editing" || $0.primary?.action == "replying" }.count
+        return editing > 0 ? "\(viewers.count) here, \(editing) editing" : "\(viewers.count) viewing"
     }
 }
 
-/// Claims a record for presence while the view is on screen.
+/// Claims a record for presence while the view is on screen, following changes to the record and action.
 struct PresenceResourceModifier: ViewModifier {
     @Environment(AppEnvironment.self) private var env
     let resource: String?
     let action: String
+    @State private var token = UUID()
+    @State private var onScreen = false
 
     func body(content: Content) -> some View {
         content
             .onAppear {
-                env.realtime.setPresence(page: nil, resource: resource, action: action)
+                onScreen = true
+                claim()
             }
             .onDisappear {
-                env.realtime.setPresence(page: nil, resource: nil, action: "viewing")
+                onScreen = false
+                env.realtime.releasePresence(token)
             }
+            .onChange(of: resource) { _, _ in if onScreen { claim() } }
+            .onChange(of: action) { _, _ in if onScreen { claim() } }
+            .onChange(of: env.session.currentOrgID) { _, _ in if onScreen { claim() } }
+    }
+
+    private func claim() {
+        env.realtime.claimPresence(token, resource: resource, action: action, orgID: env.session.currentOrgID)
     }
 }
 
@@ -421,10 +455,16 @@ struct SkeletonRows: View {
 enum WFormat {
     /// "$12.40"; `precise` shows a single AI call's fraction of a cent ("$0.013").
     static func usd(_ value: Double, precise: Bool = false) -> String {
+        guard precise else { return value.formatted(.currency(code: "USD").precision(.fractionLength(2))) }
         let magnitude = abs(value)
-        if precise, magnitude > 0, magnitude < 0.001 { return "<$0.001" }
-        let digits = precise && magnitude < 0.1 ? 3 : 2
-        return value.formatted(.currency(code: "USD").precision(.fractionLength(digits)))
+        guard magnitude.isFinite else { return "–" }
+        // Under a dime keeps two significant digits, to the millionth the API reports, as the dashboard's fmtUsdCost.
+        let digits = magnitude >= 0.1 || magnitude == 0 ? 2 : min(6, max(3, 2 - Int(log10(magnitude).rounded(.down))))
+        let scale = pow(10, Double(digits))
+        if (magnitude * scale).rounded() == 0 {
+            return magnitude == 0 ? 0.0.formatted(.currency(code: "USD").precision(.fractionLength(2))) : (value < 0 ? "-" : "") + "<$0.000001"
+        }
+        return value.formatted(.currency(code: "USD").precision(.fractionLength(2...digits)))
     }
 
     /// 12.3k / 1.2M compact numbers, mirroring the web's AnimatedNumber output.

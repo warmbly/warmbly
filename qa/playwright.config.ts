@@ -7,7 +7,7 @@ process.env.QA_RUN_ID ??= String(process.pid);
 
 export default defineConfig({
   testDir: "./flows",
-  testMatch: "**/*.flow.ts",
+  testMatch: process.env.QA_SITE === "1" ? "**/site-*.flow.ts" : "**/*.flow.ts",
   outputDir: `./.artifacts/test-results/run-${process.env.QA_RUN_ID}`,
   globalSetup: "./lib/global-setup.ts",
   // Encodes the run's videos after the browser has exited, then releases the machine-wide recording lock.
@@ -24,7 +24,7 @@ export default defineConfig({
     // Full Chromium in new headless mode renders exactly like the desktop browser.
     channel: "chromium",
     baseURL: env.webURL,
-    storageState: authFile(),
+    storageState: process.env.QA_SITE === "1" ? undefined : authFile(),
     viewport: { width: VIDEO.width, height: VIDEO.height },
     deviceScaleFactor: 1,
     colorScheme: "light",

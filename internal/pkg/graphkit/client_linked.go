@@ -3,8 +3,26 @@ package graphkit
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
+
+// Each additional link has a partner account scoped to the organization and vendor row.
+func MailboxAccount(orgID, id uuid.UUID) string {
+	return orgID.String() + ":mailbox:" + id.String()
+}
+
+func ParseMailboxAccount(ext string) (uuid.UUID, uuid.UUID, bool) {
+	org, account, ok := strings.Cut(ext, ":mailbox:")
+	if !ok {
+		return uuid.Nil, uuid.Nil, false
+	}
+	orgID, err := uuid.Parse(org)
+	id, parseErr := uuid.Parse(account)
+	return orgID, id, err == nil && parseErr == nil && orgID != uuid.Nil && id != uuid.Nil && MailboxAccount(orgID, id) == ext
+}
 
 // MailboxLinkAPI is the linked-workspace mailboxes section of the partner contract: a customer links their
 // own GraphKit workspace, and its mailboxes connect with tokens GraphKit mints under the partner's mail account.

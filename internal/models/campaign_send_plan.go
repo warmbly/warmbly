@@ -136,6 +136,8 @@ type CampaignLeadSupply struct {
 	// today. Each contact keeps the address they first heard from, so these
 	// wait for it rather than going out from another mailbox.
 	WaitingOnSender int `json:"waiting_on_sender"`
+	// WaitingOnProviderLimit is the leads past today's limit for their email provider.
+	WaitingOnProviderLimit int `json:"waiting_on_provider_limit"`
 	// NewLeadsStartedToday and MaxNewLeadsPerDay are the new-lead throttle;
 	// the cap is 0 when unlimited.
 	NewLeadsStartedToday int `json:"new_leads_started_today"`
@@ -147,9 +149,11 @@ type CampaignLeadSupply struct {
 
 // CampaignMailboxPlan is one mailbox's day on this campaign.
 type CampaignMailboxPlan struct {
-	ID       uuid.UUID `json:"id"`
-	Email    string    `json:"email"`
-	Provider string    `json:"provider"`
+	// Pre-allocation demand lets a sibling recompute the split without walking the audience again.
+	Demand   *SenderDemand `json:"demand,omitempty"`
+	ID       uuid.UUID     `json:"id"`
+	Email    string        `json:"email"`
+	Provider string        `json:"provider"`
 	// ConfiguredCap is the mailbox's own daily cold cap.
 	ConfiguredCap int `json:"configured_cap"`
 	// CapToday is the cap this campaign gives it today, after the cap clamps.

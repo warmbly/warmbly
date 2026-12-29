@@ -1,12 +1,8 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
-/// Full-screen "add a mailbox" flow with every source the dashboard offers
-/// except per-mailbox sign-in: an app password, an admin grant over a whole
-/// Workspace domain or Microsoft 365 organization, an inbox vendor's API, a
-/// file or pasted list, and mailboxes already on a linked Warmbly Cloud
-/// workspace. Every step shares one header; the option you tap carries its
-/// mark into the next step. Dismissal always goes through `onClose()`.
+/// Full-screen add-a-mailbox flow covering every source the dashboard offers; dismissal always goes through `onClose()`.
 struct MailboxConnectFlow: View {
     var onClose: () -> Void = {}
     var onConnected: ((EmailAccount) -> Void)? = nil
@@ -14,7 +10,7 @@ struct MailboxConnectFlow: View {
     var onImported: (() -> Void)? = nil
 
     private enum Page: Hashable {
-        case provider, google
+        case provider, google, microsoft
         case twoStep, createPassword, appConnect
         case account, imap, smtp
         case grants, users
@@ -23,7 +19,7 @@ struct MailboxConnectFlow: View {
         case running, done
     }
 
-    private enum Route { case undecided, appPassword, grant, other, vendor, file, cloud }
+    private enum Route { case undecided, oauth, appPassword, grant, other, vendor, file, cloud }
 
     private enum WarmupOffer: Equatable {
         case offer, starting, active, failed(String)
@@ -53,7 +49,13 @@ struct MailboxConnectFlow: View {
     @State private var catalog: [VendorCatalogEntry]?
     @State private var vendorConnections: [VendorConnection] = []
     @State private var cloudMailboxes: [CloudWorkspaceMailbox] = []
-    @State private var adopting: String?
+    /// The newest source read; an older one's answer is dropped.
+    @State private var sourcesTicket = 0
+    /// What the lists on screen were read for.
+    @State private var sourcesScope: SourceScope?
+    @State private var pickingCloud = false
+    /// Mailboxes the Cloud picker connected while it was open, handed on when it closes.
+    @State private var cloudConnected: [EmailAccount] = []
     @State private var checkingGrant: String?
 
     // Picking mailboxes from a grant or a vendor account.
@@ -67,8 +69,32 @@ struct MailboxConnectFlow: View {
     @State private var listError: String?
     @State private var picked: Set<String> = []
     @State private var query = ""
-    @State private var warmupImported = true
+    /// A grant import's own warmup choices, kept apart from the vendor and file imports' draft.
+    @State private var grantDefaults = MailboxImportDefaults()
+    @State private var confirmingGrantConnect = false
+    /// The grant connect the member confirmed; a reauth or an unchanged retry sends exactly this.
+    @State private var grantConnect: GrantConnectIntent?
     @State private var showReauth = false
+
+    // Per-mailbox provider sign-in.
+    @State private var oauthProvider = MailboxOAuthProvider.gmail
+    @State private var signingIn: MailboxOAuthProvider?
+    /// Providers this server refused a sign-in for; their rows say why instead.
+    @State private var oauthRefused: [MailboxOAuthProvider: String] = [:]
+    @State private var settingUpGrant = false
+
+    // Linking a vendor workspace (GraphKit)
+    @State private var confirmingLink: VendorCatalogEntry?
+    @State private var linkAutoAdd = true
+    /// The account the open confirmation relinks; nil links a new independent account.
+    @State private var linkRelinking: VendorConnection?
+    @State private var linking = false
+    /// An approval whose sheet closed with no trusted return, waiting for the member to say they approved.
+    @State private var unconfirmedLink: UnconfirmedLink?
+    @State private var vendorExisting = "update"
+    @State private var confirmingVendorImport = false
+    /// The vendor import the member confirmed, kept while its outcome is unknown so an unchanged retry settles it.
+    @State private var vendorImport: MailboxImportIntent?
 
     // Vendor key form
     @State private var vendorLabel = ""
@@ -77,13 +103,75 @@ struct MailboxConnectFlow: View {
     // File import
     @State private var fileFromGoogle = false
     @State private var pickingFile = false
-    @State private var file: APIClient.UploadFile?
-    @State private var pasted = ""
-    @State private var preview: MailboxImportPreview?
-    @State private var sharedPassword = ""
+    /// The file or list, its columns, choices and shared password; dropped on a member, workspace or role change.
+    @State private var fileDraft = MailboxFileImportDraft()
+    @State private var editingColumns = false
+    @State private var confirmingFileImport = false
+    @State private var confirmingUnknownRetry = false
+    @State private var showImports = false
+    @State private var showAllDomains = false
+    /// Polling an import's progress stopped on an error; the running page offers to check again.
+    @State private var pollProblem: String?
+    @State private var pollAttempt = 0
+    // Warmup for a file import, starting from what this member remembered here.
+    @State private var importDefaults = MailboxImportDefaults()
+    /// Tracking and redirect choices for the reviewed list's domains, and the inputs they were made for.
+    @State private var fileDomains = ImportDomainChoiceModel()
+    @State private var fileDomainsKey: MailboxFileImportDraft.Key?
+    /// Tracking and redirect choices for the picked grant or vendor mailboxes' domains.
+    @State private var sourceDomains = ImportDomainChoiceModel()
+    /// Domain choices an accepted import carried, for what is left to do afterwards.
+    @State private var sentDomains: SentDomains?
+    @State private var showSendingDomains = false
 
     // The background job a grant, vendor or file import starts.
     @State private var job: MailboxImportJob?
+    /// Who started `job`, where and under which sign-in; it is followed and shown only while all of them hold.
+    @State private var jobScope: MailboxFileImportDraft.Scope?
+    /// Domain choices of the grant connect waiting for its answer.
+    @State private var pendingSentDomains: SentDomains?
+
+    private struct SentDomains: Equatable {
+        var choices: MailboxImportDomainChoices
+        var dnsLeft: Int
+    }
+
+    /// A grant connect or vendor import as the screen would send it now: target, exact bytes and what it covers.
+    private struct SourceRequest: Equatable {
+        var route: Route
+        var sourceID: String
+        var path: String
+        var body: Data
+        var count: Int
+        var warmup: MailboxImportWarmup
+        var sent: SentDomains
+    }
+
+    /// What a confirmation showed, and who, where and under which sign-in it was shown; only this is ever sent from it.
+    private struct SourceReview: Equatable {
+        var request: SourceRequest
+        var owner: WorkspaceOwner
+        var origin: String
+        var identity: Int
+        var summary: String
+    }
+
+    /// The file import a confirmation showed: the preview's inputs and the exact form fields they make.
+    private struct FileReview: Equatable {
+        var key: MailboxFileImportDraft.Key
+        var fields: [String: String]
+        var choices: MailboxImportDomainChoices
+        var dnsLeft: Int
+        var owner: WorkspaceOwner
+        var origin: String
+        var identity: Int
+        var summary: String
+    }
+
+    /// The reviewed grant or vendor import its dialog shows and sends.
+    @State private var sourceReview: SourceReview?
+    /// The reviewed file import its dialog shows and sends.
+    @State private var fileReview: FileReview?
 
     // One mailbox
     @State private var name = ""
@@ -111,6 +199,10 @@ struct MailboxConnectFlow: View {
     private static let push = Animation.spring(response: 0.5, dampingFraction: 0.86)
 
     var body: some View {
+        withReviewDialogs
+    }
+
+    private var backdrop: some View {
         ZStack(alignment: .top) {
             WTheme.canvas
                 .ignoresSafeArea()
@@ -118,33 +210,155 @@ struct MailboxConnectFlow: View {
                 .onTapGesture { focused = nil }
             sheet
         }
-        .task {
-            #if DEBUG
-            if applyDebugLaunch() { return }
-            #endif
-            await loadSources()
-        }
-        .task(id: job?.id) { await pollJob() }
-        .task(id: sharedPassword) { await refreshPreviewForSharedPassword() }
-        .sheet(isPresented: $showReauth) {
-            ReauthSheet { Task { await connectPicked() } }
-        }
-        .fileImporter(isPresented: $pickingFile, allowedContentTypes: Self.importTypes) { result in
-            readFile(result)
-        }
-        .sensoryFeedback(.impact(weight: .light), trigger: page)
-        .sensoryFeedback(.selection, trigger: chosen) { _, new in new != nil }
-        .sensoryFeedback(.selection, trigger: picked)
-        .sensoryFeedback(.error, trigger: errorPulse)
+    }
+
+    private var withLoadEffects: some View {
+        backdrop
+            .task {
+                #if DEBUG
+                if applyDebugLaunch() { return }
+                #endif
+                await loadSources()
+            }
+            .task(id: "\(job?.id ?? "")#\(pollAttempt)") { await pollJob() }
+            .task(id: fileOwnerKey) { _ = await bindFileDraft() }
+            // A confirmation shown for one member or workspace never sends for another.
+            .onChange(of: currentOwner) { _, _ in
+                confirmingGrantConnect = false
+                confirmingVendorImport = false
+                confirmingFileImport = false
+                confirmingUnknownRetry = false
+                sourceReview = nil
+                fileReview = nil
+                if let jobScope, jobScope.owner != currentOwner { dropForeignJob() }
+            }
+            .onChange(of: sourceScopeKey) { _, _ in
+                // Only a different member, workspace or server, or lost access, leaves the page; any change re-reads the lists.
+                let held = sourcesScope
+                sourceScopeChanged(leave: held?.userID != env.session.user?.id || held?.orgID != env.session.currentOrgID
+                    || held?.origin != APIClient.originKey() || !env.session.canAct(.manageEmails))
+            }
+            .onDisappear { fileDraft.discard() }
+    }
+
+    private var withImportSheets: some View {
+        withLoadEffects
+            .sheet(isPresented: $editingColumns) {
+                MailboxImportColumnsSheet(draft: fileDraft) { fileDraft.applyMapping($0) }
+            }
+            .sheet(isPresented: $showSendingDomains) {
+                NavigationStack {
+                    SendingDomainsView()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("Close") { showSendingDomains = false } }
+                        }
+                }
+            }
+            .sheet(isPresented: $showImports) {
+                NavigationStack {
+                    MailboxImportsView()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("Close") { showImports = false } }
+                        }
+                }
+            }
+            .confirmationDialog("\(fileImportLabel)?", isPresented: $confirmingFileImport, titleVisibility: .visible, presenting: fileReview) { review in
+                Button(fileImportLabel) { Task { await startFileImport(review) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { review in
+                Text(review.summary)
+            }
+            .confirmationDialog("Start the import again?", isPresented: $confirmingUnknownRetry, titleVisibility: .visible) {
+                Button("Open Imports") { showImports = true }
+                Button("Start a second import", role: .destructive) {
+                    fileDraft.acknowledgeUnknown()
+                    // Only the import last reviewed, and only while the list on screen still makes exactly it.
+                    if let review = fileReview {
+                        Task { await startFileImport(review) }
+                    } else {
+                        Task { await reviewFileImport() }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The last start got no answer, so it may already be running. A second import connects nothing twice, but it updates every mailbox the first one connected.")
+            }
+    }
+
+    private var withLinkSheets: some View {
+        withImportSheets
+            .sheet(isPresented: $showReauth) {
+                ReauthSheet { Task { await sendGrantConnect() } }
+            }
+            .sheet(isPresented: $settingUpGrant) {
+                NavigationStack {
+                    MailboxGrantSetupView(provider: grantProvider, config: grantConfig) { created in
+                        withAnimation(.snappy) {
+                            grants = [created] + (grants ?? []).filter { $0.id != created.id }
+                        }
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Close") { settingUpGrant = false } }
+                    }
+                }
+            }
+            .sheet(item: $confirmingLink) { entry in
+                let relinking = linkRelinking
+                GraphKitLinkConfirmSheet(vendor: entry.label, autoAdd: $linkAutoAdd, current: relinking?.autoAdd, relink: relinking != nil) {
+                    confirmingLink = nil
+                    // The choice, the account it was shown against and that account's setting travel with the approval from here on.
+                    let chosen = linkAutoAdd
+                    Task { await linkVendor(autoAdd: chosen, current: relinking?.autoAdd, relinking: relinking) }
+                }
+            }
+            .alert("Did you approve Warmbly on GraphKit?", isPresented: Binding(get: { unconfirmedLink != nil }, set: { if !$0 { unconfirmedLink = nil } }),
+                   presenting: unconfirmedLink) { pending in
+                Button("I approved it") {
+                    unconfirmedLink = nil
+                    Task { await finishLink(pending.link, pending.approval) }
+                }
+                Button("Not yet", role: .cancel) { unconfirmedLink = nil }
+            } message: { _ in
+                Text("This server can't hand the answer back to the app. If GraphKit showed that the workspace is linked, Warmbly checks with GraphKit and adds it. Nothing is added otherwise.")
+            }
+    }
+
+    private var withReviewDialogs: some View {
+        withLinkSheets
+            .confirmationDialog("Connect \(mailboxes(sourceReview?.request.count ?? 0))?", isPresented: $confirmingGrantConnect,
+                                titleVisibility: .visible, presenting: sourceReview) { review in
+                Button("Connect") { Task { await submitReviewed(review) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { review in
+                Text(review.summary)
+            }
+            .confirmationDialog("Import \(mailboxes(sourceReview?.request.count ?? 0))?", isPresented: $confirmingVendorImport,
+                                titleVisibility: .visible, presenting: sourceReview) { review in
+                Button("Import") { Task { await submitReviewed(review) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { review in
+                Text(review.summary)
+            }
+            .fileImporter(isPresented: $pickingFile, allowedContentTypes: Self.importTypes) { result in
+                readFile(result)
+            }
+            .sensoryFeedback(.impact(weight: .light), trigger: page)
+            .sensoryFeedback(.selection, trigger: chosen) { _, new in new != nil }
+            .sensoryFeedback(.selection, trigger: picked)
+            .sensoryFeedback(.error, trigger: errorPulse)
     }
 
     // MARK: - Paths
 
     private var pagePath: [Page] {
         switch route {
-        case .undecided: return page == .google ? [.provider, .google] : [.provider]
+        case .undecided:
+            if page == .google { return [.provider, .google] }
+            if page == .microsoft { return [.provider, .microsoft] }
+            return [.provider]
+        case .oauth: return [.provider, oauthProvider == .gmail ? .google : .microsoft, .done]
         case .appPassword: return [.provider, .google, .twoStep, .createPassword, .appConnect, .done]
-        case .grant: return (grantProvider == .google ? [.provider, .google] : [.provider]) + [.grants, .users, .running]
+        case .grant: return [.provider, grantProvider == .google ? .google : .microsoft, .grants, .users, .running]
         case .other: return [.provider, .account, .imap, .smtp, .done]
         case .vendor: return [.provider, .vendors] + (vendorViaKey ? [.vendorKey] : []) + [.vendorMailboxes, .running]
         case .file: return (fileFromGoogle ? [.provider, .google] : [.provider]) + [.fileSource, .fileReview, .running]
@@ -239,6 +453,7 @@ struct MailboxConnectFlow: View {
             switch page {
             case .provider: providerPage
             case .google: googlePage
+            case .microsoft: microsoftPage
             case .twoStep: twoStepPage
             case .createPassword: createPasswordPage
             case .appConnect: appConnectPage
@@ -297,6 +512,8 @@ struct MailboxConnectFlow: View {
         case "home": IconTile(symbol: "tray.and.arrow.down.fill", tone: .sky, size: size)
         case "google": frameTile(size) { ProviderMark(mark: .google, size: size * 0.5) }
         case "microsoft": frameTile(size) { ProviderMark(mark: .microsoft, size: size * 0.5) }
+        case "signin-gmail": frameTile(size) { ProviderMark(mark: .google, size: size * 0.5) }
+        case "signin-outlook": frameTile(size) { ProviderMark(mark: .microsoft, size: size * 0.5) }
         case "other": frameTile(size) { logoGrid(["Host-zoho", "Host-yahoo", "Host-icloud", "Host-fastmail"], size: size) }
         case "vendor": frameTile(size) { logoGrid(["Vendor-inboxkit", "Vendor-zapmail", "Vendor-mailforge", "Vendor-scaledmail"], size: size) }
         case "grant": IconTile(symbol: "building.2.fill", tone: .sky, size: size)
@@ -533,7 +750,7 @@ struct MailboxConnectFlow: View {
     // MARK: - Footer
 
     private var showsPrimary: Bool {
-        ![.provider, .google, .grants, .vendors].contains(page)
+        ![.provider, .google, .microsoft, .grants, .vendors].contains(page)
     }
 
     private var footer: some View {
@@ -601,11 +818,6 @@ struct MailboxConnectFlow: View {
 
     private var primaryBusy: Bool { busy || warmupOffer == .starting }
 
-    private var importCount: Int {
-        guard let s = preview?.summary else { return 0 }
-        return s.ready + s.needsSignin + s.existing
-    }
-
     private func mailboxes(_ n: Int) -> String { "\(n) \(n == 1 ? "mailbox" : "mailboxes")" }
 
     private var primaryLabel: String {
@@ -618,18 +830,14 @@ struct MailboxConnectFlow: View {
             return picked.isEmpty ? "Pick mailboxes" : "Connect \(mailboxes(picked.count))"
         case .vendorKey: return vendorConnection == nil ? "Connect \(vendorEntry?.label ?? "vendor")" : "Save the new key"
         case .fileSource: return "Review"
-        case .fileReview:
-            guard let summary = preview?.summary, importCount > 0 else { return "Nothing to import" }
-            if summary.existing == 0 { return "Import \(mailboxes(importCount))" }
-            if summary.existing == importCount { return "Update \(mailboxes(importCount))" }
-            return "Import \(importCount - summary.existing), update \(summary.existing)"
+        case .fileReview: return fileImportLabel
         case .running: return "Done"
         case .done:
             switch warmupOffer {
             case .offer, .starting: return "Start warmup"
             case .active, .failed: return "Done"
             }
-        case .provider, .google, .grants, .vendors: return ""
+        case .provider, .google, .microsoft, .grants, .vendors: return ""
         }
     }
 
@@ -660,20 +868,8 @@ struct MailboxConnectFlow: View {
                     navigate(to: .google, route: .undecided)
                 }
 
-                if microsoftAvailable {
-                    choiceRow("microsoft", title: "Microsoft", sub: "Microsoft 365, the whole organization at once", index: 1) {
-                        grantProvider = .microsoft
-                        navigate(to: .grants, route: .grant)
-                    }
-                } else {
-                    unavailableRow(
-                        "microsoft",
-                        title: "Microsoft",
-                        sub: sourcesLoaded
-                            ? "Connects through an admin approval, which isn't set up on this server."
-                            : "Checking what this server supports…",
-                        index: 1
-                    )
+                choiceRow("microsoft", title: "Microsoft", sub: "Outlook.com and Microsoft 365", index: 1) {
+                    navigate(to: .microsoft, route: .undecided)
                 }
 
                 choiceRow("other", title: "Other provider", sub: "Zoho, Yahoo, iCloud, Fastmail or any IMAP server", index: 2) {
@@ -744,35 +940,53 @@ struct MailboxConnectFlow: View {
                                 .foregroundStyle(WTheme.inkSecondary)
                         }
                         Spacer(minLength: 8)
-                        Button {
-                            Task { await adopt(box) }
-                        } label: {
-                            if adopting == box.id {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Text("Add")
-                            }
-                        }
-                        .buttonStyle(OutlineButtonStyle(size: .small))
-                        .disabled(adopting != nil)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 11)
                 }
             }
             .connectCard()
+            Button {
+                cloudConnected = []
+                pickingCloud = true
+            } label: {
+                Label(cloudMailboxes.count == 1 ? "Review and connect" : "Choose which to connect", systemImage: "tray.and.arrow.down")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(OutlineButtonStyle(size: .regular, fullWidth: true))
         }
+        .sheet(isPresented: $pickingCloud, onDismiss: finishCloudPick) {
+            NavigationStack {
+                CloudMailboxPickerView { account in cloudConnected.append(account) }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { pickingCloud = false } } }
+            }
+        }
+    }
+
+    /// Hands every mailbox the picker connected to the caller, then shows the last as this flow's result.
+    private func finishCloudPick() {
+        let connected = cloudConnected
+        cloudConnected = []
+        guard let last = connected.last else {
+            Task { await loadSources() }
+            return
+        }
+        let ids = Set(connected.map(\.id))
+        cloudMailboxes.removeAll { box in connected.contains { $0.email.caseInsensitiveCompare(box.email) == .orderedSame } || ids.contains(box.id) }
+        for account in connected.dropLast() { onConnected?(account) }
+        route = .cloud
+        finishConnect(last)
     }
 
     // MARK: - Google
 
     private var googlePage: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header("google", "Connect Google", googleGrantAvailable
-                ? "Pick how Warmbly signs in. Personal @gmail.com addresses use an app password."
-                : "One mailbox at a time, with an app password.")
+            header("google", "Connect Google", "Pick how Warmbly signs in. Personal @gmail.com addresses use an app password.")
 
             VStack(spacing: 10) {
+                signInRow(.gmail, sub: "One Workspace mailbox. Sign in with Google and approve; no password to copy.", index: 0)
+
                 if googleGrantAvailable {
                     choiceRow(
                         "grant",
@@ -810,7 +1024,52 @@ struct MailboxConnectFlow: View {
             .font(.system(size: 13.5, weight: .medium))
             .padding(.top, 16)
             .padding(.horizontal, 4)
-            .staggerIn(2)
+            .staggerIn(3)
+        }
+    }
+
+    // MARK: - Microsoft
+
+    private var microsoftPage: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header("microsoft", "Connect Microsoft", "Sign in one mailbox, or connect a whole Microsoft 365 organization through its administrator.")
+
+            VStack(spacing: 10) {
+                signInRow(.outlook, sub: "One mailbox: Outlook.com, Hotmail or Microsoft 365. Sign in and approve.", index: 0)
+
+                if microsoftAvailable {
+                    choiceRow(
+                        "grant",
+                        title: "Whole organization",
+                        sub: "A Global Administrator approves Warmbly once, then you pick the mailboxes.",
+                        index: 1
+                    ) {
+                        grantProvider = .microsoft
+                        navigate(to: .grants, route: .grant)
+                    }
+                } else if !sourcesLoaded {
+                    loadingCard("Checking what this server supports…").staggerIn(1)
+                } else {
+                    unavailableRow("grant", title: "Whole organization", sub: "Needs an admin connection this server doesn't have set up.", index: 1)
+                }
+            }
+
+            note("If the organization only lets an administrator approve new apps, the sign-in says so. Connect the whole organization instead, or ask the administrator to approve Warmbly.")
+                .padding(.top, 16)
+                .staggerIn(2)
+        }
+    }
+
+    @ViewBuilder
+    private func signInRow(_ provider: MailboxOAuthProvider, sub: String, index: Int) -> some View {
+        let mark = "signin-\(provider.rawValue)"
+        if let refusal = oauthRefused[provider] {
+            unavailableRow(mark, title: "Sign in with \(provider.label)", sub: refusal, index: index)
+        } else {
+            choiceRow(mark, title: signingIn == provider ? "Waiting for \(provider.label)…" : "Sign in with \(provider.label)",
+                      sub: sub, pill: provider == .gmail ? nil : "Recommended", index: index) {
+                Task { await runOAuth(provider) }
+            }
         }
     }
 
@@ -990,6 +1249,19 @@ struct MailboxConnectFlow: View {
                     .font(.system(size: 13.5))
                     .foregroundStyle(WTheme.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if let provider = host.oauth {
+                    Button {
+                        Task { await runOAuth(provider, loginHint: trimmedEmail) }
+                    } label: {
+                        if signingIn == provider {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("Sign in with \(provider.label)")
+                        }
+                    }
+                    .buttonStyle(OutlineButtonStyle(size: .regular))
+                    .disabled(signingIn != nil)
+                }
             } else if let url = host.appPasswordURL {
                 Text("\(host.label) needs an app password, not your main login.")
                     .font(.system(size: 13.5))
@@ -1102,7 +1374,7 @@ struct MailboxConnectFlow: View {
 
     // MARK: - Admin grant
 
-    private var grantMark: String { grantProvider == .google ? "grant" : "microsoft" }
+    private var grantMark: String { "grant" }
 
     private var providerGrants: [MailboxGrant] {
         (grants ?? []).filter { $0.provider == grantProvider }
@@ -1136,10 +1408,14 @@ struct MailboxConnectFlow: View {
                 if !enabled {
                     notSetUpCard
                 } else if list.isEmpty {
-                    setUpOnDashboardCard
+                    setUpGrantCard
                 } else {
-                    note("To add another \(noun), set it up from the dashboard on a computer.")
-                        .padding(.horizontal, 4)
+                    Button {
+                        settingUpGrant = true
+                    } label: {
+                        Label("Connect another \(noun)", systemImage: "plus")
+                    }
+                    .buttonStyle(OutlineButtonStyle(size: .regular))
                 }
             }
             .staggerIn(1)
@@ -1207,32 +1483,26 @@ struct MailboxConnectFlow: View {
         .disabled(!item.isActive)
     }
 
-    private var setUpOnDashboardCard: some View {
+    private var setUpGrantCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                IconTile(symbol: "laptopcomputer", tone: .sky, size: 40)
-                Text("Set it up once from a computer")
+                IconTile(symbol: "checkmark.shield.fill", tone: .sky, size: 40)
+                Text("Set it up once")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(WTheme.ink)
             }
             Text(grantProvider == .google
-                ? "A super admin authorizes Warmbly in the Google Admin console and proves the domain from the dashboard. After that, every mailbox on it connects from here."
-                : "A Global Administrator approves Warmbly for the organization from the dashboard. After that, every mailbox in it connects from here.")
+                ? "A super admin authorizes Warmbly in the Google Admin console, then proves the domain with a sign-in or a DNS record. After that, every mailbox on it connects from here."
+                : "A Global Administrator approves Warmbly for the organization, here or through a link you send them. After that, every mailbox in it connects from here.")
                 .font(.system(size: 14.5))
                 .foregroundStyle(WTheme.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let url = AppConfig.dashboardURL("/app/emails") {
-                Button {
-                    openURL(url)
-                } label: {
-                    HStack(spacing: 7) {
-                        Text("Open the dashboard")
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                }
-                .buttonStyle(OutlineButtonStyle(size: .regular))
+            Button {
+                settingUpGrant = true
+            } label: {
+                Text(grantProvider == .google ? "Set up the domain" : "Set up the organization")
             }
+            .buttonStyle(OutlineButtonStyle(size: .regular))
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1290,7 +1560,15 @@ struct MailboxConnectFlow: View {
 
     private var vendorsPage: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header("vendor", "Inbox vendor", "Paste an API key from your vendor, then pick the mailboxes. Their logins come straight from the vendor.")
+            header("vendor", "Inbox vendor", linkVendors.isEmpty
+                ? "Paste an API key from your vendor, then pick the mailboxes. Their logins come straight from the vendor."
+                : "Link a workspace, or paste an API key from your vendor, then pick the mailboxes to bring in.")
+
+            ForEach(linkVendors) { entry in
+                linkVendorCard(entry)
+                    .padding(.bottom, 16)
+                    .staggerIn(0)
+            }
 
             if !vendorConnections.isEmpty {
                 sectionLabel("Your vendor accounts")
@@ -1312,7 +1590,7 @@ struct MailboxConnectFlow: View {
                 .padding(.bottom, 10)
                 .staggerIn(2)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
-                ForEach(Array((catalog ?? []).enumerated()), id: \.element.id) { index, entry in
+                ForEach(Array(keyVendors.enumerated()), id: \.element.id) { index, entry in
                     vendorTile(entry)
                         .staggerIn(3 + index)
                 }
@@ -1348,6 +1626,52 @@ struct MailboxConnectFlow: View {
         .buttonStyle(TapScaleStyle())
     }
 
+    private var linkVendors: [VendorCatalogEntry] { (catalog ?? []).filter(\.isLink) }
+    private var keyVendors: [VendorCatalogEntry] { (catalog ?? []).filter { !$0.isLink } }
+
+    /// A vendor connected by approving Warmbly on its own site, never with a key form.
+    private func linkVendorCard(_ entry: VendorCatalogEntry) -> some View {
+        let linked = vendorConnections.contains { $0.vendor == entry.id && $0.isActive }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                markView("vendor-\(entry.id)", size: 44)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(entry.label)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(WTheme.ink)
+                        StatusPill(text: "no API key", tone: .sky)
+                        if linked { StatusPill(text: "linked", tone: .emerald) }
+                    }
+                    Text("Pick your workspace on \(entry.label) and approve Warmbly. Mailboxes connect through Google and Microsoft authorization, with no passwords.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(WTheme.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Button {
+                presentLink(entry)
+            } label: {
+                HStack(spacing: 8) {
+                    if linking {
+                        ProgressView().tint(WTheme.canvas)
+                    } else {
+                        Image(systemName: "link")
+                    }
+                    Text(linking ? "Waiting for \(entry.label)…" : linked ? "Link another workspace" : "Link \(entry.label)")
+                }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(WTheme.canvas)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(WTheme.ink, in: Capsule())
+            }
+            .buttonStyle(TapScaleStyle())
+            .disabled(linking || !env.session.canAct(.manageEmails))
+        }
+        .padding(14)
+        .connectCard()
+    }
+
     private func vendorConnectionRow(_ conn: VendorConnection) -> some View {
         let on = chosen == "conn-\(conn.id)"
         let count = conn.mailboxes ?? 0
@@ -1355,7 +1679,12 @@ struct MailboxConnectFlow: View {
             choose("conn-\(conn.id)") {
                 if conn.isActive {
                     openVendorConnection(conn)
-                } else if let entry = (catalog ?? []).first(where: { $0.id == conn.vendor }) {
+                } else if conn.isLinked {
+                    // A linked workspace has no key: it is linked again on GraphKit's page.
+                    if conn.agencyConnectionID == nil, let entry = linkVendors.first(where: { $0.id == conn.vendor }) {
+                        presentLink(entry, relinking: conn)
+                    }
+                } else if conn.agencyConnectionID == nil, let entry = (catalog ?? []).first(where: { $0.id == conn.vendor }) {
                     openVendorKey(entry, updating: conn)
                 }
             }
@@ -1368,13 +1697,17 @@ struct MailboxConnectFlow: View {
                             .font(.system(size: 15.5, weight: .semibold))
                             .foregroundStyle(WTheme.ink)
                             .lineLimit(1)
-                        StatusPill(text: conn.isActive ? "active" : "key refused", tone: conn.isActive ? .emerald : .rose)
+                        StatusPill(text: conn.isActive ? (conn.isLinked ? "linked" : "active") : (conn.isLinked ? "unlinked" : "key refused"),
+                                   tone: conn.isActive ? .emerald : .rose)
+                        if conn.agencyConnectionID != nil { StatusPill(text: "agency", tone: .sky) }
                     }
-                    Text("\(mailboxes(count)) connected")
+                    Text("\(mailboxes(count)) connected" + (conn.isLinked && conn.isActive ? (conn.autoAdd == true ? " · Auto-adds new mailboxes" : " · Auto-add off") : ""))
                         .font(.system(size: 13))
                         .foregroundStyle(WTheme.inkSecondary)
                     if !conn.isActive {
-                        Text(conn.lastError ?? "The vendor no longer accepts this key. Tap to replace it.")
+                        Text(conn.lastError ?? (conn.isLinked ? "This GraphKit workspace is no longer linked. Tap to link it again."
+                                                : conn.agencyConnectionID != nil ? "The vendor refuses this key. Your agency updates it."
+                                                : "The vendor no longer accepts this key. Tap to replace it."))
                             .font(.system(size: 13))
                             .foregroundStyle(WTheme.negative)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1451,7 +1784,7 @@ struct MailboxConnectFlow: View {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "info.circle.fill")
                         .foregroundStyle(WTheme.accent)
-                    Text("\(microsoft) Microsoft \(microsoft == 1 ? "mailbox needs" : "mailboxes need") a Microsoft sign-in after the import, unless an admin grant covers the domain. Finish those on the dashboard.")
+                    Text("\(microsoft) Microsoft \(microsoft == 1 ? "mailbox needs" : "mailboxes need") a Microsoft sign-in after the import, unless an admin grant covers the domain. Each mailbox page offers Reconnect for it.")
                         .font(.system(size: 13.5))
                         .foregroundStyle(WTheme.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1473,6 +1806,10 @@ struct MailboxConnectFlow: View {
 
     // MARK: - File import
 
+    /// The server's limits on an uploaded file and on a pasted list.
+    private static let importMaxBytes = 10 << 20
+    private static let pastedMaxBytes = 2 << 20
+
     private static let importTypes: [UTType] = [
         .commaSeparatedText, .tabSeparatedText, .plainText,
         UTType(filenameExtension: "xlsx") ?? .spreadsheet,
@@ -1482,10 +1819,14 @@ struct MailboxConnectFlow: View {
         VStack(alignment: .leading, spacing: 0) {
             header("file", "Import mailboxes", "A CSV or spreadsheet export, or a pasted list. Each domain's servers are found for you.")
 
+            if fileDraft.outcomeUnknown {
+                unknownOutcomeCard.padding(.bottom, 14)
+            }
+
             fileCard
                 .staggerIn(0)
 
-            if file == nil {
+            if fileDraft.file == nil {
                 HStack(spacing: 10) {
                     Rectangle().fill(WTheme.hairlineStrong).frame(height: 1)
                     Text("or paste a list")
@@ -1498,7 +1839,7 @@ struct MailboxConnectFlow: View {
                 .staggerIn(1)
 
                 ZStack(alignment: .topLeading) {
-                    if pasted.isEmpty {
+                    if fileDraft.pasted.isEmpty {
                         Text(verbatim: "alex@acme.io, app-password\nmaya@acme.io, app-password")
                             .font(.system(size: 14.5, design: .monospaced))
                             .foregroundStyle(WTheme.inkTertiary)
@@ -1506,7 +1847,7 @@ struct MailboxConnectFlow: View {
                             .padding(.vertical, 14)
                             .allowsHitTesting(false)
                     }
-                    TextEditor(text: $pasted)
+                    TextEditor(text: Binding(get: { fileDraft.pasted }, set: { fileDraft.setPasted($0) }))
                         .font(.system(size: 14.5, design: .monospaced))
                         .foregroundStyle(WTheme.ink)
                         .scrollContentBackground(.hidden)
@@ -1524,16 +1865,19 @@ struct MailboxConnectFlow: View {
                 )
                 .staggerIn(2)
 
-                note("One mailbox per line: the address, then its password. A header row is recognized on its own.")
+                note(fileDraft.pasted.utf8.count > Self.pastedMaxBytes
+                     ? "The list is longer than 2 MB. Save it as a file and choose that instead."
+                     : "One mailbox per line: the address, then its password. A header row is recognized on its own.")
                     .padding(.top, 10)
                     .padding(.horizontal, 4)
                     .staggerIn(3)
             }
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.86), value: file?.filename)
+        .animation(.spring(response: 0.4, dampingFraction: 0.86), value: fileDraft.file?.filename)
     }
 
     private var fileCard: some View {
+        let file = fileDraft.file
         let has = file != nil
         return Button {
             pickingFile = true
@@ -1566,7 +1910,7 @@ struct MailboxConnectFlow: View {
         .overlay(alignment: .trailing) {
             if has {
                 Button {
-                    withAnimation(.snappy) { file = nil }
+                    withAnimation(.snappy) { fileDraft.setFile(nil) }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 20))
@@ -1584,77 +1928,183 @@ struct MailboxConnectFlow: View {
     private var fileReviewPage: some View {
         VStack(alignment: .leading, spacing: 0) {
             header("file", "Check the import", previewSubtitle)
-            if let preview {
-                reviewSummary(preview.summary)
-                    .staggerIn(0)
-
-                if !preview.mapsPassword {
-                    fieldBlock("Password for every mailbox", helper: "The list has no password column, so every mailbox signs in with this one.") {
-                        styledField("Shared password", text: $sharedPassword, field: .sharedPassword, secure: true, submit: .done)
-                    }
-                    .padding(.top, 18)
-                    .staggerIn(1)
-                }
-
-                if let domains = preview.domains, !domains.isEmpty {
-                    sectionLabel("Where they're hosted")
-                        .padding(.top, 22)
-                        .padding(.bottom, 10)
-                        .staggerIn(2)
-                    VStack(spacing: 0) {
-                        ForEach(Array(domains.prefix(8).enumerated()), id: \.element.domain) { index, domain in
-                            if index > 0 { hairlineDivider(inset: 52) }
-                            domainRow(domain)
-                        }
-                    }
-                    .connectCard()
-                    .staggerIn(3)
-                }
-
-                if let issues = preview.issues, !issues.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(issues, id: \.self) { issue in
-                            HStack(alignment: .top, spacing: 10) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(WTheme.warning)
-                                    .padding(.top, 2)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("\(issue.title) (\(issue.count))")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(WTheme.ink)
-                                    Text(issue.fix)
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(WTheme.inkSecondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                    }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Tone.amber.background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .padding(.top, 16)
-                    .staggerIn(4)
-                }
-
-                warmupToggle
-                    .padding(.top, 16)
-                    .staggerIn(5)
+            if let preview = fileDraft.preview {
+                fileReviewTop(preview)
+                fileReviewDetails(preview)
+            } else if let error = fileDraft.previewError {
+                errorCard(error) { Task { await fileDraft.runPreview(env.api, owner: currentOwner) } }
             } else {
                 loadingCard("Reading the list and finding each domain's servers…")
             }
         }
+        .task(id: env.session.currentOrgID) { await importDefaults.load(env) }
+        .task(id: fileDraft.currentKey) { await refreshFilePreview() }
+        .task(id: fileDomainTicket) { adoptFileDomains() }
+    }
+
+    /// Changes whenever the reviewed preview, its input or its owner does.
+    private var fileDomainTicket: String {
+        let key = fileDraft.currentKey
+        return "\(key.input)|\(fileDraft.isFresh)|\(fileDraft.emailColumnRisky)|\(fileDraft.owner?.orgID ?? "")|\(fileDraft.preview?.domains?.count ?? -1)"
+    }
+
+    /// Domain choices follow the reviewed preview. A new input starts again; a risky email column offers none.
+    private func adoptFileDomains() {
+        guard fileDraft.isFresh, let preview = fileDraft.preview else { return }
+        let domains = fileDraft.emailColumnRisky ? [] : (preview.domains ?? [])
+        fileDomains.adopt(domains, owner: fileDraft.owner, source: "file:\(fileDraft.currentKey.input)")
+        fileDomainsKey = fileDraft.currentKey
+    }
+
+    /// The reviewed choices for exactly the inputs on screen, or nil when they answer other inputs.
+    private var reviewedFileDomains: MailboxImportDomainChoices? {
+        if fileDraft.emailColumnRisky || fileDomains.usable.isEmpty { return MailboxImportDomainChoices() }
+        guard fileDraft.isFresh, fileDomainsKey == fileDraft.currentKey, fileDomains.owner == fileDraft.owner else { return nil }
+        return fileDomains.options
+    }
+
+    /// Counts, anything that holds the start back, and the columns.
+    @ViewBuilder
+    private func fileReviewTop(_ preview: MailboxImportPreview) -> some View {
+        reviewSummary(preview.summary)
+            .overlay(alignment: .topTrailing) {
+                if fileDraft.previewing { ProgressView().controlSize(.small).padding(10) }
+            }
+            .staggerIn(0)
+        if fileDraft.outcomeUnknown {
+            unknownOutcomeCard.padding(.top, 12)
+        } else if let error = fileDraft.previewError, !fileDraft.isFresh {
+            errorCard(error) { Task { await fileDraft.runPreview(env.api, owner: currentOwner) } }
+                .padding(.top, 12)
+        }
+        MailboxImportAllowanceNotice(allowance: fileDraft.preview?.allowance, newCount: fileDraft.newCount)
+        MailboxImportColumnsCard(draft: fileDraft) { editingColumns = true }
+            .padding(.top, 16)
+            .staggerIn(1)
+        if !fileDraft.mapsPassword {
+            fieldBlock("Password for every mailbox", helper: "No column holds a password, so each mailbox signs in with this one. Hosts that only take an app password need that instead, and Microsoft 365 rows sign in after the import.") {
+                styledField("Shared password", text: Binding(get: { fileDraft.sharedPassword }, set: { fileDraft.sharedPassword = $0 }),
+                            field: .sharedPassword, secure: true, submit: .done)
+            }
+            .padding(.top, 18)
+            .staggerIn(2)
+        }
+        if fileDraft.existingCount > 0 {
+            MailboxImportExistingCard(draft: fileDraft)
+                .padding(.top, 16)
+                .staggerIn(3)
+        }
+    }
+
+    /// Problems by cause, where each domain is hosted, the rows and the warmup choice.
+    @ViewBuilder
+    private func fileReviewDetails(_ preview: MailboxImportPreview) -> some View {
+        if let issues = preview.issues, !issues.isEmpty {
+            MailboxImportIssuesCard(issues: issues)
+                .padding(.top, 16)
+                .staggerIn(4)
+        }
+        if let domains = preview.domains, !domains.isEmpty, !fileDraft.emailColumnRisky {
+            sectionLabel("Where they're hosted")
+                .padding(.top, 22)
+                .padding(.bottom, 10)
+                .staggerIn(5)
+            VStack(spacing: 0) {
+                ForEach(Array(domains.prefix(showAllDomains ? domains.count : 8).enumerated()), id: \.element.domain) { index, domain in
+                    if index > 0 { hairlineDivider(inset: 52) }
+                    domainRow(domain)
+                }
+                if domains.count > 8 && !showAllDomains {
+                    hairlineDivider(inset: 0)
+                    Button("Show all \(domains.count) domains") { withAnimation(.snappy) { showAllDomains = true } }
+                        .font(.system(size: 14, weight: .medium))
+                        .buttonStyle(.borderless)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+            }
+            .connectCard()
+            .staggerIn(5)
+            if !fileDomains.usable.isEmpty {
+                ImportDomainChoicesCard(model: fileDomains)
+                    .padding(.top, 12)
+                    .staggerIn(5)
+            }
+        }
+        if !(preview.rows ?? []).isEmpty {
+            MailboxImportRowsCard(draft: fileDraft)
+                .padding(.top, 16)
+                .staggerIn(6)
+        }
+        MailboxImportWarmupCard(defaults: importDefaults)
+            .padding(.top, 16)
+            .staggerIn(7)
+    }
+
+    /// The last start got no answer; nothing starts again until the member has looked.
+    private var unknownOutcomeCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Warmbly couldn't confirm the import started. It may be running already, so check Imports before starting it again.")
+                .font(.system(size: 14))
+                .foregroundStyle(WTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Open Imports") { showImports = true }
+                .buttonStyle(OutlineButtonStyle(size: .regular))
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Tone.amber.background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private var previewSubtitle: String {
-        guard let preview else { return "Nothing connects until you start." }
-        if importCount > 0 && preview.summary.existing == importCount {
-            return "This will only update existing mailboxes. Check the addresses in your list if you expected to add new ones."
+        guard let preview = fileDraft.preview else { return "Nothing connects until you start." }
+        if fileDraft.newCount == 0 && fileDraft.existingCount > 0 {
+            return fileDraft.existing == .update
+                ? "Every address is already here, so this only updates existing mailboxes."
+                : "Every address is already here, and Skip leaves them as they are."
         }
         let rows = "\(preview.summary.total) \(preview.summary.total == 1 ? "row" : "rows")"
         if let vendor = preview.vendor { return "A \(vendor.label) export, \(rows). Nothing connects until you start." }
         return "\(rows) read. Nothing connects until you start."
+    }
+
+    /// What the start button does with the reviewed list.
+    private var fileImportLabel: String {
+        if fileDraft.outcomeUnknown { return "Check before starting again" }
+        guard fileDraft.isFresh else { return "Checking the list…" }
+        let new = fileDraft.newCount
+        let update = fileDraft.updateCount
+        if new > 0 && update > 0 { return "Import \(new), update \(update)" }
+        if update > 0 { return "Update \(mailboxes(update))" }
+        if new > 0 { return "Import \(mailboxes(new))" }
+        return "Nothing to import"
+    }
+
+    /// Everything the confirmed import will do, in the words the member agrees to.
+    private var fileImportSummary: String {
+        let d = fileDraft
+        var parts: [String] = []
+        if d.newCount > 0 {
+            let signin = d.preview?.summary.needsSignin ?? 0
+            parts.append("\(mailboxes(d.newCount)) will connect" + (signin > 0 ? ", \(signin) of them after a sign-in." : "."))
+        }
+        if d.updateCount > 0 {
+            parts.append("\(mailboxes(d.updateCount)) already here get their row's password, servers and settings, replacing what's stored.")
+        } else if d.existingCount > 0 {
+            parts.append("\(mailboxes(d.existingCount)) already here stay as they are.")
+        }
+        if d.unusableCount > 0 { parts.append("\(d.unusableCount) \(d.unusableCount == 1 ? "row is" : "rows are") left out and reported.") }
+        if !d.mapsPassword && !d.sharedPassword.isEmpty { parts.append("Rows without a password use the one you entered.") }
+        let warmup = importDefaults.settings.sendable
+        if warmup.warmup == true {
+            let s = MailboxImportWarmup.suggested
+            parts.append("Warmup starts on each at \(warmup.start ?? s.start) a day, up to \(warmup.max ?? s.max).")
+        } else if warmup.warmup == false {
+            parts.append("Warmup is turned off on each mailbox it touches.")
+        }
+        if d.hasHeader && d.saveMapping { parts.append("These columns are remembered for files with the same headers.") }
+        if !d.emailColumnRisky { parts += fileDomains.summary }
+        parts.append("It runs in the background; Imports shows its progress.")
+        return parts.joined(separator: " ")
     }
 
     private struct Stat: Identifiable {
@@ -1741,18 +2191,26 @@ struct MailboxConnectFlow: View {
         var pill: String?
         var pillTone: Tone = .slate
         var hint: String?
+        /// Left out of "Select all" but still picked by hand, like a domain's admin mailbox.
+        var skipByDefault = false
 
         init(_ user: GrantDirectoryUser) {
             id = user.id
             title = user.name.isEmpty ? user.email : user.name
             email = user.email
-            selectable = user.selectable
-            if user.connected {
+            // A mailbox that signs in on its own can move onto the grant, as the grant's own directory allows.
+            let moves = user.enabled && user.connected && user.upgrade == true
+            selectable = user.selectable || moves
+            if moves {
+                pill = "own sign-in"; pillTone = .sky
+            } else if user.connected {
                 pill = "connected"; pillTone = .emerald
             } else if !user.enabled {
                 pill = "suspended"; pillTone = .amber
             }
-            hint = user.upgrade == true && user.selectable ? "Moves here, keeping its history" : nil
+            hint = moves ? "Moves onto the grant, keeping its history" : nil
+            // Moving is a deliberate choice, so Select all leaves it out.
+            skipByDefault = moves
         }
 
         init(_ box: VendorMailbox, showWorkspace: Bool) {
@@ -1767,7 +2225,12 @@ struct MailboxConnectFlow: View {
             } else if bad {
                 pill = status.replacingOccurrences(of: "_", with: " "); pillTone = .amber
             }
-            hint = showWorkspace ? box.workspace : nil
+            var notes: [String] = []
+            if selectable, box.authorizing == true { notes.append("Vendor still authorizing. It connects once that finishes") }
+            if box.admin == true { notes.append("Domain admin. Only imported if you pick it") }
+            if showWorkspace, let workspace = box.workspace, !workspace.isEmpty { notes.append(workspace) }
+            hint = notes.isEmpty ? nil : notes.joined(separator: " · ")
+            skipByDefault = box.admin == true && !box.connected
         }
     }
 
@@ -1786,7 +2249,8 @@ struct MailboxConnectFlow: View {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         let visible = q.isEmpty ? all : all.filter { $0.email.lowercased().contains(q) || $0.title.lowercased().contains(q) }
         let selectable = visible.filter(\.selectable)
-        let allPicked = !selectable.isEmpty && selectable.allSatisfy { picked.contains($0.id) }
+        let bulk = selectable.filter { !$0.skipByDefault }
+        let allPicked = !bulk.isEmpty && bulk.allSatisfy { picked.contains($0.id) }
         return VStack(alignment: .leading, spacing: 12) {
             if all.count > 8 {
                 HStack(spacing: 8) {
@@ -1811,13 +2275,13 @@ struct MailboxConnectFlow: View {
                     .foregroundStyle(WTheme.inkSecondary)
                     .contentTransition(.numericText())
                 Spacer()
-                if !selectable.isEmpty {
+                if !bulk.isEmpty {
                     Button(allPicked ? "Clear" : "Select all") {
                         withAnimation(.snappy) {
                             if allPicked {
                                 selectable.forEach { picked.remove($0.id) }
                             } else {
-                                selectable.forEach { picked.insert($0.id) }
+                                bulk.forEach { picked.insert($0.id) }
                             }
                         }
                     }
@@ -1843,9 +2307,31 @@ struct MailboxConnectFlow: View {
                 .staggerIn(2)
             }
 
-            warmupToggle
-                .padding(.top, 4)
-                .staggerIn(3)
+            if route == .vendor {
+                vendorImportSettings
+                    .padding(.top, 4)
+                    .staggerIn(3)
+            } else {
+                grantImportSettings
+                    .padding(.top, 4)
+                    .staggerIn(3)
+            }
+            if !sourceDomains.usable.isEmpty {
+                ImportDomainChoicesCard(model: sourceDomains) { Task { await sourceDomains.retry(pickedSourceDomains, api: env.api) } }
+                    .padding(.top, 4)
+                    .staggerIn(3)
+            }
+            if let limit = MailboxImportLimits.selectionIssue(picked.count) {
+                note(limit)
+                    .foregroundStyle(WTheme.negative)
+                    .padding(.horizontal, 4)
+            }
+        }
+        .task(id: sourceDomainKey) {
+            // Waits for the picks to settle, then reads only domains not read yet.
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            await sourceDomains.load(pickedSourceDomains, owner: currentOwner, source: sourceDomainTag, api: env.api)
         }
     }
 
@@ -1892,21 +2378,114 @@ struct MailboxConnectFlow: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private var warmupToggle: some View {
-        Toggle(isOn: $warmupImported) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Start warmup on each")
+    /// A vendor import's choices, the same the dashboard and the vendor account screen offer.
+    private var vendorImportSettings: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("If a mailbox is already connected")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(WTheme.ink)
-                Text("Starts at 10 a day and ramps automatically.")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(WTheme.inkSecondary)
+                Picker("If a mailbox is already connected", selection: $vendorExisting) {
+                    Text("Update it").tag("update")
+                    Text("Leave it").tag("skip")
+                }
+                .pickerStyle(.segmented)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .connectCard(radius: 14)
+            MailboxImportWarmupCard(defaults: importDefaults)
+            if vendorConnection?.isLinked == true, vendorConnection?.autoAdd == true {
+                note("New mailboxes added to this GraphKit workspace later are imported on their own, with this workspace's default settings. Turn that off on the vendor account.")
+                    .padding(.horizontal, 4)
             }
         }
-        .tint(WTheme.ink)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .connectCard(radius: 14)
+        .task(id: env.session.currentOrgID) { await importDefaults.load(env) }
+    }
+
+    private var vendorImportSummary: String {
+        let warmup: String
+        switch importDefaults.settings.sendable.warmup {
+        case .some(true): warmup = "Warmup starts on each."
+        case .some(false): warmup = "Warmup is turned off on each."
+        case .none: warmup = "Warmup stays as each mailbox has it."
+        }
+        let existing = vendorExisting == "skip" ? "Mailboxes already here are left as they are." : "Mailboxes already here are updated."
+        return ([warmup, existing, "New mailboxes count toward the workspace's mailbox allowance and connect in the background."] + sourceDomains.summary).joined(separator: " ")
+    }
+
+    /// The grant import's warmup, the same card and remembered choices the grant's own directory screen offers.
+    private var grantImportSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if grantDefaults.loaded {
+                MailboxImportWarmupCard(defaults: grantDefaults)
+            } else {
+                loadingCard("Reading your import settings…")
+            }
+        }
+        .task(id: env.session.currentOrgID) { await loadGrantDefaults() }
+    }
+
+    /// Remembered choices, or warmup on for new mailboxes when nothing is remembered, as the grant screen does.
+    private func loadGrantDefaults() async {
+        await grantDefaults.load(env)
+        guard grantDefaults.canWarmup, grantDefaults.loaded, !grantDefaults.hasSaved, grantDefaults.draft == nil else { return }
+        let s = MailboxImportWarmup.suggested
+        grantDefaults.edit { $0 = MailboxImportWarmup(warmup: true, start: s.start, max: s.max, increase: s.increase, replyRate: s.replyRate) }
+        grantDefaults.rememberNext = false
+    }
+
+    /// The picked mailboxes' domains, from the list on screen.
+    private var pickedSourceDomains: [String] {
+        let domainOf = { (email: String) in String(email.split(separator: "@").last ?? "").lowercased() }
+        switch route {
+        case .grant:
+            return Set((users ?? []).filter { picked.contains($0.id) }.map { domainOf($0.email) }).sorted()
+        case .vendor:
+            return Set((vendorMailboxes ?? []).filter { picked.contains($0.id) }.map { ($0.domain ?? "").isEmpty ? domainOf($0.email) : ($0.domain ?? "").lowercased() }).sorted()
+        default:
+            return []
+        }
+    }
+
+    /// One grant or vendor account; another one starts the domain choices again.
+    private var sourceDomainTag: String {
+        route == .grant ? "grant:" + (grant?.id ?? "") : "vendor:" + (vendorConnection?.id ?? "")
+    }
+
+    private var sourceDomainKey: String {
+        sourceDomainTag + "|" + (currentOwner?.orgID ?? "") + "|" + pickedSourceDomains.joined(separator: ",")
+    }
+
+    /// The reviewed choices for the picked mailboxes' domains, for this member and workspace only.
+    private func reviewedSourceDomains(_ owner: WorkspaceOwner) -> (choices: MailboxImportDomainChoices, dnsLeft: Int) {
+        guard sourceDomains.owner == owner, sourceDomains.source == sourceDomainTag else { return (MailboxImportDomainChoices(), 0) }
+        let domains = Set(pickedSourceDomains)
+        let reviewed = sourceDomains.infos.filter { domains.contains($0.domain) }
+        return (sourceDomains.picks.options(reviewed), sourceDomains.picks.dnsFollowUps(reviewed))
+    }
+
+    /// Picked accounts that already sign in on their own and move onto the grant.
+    private var pickedMoving: Int {
+        (users ?? []).filter { picked.contains($0.id) && $0.connected && $0.upgrade == true }.count
+    }
+
+    private var grantImportSummary: String {
+        let moving = pickedMoving
+        let fresh = picked.count - moving
+        var parts: [String] = []
+        if fresh > 0 { parts.append("\(mailboxes(fresh)) \(fresh == 1 ? "connects" : "connect") through the grant on \(grant?.name ?? "this domain").") }
+        if moving > 0 { parts.append("\(mailboxes(moving)) \(moving == 1 ? "moves" : "move") onto the grant, keeping \(moving == 1 ? "its" : "their") history.") }
+        switch grantDefaults.settings.sendable.warmup {
+        case .some(true):
+            let s = grantDefaults.settings
+            parts.append("Warmup starts on each at \(s.start ?? MailboxImportWarmup.suggested.start) a day, up to \(s.max ?? MailboxImportWarmup.suggested.max).")
+        case .some(false): parts.append("Warmup is turned off on each.")
+        case .none: parts.append("Warmup stays as each mailbox has it.")
+        }
+        if fresh > 0 { parts.append("New mailboxes count toward the workspace's mailbox allowance and connect in the background.") }
+        parts += sourceDomains.summary
+        return parts.joined(separator: " ")
     }
 
     // MARK: - Running import
@@ -2008,6 +2587,42 @@ struct MailboxConnectFlow: View {
                 .padding(.top, 12)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
+
+            if let pollProblem {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(pollProblem)
+                        .font(.system(size: 14))
+                        .foregroundStyle(WTheme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Check again") { pollAttempt += 1 }
+                        .buttonStyle(OutlineButtonStyle(size: .regular))
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Tone.amber.background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.top, 12)
+            }
+
+            if let sentDomains, let next = MailboxImportFollowUp.text(sentDomains.choices, dnsLeft: sentDomains.dnsLeft) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(next)
+                        .font(.system(size: 14))
+                        .foregroundStyle(WTheme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Open Sending domains") { showSendingDomains = true }
+                        .buttonStyle(OutlineButtonStyle(size: .regular))
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .connectCard()
+                .padding(.top, 12)
+            }
+
+            Button("Open Imports") { showImports = true }
+                .font(.system(size: 14, weight: .medium))
+                .buttonStyle(.borderless)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.top, 8)
         }
     }
 
@@ -2164,7 +2779,7 @@ struct MailboxConnectFlow: View {
 
     private var canAdvance: Bool {
         switch page {
-        case .provider, .google, .grants, .vendors:
+        case .provider, .google, .microsoft, .grants, .vendors:
             return false
         case .twoStep, .createPassword, .running, .done:
             return true
@@ -2181,17 +2796,23 @@ struct MailboxConnectFlow: View {
             return !smtpHost.trimmingCharacters(in: .whitespaces).isEmpty
                 && (port == 465 || port == 587)
                 && (sameLogin || (!smtpUsername.isEmpty && !smtpPassword.isEmpty))
-        case .users, .vendorMailboxes:
-            return !picked.isEmpty
+        case .users:
+            return !picked.isEmpty && grantDefaults.loaded && grantDefaults.settings.issue == nil
+                && MailboxImportLimits.selectionIssue(picked.count) == nil && sourceDomains.issue == nil
+        case .vendorMailboxes:
+            return !picked.isEmpty && importDefaults.loaded && importDefaults.settings.issue == nil
+                && MailboxImportLimits.selectionIssue(picked.count) == nil && sourceDomains.issue == nil
         case .vendorKey:
             return (vendorEntry?.fields ?? []).allSatisfy {
                 !$0.required || !(vendorValues[$0.key] ?? "").trimmingCharacters(in: .whitespaces).isEmpty
             }
         case .fileSource:
-            return file != nil || !pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return fileDraft.hasInput && fileDraft.pasted.utf8.count <= Self.pastedMaxBytes && currentOwner != nil && env.session.canAct(.manageEmails)
         case .fileReview:
-            guard let preview else { return false }
-            return importCount > 0 && (preview.mapsPassword || !sharedPassword.isEmpty || preview.summary.ready > 0)
+            if fileDraft.outcomeUnknown { return !fileDraft.sending }
+            return fileDraft.blocker == nil && !fileDraft.sending && importDefaults.settings.issue == nil
+                && currentOwner != nil && currentOwner == fileDraft.owner && env.session.canAct(.manageEmails)
+                && (fileDraft.emailColumnRisky || fileDomains.issue == nil) && reviewedFileDomains != nil
         }
     }
 
@@ -2231,12 +2852,14 @@ struct MailboxConnectFlow: View {
         let path = pagePath
         guard let index = path.firstIndex(of: page), index > 0 else { return }
         let previous = path[index - 1]
+        // Leaving the file import forgets the list and any password typed for it.
+        if route == .file, previous == .provider || previous == .google { fileDraft.discard() }
         focused = nil
         direction = -1
         withAnimation(Self.push) {
             page = previous
             scroll.scrollTo(edge: .top)
-            if previous == .provider || previous == .google { route = .undecided }
+            if previous == .provider || previous == .google || previous == .microsoft { route = .undecided }
             if previous == .vendors { vendorViaKey = false }
         }
     }
@@ -2245,7 +2868,7 @@ struct MailboxConnectFlow: View {
         guard canAdvance, !primaryBusy else { return }
         errorMessage = nil
         switch page {
-        case .provider, .google, .grants, .vendors:
+        case .provider, .google, .microsoft, .grants, .vendors:
             break
         case .twoStep:
             goTo(.createPassword)
@@ -2260,16 +2883,14 @@ struct MailboxConnectFlow: View {
             goTo(.smtp)
         case .smtp:
             await submitSMTP()
-        case .users:
-            await connectPicked()
+        case .users, .vendorMailboxes:
+            await reviewSourceImport()
         case .vendorKey:
             await saveVendorKey()
-        case .vendorMailboxes:
-            await importVendorMailboxes()
         case .fileSource:
-            await runPreview()
+            await previewFileImport()
         case .fileReview:
-            await startFileImport()
+            if fileDraft.outcomeUnknown { confirmingUnknownRetry = true } else { await reviewFileImport() }
         case .running:
             onClose()
         case .done:
@@ -2297,8 +2918,9 @@ struct MailboxConnectFlow: View {
         goTo(.done)
     }
 
-    private func startedImport(_ started: MailboxImportJob) {
+    private func startedImport(_ started: MailboxImportJob, scope: MailboxFileImportDraft.Scope?) {
         job = started
+        jobScope = scope
         onImported?()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         goTo(.running)
@@ -2322,35 +2944,147 @@ struct MailboxConnectFlow: View {
 
     // MARK: - Network
 
-    private struct DataList<T: Decodable>: Decodable { var data: [T] }
+    private struct DataList<T: Decodable & Sendable>: Decodable, Sendable { var data: [T] }
 
+    /// The member, workspace (possibly none yet), access, server and sign-in a source read answers for.
+    private struct SourceScope: Equatable {
+        var userID: String?
+        var orgID: String?
+        var canManage: Bool
+        var operatorAllowed: Bool
+        var origin: String
+        var identity: Int
+    }
+
+    private struct LoadedSources: Sendable {
+        var config: MailboxGrantConfig?
+        var grants: DataList<MailboxGrant>?
+        var catalog: DataList<VendorCatalogEntry>?
+        var connections: DataList<VendorConnection>?
+        var cloud: DataList<CloudWorkspaceMailbox>?
+    }
+
+    /// Changes whenever the source lists may belong to someone or somewhere else.
+    private var sourceScopeKey: String {
+        let canManage = env.session.canAct(.manageEmails)
+        return "\(env.session.user?.id ?? "")|\(env.session.currentOrgID ?? "")|\(canManage)|\(env.session.cloudOperator.allowed && canManage)|\(APIClient.originKey())"
+    }
+
+    private func currentSourceScope() async -> SourceScope {
+        let identity = await env.api.identity
+        let canManage = env.session.canAct(.manageEmails)
+        // An operator route: asked only for an administrator whose session verified a second factor.
+        return SourceScope(userID: env.session.user?.id, orgID: env.session.currentOrgID, canManage: canManage,
+                           operatorAllowed: env.session.cloudOperator.allowed && canManage,
+                           origin: APIClient.originKey(), identity: identity)
+    }
+
+    nonisolated private static func readSources(_ api: APIClient, cloud operatorAllowed: Bool) async -> LoadedSources {
+        async let config: MailboxGrantConfig? = try? api.get("emails/grants/config")
+        async let grantList: DataList<MailboxGrant>? = try? api.get("emails/grants")
+        async let catalogList: DataList<VendorCatalogEntry>? = try? api.get("emails/vendors/catalog")
+        async let connections: DataList<VendorConnection>? = try? api.get("emails/vendors")
+        async let cloud: DataList<CloudWorkspaceMailbox>? = operatorAllowed ? (try? api.get("cloud-link/workspace-mailboxes")) : nil
+        return await LoadedSources(config: config, grants: grantList, catalog: catalogList, connections: connections, cloud: cloud)
+    }
+
+    /// Reads the sources for the member, workspace, access, server and sign-in now; only the newest read for an unchanged one lands.
     private func loadSources() async {
-        async let config: MailboxGrantConfig? = try? env.api.get("emails/grants/config")
-        async let grantList: DataList<MailboxGrant>? = try? env.api.get("emails/grants")
-        async let catalogList: DataList<VendorCatalogEntry>? = try? env.api.get("emails/vendors/catalog")
-        async let connections: DataList<VendorConnection>? = try? env.api.get("emails/vendors")
-        async let cloud: DataList<CloudWorkspaceMailbox>? = try? env.api.get("cloud-link/workspace-mailboxes")
-        let loaded = await (config, grantList, catalogList, connections, cloud)
+        sourcesTicket += 1
+        let ticket = sourcesTicket
+        let scope = await currentSourceScope()
+        guard ticket == sourcesTicket else { return }
+        if let held = sourcesScope, held != scope { clearSources() }
+        let api = env.api
+        let loaded = await WorkspaceContext.$identity.withValue(scope.identity) {
+            await WorkspaceContext.$origin.withValue(scope.origin) {
+                await Self.readSources(api, cloud: scope.operatorAllowed)
+            }
+        }
+        let now = await currentSourceScope()
+        guard ticket == sourcesTicket, now == scope else { return }
         withAnimation(.easeOut(duration: 0.25)) {
-            grantConfig = loaded.0
-            grants = loaded.1?.data ?? []
-            if let entries = loaded.2?.data, !entries.isEmpty { catalog = entries }
-            vendorConnections = loaded.3?.data ?? []
-            cloudMailboxes = loaded.4?.data ?? []
+            sourcesScope = scope
+            grantConfig = loaded.config
+            grants = loaded.grants?.data ?? []
+            if let entries = loaded.catalog?.data, !entries.isEmpty { catalog = entries }
+            vendorConnections = loaded.connections?.data ?? []
+            cloudMailboxes = loaded.cloud?.data ?? []
             sourcesLoaded = true
         }
     }
 
-    private func adopt(_ box: CloudWorkspaceMailbox) async {
-        adopting = box.id
-        defer { adopting = nil }
+    /// Forgets every list read for another member, workspace, access level, server or sign-in.
+    private func clearSources() {
+        sourcesScope = nil
+        grantConfig = nil
+        grants = nil
+        catalog = nil
+        vendorConnections = []
+        cloudMailboxes = []
+        sourcesLoaded = false
+    }
+
+    /// The member, workspace, access or server changed: the old lists, picks and typed vendor keys go, and the lists are read again.
+    private func sourceScopeChanged(leave: Bool) {
+        sourcesTicket += 1
+        clearSources()
+        defer { Task { await loadSources() } }
+        guard leave else { return }
+        grant = nil
+        users = nil
+        vendorConnection = nil
+        vendorMailboxes = nil
+        vendorValues = [:]
+        vendorLabel = ""
+        resetPick()
+        if [.grants, .users, .vendors, .vendorKey, .vendorMailboxes].contains(page) {
+            focused = nil
+            direction = -1
+            withAnimation(Self.push) {
+                route = .undecided
+                page = .provider
+                scroll.scrollTo(edge: .top)
+            }
+        }
+    }
+
+    /// The import on screen started under another member, workspace, server or sign-in: stop showing it here.
+    private func dropForeignJob() {
+        guard job != nil, job?.id != "debug" else { return }
+        job = nil
+        jobScope = nil
+        pollProblem = nil
+        guard page == .running else { return }
+        direction = -1
+        withAnimation(Self.push) {
+            route = .undecided
+            page = .provider
+            scroll.scrollTo(edge: .top)
+        }
+        showError("Your sign-in or workspace changed, so this import's progress isn't shown here. It keeps running where it started.")
+    }
+
+    /// One mailbox through the provider's own sign-in, in the system sheet.
+    private func runOAuth(_ provider: MailboxOAuthProvider, loginHint: String? = nil) async {
+        guard signingIn == nil, !busy else { return }
+        focused = nil
+        errorMessage = nil
+        signingIn = provider
+        defer { signingIn = nil }
         do {
-            let account: EmailAccount = try await env.api.post("cloud-link/workspace-mailboxes/\(box.id)/adopt")
-            cloudMailboxes.removeAll { $0.id == box.id }
-            route = .cloud
+            let account = try await MailboxSignIn.connect(env.api, provider: provider, loginHint: loginHint)
+            oauthProvider = provider
+            route = .oauth
             finishConnect(account)
+        } catch WorkspaceOAuth.Failure.cancelled {
+            return
         } catch {
-            showError(error)
+            let message = MailboxSignIn.message(error, provider: provider)
+            if MailboxSignIn.isUnavailable(error) {
+                withAnimation(.snappy) { oauthRefused[provider] = message }
+            }
+            showError(message)
         }
     }
 
@@ -2377,6 +3111,7 @@ struct MailboxConnectFlow: View {
         guard item.isActive else { return }
         if grant?.id != item.id {
             users = nil
+            grantConnect = nil
             resetPick()
         }
         grant = item
@@ -2385,28 +3120,178 @@ struct MailboxConnectFlow: View {
     }
 
     private func loadUsers() async {
-        guard let grant else { return }
+        guard let grant, let owner = currentOwner else { return }
         listError = nil
         do {
             let list: DataList<GrantDirectoryUser> = try await env.api.get("emails/grants/\(grant.id)/users")
-            withAnimation(.easeOut(duration: 0.25)) { users = list.data }
+            // Another grant, a vendor list, member or workspace owns the screen now.
+            guard currentOwner == owner, route == .grant, self.grant?.id == grant.id else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                users = list.data
+                let choosable = Set(list.data.filter { PickItem($0).selectable }.map(\.id))
+                picked.formIntersection(choosable)
+            }
+        } catch is CancellationError {
+            return
         } catch {
+            guard currentOwner == owner, route == .grant, self.grant?.id == grant.id else { return }
             listError = (error as? APIError)?.errorDescription ?? error.localizedDescription
         }
     }
 
-    private func connectPicked() async {
-        guard let grant, !picked.isEmpty, !busy else { return }
-        busy = true
-        defer { busy = false }
-        let body = GrantConnectBody(userIDs: Array(picked), options: .init(settings: .init(warmup: warmupImported)))
+    /// The grant or vendor import request as the screen stands; picks no longer offered are cleared so the member confirms again.
+    private func sourceRequest(_ owner: WorkspaceOwner) throws -> SourceRequest {
+        guard sourceDomains.covers(pickedSourceDomains, owner: owner, source: sourceDomainTag) else {
+            throw WorkspaceIssue("Still reading the picked mailboxes' domains. Try again in a moment; nothing was sent.")
+        }
+        if let issue = sourceDomains.issue { throw WorkspaceIssue(issue) }
+        let domains = reviewedSourceDomains(owner)
+        let sent = SentDomains(choices: domains.choices, dnsLeft: domains.dnsLeft)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        switch route {
+        case .grant:
+            guard let grant, grant.isActive, let users else { throw WorkspaceIssue("The grant's directory isn't loaded. Nothing was sent.") }
+            guard grantDefaults.loaded, grantDefaults.settings.issue == nil else { throw WorkspaceIssue(grantDefaults.settings.issue ?? "Still reading your import settings.") }
+            let ids = try eligiblePicks(Set(users.filter { PickItem($0).selectable }.map(\.id)))
+            let warmup = grantDefaults.settings.sendable
+            var options = MailboxFileImportOptions(onExisting: "update", settings: warmup)
+            options.apply(domains.choices)
+            guard let data = try? encoder.encode(GrantImportRequest(userIDs: ids, options: options)) else { throw WorkspaceIssue("Nothing was sent.") }
+            return SourceRequest(route: .grant, sourceID: grant.id, path: "emails/grants/\(grant.id)/connect", body: data,
+                                 count: ids.count, warmup: warmup, sent: sent)
+        case .vendor:
+            guard let conn = vendorConnection, let boxes = vendorMailboxes else { throw WorkspaceIssue("The vendor account's mailboxes aren't loaded. Nothing was sent.") }
+            guard importDefaults.loaded, importDefaults.settings.issue == nil else { throw WorkspaceIssue(importDefaults.settings.issue ?? "Still reading your import settings.") }
+            let ids = try eligiblePicks(Set(boxes.filter { PickItem($0, showWorkspace: false).selectable }.map(\.id)))
+            let warmup = importDefaults.settings.sendable
+            let body = MailboxVendorImportBody(mailboxIDs: ids, options: .init(onExisting: vendorExisting, settings: warmup, domains: domains.choices))
+            guard let data = try? encoder.encode(body) else { throw WorkspaceIssue("Nothing was sent.") }
+            return SourceRequest(route: .vendor, sourceID: conn.id, path: "emails/vendors/\(conn.id)/import", body: data,
+                                 count: ids.count, warmup: warmup, sent: sent)
+        default:
+            throw WorkspaceIssue("Nothing was sent.")
+        }
+    }
+
+    /// The picks, all still offered by the list on screen; a pick that left it is cleared and refused, never dropped silently.
+    private func eligiblePicks(_ offered: Set<String>) throws -> [String] {
+        let ids = picked.filter(offered.contains).sorted()
+        let gone = picked.count - ids.count
+        if gone > 0 {
+            picked.formIntersection(offered)
+            throw WorkspaceIssue("\(mailboxes(gone)) you picked \(gone == 1 ? "isn't" : "aren't") available to add any more, so \(gone == 1 ? "it was" : "they were") cleared. Review the picks; nothing was sent.")
+        }
+        guard !ids.isEmpty else { throw WorkspaceIssue("Pick at least one mailbox. Nothing was sent.") }
+        if let limit = MailboxImportLimits.selectionIssue(ids.count) { throw WorkspaceIssue(limit) }
+        return ids
+    }
+
+    /// Freezes what the grant or vendor confirmation shows, for this member, workspace, server and sign-in.
+    private func reviewSourceImport() async {
+        guard !busy, let owner = currentOwner else { return }
+        guard env.session.canAct(.manageEmails) else {
+            showError("Adding mailboxes needs the Manage mailboxes permission in this workspace.")
+            return
+        }
+        let identity = await env.api.identity
+        guard currentOwner == owner, page == .users || page == .vendorMailboxes else { return }
         do {
-            let started: MailboxImportJob = try await env.api.post("emails/grants/\(grant.id)/connect", body: body, idempotent: true)
-            startedImport(started)
-        } catch let error as APIError where error.code == "reauth_required" {
-            showReauth = true
+            let request = try sourceRequest(owner)
+            let summary = request.route == .grant ? grantImportSummary : vendorImportSummary
+            sourceReview = SourceReview(request: request, owner: owner, origin: APIClient.originKey(), identity: identity, summary: summary)
+            if request.route == .grant { confirmingGrantConnect = true } else { confirmingVendorImport = true }
         } catch {
             showError(error)
+        }
+    }
+
+    /// Sends the reviewed import only while the screen, member, workspace, server, sign-in and role still make exactly it.
+    private func submitReviewed(_ review: SourceReview) async {
+        guard !busy else { return }
+        sourceReview = nil
+        guard env.session.canAct(.manageEmails) else {
+            showError("Adding mailboxes needs the Manage mailboxes permission in this workspace. Nothing was sent.")
+            return
+        }
+        let identity = await env.api.identity
+        guard currentOwner == review.owner, APIClient.originKey() == review.origin, identity == review.identity else {
+            showError("Your sign-in, server or workspace changed since you reviewed this, so nothing was sent. Review it again here.")
+            return
+        }
+        let now: SourceRequest
+        do {
+            now = try sourceRequest(review.owner)
+        } catch {
+            showError(error)
+            return
+        }
+        guard now == review.request else {
+            showError("The picks, their domain choices or the import settings changed since you reviewed them, so nothing was sent. Review and confirm again.")
+            return
+        }
+        switch review.request.route {
+        case .grant: await connectReviewed(review)
+        case .vendor: await importReviewed(review)
+        default: return
+        }
+    }
+
+    /// Builds the grant connect from the reviewed bytes; an unchanged retry of an unsettled one keeps its key.
+    private func connectReviewed(_ review: SourceReview) async {
+        let request = review.request
+        pendingSentDomains = request.sent
+        if let pending = grantConnect, pending.grantID == request.sourceID, pending.owner == review.owner,
+           pending.identity == review.identity, pending.origin == review.origin, pending.request.body == request.body {
+            await sendGrantConnect()
+            return
+        }
+        grantConnect = GrantConnectIntent(grantID: request.sourceID, owner: review.owner, origin: review.origin, identity: review.identity,
+                                          request: MailboxImportIntent(path: request.path, owner: review.owner, body: request.body, key: UUID().uuidString))
+        await sendGrantConnect()
+    }
+
+    /// Sends the confirmed connect, unchanged, for the member, workspace and grant it was confirmed in.
+    private func sendGrantConnect() async {
+        guard let intent = grantConnect, !busy else { return }
+        // Checked again before every send, including the one after a fresh sign-in.
+        let identity = await env.api.identity
+        guard grantConnect == intent, !busy else { return }
+        guard env.session.user?.id == intent.owner.userID, env.session.currentOrgID == intent.owner.orgID,
+              grant?.id == intent.grantID, env.session.canAct(.manageEmails),
+              APIClient.originKey() == intent.origin, identity == intent.identity else {
+            grantConnect = nil
+            showError(RequestScopeError.workspaceChanged.localizedDescription)
+            return
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            // The shared import intent carries the same bytes and key, and refuses a key past its lifetime.
+            let started = try await intent.request.send(env.api)
+            guard grantConnect?.request.key == intent.request.key else { return }
+            grantConnect = nil
+            picked = []
+            sentDomains = pendingSentDomains
+            startedImport(started, scope: .init(owner: intent.owner, origin: intent.origin, identity: intent.identity))
+            if let note = await grantDefaults.remember(env) { showError(note) }
+        } catch let error as APIError where error.code == "reauth_required" {
+            // Refused before it ran; after the sign-in the same request goes again.
+            showReauth = true
+        } catch is CancellationError {
+            return
+        } catch {
+            if MailboxImportIntent.outcomeLost(error) {
+                // Asking again can't settle it, so only a new review and confirmation starts another.
+                if grantConnect?.request.key == intent.request.key { grantConnect = nil }
+                showError(MailboxImportIntent.Lost().localizedDescription)
+            } else if MailboxImportIntent.unsettled(error) {
+                // It may have started: the same request under the same key settles it rather than starting another.
+                showError("Warmbly couldn't confirm the connect started. Check the mailbox list or Imports before trying again; trying again unchanged won't connect anything twice.")
+            } else {
+                if grantConnect?.request.key == intent.request.key { grantConnect = nil }
+                showError(error)
+            }
         }
     }
 
@@ -2464,24 +3349,124 @@ struct MailboxConnectFlow: View {
     }
 
     private func loadVendorMailboxes() async {
-        guard let conn = vendorConnection else { return }
+        guard let conn = vendorConnection, let owner = currentOwner else { return }
         listError = nil
         do {
             let list: DataList<VendorMailbox> = try await env.api.get("emails/vendors/\(conn.id)/mailboxes")
-            withAnimation(.easeOut(duration: 0.25)) { vendorMailboxes = list.data }
+            // A switch, another member or another account since the request started owns the screen now.
+            guard currentOwner == owner, route == .vendor, vendorConnection?.id == conn.id else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                vendorMailboxes = list.data
+                let choosable = Set(list.data.filter { PickItem($0, showWorkspace: false).selectable }.map(\.id))
+                picked.formIntersection(choosable)
+            }
+        } catch is CancellationError {
+            return
         } catch {
+            guard currentOwner == owner, route == .vendor, vendorConnection?.id == conn.id else { return }
             listError = (error as? APIError)?.errorDescription ?? error.localizedDescription
         }
     }
 
-    private func importVendorMailboxes() async {
-        guard let conn = vendorConnection, !picked.isEmpty, !busy else { return }
+    /// Sends the reviewed vendor import's bytes for the member and workspace that confirmed them; an unchanged retry keeps its key.
+    private func importReviewed(_ review: SourceReview) async {
+        let request = review.request
+        let ids = Set(picked)
+        let settings = request.warmup
+        let domains = request.sent
+        let intent: MailboxImportIntent
+        if let pending = vendorImport, pending.path == request.path, pending.owner == review.owner, pending.body == request.body {
+            intent = pending
+        } else {
+            intent = MailboxImportIntent(path: request.path, owner: review.owner, body: request.body, key: UUID().uuidString)
+        }
+        vendorImport = intent
         busy = true
         defer { busy = false }
-        let body = VendorImportBody(mailboxIDs: Array(picked), options: .init(settings: .init(warmup: warmupImported)))
         do {
-            let started: MailboxImportJob = try await env.api.post("emails/vendors/\(conn.id)/import", body: body, idempotent: true)
-            startedImport(started)
+            let started = try await intent.send(env.api)
+            guard vendorImport?.key == intent.key else { return }
+            vendorImport = nil
+            picked.subtract(ids)
+            sentDomains = domains
+            startedImport(started, scope: .init(owner: review.owner, origin: review.origin, identity: review.identity))
+            if let note = await importDefaults.remember(env, sent: settings) { showError(note) }
+        } catch is CancellationError {
+            return
+        } catch {
+            if MailboxImportIntent.outcomeLost(error) {
+                if vendorImport?.key == intent.key { vendorImport = nil }
+                showError(MailboxImportIntent.Lost().localizedDescription)
+            } else if MailboxImportIntent.unsettled(error) {
+                showError(MailboxImportIntent.Unsettled().localizedDescription)
+            } else {
+                if vendorImport?.key == intent.key { vendorImport = nil }
+                showError(error)
+            }
+        }
+    }
+
+    // MARK: - Linking a vendor workspace
+
+    /// An approval closed with no trusted return, held only until the member answers.
+    struct UnconfirmedLink: Identifiable, Equatable {
+        let link: GraphKitLink.Link
+        let approval: GraphKitLink.Approval
+        var id: String { link.sessionID }
+    }
+
+    /// Opens the confirmation with the setting the link will actually land with. With no account it links a new one; agency accounts are never relinked here.
+    private func presentLink(_ entry: VendorCatalogEntry, relinking: VendorConnection? = nil) {
+        let target = relinking.flatMap { $0.isLinked && $0.agencyConnectionID == nil ? $0 : nil }
+        linkRelinking = target
+        linkAutoAdd = target.map { $0.autoAdd ?? false } ?? true
+        confirmingLink = entry
+    }
+
+    private func linkVendor(autoAdd: Bool, current: Bool?, relinking: VendorConnection?) async {
+        guard !linking else { return }
+        errorMessage = nil
+        linking = true
+        defer { linking = false }
+        do {
+            let approval = try await GraphKitLink.start(env, autoAdd: autoAdd, current: current, relinking: relinking)
+            switch try await GraphKitLink.approve(approval) {
+            case let .returned(link):
+                await finishLink(link, approval)
+            case let .closed(link):
+                unconfirmedLink = UnconfirmedLink(link: link, approval: approval)
+            }
+        } catch GraphKitLink.Failure.cancelled {
+            return
+        } catch {
+            showError(error)
+        }
+    }
+
+    /// Records the linked workspace, applies the auto-add choice, and opens its mailboxes.
+    private func finishLink(_ link: GraphKitLink.Link, _ approval: GraphKitLink.Approval) async {
+        linking = true
+        defer { linking = false }
+        do {
+            var conn = try await GraphKitLink.complete(link, for: approval, env: env)
+            do {
+                conn = try await GraphKitLink.applyAutoAdd(to: conn, for: approval, env: env)
+                if let note = GraphKitLink.autoAddNote(conn, for: approval) { showError(note) }
+            } catch GraphKitLink.Failure.workspaceChanged {
+                return
+            } catch {
+                // The link stands; the vendor account it opens shows the real setting and can change it.
+                showError(GraphKitLink.autoAddFailure(approval.autoAdd, actual: conn.autoAdd, error: error) + " Change it on the vendor account.")
+            }
+            guard await GraphKitLink.isBound(approval, env) else { return }
+            vendorConnections = [conn] + vendorConnections.filter { $0.id != conn.id }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            openVendorConnection(conn)
+        } catch GraphKitLink.Failure.workspaceChanged {
+            // Started in another workspace or sign-in; nothing of it lands on this screen.
+            return
+        } catch let error as APIError where error.code == "mailbox_vendor_graphkit_not_linked" {
+            showError("GraphKit hasn't linked that workspace, so nothing was added. Link it again and approve Warmbly.")
         } catch {
             showError(error)
         }
@@ -2491,8 +3476,14 @@ struct MailboxConnectFlow: View {
         guard case let .success(url) = result else { return }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else {
-            showError("That file couldn't be read.")
+        // The server takes up to 10 MB; a larger file is refused before any of it is read.
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size <= Self.importMaxBytes else {
+            showError("That file is larger than 10 MB. Split it, or export only the mailbox columns.")
+            return
+        }
+        guard let data = try? Data(contentsOf: url), data.count <= Self.importMaxBytes else {
+            showError("That file couldn't be read, or is larger than 10 MB.")
             return
         }
         let ext = url.pathExtension.lowercased()
@@ -2500,86 +3491,234 @@ struct MailboxConnectFlow: View {
             ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             : (ext == "csv" ? "text/csv" : "text/plain")
         withAnimation(.snappy) {
-            file = APIClient.UploadFile(field: "file", filename: url.lastPathComponent, mimeType: mime, data: data)
+            fileDraft.setFile(APIClient.UploadFile(field: "file", filename: url.lastPathComponent, mimeType: mime, data: data))
             errorMessage = nil
         }
     }
 
-    private func importFields(_ options: FileImportOptions, mapping: [String: String]?) -> [String: String] {
-        var fields: [String: String] = [:]
-        if file == nil { fields["text"] = pasted }
-        if let mapping, !mapping.isEmpty, let json = try? JSONEncoder().encode(mapping) {
-            fields["mapping"] = String(decoding: json, as: UTF8.self)
-        }
-        if let json = try? JSONEncoder().encode(options) {
-            fields["options"] = String(decoding: json, as: UTF8.self)
-        }
-        return fields
+    /// Who a file import belongs to; a change here drops the file, the list and the shared password.
+    private var fileOwnerKey: String {
+        "\(env.session.user?.id ?? "")|\(env.session.currentOrgID ?? "")|\(env.session.canAct(.manageEmails))|\(APIClient.originKey())"
     }
 
-    private func runPreview() async {
+    private var currentOwner: WorkspaceOwner? {
+        guard let user = env.session.user?.id, let org = env.session.currentOrgID else { return nil }
+        return WorkspaceOwner(userID: user, orgID: org)
+    }
+
+    /// Binds the draft to the member, workspace, access, server and sign-in now; returns false when it dropped one.
+    private func bindFileDraft() async -> Bool {
+        let identity = await env.api.identity
+        let dropped = fileDraft.bind(currentOwner, canImport: env.session.canAct(.manageEmails), origin: APIClient.originKey(), identity: identity)
+        guard dropped else { return true }
+        fileReview = nil
+        guard route == .file, page == .fileSource || page == .fileReview else { return false }
+        editingColumns = false
+        confirmingFileImport = false
+        confirmingUnknownRetry = false
         focused = nil
-        busy = true
-        defer { busy = false }
-        do {
-            let result: MailboxImportPreview = try await env.api.postMultipart(
-                "emails/imports/preview", fields: importFields(FileImportOptions(), mapping: nil), file: file
-            )
-            preview = result
-            sharedPassword = ""
+        direction = -1
+        withAnimation(Self.push) {
+            route = .undecided
+            page = .provider
+            scroll.scrollTo(edge: .top)
+        }
+        showError("Your workspace or access changed, so the list was cleared.")
+        return false
+    }
+
+    /// Reads the list for the review, unless the review already answers these inputs.
+    private func previewFileImport() async {
+        if fileDraft.isFresh {
             goTo(.fileReview)
-        } catch {
-            showError(error)
+            return
         }
-    }
-
-    /// Re-reads the list with the shared password so the counts are honest.
-    private func refreshPreviewForSharedPassword() async {
-        guard page == .fileReview, let current = preview, !current.mapsPassword, !sharedPassword.isEmpty else { return }
-        try? await Task.sleep(for: .milliseconds(600))
-        guard !Task.isCancelled else { return }
-        let options = FileImportOptions(hasHeader: current.hasHeader, sharedPassword: sharedPassword)
-        if let fresh: MailboxImportPreview = try? await env.api.postMultipart(
-            "emails/imports/preview", fields: importFields(options, mapping: current.mapping), file: file
-        ) {
-            withAnimation(.snappy) { preview = fresh }
-        }
-    }
-
-    private func startFileImport() async {
-        guard let current = preview, !busy else { return }
         focused = nil
         busy = true
         defer { busy = false }
-        let options = FileImportOptions(
-            hasHeader: current.hasHeader,
-            sharedPassword: sharedPassword.isEmpty ? nil : sharedPassword,
-            onExisting: "update",
-            saveMapping: true,
-            settings: .init(warmup: warmupImported)
-        )
+        await fileDraft.runPreview(env.api, owner: currentOwner)
+        if let error = fileDraft.previewError {
+            showError(error)
+        } else if fileDraft.preview != nil {
+            showAllDomains = false
+            goTo(.fileReview)
+        }
+    }
+
+    /// Re-reads the list after a column, header or shared password change, once typing settles.
+    private func refreshFilePreview() async {
+        guard page == .fileReview, fileDraft.hasInput, !fileDraft.isFresh, !fileDraft.sending else { return }
+        if fileDraft.preview != nil {
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+        }
+        await fileDraft.runPreview(env.api, owner: currentOwner)
+    }
+
+    /// The file import the screen would start now, with its domain choices, or why it can't start.
+    private func fileSubmission(_ owner: WorkspaceOwner) throws -> (MailboxFileImportDraft.Submission, MailboxImportDomainChoices, Int) {
+        guard env.session.canAct(.manageEmails), owner == fileDraft.owner else { throw WorkspaceIssue("You can't import mailboxes in this workspace.") }
+        if !fileDraft.emailColumnRisky, let issue = fileDomains.issue { throw WorkspaceIssue(issue) }
+        // Domain choices travel only for exactly the reviewed preview; a risky email column carries none.
+        guard let reviewed = reviewedFileDomains else { throw WorkspaceIssue("The list changed since you reviewed it. Check it again before importing.") }
+        fileDraft.domainChoices = reviewed
+        guard importDefaults.settings.issue == nil, fileDraft.blocker == nil,
+              let submission = fileDraft.submission(owner: owner, warmup: importDefaults.settings.sendable) else {
+            throw WorkspaceIssue("The list changed since you reviewed it. Check it again before importing.")
+        }
+        return (submission, reviewed, fileDraft.emailColumnRisky ? 0 : fileDomains.dnsFollowUps)
+    }
+
+    /// Freezes what the file confirmation shows, for this preview, member, workspace, server and sign-in.
+    private func reviewFileImport() async {
+        guard !busy, !fileDraft.sending, let owner = currentOwner else { return }
+        guard await bindFileDraft() else { return }
+        let identity = await env.api.identity
+        guard currentOwner == owner, page == .fileReview, fileDraft.scope?.identity == identity else { return }
         do {
-            let started: MailboxImportJob = try await env.api.postMultipart(
-                "emails/imports", fields: importFields(options, mapping: current.mapping), file: file
-            )
-            startedImport(started)
+            let (submission, choices, dnsLeft) = try fileSubmission(owner)
+            fileReview = FileReview(key: submission.key, fields: submission.fields, choices: choices, dnsLeft: dnsLeft, owner: owner,
+                                    origin: APIClient.originKey(), identity: identity, summary: fileImportSummary)
+            confirmingFileImport = true
         } catch {
             showError(error)
         }
     }
 
+    /// Starts exactly the reviewed import, once. A lost answer is never sent again on its own.
+    private func startFileImport(_ review: FileReview) async {
+        guard !busy, !fileDraft.sending else { return }
+        _ = await bindFileDraft()
+        let identity = await env.api.identity
+        guard let owner = currentOwner, owner == review.owner, APIClient.originKey() == review.origin, identity == review.identity,
+              fileDraft.scope == .init(owner: review.owner, origin: review.origin, identity: review.identity) else {
+            fileReview = nil
+            showError("Your sign-in, server or workspace changed since you reviewed this, so nothing was sent. Review it again here.")
+            return
+        }
+        let submission: MailboxFileImportDraft.Submission
+        do {
+            let built = try fileSubmission(owner)
+            submission = built.0
+            // The preview, columns, password, choices or settings changed after the confirmation was shown.
+            guard submission.key == review.key, submission.fields == review.fields, built.1 == review.choices,
+                  submission.origin == review.origin, submission.identity == review.identity else {
+                fileReview = nil
+                showError("The list or its choices changed since you reviewed them, so nothing was sent. Review and confirm again.")
+                return
+            }
+        } catch {
+            showError(error)
+            return
+        }
+        let reviewed = review.choices
+        let fileDNSLeft = review.dnsLeft
+        focused = nil
+        busy = true
+        defer { busy = false }
+        do {
+            let started = try await fileDraft.send(submission, api: env.api)
+            let scope = MailboxFileImportDraft.Scope(owner: submission.owner, origin: submission.origin, identity: submission.identity)
+            guard fileDraft.scope == scope, currentOwner == submission.owner else { return }
+            sentDomains = SentDomains(choices: reviewed, dnsLeft: fileDNSLeft)
+            fileReview = nil
+            fileDraft.discard()
+            fileDomains.reset()
+            fileDomainsKey = nil
+            startedImport(started, scope: scope)
+            if let note = await importDefaults.remember(env, sent: submission.warmup) { showError(note) }
+        } catch {
+            guard currentOwner == submission.owner else { return }
+            if fileDraft.outcomeUnknown {
+                // The review it answered is spent; a second start needs the member's explicit choice.
+                fileReview = nil
+                showError("Warmbly couldn't confirm the import started. Check Imports before starting it again.")
+            } else {
+                showError(error)
+            }
+        }
+    }
+
+    /// Follows a running import. A refusal or repeated failure stops and says so instead of polling on.
     private func pollJob() async {
         guard let id = job?.id, id != "debug" else { return }
+        guard let scope = jobScope else { return }
+        pollProblem = nil
+        var failures = 0
         while !Task.isCancelled, job?.isRunning == true {
-            try? await Task.sleep(for: .seconds(2.5))
-            guard !Task.isCancelled else { return }
-            if let fresh: MailboxImportJob = try? await env.api.get("emails/imports/\(id)") {
+            try? await Task.sleep(for: .seconds(failures == 0 ? 2.5 : min(30, 2.5 * Double(1 << failures))))
+            guard !Task.isCancelled, job?.id == id, jobScope == scope else { return }
+            guard await jobScopeHolds(scope) else {
+                dropForeignJob()
+                return
+            }
+            let api = env.api
+            do {
+                let fresh: MailboxImportJob = try await WorkspaceContext.$identity.withValue(scope.identity) {
+                    try await WorkspaceContext.$origin.withValue(scope.origin) {
+                        try await WorkspaceContext.$owner.withValue(scope.owner) {
+                            try await api.get("emails/imports/\(id)")
+                        }
+                    }
+                }
+                guard job?.id == id, jobScope == scope else { return }
+                guard await jobScopeHolds(scope) else {
+                    if job?.id == id, jobScope == scope { dropForeignJob() }
+                    return
+                }
+                guard job?.id == id, jobScope == scope else { return }
+                // Only the job this page follows; any other answer is not this import's progress.
+                guard fresh.id == id else {
+                    failures += 1
+                    if failures >= 5 {
+                        pollProblem = "Warmbly couldn't check on the import. It keeps running on the server; check again or open Imports."
+                        return
+                    }
+                    continue
+                }
+                failures = 0
                 withAnimation(.snappy) { job = fresh }
                 if !fresh.isRunning {
                     onImported?()
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                 }
+            } catch {
+                if Task.isCancelled || error is CancellationError { return }
+                if error is RequestScopeError {
+                    if job?.id == id, jobScope == scope { dropForeignJob() }
+                    return
+                }
+                if let problem = Self.pollRefusal(error) {
+                    pollProblem = problem
+                    return
+                }
+                failures += 1
+                if failures >= 5 {
+                    pollProblem = "Warmbly couldn't check on the import. It keeps running on the server; check again or open Imports."
+                    return
+                }
             }
+        }
+    }
+
+    /// The member, workspace, server and sign-in that started the job are still the current ones.
+    private func jobScopeHolds(_ scope: MailboxFileImportDraft.Scope) async -> Bool {
+        let identity = await env.api.identity
+        return currentOwner == scope.owner && APIClient.originKey() == scope.origin && identity == scope.identity
+    }
+
+    /// A definite refusal ends polling; anything else is retried with a growing pause.
+    private static func pollRefusal(_ error: Error) -> String? {
+        guard let error = error as? APIError else { return nil }
+        switch error {
+        case .unauthorized:
+            return "Your session ended, so the import's progress can't be shown. It keeps running on the server."
+        case let .server(status, _) where status == 403:
+            return "You no longer have access to this import. It keeps running on the server."
+        case let .server(status, _) where status == 404:
+            return "This import isn't in the current workspace."
+        default:
+            return nil
         }
     }
 
@@ -2698,8 +3837,7 @@ struct MailboxConnectFlow: View {
         case "file": route = .file; page = .fileSource
         case "filereview":
             route = .file
-            pasted = "alex@acme.io, pass"
-            preview = MailboxImportPreview(
+            fileDraft.debugLoad("alex@acme.io, pass", preview: MailboxImportPreview(
                 format: "csv", hasHeader: true, vendor: .init(id: "zapmail", label: "Zapmail"),
                 mapping: ["0": "email", "1": "app_password"],
                 summary: .init(total: 14, ready: 11, needsSignin: 2, invalid: 1, existing: 0, duplicate: 0),
@@ -2709,7 +3847,7 @@ struct MailboxConnectFlow: View {
                     .init(domain: "acme-mail.com", mailHost: "zoho", label: "Zoho Mail", rows: 3, passwordAuth: "app_password", appPasswordURL: "https://accounts.zoho.com"),
                 ],
                 issues: [.init(cause: "bad_email", title: "Not an email address", fix: "Row 7 has no valid address in the email column.", count: 1)]
-            )
+            ))
             page = .fileReview
         case "users", "running":
             route = .grant
@@ -2792,6 +3930,8 @@ private struct KnownHost: Equatable {
     var appPasswordURL: String?
     /// Why this flow cannot connect the address, when it can't.
     var refusal: String?
+    /// The provider sign-in that connects the address instead.
+    var oauth: MailboxOAuthProvider? = nil
 
     static let gmail = KnownHost(
         label: "Gmail", mark: .google, smtpHost: "smtp.gmail.com", smtpPort: 587, imapHost: "imap.gmail.com",
@@ -2832,7 +3972,7 @@ private struct KnownHost: Equatable {
             return KnownHost(label: "GMX", mark: .asset("Host-gmx"), smtpHost: "mail.gmx.\(tld)", smtpPort: 587, imapHost: "imap.gmx.\(tld)")
         case "outlook", "hotmail", "live", "msn":
             return KnownHost(label: "Outlook.com", mark: .microsoft, smtpHost: "", smtpPort: 0, imapHost: "",
-                             refusal: "Outlook.com only signs in with Microsoft, which this app doesn't offer. Connect it from the dashboard.")
+                             refusal: "Outlook.com connects with Microsoft sign-in, not a password.", oauth: .outlook)
         default:
             return nil
         }
@@ -2848,4 +3988,25 @@ private extension View {
                     .strokeBorder(WTheme.hairlineStrong, lineWidth: 1)
             )
     }
+}
+
+/// `POST /emails/grants/:id/connect` with the full import settings the server accepts.
+private struct GrantImportRequest: Encodable {
+    var userIDs: [String]
+    var options: MailboxFileImportOptions
+
+    enum CodingKeys: String, CodingKey {
+        case userIDs = "user_ids"
+        case options
+    }
+}
+
+/// A confirmed grant connect: who confirmed it where and under which sign-in, for which grant, and its exact bytes and key.
+private struct GrantConnectIntent: Equatable {
+    let grantID: String
+    let owner: WorkspaceOwner
+    let origin: String
+    let identity: Int
+    /// Kept across retries and sign-ins, so every resend shares one first-dispatch clock.
+    let request: MailboxImportIntent
 }

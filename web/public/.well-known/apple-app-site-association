@@ -1,5 +1,83 @@
 {
+  "applinks": {
+    "details": [
+      {
+        "appIDs": [
+          "P729W6X33F.com.warmbly.app"
+        ],
+        "components": [
+          {
+            "/": "/oauth/authorize",
+            "?": {
+              "client_id": "?*"
+            },
+            "comment": "App consent review"
+          },
+          {
+            "/": "/cli",
+            "?": {
+              "code": "?*"
+            },
+            "comment": "CLI sign-in review"
+          },
+          {
+            "/": "/slack/link",
+            "?": {
+              "code": "?*"
+            },
+            "comment": "Link Slack"
+          },
+          {
+            "/": "/app/slack/link",
+            "?": {
+              "code": "?*"
+            },
+            "comment": "Link Slack (older button)"
+          },
+          {
+            "/": "/app",
+            "?": {
+              "agent_session": "?*"
+            },
+            "comment": "Open a Remie conversation from Slack"
+          },
+          {
+            "/": "/app/integrations/apps/?*",
+            "comment": "Shared community app"
+          },
+          {
+            "/": "/invite",
+            "?": {
+              "token": "?*"
+            },
+            "comment": "Workspace invitation"
+          },
+          {
+            "/": "/auth/login",
+            "?": {
+              "invite": "?*"
+            },
+            "comment": "Invitation sign-in"
+          },
+          {
+            "/": "/auth/register",
+            "?": {
+              "invite": "?*"
+            },
+            "comment": "Invitation signup"
+          },
+          {
+            "/": "/auth/reset-password/confirm",
+            "#": "session=*",
+            "comment": "Password reset"
+          }
+        ]
+      }
+    ]
+  },
   "webcredentials": {
-    "apps": ["P729W6X33F.com.warmbly.app"]
+    "apps": [
+      "P729W6X33F.com.warmbly.app"
+    ]
   }
 }

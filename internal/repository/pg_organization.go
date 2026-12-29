@@ -21,6 +21,7 @@ type OrganizationRepository interface {
 	SeedTesterWorkspace(ctx context.Context, orgID, adminID uuid.UUID, ip, userAgent string) (*models.TesterSampleData, error)
 	// Organization CRUD
 	Create(ctx context.Context, org *models.Organization) error
+	CreateReferred(ctx context.Context, org *models.Organization, clickID string) error
 	GetByID(ctx context.Context, id uuid.UUID) (*models.Organization, error)
 	GetBySlug(ctx context.Context, slug string) (*models.Organization, error)
 	Update(ctx context.Context, orgID uuid.UUID, patch *models.UpdateOrganizationRequest) (*models.Organization, error)
@@ -151,14 +152,29 @@ func NewOrganizationRepository(db *pgxpool.Pool) OrganizationRepository {
 
 // Create creates a new organization
 func (r *organizationRepository) Create(ctx context.Context, org *models.Organization) error {
+	return r.CreateReferred(ctx, org, "")
+}
+
+func (r *organizationRepository) CreateReferred(ctx context.Context, org *models.Organization, clickID string) error {
 	query := `
 		INSERT INTO organizations (id, name, slug, owner_user_id, created_at, updated_at, timezone)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 	`
 	now := time.Now()
-	if _, err := r.db.Exec(ctx, query,
-		org.ID, org.Name, org.Slug, org.OwnerUserID, now, now, org.Timezone,
-	); err != nil {
+	args := []any{org.ID, org.Name, org.Slug, org.OwnerUserID, now, now, org.Timezone}
+	// Commit the referral with the workspace so a disconnected signup still leaves a retryable lead.
+	if clickID != "" {
+		query = "WITH created AS (" + query + " RETURNING id, owner_user_id) "
+		if strings.HasPrefix(clickID, "clk_") {
+			query += `INSERT INTO organization_tolt_referrals (organization_id, signup_user_id, click_id)
+				SELECT id, owner_user_id, $8 FROM created`
+		} else {
+			query += `INSERT INTO organization_dub_clicks (organization_id, dub_click_id)
+				SELECT id, $8 FROM created`
+		}
+		args = append(args, clickID)
+	}
+	if _, err := r.db.Exec(ctx, query, args...); err != nil {
 		return err
 	}
 
@@ -174,7 +190,7 @@ const organizationFields = `id, name, slug, avatar_url, owner_user_id, created_a
 		       deletion_scheduled_at, deletion_scheduled_for,
 		       presence_show_online, presence_show_activity,
 		       product_description, icp_notes, voice_profile, inbox_agent_enabled,
-		       assistant_shared_history, timezone, category, ai_language, inbox_agent_all_replies`
+		       assistant_shared_history, timezone, category, ai_language, inbox_agent_all_replies, inbox_reply_rules, inbox_reply_authorized_by`
 
 // GetByID retrieves an organization by ID
 func (r *organizationRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Organization, error) {
@@ -197,7 +213,7 @@ func (r *organizationRepository) GetBySlug(ctx context.Context, slug string) (*m
 func (r *organizationRepository) scanOrganization(ctx context.Context, query string, args ...interface{}) (*models.Organization, error) {
 	row := r.db.QueryRow(ctx, query, args...)
 	var org models.Organization
-	err := row.Scan(&org.ID, &org.Name, &org.Slug, &org.AvatarURL, &org.OwnerUserID, &org.CreatedAt, &org.UpdatedAt, &org.DeletionScheduledAt, &org.DeletionScheduledFor, &org.PresenceShowOnline, &org.PresenceShowActivity, &org.ProductDescription, &org.ICPNotes, &org.VoiceProfile, &org.InboxAgentEnabled, &org.AssistantSharedHistory, &org.Timezone, &org.Category, &org.AILanguage, &org.InboxAgentAllReplies)
+	err := row.Scan(&org.ID, &org.Name, &org.Slug, &org.AvatarURL, &org.OwnerUserID, &org.CreatedAt, &org.UpdatedAt, &org.DeletionScheduledAt, &org.DeletionScheduledFor, &org.PresenceShowOnline, &org.PresenceShowActivity, &org.ProductDescription, &org.ICPNotes, &org.VoiceProfile, &org.InboxAgentEnabled, &org.AssistantSharedHistory, &org.Timezone, &org.Category, &org.AILanguage, &org.InboxAgentAllReplies, &org.InboxReplyRules, &org.InboxReplyAuthorizedBy)
 	if err == pgx.ErrNoRows {
 		return nil, nil
 	}
@@ -219,11 +235,14 @@ func (r *organizationRepository) Update(ctx context.Context, orgID uuid.UUID, pa
 		    inbox_agent_enabled = COALESCE($9, inbox_agent_enabled),
 		    assistant_shared_history = COALESCE($10, assistant_shared_history),
 		    timezone = COALESCE($11, timezone), ai_language = COALESCE($12, ai_language),
-		    inbox_agent_all_replies = COALESCE($13, inbox_agent_all_replies), updated_at = NOW()
+		    inbox_agent_all_replies = COALESCE($13, inbox_agent_all_replies),
+            inbox_reply_rules = CASE WHEN $9 IS FALSE THEN '{}'::jsonb ELSE COALESCE($14::jsonb, inbox_reply_rules) END,
+            inbox_reply_authorized_by = CASE WHEN $9 IS FALSE THEN NULL
+                WHEN $14::jsonb IS NULL THEN inbox_reply_authorized_by ELSE $15::uuid END, updated_at = NOW()
 		WHERE id = $1 RETURNING ` + organizationFields
 	return r.scanOrganization(ctx, query, orgID, patch.Name, patch.Slug, patch.PresenceShowOnline,
 		patch.PresenceShowActivity, patch.ProductDescription, patch.ICPNotes, patch.VoiceProfile,
-		patch.InboxAgentEnabled, patch.AssistantSharedHistory, patch.Timezone, patch.AILanguage, patch.InboxAgentAllReplies)
+		patch.InboxAgentEnabled, patch.AssistantSharedHistory, patch.Timezone, patch.AILanguage, patch.InboxAgentAllReplies, patch.InboxReplyRules, patch.InboxReplyAuthorizedBy)
 }
 
 // UpdateAvatar sets (or clears) the organization's avatar URL.

@@ -142,6 +142,7 @@ func (s *Service) createOwner(ctx context.Context, address string) error {
 	if err := s.adminRepo.GrantBootstrapAdmin(ctx, u.ID, uint32(models.AllAdminPermissions)); err != nil {
 		return fmt.Errorf("bootstrap: granting admin: %w", err)
 	}
+	_ = s.userSvc.ForgetUser(ctx, u.ID)
 
 	log.Printf("Bootstrap: created owner %s with full admin permissions and organization %q.", parsed.Address, orgName)
 	return nil
@@ -341,6 +342,7 @@ func (s *Service) Claim(ctx context.Context, token, address, password, firstName
 		errs.CaptureException(err)
 		return nil, errx.InternalError()
 	}
+	_ = s.userSvc.ForgetUser(ctx, u.ID)
 
 	log.Printf("Setup: %s claimed this instance and is now its owner and platform admin.", parsed.Address)
 	return u, nil

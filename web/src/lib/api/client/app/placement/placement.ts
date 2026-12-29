@@ -173,6 +173,7 @@ export async function getPlacementBatch(id: string): Promise<PlacementBatchDetai
 export async function listPlacementBatchSenders(
     id: string,
     opts: { cursor: string | null; limit: number; sort?: PlacementBatchSenderSort; status?: PlacementBatchSenderStatus | ""; q?: string },
+    signal?: AbortSignal,
 ): Promise<PlacementBatchSenderList> {
     const params = new URLSearchParams();
     params.set("limit", String(opts.limit));
@@ -184,6 +185,7 @@ export async function listPlacementBatchSenders(
         method: "GET",
         url: `/placement/batches/${id}/senders?${params.toString()}`,
         authorization: true,
+        signal,
     });
 }
 

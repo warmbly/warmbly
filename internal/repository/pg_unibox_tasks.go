@@ -197,11 +197,10 @@ func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID
 	}
 	defer tx.Rollback(ctx)
 
-	const selected = `
+	selected := `
 		FROM unibox_emails
 		WHERE email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
-		  AND (id = ANY($2::uuid[]) OR (thread_id <> '' AND thread_id = ANY($3::text[]))
-		    OR (thread_id = '' AND id::text = ANY($3::text[])))`
+		  AND (id = ANY($2::uuid[]) OR ` + conversationKeySQL("unibox_emails", "$3::text[]") + `)`
 	if err := lockUniboxThreads(ctx, tx, "SELECT $1::uuid, thread_id "+selected, orgID, move.EmailIDs, move.ThreadIDs); err != nil {
 		return nil, err
 	}

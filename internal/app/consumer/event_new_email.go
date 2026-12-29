@@ -700,12 +700,17 @@ func (s *JobsService) performWarmupActions(ctx context.Context, e *models.JobEve
 		if hasAction(immediate, models.WarmupActionFile) || hasAction(immediate, models.WarmupActionRescueFromSpam) {
 			s.markSelfMove(ctx, e.Message.EmailID, e.Message.MessageID)
 		}
-		rescueQueued = hasAction(immediate, models.WarmupActionRescueFromSpam)
-		if rescueQueued {
+		rescue := hasAction(immediate, models.WarmupActionRescueFromSpam)
+		if rescue {
 			// Asks the worker to report what the rescue came to.
 			act.InternalID = e.Message.ID.String()
 		}
-		s.Publisher.PublishWarmupAction(ctx, workerID, &act)
+		// Only a rescue the bus accepted counts as requested in the placement history.
+		if err := s.Publisher.PublishWarmupAction(ctx, workerID, &act); err != nil {
+			log.Warn().Err(err).Str("email_id", e.Message.EmailID.String()).Msg("Failed to publish warmup actions")
+		} else {
+			rescueQueued = rescue
+		}
 	}
 
 	if len(delayed) == 0 {

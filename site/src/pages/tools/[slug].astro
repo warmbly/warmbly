@@ -1,0 +1,101 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import CTA from '../../components/CTA.astro';
+import Icon from '../../components/Icon.astro';
+import Faq from '../../components/page/Faq.astro';
+import Rule from '../../components/page/Rule.astro';
+import ToolCard from '../../components/tools/ToolCard.astro';
+import ToolGrid from '../../components/tools/ToolGrid.astro';
+import DmarcForm from '../../components/tools/DmarcForm.astro';
+import DomainForm from '../../components/tools/DomainForm.astro';
+import HeadersForm from '../../components/tools/HeadersForm.astro';
+import PermuteForm from '../../components/tools/PermuteForm.astro';
+import PlannerForm from '../../components/tools/PlannerForm.astro';
+import SpamForm from '../../components/tools/SpamForm.astro';
+import SpfForm from '../../components/tools/SpfForm.astro';
+import SubjectForm from '../../components/tools/SubjectForm.astro';
+import { SITE } from '../../lib/product';
+import { toolBySlug, toolHref, tools, type Tool } from '../../lib/tools/registry';
+
+export const getStaticPaths = () => tools.map((tool) => ({ params: { slug: tool.slug }, props: { tool } }));
+
+interface Props { tool: Tool }
+const { tool } = Astro.props;
+
+/** The form for each tool and the controller in lib/tools/widgets.ts that runs it. */
+const widgets: Record<string, { widget: string; Form: any; check?: string; props?: Record<string, unknown> }> = {
+  'domain-checker': { widget: 'domain', check: 'domain', Form: DomainForm, props: { covers: ['SPF: one valid record within the lookup limit', 'DKIM: a key under one of the usual selectors', 'DMARC: a policy, on the domain or its parent', 'MX: working servers for replies'] } },
+  'spf-checker': { widget: 'domain', check: 'spf', Form: DomainForm, props: { covers: ['Exactly one SPF record', 'Syntax of every term', 'DNS lookups, through every nested include', 'Includes that point at nothing', 'How the record ends', 'Terms that are ignored or outdated'] } },
+  'dkim-checker': { widget: 'domain', check: 'dkim', Form: DomainForm, props: { selector: true, covers: ['The key at your selector, or at the usual ones', 'Key type and length', 'Revoked and unreadable keys', 'Keys left in test mode'] } },
+  'dmarc-checker': { widget: 'domain', check: 'dmarc', Form: DomainForm, props: { covers: ['A record on the domain or its parent', 'The policy and what it does', 'Where reports go', 'Whether an outside report address is authorized', 'Alignment settings', 'Duplicate records'] } },
+  'mx-lookup': { widget: 'domain', check: 'mx', Form: DomainForm, props: { covers: ['Mail servers in priority order', 'The provider behind them', 'Servers with no address', 'Domains that accept no mail'] } },
+  'spf-generator': { widget: 'spfGenerator', Form: SpfForm },
+  'dmarc-generator': { widget: 'dmarcGenerator', Form: DmarcForm },
+  'spam-checker': { widget: 'spam', Form: SpamForm },
+  'subject-line-tester': { widget: 'subject', Form: SubjectForm },
+  'email-header-analyzer': { widget: 'headers', Form: HeadersForm },
+  'mailbox-calculator': { widget: 'planner', Form: PlannerForm },
+  'email-permutator': { widget: 'permutator', Form: PermuteForm },
+};
+const { widget, check, Form, props } = widgets[tool.slug];
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'WebApplication',
+  name: tool.name,
+  url: `${SITE}${toolHref(tool)}`,
+  description: tool.description,
+  applicationCategory: 'BusinessApplication',
+  operatingSystem: 'Any',
+  browserRequirements: 'Requires JavaScript',
+  isAccessibleForFree: true,
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+  publisher: { '@id': `${SITE}#org` },
+};
+---
+<Layout
+  title={`${tool.title} | Warmbly`}
+  description={tool.description}
+  breadcrumbs={[{ name: 'Free tools', href: '/tools/' }, { name: tool.name, href: toolHref(tool) }]}
+  jsonLd={jsonLd}
+>
+  <section class="container-page pb-9 pt-10 md:pb-12 md:pt-16">
+    <a href="/tools/" class="inline-flex items-center gap-1.5 text-[14px] font-medium text-slate-500 hover:text-slate-900">
+      <Icon name="arrowRight" size={13} class="rotate-180" /> Free tools
+    </a>
+    <h1 class="mt-5 max-w-4xl text-[clamp(2rem,8.4vw,2.6rem)] font-medium leading-[1.02] tracking-[-0.045em] text-slate-900 sm:text-[50px] md:text-[60px]">{tool.heading}</h1>
+    <p class="mt-4 max-w-2xl text-[17px] leading-[1.5] text-slate-500 md:text-[19px]">{tool.intro}</p>
+  </section>
+
+  <ToolCard tool={tool.slug} widget={widget} check={check} title={tool.name} icon={tool.icon} photo={tool.photo} privacy={tool.privacy}>
+    <Form {...props} />
+  </ToolCard>
+
+  <section class="container-page py-16 md:py-24">
+    <div class="divide-y divide-slate-200 border-t border-slate-200">
+      {tool.sections.map((s) => (
+        <article class="grid gap-4 py-10 md:py-12 lg:grid-cols-[1fr_1.6fr] lg:gap-20">
+          <h2 class="max-w-md text-[24px] font-medium leading-[1.15] tracking-[-0.03em] text-slate-900 md:text-[30px]">{s.title}</h2>
+          <div class="max-w-2xl space-y-4 text-[16px] leading-[1.65] text-slate-600 md:text-[17px] [&_a]:font-medium [&_a]:text-sky-700 [&_a]:underline [&_a]:decoration-sky-200 [&_a]:underline-offset-4 hover:[&_a]:text-sky-900 [&_code]:rounded-[4px] [&_code]:bg-slate-100 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.86em] [&_code]:text-slate-800 [&_code]:[overflow-wrap:anywhere] [&_strong]:font-medium [&_strong]:text-slate-900">
+            {s.text.map((p) => <p set:html={p} />)}
+            {s.list && <ul class="list-disc space-y-2.5 pl-5 marker:text-slate-300">{s.list.map((item) => <li set:html={item} />)}</ul>}
+            {s.terms && (
+              <ul class="flex flex-wrap gap-2">
+                {s.terms.map((t) => <li class="rounded-full border border-slate-200 px-3 py-1 text-[14px] leading-[1.5] text-slate-700">{t}</li>)}
+              </ul>
+            )}
+          </div>
+        </article>
+      ))}
+    </div>
+  </section>
+
+  <Rule />
+  <Faq items={tool.faq} title={`About the ${/^[A-Z]{2}/.test(tool.name) ? tool.name : tool.name.toLowerCase()}.`} />
+  <Rule />
+  <section class="container-page py-16 md:py-20">
+    <h2 class="text-[26px] font-medium leading-[1.1] tracking-[-0.035em] text-slate-900 md:text-[34px]">More free tools</h2>
+    <div class="mt-8"><ToolGrid tools={tool.related.map(toolBySlug)} class="sm:grid-cols-2 lg:grid-cols-4" /></div>
+  </section>
+  <CTA photo={tool.photo} title={tool.cta.title} description={tool.cta.description} secondaryLabel={tool.cta.label} secondaryHref={tool.cta.href} />
+</Layout>

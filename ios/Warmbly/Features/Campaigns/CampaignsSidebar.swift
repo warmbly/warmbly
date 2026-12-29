@@ -3,7 +3,8 @@ import SwiftUI
 /// Navigation drawer for the campaigns browser, in the inbox drawer's shape:
 /// the workspace header, then Status, Folders and Sort as sections that fold.
 /// Folders are created, renamed, recolored and deleted here (`/v1/folders`,
-/// like the web's Manage folders). Counts come from `GET /campaigns-overview`.
+/// like the web's Manage folders) by an unrestricted member with Manage campaigns;
+/// everyone else filters by the folders they can see. Counts come from `GET /campaigns-overview`.
 /// Presented full-bleed by `CampaignsRootView`.
 struct CampaignsSidebar: View {
     let store: CampaignsStore
@@ -17,14 +18,25 @@ struct CampaignsSidebar: View {
     @Environment(AppEnvironment.self) private var env
     @Namespace private var activeNS
     @AppStorage("campaigns.rail.folded") private var foldedRaw = ""
-    @State private var naming: FolderNaming?
+    /// The create or rename being named, with who and where it was asked.
+    @State private var naming: WorkspaceAsk<UserGroup?>?
     @State private var nameText = ""
-    @State private var deleting: UserGroup?
-    @State private var folderError: String?
+    @State private var deleting: WorkspaceAsk<UserGroup>?
+    @State private var managing = false
+    @State private var action = WorkspaceAction()
 
-    private struct FolderNaming: Identifiable {
-        let folder: UserGroup?
-        var id: String { folder?.id ?? "new" }
+    /// `POST/PATCH/DELETE /folders` needs manage_campaigns, and filing reaches past a restricted member's grants.
+    private var canEditFolders: Bool { CampaignAccess(session: env.session).create }
+    /// The server keeps 100 folders a workspace and 50 UTF-8 bytes a name.
+    private static let maxFolders = 100
+    private static let maxNameBytes = 50
+    private var atFolderLimit: Bool { folders.count >= Self.maxFolders }
+
+    private var trimmedName: String { nameText.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var nameProblem: String? {
+        if trimmedName.isEmpty { return "Enter a name." }
+        if trimmedName.utf8.count > Self.maxNameBytes { return "Keep the name to 50 characters or fewer (accented letters and emoji count as more)." }
+        return nil
     }
 
     static let palette: [(name: String, hex: String)] = [
@@ -49,39 +61,52 @@ struct CampaignsSidebar: View {
             .scrollIndicators(.hidden)
         }
         .background(WTheme.canvas)
-        .alert(naming?.folder == nil ? "New folder" : "Rename folder", isPresented: Binding(
+        .alert(naming?.value == nil ? "New folder" : "Rename folder", isPresented: Binding(
             get: { naming != nil },
             set: { if !$0 { naming = nil } }
         )) {
             TextField("Folder name", text: $nameText)
-            Button(naming?.folder == nil ? "Create" : "Save") {
+            Button(naming?.value == nil ? "Create" : "Save") {
                 let target = naming
                 naming = nil
-                Task { await saveName(target?.folder) }
+                if let target { saveName(target) }
             }
+            .disabled(nameProblem != nil || action.busy)
             Button("Cancel", role: .cancel) { naming = nil }
+        } message: {
+            Text(nameProblem ?? "Up to 50 characters.")
         }
-        .alert("Delete \(deleting?.name ?? "folder")?", isPresented: Binding(
+        .alert("Delete \(deleting?.value.name ?? "folder")?", isPresented: Binding(
             get: { deleting != nil },
             set: { if !$0 { deleting = nil } }
         )) {
             Button("Delete", role: .destructive) {
                 let target = deleting
                 deleting = nil
-                if let target { Task { await delete(target) } }
+                if let target { delete(target) }
             }
             Button("Cancel", role: .cancel) { deleting = nil }
         } message: {
             Text("Campaigns in it stay; they just leave the folder.")
         }
-        .alert("Couldn't update the folder", isPresented: Binding(
-            get: { folderError != nil },
-            set: { if !$0 { folderError = nil } }
-        )) {
-            Button("OK", role: .cancel) { folderError = nil }
-        } message: {
-            Text(folderError ?? "")
+        .sheet(isPresented: $managing, onDismiss: { Task { await env.session.refreshUser() } }) {
+            NavigationStack {
+                WorkspaceGroups(title: "Campaign folders", noun: "folder", key: "folders", editable: canEditFolders)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { managing = false } }
+                    }
+            }
         }
+        // Another member, workspace, role or grant: a question asked before is not answered here.
+        .onChange(of: env.session.shellIdentity) {
+            naming = nil
+            deleting = nil
+            managing = false
+        }
+        .onChange(of: canEditFolders) { _, allowed in
+            if !allowed { naming = nil; deleting = nil }
+        }
+        .workspaceAction(action)
     }
 
     // MARK: Sections
@@ -128,7 +153,7 @@ struct CampaignsSidebar: View {
                                 .foregroundStyle(WTheme.inkTertiary)
                         }
                     }
-                    .frame(height: 36)
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -137,15 +162,15 @@ struct CampaignsSidebar: View {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(WTheme.inkTertiary)
-                            .frame(width: 30, height: 30)
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("\(title) options")
                 }
             }
             .padding(.leading, 14)
-            .padding(.trailing, menu == nil ? 14 : 4)
-            .padding(.top, 12)
+            .padding(.trailing, menu == nil ? 14 : 0)
+            .padding(.top, 6)
 
             if !isFolded {
                 rows()
@@ -194,35 +219,59 @@ struct CampaignsSidebar: View {
             ) {
                 onSelect(scope)
             }
-            .contextMenu { folderMenu(folder) }
-        }
-        Button {
-            nameText = ""
-            naming = FolderNaming(folder: nil)
-        } label: {
-            HStack(spacing: 13) {
-                Image(systemName: "plus")
-                    .font(.system(size: 15, weight: .medium))
-                    .frame(width: 24)
-                Text("New folder")
-                    .font(.system(size: 16))
-                Spacer()
+            .contextMenu {
+                if canEditFolders { folderMenu(folder) }
             }
-            .foregroundStyle(WTheme.accent)
-            .padding(.horizontal, 14)
-            .frame(height: 42)
-            .contentShape(Rectangle())
+            .accessibilityActions {
+                if canEditFolders {
+                    Button("Rename") { askName(folder) }
+                    Button("Delete folder") { askDelete(folder) }
+                }
+            }
         }
-        .buttonStyle(TapScaleStyle())
+        if folders.isEmpty, !canEditFolders {
+            Text("No folders you can see yet.")
+                .font(.system(size: 14))
+                .foregroundStyle(WTheme.inkTertiary)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44, alignment: .leading)
+        }
+        if canEditFolders {
+            Button {
+                askName(nil)
+            } label: {
+                HStack(spacing: 13) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(width: 24)
+                    Text(atFolderLimit ? "Folder limit reached (100)" : "New folder")
+                        .font(.system(size: 16))
+                    Spacer()
+                }
+                .foregroundStyle(atFolderLimit ? WTheme.inkTertiary : WTheme.accent)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(TapScaleStyle())
+            .disabled(atFolderLimit || action.busy)
+        }
     }
 
     @ViewBuilder
     private var folderSectionMenu: some View {
-        Button {
-            nameText = ""
-            naming = FolderNaming(folder: nil)
-        } label: {
-            Label("New folder", systemImage: "folder.badge.plus")
+        if canEditFolders {
+            Button {
+                askName(nil)
+            } label: {
+                Label("New folder", systemImage: "folder.badge.plus")
+            }
+            .disabled(atFolderLimit)
+            Button {
+                managing = true
+            } label: {
+                Label("Manage folders", systemImage: "folder.badge.gearshape")
+            }
         }
         Button {
             withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { toggleFold("folders") }
@@ -234,15 +283,14 @@ struct CampaignsSidebar: View {
     @ViewBuilder
     private func folderMenu(_ folder: UserGroup) -> some View {
         Button {
-            nameText = folder.name ?? ""
-            naming = FolderNaming(folder: folder)
+            askName(folder)
         } label: {
             Label("Rename…", systemImage: "pencil")
         }
         Menu {
             ForEach(Self.palette, id: \.hex) { swatch in
                 Button {
-                    Task { await recolor(folder, swatch.hex) }
+                    recolor(folder, swatch.hex)
                 } label: {
                     if folder.color?.uppercased() == swatch.hex {
                         Label(swatch.name, systemImage: "checkmark")
@@ -256,7 +304,7 @@ struct CampaignsSidebar: View {
         }
         Divider()
         Button(role: .destructive) {
-            deleting = folder
+            askDelete(folder)
         } label: {
             Label("Delete folder", systemImage: "trash")
         }
@@ -287,7 +335,7 @@ struct CampaignsSidebar: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 42)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(TapScaleStyle())
@@ -305,7 +353,7 @@ struct CampaignsSidebar: View {
         dot: Color? = nil,
         title: String,
         detail: String? = nil,
-        count: Int,
+        count: Int?,
         accent: Color? = nil,
         selected: Bool,
         action: @escaping () -> Void
@@ -328,7 +376,7 @@ struct CampaignsSidebar: View {
                     .foregroundStyle(WTheme.ink)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                if count > 0 {
+                if let count, count > 0 {
                     Text(WFormat.compact(count))
                         .font(.system(size: 14, weight: accent == nil ? .medium : .semibold))
                         .monospacedDigit()
@@ -337,7 +385,7 @@ struct CampaignsSidebar: View {
                 }
             }
             .padding(.horizontal, 14)
-            .frame(height: 42)
+            .frame(minHeight: 44)
             .background {
                 if selected {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -350,6 +398,8 @@ struct CampaignsSidebar: View {
         }
         .buttonStyle(TapScaleStyle())
         .accessibilityHint(detail ?? "")
+        .accessibilityValue(count.map { "\($0)" } ?? "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .opacity(revealed ? 1 : 0)
         .offset(x: revealed ? 0 : -18)
         // Cap the stagger so a long folder list doesn't cascade for seconds.
@@ -362,40 +412,71 @@ struct CampaignsSidebar: View {
 
     // MARK: Folder writes
 
-    private func saveName(_ folder: UserGroup?) async {
-        let name = nameText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        do {
+    private func askName(_ folder: UserGroup?) {
+        guard canEditFolders, folder != nil || !atFolderLimit else { return }
+        nameText = folder?.name ?? ""
+        naming = WorkspaceAsk(folder, message: folder == nil ? "New folder" : "Rename folder", session: env.session)
+    }
+
+    private func askDelete(_ folder: UserGroup) {
+        guard canEditFolders else { return }
+        deleting = WorkspaceAsk(folder, message: "Delete \(folder.name ?? "folder")?", session: env.session)
+    }
+
+    /// A write goes out only for the member and workspace it was asked in, and only while they may still file folders.
+    private func permitted<T>(_ ask: WorkspaceAsk<T>) -> Bool {
+        guard ask.current(env.session), canEditFolders else {
+            action.error = WorkspaceAsk<Void>.outdated
+            return false
+        }
+        return true
+    }
+
+    private func saveName(_ ask: WorkspaceAsk<UserGroup?>) {
+        let name = trimmedName
+        guard nameProblem == nil, permitted(ask) else { return }
+        let folder = ask.value
+        let color = Self.palette[folders.count % Self.palette.count].hex
+        action.run({
             if let folder {
                 let _: UserGroup = try await env.api.patch("folders/\(folder.id)", body: FolderWrite(title: name))
             } else {
-                let color = Self.palette[folders.count % Self.palette.count].hex
-                let _: UserGroup = try await env.api.post("folders", body: FolderWrite(title: name, color: color))
+                let _: UserGroup = try await env.api.post("folders", body: FolderWrite(title: name, color: color), idempotent: true)
             }
-            await env.session.refreshUser()
-        } catch {
-            folderError = error.localizedDescription
-        }
+            await refreshFolders()
+        }, in: ask.org)
     }
 
-    private func recolor(_ folder: UserGroup, _ hex: String) async {
-        do {
+    private func recolor(_ folder: UserGroup, _ hex: String) {
+        guard permitted(WorkspaceAsk(folder, message: "", session: env.session)) else { return }
+        action.run({
             let _: UserGroup = try await env.api.patch("folders/\(folder.id)", body: FolderWrite(color: hex))
-            await env.session.refreshUser()
-        } catch {
-            folderError = error.localizedDescription
-        }
+            await refreshFolders()
+        }, in: env.session.currentOrgID)
     }
 
-    private func delete(_ folder: UserGroup) async {
-        do {
-            let _: EmptyBody = try await env.api.delete("folders/\(folder.id)")
+    private func delete(_ ask: WorkspaceAsk<UserGroup>) {
+        guard permitted(ask) else { return }
+        let folder = ask.value
+        action.run({
+            do {
+                let _: EmptyBody = try await env.api.delete("folders/\(folder.id)")
+            } catch let error as APIError {
+                // Already gone: the registry is read again either way.
+                guard case let .server(status, _) = error, status == 404 else {
+                    await refreshFolders()
+                    throw error
+                }
+            }
             if case let .folder(id, _) = selection, id == folder.id { onSelect(.all) }
-            await env.session.refreshUser()
-            await store.loadOverview(env.api)
-        } catch {
-            folderError = error.localizedDescription
-        }
+            await refreshFolders()
+        }, in: ask.org)
+    }
+
+    /// Reads the folder registry and counts again, so a vanished folder is not left selected.
+    private func refreshFolders() async {
+        await env.session.refreshUser()
+        await store.loadOverview(env.api, owner: env.session.workspaceOwner)
     }
 }
 

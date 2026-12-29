@@ -2,8 +2,10 @@ package advanced
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
@@ -276,4 +278,81 @@ func (s *service) PromoteStepWinners(ctx context.Context) (int, *errx.Error) {
 		}
 	}
 	return promoted, nil
+}
+
+// OptimizeCampaign previews all step splits, or promotes exactly one reviewed winner.
+// Unlike a scheduled pass, an explicit promotion can run without enabling future ones.
+func (s *service) OptimizeCampaign(ctx context.Context, orgID, campaignID uuid.UUID, stepID *uuid.UUID, apply bool) ([]models.ABStepDecision, *errx.Error) {
+	if apply && stepID == nil {
+		return nil, errx.New(errx.BadRequest, "select a step_id to apply a winner")
+	}
+	campaign, err := s.campaignRepo.Get(ctx, orgID.String(), campaignID.String())
+	if errors.Is(err, errx.ErrResourceNotFound) {
+		return nil, errx.ErrNotFound
+	}
+	if err != nil {
+		return nil, toErrx(err)
+	}
+	settings, xerr := s.effectiveSettings(ctx, orgID, campaignID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	rows, err := s.repo.ListABVariants(ctx, campaignID)
+	if err != nil {
+		return nil, toErrx(err)
+	}
+	counts, err := s.repo.GetStepArmCounts(ctx, campaignID)
+	if err != nil {
+		return nil, toErrx(err)
+	}
+	ab := settings.ABTesting
+	minimum := max(ab.MinSampleSize, 30)
+	decisions := make([]models.ABStepDecision, 0)
+	for _, a := range buildStepAnalyses(rows, counts, ab.DefaultWinningRule, minimum) {
+		if stepID != nil && a.StepID != *stepID {
+			continue
+		}
+		decision := models.ABStepDecision{StepID: a.StepID, WinningRule: ab.DefaultWinningRule, MinimumDelivered: minimum, SmallestSample: a.Arms[0].Delivered, Confidence: a.Confidence, Winner: a.Winner}
+		paused := false
+		for _, arm := range a.Arms {
+			paused = paused || !arm.IsActive
+			decision.SmallestSample = min(decision.SmallestSample, arm.Delivered)
+		}
+		switch {
+		case !ab.Enabled:
+			decision.Action = "testing_disabled"
+		case a.PromotedAt != nil:
+			decision.Action = "already_promoted"
+		case campaign.Status != "active":
+			decision.Action = "campaign_inactive"
+		case paused:
+			decision.Action = "arm_paused"
+		case decision.SmallestSample < minimum:
+			decision.Action = "insufficient_sample"
+		case a.Winner == nil:
+			decision.Action = "inconclusive"
+		case !apply:
+			decision.Action = "would_promote"
+		default:
+			versions := map[uuid.UUID]time.Time{}
+			for _, row := range rows {
+				if row.SequenceID != nil && *row.SequenceID == a.StepID {
+					versions[row.ID] = row.UpdatedAt
+				}
+			}
+			ok, err := s.repo.PromoteReviewedStep(ctx, orgID, campaignID, a.StepID, a.Winner.VariantID, versions)
+			if err != nil {
+				return nil, toErrx(err)
+			}
+			decision.Action = "changed_since_analysis"
+			if ok {
+				decision.Action = "promoted"
+			}
+		}
+		decisions = append(decisions, decision)
+	}
+	if stepID != nil && len(decisions) == 0 {
+		return nil, errx.New(errx.NotFound, "this campaign step has no A/B split")
+	}
+	return decisions, nil
 }

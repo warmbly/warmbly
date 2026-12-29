@@ -9,6 +9,16 @@ struct MailboxesSidebar: View {
     let selection: MailboxScope
     let topInset: CGFloat
     let revealed: Bool
+    var tags: [UserGroup] = []
+    var selectedTag: String?
+    /// Issues, Reconnect and Paused sending read analytics, which this member cannot see.
+    var hidesAnalyticsScopes = false
+    var onSelectTag: (String) -> Void = { _ in }
+    /// Opens the workspace tag registry; nil without Manage mailboxes as an action.
+    var onManageTags: (() -> Void)? = nil
+    var onCheckAddress: (() -> Void)? = nil
+    /// Opens the mailbox allowance; nil without Manage mailboxes.
+    var onAllowance: (() -> Void)? = nil
     let onSelect: (MailboxScope) -> Void
 
     @Namespace private var activeNS
@@ -20,6 +30,23 @@ struct MailboxesSidebar: View {
                 VStack(alignment: .leading, spacing: 2) {
                     sectionLabel("Status")
                     scopeRows
+                    if !tags.isEmpty || onManageTags != nil {
+                        sectionLabel("Tags")
+                        tagRows
+                    }
+                    if let onManageTags {
+                        toolRow("Manage tags", symbol: "tag", action: onManageTags)
+                            .accessibilityHint("Create, rename, recolor, reorder or delete this workspace's mailbox tags")
+                    }
+                    if onCheckAddress != nil || onAllowance != nil {
+                        sectionLabel("Tools")
+                    }
+                    if let onCheckAddress {
+                        toolRow("Check an address", symbol: "checkmark.seal", action: onCheckAddress)
+                    }
+                    if let onAllowance {
+                        toolRow("Mailbox allowance", symbol: "gauge.with.dots.needle.33percent", action: onAllowance)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
@@ -44,9 +71,53 @@ struct MailboxesSidebar: View {
 
     // MARK: Rows
 
+    private var visibleScopes: [MailboxScope] {
+        hidesAnalyticsScopes ? MailboxScope.allCases.filter { !$0.needsAnalytics } : MailboxScope.allCases
+    }
+
+    /// Tag filters run server-side; the chosen one shows a check and a second tap clears it.
+    @ViewBuilder
+    private var tagRows: some View {
+        ForEach(tags) { tag in
+            let selected = selectedTag == tag.id
+            Button {
+                onSelectTag(tag.id)
+            } label: {
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(Color(uniboxHex: tag.color) ?? WTheme.accent)
+                        .frame(width: 9, height: 9)
+                        .frame(width: 22)
+                    Text(tag.name ?? "Tag")
+                        .font(.system(size: 15, weight: selected ? .medium : .regular))
+                        .foregroundStyle(selected ? WTheme.ink : WTheme.inkSecondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(WTheme.ink)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(WTheme.fill)
+                    }
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(TapScaleStyle())
+            .accessibilityLabel("Tag \(tag.name ?? "")")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .opacity(revealed ? 1 : 0)
+        }
+    }
+
     @ViewBuilder
     private var scopeRows: some View {
-        ForEach(Array(MailboxScope.allCases.enumerated()), id: \.element) { index, scope in
+        ForEach(Array(visibleScopes.enumerated()), id: \.element) { index, scope in
             row(index: index, scope: scope)
         }
     }
@@ -73,8 +144,9 @@ struct MailboxesSidebar: View {
                     .foregroundStyle(selected ? WTheme.ink : WTheme.inkSecondary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                if count > 0 {
-                    Text(WFormat.compact(count))
+                // The same floor the status tiles use: rows still unread, or health missing for a status scope.
+                if count > 0 || store.countIsFloor(scope) {
+                    Text(WFormat.compact(count) + (store.countIsFloor(scope) ? "+" : ""))
                         .font(WFont.meta(12, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(countColor ?? (selected ? WTheme.ink : WTheme.inkTertiary))
@@ -94,7 +166,7 @@ struct MailboxesSidebar: View {
         }
         .buttonStyle(TapScaleStyle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(scope.title), \(count)")
+        .accessibilityLabel("\(scope.title), \(store.countIsFloor(scope) ? "at least " : "")\(count)")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .opacity(revealed ? 1 : 0)
         .offset(x: revealed ? 0 : -18)
@@ -103,5 +175,27 @@ struct MailboxesSidebar: View {
                 .delay(revealed ? 0.03 + min(Double(index), 14) * 0.024 : 0),
             value: revealed
         )
+    }
+}
+
+extension MailboxesSidebar {
+    fileprivate func toolRow(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14))
+                    .foregroundStyle(WTheme.inkTertiary)
+                    .frame(width: 22)
+                Text(title)
+                    .font(.system(size: 15))
+                    .foregroundStyle(WTheme.inkSecondary)
+                Spacer(minLength: 8)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(TapScaleStyle())
+        .opacity(revealed ? 1 : 0)
     }
 }

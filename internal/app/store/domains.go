@@ -47,7 +47,7 @@ func detailsOf(d *graphkit.Domain) domainDetails {
 			CheckedAt: d.ConnectionCheckedAt, CurrentNameservers: nonNil(d.CurrentNameservers),
 			DNSProvider: providerView(d.DNSProvider), RecordsCheck: recordsCheckView(d.RecordsCheck)}
 	}
-	if v := d.RegistrantVerification; v != nil {
+	if v := d.RegistrantVerification; v != nil && !v.Automatic {
 		out.OwnerVerification = &OwnerVerification{Status: v.Status, Email: v.Email, Deadline: v.Deadline}
 	}
 	if t := d.Transfer; t != nil {
@@ -504,6 +504,9 @@ func (s *Service) AddDNSRecord(ctx context.Context, orgID, id uuid.UUID, in DNSR
 	if xerr != nil {
 		return nil, xerr
 	}
+	if typ == "CNAME" && name == "@" {
+		return nil, rootCNAME()
+	}
 	content, xerr := checkContent(in.Content)
 	if xerr != nil {
 		return nil, xerr
@@ -555,6 +558,9 @@ func (s *Service) UpdateDNSRecord(ctx context.Context, orgID, id, rid uuid.UUID,
 		name, xerr := cleanRecordName(*in.Name, d.Name)
 		if xerr != nil {
 			return nil, xerr
+		}
+		if r.Type == "CNAME" && name == "@" {
+			return nil, rootCNAME()
 		}
 		patch.Name = &name
 	}

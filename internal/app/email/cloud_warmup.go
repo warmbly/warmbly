@@ -114,6 +114,10 @@ func (s *emailService) relayCloudWarmup(ctx context.Context, orgID, emailAccount
 	if u.WarmupDays != nil {
 		want.Days = *u.WarmupDays
 		if want.Days == 0 {
+			if u.RequireLocalSendingPlan {
+				return false, errx.NewWithIdentifier(errx.Unprocessable, "cloud_warmup_value_unsupported",
+					"Warmbly Cloud cannot follow a local sending plan. Choose specific warmup days for this mailbox.")
+			}
 			want.Days = models.WarmupEveryDay
 		}
 	}

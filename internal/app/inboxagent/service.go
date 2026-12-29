@@ -1,9 +1,4 @@
-// Package inboxagent implements the inbox agent (M10): a paid, opt-in feature
-// that drafts a suggested reply when an inbound HUMAN reply lands, persists it
-// awaiting a human Approve-and-send / Edit / Discard in the unibox, and never
-// sends on its own. It runs in the consumer (where inbound replies are ingested)
-// off the advanced-outreach reply hook, on a detached context so it never blocks
-// reply processing.
+// Package inboxagent prepares reviewed drafts and opt-in rule replies for new inbound messages.
 package inboxagent
 
 import (
@@ -18,6 +13,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/app/credits"
 	"github.com/warmbly/warmbly/internal/app/feature"
+	"github.com/warmbly/warmbly/internal/app/inboxtag"
 	"github.com/warmbly/warmbly/internal/app/replyclassify"
 	"github.com/warmbly/warmbly/internal/app/unibox"
 	"github.com/warmbly/warmbly/internal/errx"
@@ -56,7 +52,7 @@ type SkillsSource interface {
 // ContactReader optionally grounds the draft in the counterpart contact's CRM
 // record (name, company, custom fields). Satisfied by repository.ContactRepository.
 type ContactReader interface {
-	GetByID(ctx context.Context, contactID uuid.UUID) (*models.Contact, *errx.Error)
+	GetByIDsAndOrganization(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID) ([]models.Contact, *errx.Error)
 }
 
 // DraftPublisher emits the AI_DRAFT_READY realtime event (*pubsub.StreamingPublisher).
@@ -74,6 +70,7 @@ type Service interface {
 	// read as closed, a one-line acknowledgement or a legal threat is not
 	// drafted. Local content checks also run without a stored verdict.
 	WireDraftGate(g DraftGate)
+	WireAutomaticReplies(tags repository.InboxTagRepository, policy *repository.AgentAutonomyRepository)
 }
 
 // DraftGate answers whether an inbound message is worth a paid draft, from
@@ -93,13 +90,17 @@ type service struct {
 	draftRepo repository.AIDraftRepository
 	publisher DraftPublisher
 	gate      DraftGate
+	tags      repository.InboxTagRepository
+	policy    *repository.AgentAutonomyRepository
+}
+
+func (s *service) WireAutomaticReplies(tags repository.InboxTagRepository, policy *repository.AgentAutonomyRepository) {
+	s.tags, s.policy = tags, policy
 }
 
 func (s *service) WireDraftGate(g DraftGate) { s.gate = g }
 
-// NewService builds the inbox agent. A nil provider, credit service, org reader,
-// thread reader, or draft repo disables it (DraftForReply becomes a no-op);
-// skills + publisher are optional.
+// NewService wires drafting. Automatic replies also need explicit policy and inbox tagging.
 func NewService(
 	provider generation.Provider,
 	creditSvc credits.CreditService,
@@ -216,6 +217,9 @@ func (s *service) draft(ctx context.Context, r models.InboxAgentReply) string {
 	if allowed, ferr := s.feature.CanUseInboxAgent(ctx, r.OrganizationID); ferr != nil || !allowed {
 		return "The inbox agent is unavailable for this workspace."
 	}
+	if category := s.automaticCategory(ctx, org, r); category != "" {
+		return s.saveDraft(ctx, r, &generation.WritingResult{Text: org.InboxReplyRules.Body(category), Model: "workspace_rule"}, category)
+	}
 	if s.provider == nil || s.credits == nil {
 		return "AI is not configured."
 	}
@@ -245,7 +249,7 @@ func (s *service) draft(ctx context.Context, r models.InboxAgentReply) string {
 	model := s.provider.ModelForTier(true) // inbox agent is paid-only
 	res, gerr := s.provider.Complete(ctx, generation.CompletionRequest{
 		System: system,
-		Prompt: buildReplyPrompt(history, s.contactGrounding(ctx, r.ContactID)),
+		Prompt: buildReplyPrompt(history, s.contactGrounding(ctx, r.OrganizationID, r.ContactID)),
 		Model:  model,
 	})
 	if gerr != nil || res == nil || strings.TrimSpace(res.Text) == "" {
@@ -259,8 +263,27 @@ func (s *service) draft(ctx context.Context, r models.InboxAgentReply) string {
 		}
 	}
 
-	// Reserve the draft row (the partial unique indexes enforce dedupe under a
-	// race). Only after a successful reserve do we charge.
+	return s.saveDraft(ctx, r, res, "")
+}
+
+func (s *service) automaticCategory(ctx context.Context, org *models.Organization, r models.InboxAgentReply) string {
+	if !org.InboxReplyRules.Active() || org.InboxReplyAuthorizedBy == nil || s.tags == nil || s.policy == nil ||
+		r.IntentClass != replyclassify.ClassPositive || r.ContactID == uuid.Nil || !mailhdr.ValidMessageID(r.InReplyTo) ||
+		(r.CampaignID == uuid.Nil && !org.InboxReplyRules.OtherConversations) {
+		return ""
+	}
+	verdict, err := s.tags.GetByMessageID(ctx, r.OrganizationID, r.InReplyTo)
+	if err != nil || verdict == nil || verdict.ThreadID != r.ThreadID || verdict.EmailAccountID != r.SourceMailboxID {
+		return ""
+	}
+	category := inboxtag.AutomaticReplyCategory(verdict)
+	if org.InboxReplyRules.Body(category) == "" || !s.policy.Allowed(ctx, r.OrganizationID, "inbox", "replies") {
+		return ""
+	}
+	return category
+}
+
+func (s *service) saveDraft(ctx context.Context, r models.InboxAgentReply, res *generation.WritingResult, category string) string {
 	draft := &models.AIThreadDraft{
 		OrganizationID:  r.OrganizationID,
 		EmailAccountID:  r.EmailAccountID,
@@ -272,6 +295,7 @@ func (s *service) draft(ctx context.Context, r models.InboxAgentReply) string {
 		InReplyTo:       r.InReplyTo,
 		Body:            strings.TrimSpace(res.Text),
 		IntentClass:     r.IntentClass,
+		AutomaticReply:  category,
 		Confidence:      r.Confidence,
 		Model:           res.Model,
 		Status:          models.AIDraftPending,
@@ -305,7 +329,7 @@ func (s *service) draft(ctx context.Context, r models.InboxAgentReply) string {
 	// delete would orphan an unpaid pending draft that could later be
 	// approved-and-sent for free. A free/local model (AI_FREE) runs
 	// un-metered, so skip the charge (and the unwind).
-	if !s.provider.IsLocal() {
+	if category == "" && !s.provider.IsLocal() {
 		ctx = models.WithCreditMeta(ctx, models.CreditMeta{Context: models.CreditContext{ThreadID: r.ThreadID, Detail: "inbound from " + r.Counterpart}})
 		if _, chErr := s.credits.Charge(ctx, r.OrganizationID, credits.AIUsage(res.Model, res.InputTokens, res.OutputTokens), "inbox_agent_draft", "inbox_agent:"+draft.ID.String()); chErr != nil {
 			delCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -379,14 +403,15 @@ func buildReplyPrompt(history, contactCtx string) string {
 // contactGrounding renders a compact CRM block for the counterpart contact
 // (name, company, known custom fields), or "" when there is no contact or no
 // reader wired. Best-effort: a lookup failure just drops the grounding.
-func (s *service) contactGrounding(ctx context.Context, contactID uuid.UUID) string {
+func (s *service) contactGrounding(ctx context.Context, orgID, contactID uuid.UUID) string {
 	if s.contacts == nil || contactID == uuid.Nil {
 		return ""
 	}
-	c, err := s.contacts.GetByID(ctx, contactID)
-	if err != nil || c == nil {
+	contacts, err := s.contacts.GetByIDsAndOrganization(ctx, orgID, []uuid.UUID{contactID})
+	if err != nil || len(contacts) != 1 {
 		return ""
 	}
+	c := contacts[0]
 	var b strings.Builder
 	if name := strings.TrimSpace(c.FirstName + " " + c.LastName); name != "" {
 		b.WriteString("Contact: " + name)

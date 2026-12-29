@@ -12,6 +12,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/app/webhook"
+	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/infrastructure/pubsub"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/tmplfuncs"
@@ -282,6 +283,10 @@ func (s *service) DryRunAutomation(ctx context.Context, orgID, id uuid.UUID, req
 	}
 	if a == nil {
 		return nil, fmt.Errorf("automation not found")
+	}
+	// The guard reads the same row the walk runs, so no AI call can use another revision.
+	if req.ExpectedUpdatedAt != nil && !a.UpdatedAt.Equal(*req.ExpectedUpdatedAt) {
+		return nil, errx.NewWithIdentifier(errx.Conflict, "automation_changed", "This automation was saved again since you opened it. Reload it and review the test before running it.")
 	}
 	data := req.Data
 	if len(data) == 0 {

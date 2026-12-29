@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -18,42 +19,58 @@ type MailboxCredentialResealer interface {
 	ResealMailboxCredentials(ctx context.Context, after uuid.UUID, limit int) (next uuid.UUID, resealed, failed int, err error)
 }
 
-const resealCandidatesQuery = `
-	SELECT ea.id, ea.organization_id
-	FROM email_accounts ea
-	WHERE ea.id > $1 AND ea.organization_id IS NOT NULL
-	  AND (EXISTS (SELECT 1 FROM email_accounts_smtp_imap s WHERE s.email_account_id = ea.id
-	         AND NOT (s.smtp_host LIKE 'dek1:%' AND s.smtp_user LIKE 'dek1:%' AND s.smtp_password LIKE 'dek1:%'
-	              AND s.imap_host LIKE 'dek1:%' AND s.imap_user LIKE 'dek1:%' AND s.imap_password LIKE 'dek1:%'))
-	    OR EXISTS (SELECT 1 FROM email_accounts_oauth o WHERE o.email_account_id = ea.id
-	         AND NOT (o.access_token LIKE 'dek1:%' AND o.refresh_token LIKE 'dek1:%')))
-	ORDER BY ea.id
-	LIMIT $2`
-
-// legacyOAuthCandidatesQuery finds OAuth rows still holding a provider token outside both sealed formats.
-const legacyOAuthCandidatesQuery = `
-	SELECT o.email_account_id, ea.organization_id
-	FROM email_accounts_oauth o
-	JOIN email_accounts ea ON ea.id = o.email_account_id
-	WHERE o.email_account_id > $1
-	  AND ((o.access_token <> '' AND o.access_token NOT LIKE 'dek1:%' AND o.access_token !~ '^[0-9a-f]+$')
-	    OR (o.refresh_token <> '' AND o.refresh_token NOT LIKE 'dek1:%' AND o.refresh_token !~ '^[0-9a-f]+$'))
-	ORDER BY o.email_account_id
-	LIMIT $2`
-
-// ResealMailboxCredentials moves credentials onto organization keys, or under instance sealing reseals plaintext OAuth tokens under the instance key.
-func (r *emailRepository) ResealMailboxCredentials(ctx context.Context, after uuid.UUID, limit int) (uuid.UUID, int, int, error) {
-	if r.Creds == nil {
-		return uuid.Nil, 0, 0, nil
-	}
-	query, reseal := legacyOAuthCandidatesQuery, r.resealLegacyOAuth
-	if r.Creds.SealsForOrganizations() {
-		query, reseal = resealCandidatesQuery, func(ctx context.Context, id uuid.UUID, org *uuid.UUID) error {
-			return r.resealMailbox(ctx, id, *org)
+// staleCredentialSQL matches a column whose value mailcred.Sealer.Reseal would rewrite.
+func staleCredentialSQL(col string, creds *mailcred.Sealer, personal, legacyPlaintext bool) string {
+	const anyBound = `LIKE 'dek1:_.%'`
+	if creds.SealsForOrganizations() && !personal {
+		switch creds.Binding {
+		case mailcred.BindingOn:
+			return col + ` NOT LIKE '` + mailcred.OrgBoundPrefix + `%'`
+		case mailcred.BindingUnbind:
+			return `(` + col + ` NOT LIKE '` + mailcred.OrgPrefix + `%' OR ` + col + ` ` + anyBound + `)`
 		}
-	} else if r.Creds.Instance == nil {
+		return `(` + col + ` NOT LIKE '` + mailcred.OrgPrefix + `%' OR ` + col + ` LIKE '` + mailcred.InstanceBoundPrefix + `%')`
+	}
+	if creds.Binding == mailcred.BindingOn {
+		return `(` + col + ` <> '' AND ` + col + ` NOT ` + anyBound + `)`
+	}
+	out := `false`
+	if creds.Binding == mailcred.BindingUnbind {
+		out = col + ` ` + anyBound
+	}
+	if legacyPlaintext {
+		out = `(` + out + ` OR (` + col + ` <> '' AND ` + col + ` NOT LIKE '` + mailcred.OrgPrefix + `%' AND ` + col + ` !~ '^[0-9a-f]+$'))`
+	}
+	return out
+}
+
+// resealCandidatesSQL pages the mailboxes holding a value outside the configured format.
+func resealCandidatesSQL(creds *mailcred.Sealer) string {
+	holdsStale := func(personal bool) string {
+		stale := func(alias string, fields []mailcred.Field, legacyPlaintext bool) string {
+			conds := make([]string, len(fields))
+			for i, f := range fields {
+				conds[i] = staleCredentialSQL(alias+"."+string(f), creds, personal, legacyPlaintext)
+			}
+			return strings.Join(conds, " OR ")
+		}
+		return `(EXISTS (SELECT 1 FROM email_accounts_smtp_imap s WHERE s.email_account_id = ea.id AND (` + stale("s", mailcred.SMTPIMAPFields, false) + `))
+		OR EXISTS (SELECT 1 FROM email_accounts_oauth o WHERE o.email_account_id = ea.id AND (` + stale("o", mailcred.OAuthFields, true) + `)))`
+	}
+	where := `(ea.organization_id IS NOT NULL AND ` + holdsStale(false) + `)`
+	// A personal mailbox only ever uses the instance key.
+	if creds.Instance != nil {
+		where += ` OR (ea.organization_id IS NULL AND ` + holdsStale(true) + `)`
+	}
+	return `SELECT ea.id, ea.organization_id FROM email_accounts ea WHERE ea.id > $1 AND (` + where + `) ORDER BY ea.id LIMIT $2`
+}
+
+// ResealMailboxCredentials rewrites values outside the configured sealing and binding, including plaintext OAuth tokens.
+func (r *emailRepository) ResealMailboxCredentials(ctx context.Context, after uuid.UUID, limit int) (uuid.UUID, int, int, error) {
+	if !r.Creds.Reseals() {
 		return uuid.Nil, 0, 0, nil
 	}
+	query := resealCandidatesSQL(r.Creds)
 	rows, err := r.DB.Query(ctx, query, after, limit)
 	if err != nil {
 		db.CaptureError(err, query, nil, "query")
@@ -79,7 +96,7 @@ func (r *emailRepository) ResealMailboxCredentials(ctx context.Context, after uu
 
 	resealed, failed := 0, 0
 	for _, c := range batch {
-		if err := reseal(ctx, c.id, c.org); err != nil {
+		if err := r.resealMailbox(ctx, c.id, c.org); err != nil {
 			if ctx.Err() != nil {
 				return uuid.Nil, resealed, failed, ctx.Err()
 			}
@@ -96,12 +113,16 @@ func (r *emailRepository) ResealMailboxCredentials(ctx context.Context, after uu
 	return batch[len(batch)-1].id, resealed, failed, nil
 }
 
-// resealMailbox rewrites one mailbox's credentials under its organization key, holding the rows so a concurrent refresh waits.
-func (r *emailRepository) resealMailbox(ctx context.Context, id, orgID uuid.UUID) error {
+// resealMailbox rewrites one mailbox's credentials in the configured format, holding the rows so a concurrent refresh waits.
+func (r *emailRepository) resealMailbox(ctx context.Context, id uuid.UUID, orgID *uuid.UUID) error {
 	// The key is resolved before any row is locked, so a KMS lookup never holds them.
-	c, err := r.Creds.Cipher(ctx, orgID)
-	if err != nil {
-		return err
+	var c *cipher.Cipher
+	if orgID != nil && (r.Creds.SealsForOrganizations() || r.Creds.Binding == mailcred.BindingOn || r.Creds.Binding == mailcred.BindingUnbind) {
+		var err error
+		// Under instance sealing only a value already on the organization key needs it, and that value then fails on its own.
+		if c, err = r.Creds.Cipher(ctx, *orgID); err != nil && r.Creds.SealsForOrganizations() {
+			return err
+		}
 	}
 	tx, err := r.DB.Begin(ctx)
 	if err != nil {
@@ -118,7 +139,7 @@ func (r *emailRepository) resealMailbox(ctx context.Context, id, orgID uuid.UUID
 	case err != nil:
 		return err
 	default:
-		if out, changed, err := r.resealValues(ctx, orgID, c, tokens[:], true); err != nil {
+		if out, changed, err := r.resealValues(ctx, id, orgID, c, mailcred.OAuthFields, tokens[:], true); err != nil {
 			return err
 		} else if changed {
 			if _, err := tx.Exec(ctx, `UPDATE email_accounts_oauth SET access_token = $2, refresh_token = $3 WHERE email_account_id = $1`,
@@ -137,7 +158,7 @@ func (r *emailRepository) resealMailbox(ctx context.Context, id, orgID uuid.UUID
 	case err != nil:
 		return err
 	default:
-		if out, changed, err := r.resealValues(ctx, orgID, c, smtp[:], false); err != nil {
+		if out, changed, err := r.resealValues(ctx, id, orgID, c, mailcred.SMTPIMAPFields, smtp[:], false); err != nil {
 			return err
 		} else if changed {
 			if _, err := tx.Exec(ctx, `UPDATE email_accounts_smtp_imap
@@ -151,78 +172,17 @@ func (r *emailRepository) resealMailbox(ctx context.Context, id, orgID uuid.UUID
 	return tx.Commit(ctx)
 }
 
-// resealValues opens each value not yet under the organization key and seals it there.
-func (r *emailRepository) resealValues(ctx context.Context, orgID uuid.UUID, c *cipher.Cipher, stored []string, legacyPlaintext bool) ([]string, bool, error) {
+// resealValues reseals each value for the field at its position and reports whether any changed.
+func (r *emailRepository) resealValues(ctx context.Context, id uuid.UUID, orgID *uuid.UUID, c *cipher.Cipher, fields []mailcred.Field, stored []string, legacyPlaintext bool) ([]string, bool, error) {
 	out := make([]string, len(stored))
 	changed := false
 	for i, v := range stored {
-		if mailcred.IsOrgSealed(v) {
-			out[i] = v
-			continue
-		}
-		if v == "" {
-			// An empty value is not ciphertext; the bare prefix is its organization form.
-			out[i], changed = mailcred.OrgPrefix, true
-			continue
-		}
-		var plain string
-		var err error
-		if legacyPlaintext {
-			plain, _, err = r.Creds.OpenOrLegacy(ctx, &orgID, v)
-		} else {
-			plain, err = r.Creds.Open(ctx, &orgID, v)
-		}
+		sealed, rewritten, err := r.Creds.Reseal(ctx, orgID, c, mailcred.Slot{Mailbox: id, Field: fields[i]}, v, legacyPlaintext)
 		if err != nil {
 			return nil, false, err
 		}
-		if out[i], err = mailcred.SealOrg(ctx, c, plain); err != nil {
-			return nil, false, err
-		}
-		changed = true
+		out[i] = sealed
+		changed = changed || rewritten
 	}
 	return out, changed, nil
-}
-
-// resealLegacyOAuth seals a mailbox's plaintext OAuth tokens under the instance key, holding the row so a concurrent refresh waits.
-func (r *emailRepository) resealLegacyOAuth(ctx context.Context, id uuid.UUID, orgID *uuid.UUID) error {
-	tx, err := r.DB.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-
-	var stored [2]string
-	err = tx.QueryRow(ctx, `SELECT access_token, refresh_token FROM email_accounts_oauth WHERE email_account_id = $1 FOR UPDATE`, id).
-		Scan(&stored[0], &stored[1])
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	out, changed := stored, false
-	for i, v := range stored {
-		if v == "" || mailcred.IsOrgSealed(v) {
-			continue
-		}
-		plain, legacy, err := r.Creds.OpenOrLegacy(ctx, orgID, v)
-		if err != nil {
-			return err
-		}
-		if !legacy {
-			continue
-		}
-		if out[i], err = r.Creds.Seal(ctx, orgID, plain); err != nil {
-			return err
-		}
-		changed = true
-	}
-	if !changed {
-		return nil
-	}
-	if _, err := tx.Exec(ctx, `UPDATE email_accounts_oauth SET access_token = $2, refresh_token = $3 WHERE email_account_id = $1`,
-		id, out[0], out[1]); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
 }

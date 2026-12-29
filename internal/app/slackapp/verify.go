@@ -96,6 +96,9 @@ func (s *Service) StartLinkVerify(ctx context.Context, userID uuid.UUID, code st
 	if err != nil {
 		return "", errx.InternalError()
 	}
+	if config.NativeReturnFromContext(ctx) {
+		state = config.NativeStateMarker + state
+	}
 	nonce, err := randToken()
 	if err != nil {
 		return "", errx.InternalError()

@@ -145,6 +145,9 @@ func HandleError(err error) *errx.MailError {
 		if f.Revoked() {
 			return errx.ErrMailGoogleAuth
 		}
+		if f.NeedsAdminApproval() {
+			return errx.ErrMailAdminApproval
+		}
 	}
 
 	// Non-API failures (DNS, TLS, timeouts) are transient transport errors.

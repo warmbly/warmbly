@@ -83,6 +83,7 @@ export async function createConnection(body: CreateConnection, idempotencyKey: s
         url: "/social/connections",
         data: body,
         headers: idem(idempotencyKey),
+        timeout: 60_000,
         authorization: true,
     });
 }
@@ -131,7 +132,7 @@ export async function patchSocialAccount(accountId: string, patch: SocialAccount
     return await Request<SocialAccount>({ method: "PATCH", url: `/social/accounts/${id(accountId)}`, data: patch, headers: idem(), authorization: true });
 }
 
-export type AccountAction = "pause" | "resume" | "resync";
+export type AccountAction = "pause" | "resume" | "resume-invites" | "resync";
 
 export async function socialAccountAction(accountId: string, action: AccountAction): Promise<SocialAccount> {
     return await Request<SocialAccount>({ method: "POST", url: `/social/accounts/${id(accountId)}/${action}`, headers: idem(), authorization: true });

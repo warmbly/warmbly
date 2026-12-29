@@ -79,7 +79,7 @@ curl -X POST "https://api.warmbly.com/v1/oauth/register" \
 }
 ```
 
-The registration endpoint is open (unauthenticated) and rate-limited per source IP. Registering grants no access on its own: a human still signs in and approves scopes at the consent screen. Redirect URIs may be HTTPS, loopback (`http://127.0.0.1` or `localhost`, any port), or a private-use scheme (`myapp://`), matched exactly at authorize and token time. Self-registered clients can never request `SEND_CAMPAIGNS` or `API_KEYS`. The member can still give one `SEND_CAMPAIGNS` at consent (see [Launching campaigns](#launching-campaigns)).
+The registration endpoint is open (unauthenticated) and rate-limited per source IP. Registering grants no access on its own: a human still signs in and approves scopes at the consent screen. Redirect URIs may be HTTPS, loopback (`http://127.0.0.1` or `localhost`, any port), or a private-use scheme (`myapp://`). They are [matched exactly, except for a loopback port](#loopback-ports). Self-registered clients can never request `SEND_CAMPAIGNS` or `API_KEYS`. The member can still give one `SEND_CAMPAIGNS` at consent (see [Launching campaigns](#launching-campaigns)).
 
 Nobody vouches for a self-registered client, so the consent screen shows only what Warmbly can stand behind. `client_uri` and `logo_uri` are ignored, so the screen shows no website or logo for it. Its `client_name` is cleaned rather than refused: a bracketed part that names Warmbly is dropped (`Claude Code (warmbly)` is shown as `Claude Code`), and a name that still names Warmbly, or breaks the naming rules, is shown as `MCP client`.
 
@@ -103,21 +103,27 @@ Serve a JSON document directly at a public HTTPS URL with a path, such as `https
 }
 ```
 
-The `client_id` must match the document URL exactly. Each redirect must match a listed URI. The optional `scope` can narrow the available permissions. The same approval, PKCE, naming and launch rules apply as for other self-registered clients. Warmbly reads the document when preparing consent and caches it for one hour. If the preview expires, review the request again.
+The `client_id` must match the document URL exactly. Each redirect must match a listed URI, except for a [loopback port](#loopback-ports). The optional `scope` can narrow the available permissions. The same approval, PKCE, naming and launch rules apply as for other self-registered clients. Warmbly reads the document when preparing consent and caches it for one hour. If the preview expires, review the request again.
+
+### Loopback ports
+
+A native app often listens on whichever port is free when sign-in starts. For a public client, Warmbly ignores the port when it matches a loopback redirect URI ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252#section-7.3)). A client that lists `http://127.0.0.1/callback` can send `http://127.0.0.1:62366/callback`.
+
+The host, path and query must still match, so `localhost` and `127.0.0.1` are different URIs. The token request must repeat the exact `redirect_uri` from the authorization request, port included. Apps registered in the dashboard hold a secret, so their redirect URIs are matched exactly, port included.
 
 ## Scopes
 
-OAuth scopes are the same permissions as API keys, lowercased (for example `read_campaigns`, `write_contacts`). See the [permission reference](./permissions.mdx) for the full list. A token carries the intersection of three sets:
+OAuth scopes are the same permissions as API keys, lowercased (for example `read_campaigns`, `write_contacts`). See the [permission reference](./permissions.mdx) for the full list. The standard scopes `openid`, `profile`, `email` and `offline_access` are accepted and ignored at registration, in a client metadata document and at authorization: Warmbly issues no ID token, and every grant already comes with a refresh token. Any other unknown scope is refused. A token carries the intersection of three sets:
 
 - the scopes the app was registered with,
-- the scopes the authorize request asked for (all of the app's scopes when `scope` is empty),
+- the scopes the authorize request asked for (all of the app's scopes when `scope` names no Warmbly permission),
 - the scopes the approving member's role covers, per the [role mapping](./permissions.mdx#what-a-role-can-delegate). `api_keys` and `manage_team` are never granted to an app. `connect_emails` can be, and the consent screen says it adds mailboxes with their passwords.
 
 So an app asking a Viewer for `write_contacts` gets only the read scopes that Viewer holds. The consent screen lists what will be granted and, separately, what was asked for but is outside the member's role. The `scope` in the token response is the granted set, which may be narrower than what you asked for ([RFC 6749 section 3.3](https://www.rfc-editor.org/rfc/rfc6749#section-3.3)). When the member's role covers none of the requested scopes, the consent screen refuses with `access_denied`.
 
 ### Launching campaigns
 
-`send_campaigns` starts and pauses campaigns and sends email from the workspace's mailboxes (`POST /emails/:id/send`), so the consent screen shows it as a separate **Launch and pause campaigns** option, and the grant carries `send_campaigns` only when that option is ticked at approval. It is offered to a self-registered client, where it starts unticked, and to a registered app that may request it and asked for it (or sent an empty `scope`), where it starts ticked because the app's request is what the member is approving. Either way the member can change it before approving. The option is disabled when the member's role does not include `send_campaigns`, and approving without it grants exactly what it would have otherwise. A ticked option adds `send_campaigns` and nothing else.
+`send_campaigns` starts and pauses campaigns and sends email from the workspace's mailboxes (`POST /emails/:id/send`), so the consent screen shows it as a separate **Launch campaigns and allow sending** option, and the grant carries `send_campaigns` only when that option is ticked at approval. It is offered to a self-registered client, where it starts unticked, and to a registered app that may request it and asked for it (or sent an empty `scope`), where it starts ticked because the app's request is what the member is approving. Either way the member can change it before approving. The option is disabled when the member's role does not include `send_campaigns`, and approving without it grants exactly what it would have otherwise. A ticked option adds `send_campaigns`. Dedicated agent tools for direct email and placement also check [workspace permissions](../guides/agent-autonomy.mdx).
 
 `GET /oauth/authorize/details` answers `launch_campaigns: {"allowed": bool, "default": bool}` when the option is offered and omits it otherwise. The dashboard sends the choice as `"launch_campaigns": true` or `false` inside the `consent` object in `POST /oauth/authorize`. An omitted choice takes the default. When the member declines it, the dashboard also leaves `send_campaigns` out of the `scope` it posts, and withdrawing launch access also removes it from any authorization code the app has not exchanged yet.
 
@@ -479,7 +485,7 @@ Replaces the whole listing, so repeating the request is safe.
 }
 ```
 
-Refusals are `400` `invalid_listing` (the `message` names the field), `400` `app_not_listable` for a disabled or dynamically registered app, and `409` `listing_slug_taken`. See [error codes](./error-codes.mdx#community-directory-refusals).
+Refusals are `400` `invalid_listing` (the `message` names the field), `400` `app_not_listable` for a disabled or dynamically registered app, and `409` `listing_slug_taken`. See [error codes](./error-codes.mdx#oauth-app-and-community-directory-refusals).
 
 #### Unpublish
 
@@ -494,7 +500,7 @@ Removes the listing and its link. Workspaces that installed the app keep their g
 ## Security notes
 
 - A token never acts beyond the approving member's current role, and never manages API keys or OAuth apps.
-- Redirect URIs are matched exactly, so register every callback you use.
+- Redirect URIs are matched exactly, so register every callback you use. Only the [loopback port](#loopback-ports) of a public client may vary.
 - Always send and verify `state`.
 - PKCE is required for public clients and recommended for confidential apps; when used, only `S256` is accepted.
 - Keep your client secret server-side. Native, mobile, and CLI apps should register as public clients and use PKCE rather than embedding a secret.

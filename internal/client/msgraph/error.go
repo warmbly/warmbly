@@ -18,7 +18,7 @@ func deltaExpired(err error) bool {
 	}
 	failure := mailErr.Failure
 	return failure.Status == http.StatusGone ||
-		(failure.Status == http.StatusBadRequest && strings.EqualFold(failure.Cause, "syncStateNotFound"))
+		(failure.Status == http.StatusBadRequest || failure.Status == http.StatusNotFound) && strings.EqualFold(failure.Cause, "syncStateNotFound")
 }
 
 // graphErrorEnvelope is Graph's standard error shape.

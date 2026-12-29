@@ -186,14 +186,14 @@ The monthly limit counts funds added or pending in the calendar month (UTC). Fee
 When a reload is declined:
 
 - **A temporary decline** (for example insufficient funds) is retried 1 hour, 6 hours and 18 hours later. If the last retry also fails, automatic reload turns off.
-- **A hard decline, or your bank asking to confirm the payment**, turns automatic reload off at once, so nothing else is charged. Everyone who manages billing is notified with the reason. Add money once (through Checkout if the bank needs you to confirm), update the card if it was declined, then turn automatic reload back on.
+- **A hard decline, or your bank asking to confirm the payment**, turns automatic reload off at once. Everyone who manages billing is notified with the reason. Add money once (through Checkout if the bank needs you to confirm), update the card if it was declined, then turn automatic reload back on.
 - **Stripe keeps failing to answer**: the reload is given up after 8 tries and automatic reload turns off the same way.
 
 A retry is canceled if you turn automatic reload off, the balance reaches the trigger, or the charge would exceed the monthly limit.
 
 When you [buy mailboxes](./buy-mailboxes.mdx#automatic-top-ups), the checkout option links the trigger to your mailbox bill. It compares the trigger with money you added, excluding the plan's AI allowance. If you save your own settings here, the trigger stops following your mailboxes and applies to the whole workspace balance.
 
-Domains and mailboxes are paid only from money you added (or your card), never from the monthly allowance or an agency's shared AI balance: those pay for AI usage alone.
+Turning off auto top-up keeps [mailbox renewals](./buy-mailboxes.mdx#mailbox-billing) active. Warmbly collects the combined bill 7 days before your billing day and charges your saved card only if your added funds fall short. The card minimum is $10. Any extra stays on your balance. Your operator can set a longer lead or a higher minimum. Your monthly AI allowance and any shared agency AI funds cannot pay for domains or mailboxes.
 
 The Balance tab shows the last reload, how much has been reloaded this month, a pending retry with its time and an **Update card** button, and a warning when the saved card expires within about a month.
 

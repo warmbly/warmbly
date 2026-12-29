@@ -114,6 +114,18 @@ func isFunc(name string) bool {
 // are never touched. The error names a reference that can never resolve; the
 // returned source is usable either way, so a renderer may ignore it.
 func Normalize(src string) (string, error) {
+	plan, err := CompileCopy(src)
+	if err != nil {
+		return src, err
+	}
+	if plan != nil {
+		src = plan.Source
+	}
+	return NormalizeFields(src)
+}
+
+// NormalizeFields resolves Go field aliases after copy extensions are expanded.
+func NormalizeFields(src string) (string, error) {
 	w, rewritten, _ := analyze(src)
 	if w == nil {
 		return rewritten, nil // the compiler reports a syntax error itself
@@ -152,6 +164,9 @@ func CanonicalizeAll(fields ...*string) {
 
 // References lists the canonical built-in fields src reads from the contact.
 func References(src string) map[string]bool {
+	if plan, err := CompileCopy(src); err == nil && plan != nil {
+		src = plan.Source
+	}
 	w, _, _ := analyze(src)
 	if w == nil {
 		return nil
@@ -165,6 +180,11 @@ func References(src string) map[string]bool {
 func ContactReads(src string) (builtins map[string]bool, other bool, ok bool) {
 	if !strings.Contains(src, "{{") {
 		return map[string]bool{}, false, true
+	}
+	if plan, err := CompileCopy(src); err != nil {
+		return nil, false, false
+	} else if plan != nil {
+		src = plan.Source
 	}
 	w, _, _ := analyze(src)
 	if w == nil || w.err != nil {

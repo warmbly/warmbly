@@ -7,6 +7,7 @@ export const inboxNullableIdSchema = z.string().min(1).nullable();
 export const inboxHistoryTabSchema = z.enum(["all", "sent"]);
 export const inboxContactSortSchema = z.enum(["updated_at", "first_name", "email"]);
 export const inboxCategorySchema = z.object({ id: z.string().min(1), title: z.string(), color: z.string() }).strict().nullable();
+export const inboxCampaignSchema = z.object({ scope: z.string().min(1), id: z.guid() }).strict().nullable();
 
 const idsSchema = z.array(z.string().min(1)).transform((ids) => [...new Set(ids)]);
 const dateSchema = z.union([z.date(), z.iso.datetime({ offset: true }).transform((value) => new Date(value))]).refine((value) => Number.isFinite(value.getTime()));

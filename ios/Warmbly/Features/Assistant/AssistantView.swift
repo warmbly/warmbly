@@ -12,8 +12,14 @@ struct AssistantView: View {
     var page: String?
     /// Sent as the first message when the view opens (Home's starter prompts).
     var initialPrompt: String?
+    var resource: String? = nil
+    /// Opens this conversation (an `ai/sessions` id) in the current workspace instead of a new chat.
+    var sessionID: String? = nil
 
+    @Environment(\.scenePhase) private var scenePhase
     @State private var chat = AssistantChatStore()
+    /// The opening prompt or session runs once per view, never again after New chat or a reappear.
+    @State private var initialHandled = false
     @State private var input = ""
     @State private var showHistory = false
     @State private var suggestions: [RemieSuggestion] = []
@@ -60,7 +66,7 @@ struct AssistantView: View {
         NavigationStack {
             content
                 .background(WTheme.canvas)
-                .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+                .safeAreaInset(edge: .bottom, spacing: 0) { if hasAccess { bottomBar } }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { toolbar }
         }
@@ -68,19 +74,45 @@ struct AssistantView: View {
         .sheet(isPresented: $showHistory) {
             AssistantHistoryView { session in
                 showHistory = false
-                Task { await chat.open(env.api, session: session) }
+                Task { await chat.open(env.api, session: session, owner: env.session.workspaceOwner) }
             }
         }
-        .onDisappear { chat.stop() }
+        // One-time secrets leave memory once the member looks away from them.
+        .onChange(of: showHistory) { if showHistory { chat.purgeSecrets() } }
+        .onChange(of: scenePhase) { if scenePhase == .background { chat.purgeSecrets() } }
+        .onDisappear {
+            chat.stop()
+            chat.purgeSecrets()
+        }
+        .onChange(of: hasAccess) {
+            guard !hasAccess else { return }
+            showHistory = false
+            input = ""
+            suggestions = []
+            chat.newChat()
+        }
+        // A conversation belongs to the member and workspace it started in; a switch or another account drops it, its approval and its starters.
+        .onChange(of: env.session.workspaceOwner) {
+            chat.newChat()
+            showHistory = false
+            suggestions = []
+            Task { await loadSuggestions() }
+        }
         .task {
-            guard let initialPrompt, chat.isEmpty else { return }
+            guard hasAccess, !initialHandled, chat.isEmpty else { return }
+            initialHandled = true
+            if let sessionID {
+                await chat.open(env.api, sessionID: sessionID, owner: env.session.workspaceOwner)
+                return
+            }
+            guard let initialPrompt else { return }
             #if DEBUG
             if initialPrompt.hasPrefix("demo") {
                 chat.playDemo(approval: initialPrompt == "demo-approval")
                 return
             }
             #endif
-            chat.send(env.api, text: initialPrompt, page: page)
+            chat.send(env.api, text: initialPrompt, page: page, resource: resource, owner: env.session.workspaceOwner)
         }
         .task { await loadSuggestions() }
         .onAppear {
@@ -123,6 +155,13 @@ struct AssistantView: View {
             .frame(maxWidth: 220)
             .animation(.easeOut(duration: 0.2), value: chat.title)
         }
+        if hasAccess {
+            historyControls
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var historyControls: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
             Button {
                 showHistory = true
@@ -145,9 +184,15 @@ struct AssistantView: View {
 
     @ViewBuilder
     private var content: some View {
-        if chat.isLoadingTranscript {
+        if !env.session.can(.useAI) || env.session.restricted {
+            ContentUnavailableView(
+                "Remie isn't available",
+                systemImage: "lock",
+                description: Text("Your role in this workspace doesn't include the AI assistant.")
+            )
+        } else if chat.isLoadingTranscript {
             loadingSkeleton
-        } else if chat.turns.isEmpty, !chat.isStreaming {
+        } else if chat.turns.isEmpty, !chat.isStreaming, chat.pending == nil, chat.errorMessage == nil, chat.notice == nil {
             emptyState
         } else {
             conversation
@@ -162,9 +207,12 @@ struct AssistantView: View {
                         turnView(turn, streaming: chat.isStreaming && chat.pending == nil && turn.id == chat.turns.last?.id)
                     }
                     if let pending = chat.pending {
-                        RemieApprovalCard(pending: pending) { decision in
-                            chat.decide(env.api, decision: decision)
+                        RemieApprovalCard(pending: pending, freeModel: chat.freeModel) { decision, callID in
+                            chat.decide(env.api, decision: decision, toolCallID: callID, owner: env.session.workspaceOwner)
+                        } onReload: {
+                            Task { await chat.reload(env.api, owner: env.session.workspaceOwner) }
                         }
+                        .id(pending.localID)
                         .transition(.asymmetric(
                             insertion: .scale(scale: 0.96, anchor: .bottom).combined(with: .opacity).combined(with: .offset(y: 10)),
                             removal: .opacity.combined(with: .scale(scale: 0.98))
@@ -179,6 +227,9 @@ struct AssistantView: View {
                         )
                         .transition(.opacity.combined(with: .offset(y: 4)))
                     }
+                    if let notice = chat.notice {
+                        noticeRow(notice)
+                    }
                     if let error = chat.errorMessage {
                         errorRow(error)
                     }
@@ -188,7 +239,7 @@ struct AssistantView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 24)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .animation(.spring(response: 0.42, dampingFraction: 0.86), value: chat.pending?.toolCallID)
+                .animation(.spring(response: 0.42, dampingFraction: 0.86), value: chat.pending?.localID)
                 .animation(.easeOut(duration: 0.2), value: chat.isStreaming)
             }
             .defaultScrollAnchor(.bottom)
@@ -307,6 +358,12 @@ struct AssistantView: View {
                         }
                     }
                 }
+                ForEach(turn.blocks.filter { $0.kind == .tool && $0.secrets != nil }) { block in
+                    if let secrets = block.secrets { RemieSecretBox(secrets: secrets) }
+                }
+                ForEach(turn.blocks.filter(Self.opensDraft)) { block in
+                    RemieDraftLink(entityType: block.entityType ?? "campaign", entityID: block.entityID ?? "")
+                }
                 if finished, !answer.isEmpty {
                     RemieTurnActions(text: answer)
                         .transition(.opacity)
@@ -343,6 +400,39 @@ struct AssistantView: View {
             }
         }
         return out
+    }
+
+    /// Only the two draft kinds the server links to open natively; nothing else becomes a link.
+    private static func opensDraft(_ block: AssistantChatStore.Block) -> Bool {
+        guard block.kind == .tool, let id = block.entityID, !id.isEmpty else { return false }
+        return block.entityType == "campaign" || block.entityType == "automation"
+    }
+
+    private func noticeRow(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "info.circle")
+                .font(.system(size: 16))
+                .foregroundStyle(WTheme.inkSecondary)
+            Text(message)
+                .font(.system(size: 14))
+                .foregroundStyle(WTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button {
+                withAnimation(.snappy) { chat.clearNotice() }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(WTheme.inkTertiary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(14)
+        .background(WTheme.fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .transition(.opacity.combined(with: .offset(y: 6)))
     }
 
     private func errorRow(_ message: String) -> some View {
@@ -451,9 +541,11 @@ struct AssistantView: View {
     }
 
     private func loadSuggestions() async {
-        guard env.session.can(.viewAnalytics) else { return }
+        guard hasAccess, env.session.can(.viewAnalytics) else { return }
+        let org = env.session.currentOrgID
         struct Page: Decodable { var data: [RemieAdvisorFinding]? }
         guard let page: Page = try? await env.api.get("advisor/recommendations", query: ["limit": "50"]) else { return }
+        guard !Task.isCancelled, org == env.session.currentOrgID, hasAccess, env.session.can(.viewAnalytics) else { return }
         withAnimation(.easeOut(duration: 0.2)) {
             suggestions = RemieSuggestion.from(page.data ?? [])
         }
@@ -461,19 +553,21 @@ struct AssistantView: View {
 
     // MARK: Composer
 
+    private var hasAccess: Bool { env.session.can(.useAI) && !env.session.restricted }
+
     private var canSend: Bool {
-        !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chat.pending == nil && !chat.isStreaming
+        hasAccess && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chat.pending == nil && !chat.isStreaming && !chat.isLoadingTranscript
     }
 
     private func send(_ text: String) {
-        guard chat.pending == nil, !chat.isStreaming else { return }
+        guard hasAccess, chat.pending == nil, !chat.isStreaming, !chat.isLoadingTranscript else { return }
         sent += 1
-        chat.send(env.api, text: text, page: page)
+        chat.send(env.api, text: text, page: page, resource: resource, owner: env.session.workspaceOwner)
     }
 
     private var bottomBar: some View {
         VStack(spacing: 10) {
-            if chat.turns.isEmpty, !chat.isStreaming, !chat.isLoadingTranscript {
+            if hasAccess, chat.turns.isEmpty, !chat.isStreaming, !chat.isLoadingTranscript {
                 starterCards
                     .transition(.opacity.combined(with: .offset(y: 8)))
             }
@@ -556,9 +650,18 @@ struct AssistantView: View {
         HStack(spacing: 6) {
             if chat.freeModel {
                 Text("Free local model, nothing is charged")
+            } else if chat.balanceExhausted {
+                Text("No AI balance left. Billing is read-only here.")
+            } else if env.session.aiMetered == false {
+                Text("Changes ask you first.")
             } else {
-                Text("Reads run on their own. Changes ask you first.")
-                if let credits = chat.creditsRemaining {
+                Text(env.session.aiMetered == nil ? "Charged to the AI balance where metered. Changes ask you first." : "Uses the workspace AI balance. Changes ask you first.")
+                if let balance = chat.balanceUSD {
+                    Text("·")
+                    Text("\(balance.formatted(.currency(code: "USD"))) balance")
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                } else if let credits = chat.creditsRemaining {
                     Text("·")
                     Text("\(credits.formatted()) credits")
                         .monospacedDigit()
@@ -586,6 +689,7 @@ struct AssistantHistoryView: View {
 
     @State private var store = AssistantHistoryStore()
     @State private var confirmClear = false
+    @State private var confirmDelete: AgentSession?
 
     var body: some View {
         NavigationStack {
@@ -672,7 +776,7 @@ struct AssistantHistoryView: View {
                 titleVisibility: .visible
             ) {
                 Button("Clear history", role: .destructive) {
-                    Task { await store.clearAll(env.api) }
+                    Task { await store.clearAll(env.api, owner: env.session.workspaceOwner) }
                 }
             }
         }
@@ -680,10 +784,26 @@ struct AssistantHistoryView: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationBackground(WTheme.canvas)
-        .task { await store.load(env.api) }
+        .task(id: env.session.workspaceOwner) { await store.load(env.api, owner: env.session.workspaceOwner) }
         .onChange(of: env.realtime.pulse(for: .ai)) {
-            Task { await store.load(env.api) }
+            Task { await store.load(env.api, owner: env.session.workspaceOwner) }
         }
+        .confirmationDialog(
+            "Delete \"\(confirmDelete?.displayTitle ?? "this conversation")\"? This can't be undone.",
+            isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete conversation", role: .destructive) {
+                guard let session = confirmDelete else { return }
+                Task { await store.delete(env.api, id: session.id, owner: env.session.workspaceOwner) }
+            }
+        }
+        .alert("Couldn't finish", isPresented: Binding(
+            get: { store.actionError != nil },
+            set: { if !$0 { store.actionError = nil } }
+        )) {
+            Button("OK") {}
+        } message: { Text(store.actionError ?? "") }
     }
 
     private func row(_ session: AgentSession) -> some View {
@@ -726,7 +846,7 @@ struct AssistantHistoryView: View {
         .buttonStyle(.plain)
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) {
-                Task { await store.delete(env.api, id: session.id) }
+                confirmDelete = session
             } label: {
                 Label("Delete", systemImage: "trash")
             }

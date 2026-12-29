@@ -1,3 +1,4 @@
+import type { SenderAllocation } from "./SenderCapacity";
 
 export function isValidCampaignDailyLimit(value: number, savedValue?: number): boolean {
     return Number.isInteger(value) && ((value >= 3 && value <= 5000) || (value <= 0 && value === savedValue));
@@ -10,7 +11,24 @@ export type FollowUpSender = 'same' | 'same_domain' | 'rotate';
 /** campaign reads the schedule in the campaign's timezone; recipient in each lead's. */
 export type TimezoneMode = 'campaign' | 'recipient';
 
-export default interface Campaign {
+// What a campaign does with leads on one recipient provider. default follows
+// esp_match_mode; prefer, only and never read senders and mailboxes.
+export type EspRuleAction = 'default' | 'any' | 'prefer' | 'only' | 'never' | 'skip';
+
+export interface EspRule {
+    action: EspRuleAction;
+    // Sending providers: google, microsoft, other or a mail host.
+    senders?: string[];
+    // Single mailboxes, added to senders.
+    mailboxes?: string[];
+    // Emails a day this campaign may send to the provider; 0 or absent is no limit.
+    daily_limit?: number;
+}
+
+// Keyed by google, microsoft, other or a mail host. A host's rule beats its family's.
+export type EspRules = Record<string, EspRule>;
+
+export default interface Campaign extends Partial<SenderAllocation> {
     id: string;
 
     name: string;
@@ -20,6 +38,8 @@ export default interface Campaign {
     stop_on_reply: boolean;
     stop_on_meeting: boolean;
     stop_on_company_reply: boolean;
+    max_per_company?: number;
+    exclude_contacted?: boolean;
     open_tracking: boolean;
     link_tracking: boolean;
     text_only: boolean;
@@ -83,6 +103,8 @@ export default interface Campaign {
 
     // Match the sending mailbox provider to the recipient's provider.
     esp_match_mode: 'off' | 'prefer' | 'strict';
+    // Rules for single recipient providers, over esp_match_mode. Absent from an older backend, which means none.
+    esp_rules?: EspRules;
 
     // New-lead throttle. max_new_leads_per_day 0 = unlimited.
     max_new_leads_per_day: number;

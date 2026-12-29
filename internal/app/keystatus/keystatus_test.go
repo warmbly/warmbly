@@ -68,21 +68,21 @@ func TestResealValueClassifiesEveryShape(t *testing.T) {
 	keys := &Keyring{instance: current, instanceRead: 1}
 	col := SealedColumn{Table: "email_accounts_smtp_imap", Column: "smtp_password", Domain: DomainInstance}
 
-	resealed, changed, err := resealValue(keys, col, legacy)
+	resealed, changed, err := resealValue(keys, col, "", legacy)
 	if err != nil || !changed {
 		t.Fatalf("a read-key value must be resealed, got changed=%v err=%v", changed, err)
 	}
-	if _, changed, err := resealValue(keys, col, resealed); err != nil || changed {
+	if _, changed, err := resealValue(keys, col, "", resealed); err != nil || changed {
 		t.Fatal("a resealed value must open under the primary")
 	}
-	if _, _, err := resealValue(keys, col, mailcred.OrgPrefix+"c2VhbGVk"); !errors.Is(err, errWorkspaceSealed) {
+	if _, _, err := resealValue(keys, col, "", mailcred.OrgPrefix+"c2VhbGVk"); !errors.Is(err, errWorkspaceSealed) {
 		t.Fatal("a workspace-sealed value must be counted apart and never touched by an instance rotation")
 	}
-	if _, _, err := resealValue(keys, col, "ya29.a0Af-legacy-token"); !errors.Is(err, errUnsealed) {
+	if _, _, err := resealValue(keys, col, "", "ya29.a0Af-legacy-token"); !errors.Is(err, errUnsealed) {
 		t.Fatal("a value outside the sealed format must be reported unsealed, never rewritten")
 	}
 	foreign := hex.EncodeToString(make([]byte, 64))
-	if _, _, err := resealValue(keys, col, foreign); err == nil || errors.Is(err, errUnsealed) {
+	if _, _, err := resealValue(keys, col, "", foreign); err == nil || errors.Is(err, errUnsealed) {
 		t.Fatal("a sealed value no key opens must be reported unreadable")
 	}
 
@@ -93,7 +93,7 @@ func TestResealValueClassifiesEveryShape(t *testing.T) {
 	}
 	keys.mfa, keys.mfaRead = &mfaNew, [][32]byte{mfaOld}
 	mfa := SealedColumn{Table: "user_totp_settings", Column: "totp_secret_sealed", Domain: DomainMFA}
-	if _, changed, err := resealValue(keys, mfa, sealed); err != nil || !changed {
+	if _, changed, err := resealValue(keys, mfa, "", sealed); err != nil || !changed {
 		t.Fatal("an enrollment sealed under the MFA read key must be resealed")
 	}
 }

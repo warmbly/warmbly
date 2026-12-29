@@ -6,12 +6,20 @@ import SwiftUI
 // MARK: - Facts
 
 extension SettingsHubStore {
-    /// The mailbox line: trouble first, then warming, then all clear.
+    /// Mailbox caption: failed read, trouble, warming, then "All healthy" only when the health summary says so.
     var mailboxCaption: (text: String, color: Color?)? {
+        if mailboxError, mailboxCount == nil { return ("Couldn't load", WTheme.warning) }
         guard mailboxCount != nil else { return nil }
-        if issueCount > 0 { return ("\(issueCount) need attention", WTheme.negative) }
-        if warmingCount > 0 { return ("\(warmingCount) warming", Tone.orange.color) }
-        return ("All healthy", WTheme.positive)
+        if let issueCount, issueCount > 0 { return ("\(issueCount) need attention", WTheme.negative) }
+        if let warmingCount, warmingCount > 0 { return ("\(warmingCount)\(warmingIsFloor ? "+" : "") warming", Tone.orange.color) }
+        if issueCount == 0 { return ("All healthy", WTheme.positive) }
+        if mailboxError { return ("Couldn't refresh", WTheme.warning) }
+        return nil
+    }
+
+    /// The connected count as shown: "+" when it is only the rows read.
+    var mailboxMetric: String? {
+        mailboxCount.map { "\($0)\(mailboxCountIsFloor ? "+" : "")" }
     }
 
     var dealsCaption: String? {
@@ -38,20 +46,88 @@ extension SettingsHubStore {
     }
 }
 
-struct HubAccess {
+/// What the hub may show; a restricted member reaches only their account and agency pages (`accessScope.ts`).
+struct HubAccess: Equatable {
+    let restricted: Bool
+    /// Manage mailboxes: the Mailboxes page, its connect path and the allowance's connected count.
     let emails: Bool
+    /// `GET /emails` also takes View campaigns; without it the hub never asks for the list.
+    let mailboxList: Bool
+    /// Workspace-wide analytics; a restricted member sees only per-campaign figures.
     let analytics: Bool
     let crm: Bool
     let campaigns: Bool
     let billing: Bool
+    /// The billing view Billing opens with (`BillingContext`); the hub reads and names the plan only for `.full`.
+    let billingKind: BillingContext.Kind
+    /// Members, roles, workspace settings and the tools hub.
+    let workspace: Bool
 
     @MainActor
     init(_ env: AppEnvironment) {
-        emails = env.session.can(.manageEmails)
-        analytics = env.session.can(.viewAnalytics)
-        crm = env.session.can(.viewContacts)
-        campaigns = env.session.can(.viewCampaigns)
-        billing = env.session.can(.manageBilling)
+        let session = env.session
+        let open = !session.restricted
+        restricted = session.restricted
+        emails = open && session.can(.manageEmails)
+        mailboxList = emails && session.can(.viewCampaigns)
+        analytics = open && session.can(.viewAnalytics)
+        crm = open && session.can(.viewContacts)
+        campaigns = open && session.can(.viewCampaigns)
+        // A server that said billing is off has no billing page; an unread or failed answer keeps it.
+        billing = open && session.can(.manageBilling) && session.billingEnabled != false
+        billingKind = billing ? BillingContext(session, duringSwitch: true).kind : .denied
+        workspace = open
+    }
+
+    func allows(_ destination: SettingsDestination) -> Bool {
+        switch destination {
+        case .profile, .notifications, .security, .invitations: true
+        case .billing: billing
+        case .templates: campaigns
+        case .activity: analytics
+        case .crm: crm
+        case .team, .organization, .limits: workspace
+        }
+    }
+
+    func allows(_ cover: SettingsCover) -> Bool {
+        switch cover {
+        case .mailboxes: emails
+        case .analytics: analytics
+        case .deals, .tasks, .meetings: crm
+        case .tools: workspace
+        // Agency pages authorize each client through the caller's own membership there.
+        case .agency: true
+        }
+    }
+}
+
+/// The role screens are drawn for and the member's own, said apart while a client view is open.
+@MainActor
+enum RoleSummary {
+    /// The member's real role in the open workspace, whatever a client view shows.
+    static func own(_ session: SessionStore) -> String {
+        if session.isActualOwner { return "Owner" }
+        return session.role.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? "Member"
+    }
+
+    /// The preview role, or nil outside a client view.
+    static func viewed(_ session: SessionStore) -> String? {
+        guard let preview = session.activeClientPreview else { return nil }
+        if preview.pending { return "Choosing a role" }
+        if preview.roleID == ClientPreview.ownerRole { return "Your access" }
+        return preview.roleName.isEmpty ? "Client role" : preview.roleName
+    }
+
+    /// One line for a summary row: "Preview role: X · Signed in as Y", or the own role alone.
+    static func line(_ session: SessionStore) -> String {
+        guard let viewed = viewed(session) else { return own(session) }
+        return "Preview role: \(viewed) \u{00B7} Signed in as \(own(session))"
+    }
+
+    static func spoken(_ session: SessionStore) -> String {
+        guard let viewed = viewed(session) else { return "Role, \(own(session))" }
+        return "Current preview role, \(viewed). Your signed-in role, \(own(session))."
     }
 }
 
@@ -61,6 +137,7 @@ struct HubAccess {
 /// your preferences as one card below.
 struct SettingsTilesHub: View {
     @Environment(AppEnvironment.self) private var env
+    @Environment(\.commandShell) private var commandShell
     let ctx: SettingsHubContext
     @Environment(\.shellLayout) private var shell
     @AppStorage(AppearancePreference.storageKey) private var appearance = AppearancePreference.standard
@@ -78,13 +155,34 @@ struct SettingsTilesHub: View {
                             .displayFont(34, weight: .bold)
                             .foregroundStyle(WTheme.ink)
                         Spacer()
+                        if let openSearch = commandShell.openSearch {
+                            SettingsSearchButton(action: openSearch)
+                        }
                         notificationsButton
                     }
                     .padding(.horizontal, 4)
                     profileCard(access)
                 }
                 // Beside the iPad sidebar every page is a row there, so the hub is only settings.
-                if shell.bar != .sidebar { workspace(access) }
+                if access.workspace, shell.bar != .sidebar {
+                    SettingsSection {
+                        Button { ctx.present(.tools) } label: {
+                            SettingsRow(icon: "square.grid.2x2.fill", title: "Workspace tools", subtitle: "Audience, sending, connections and more")
+                        }
+                        .buttonStyle(MoreRowPressStyle())
+                    }
+                    workspace(access)
+                    administration(access)
+                }
+                // A restricted member has no workspace tools, on iPad either, so the agency pages sit here.
+                if access.restricted {
+                    SettingsSection("Agency", footer: "Your workspace shares selected campaigns and mailboxes with you. Agency pages open for the clients you belong to.") {
+                        Button { ctx.present(.agency) } label: {
+                            SettingsRow(icon: "building.2.crop.circle.fill", color: SettingsPalette.agency, title: "Agency")
+                        }
+                        .buttonStyle(MoreRowPressStyle())
+                    }
+                }
                 preferences(access)
                 SettingsSection("Appearance") {
                     AppearanceThumbnailPicker(selection: $appearance)
@@ -111,7 +209,7 @@ struct SettingsTilesHub: View {
 
     // Glass bell into Notifications, badged with the unread count.
     private var notificationsButton: some View {
-        let unread = store.unreadNotifications
+        let unread = store.unreadNotifications ?? 0
         return NavigationLink(value: SettingsDestination.notifications) {
             SettingsBellFace(unread: unread)
         }
@@ -166,11 +264,16 @@ struct SettingsTilesHub: View {
                 cellDivider
                 if access.billing {
                     NavigationLink(value: SettingsDestination.billing) {
-                        statusCell("Plan", store.trialLabel ?? (store.hasLoaded ? store.planName() : "–")) { EmptyView() }
+                        statusCell(store.billingCaption(access), store.billingValue(access, env.session) ?? "–") { EmptyView() }
                     }
                     .buttonStyle(MoreRowPressStyle())
+                } else if let viewed = RoleSummary.viewed(env.session) {
+                    // A client view: the role drawn, with the member's own role said apart.
+                    statusCell("Viewing as", viewed) { EmptyView() }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(RoleSummary.spoken(env.session))
                 } else {
-                    statusCell("Role", env.session.role?.capitalized ?? "Member") { EmptyView() }
+                    statusCell(access.restricted ? "Access" : "Role", access.restricted ? "Shared items" : RoleSummary.own(env.session)) { EmptyView() }
                 }
                 cellDivider
                 NavigationLink(value: SettingsDestination.security) {
@@ -262,7 +365,7 @@ struct SettingsTilesHub: View {
         if access.emails {
             tiles.append(Tile(
                 id: "mailboxes", icon: "envelope.fill", color: SettingsPalette.mailboxes, title: "Mailboxes",
-                metric: store.mailboxCount.map(String.init), caption: store.mailboxCaption?.text,
+                metric: store.mailboxMetric, caption: store.mailboxCaption?.text,
                 captionColor: store.mailboxCaption?.color, target: .cover(.mailboxes)
             ))
         }
@@ -293,7 +396,7 @@ struct SettingsTilesHub: View {
         if access.campaigns {
             tiles.append(Tile(
                 id: "templates", icon: "doc.on.doc.fill", color: SettingsPalette.templates, title: "Templates",
-                metric: store.templateCount.map(String.init), caption: "reply templates", target: .push(.templates)
+                metric: store.templateCount.map(String.init), caption: "Email copy library", target: .push(.templates)
             ))
         }
         let members = env.session.currentOrg?.counts?.totalMembers
@@ -358,6 +461,36 @@ struct SettingsTilesHub: View {
         .animation(.snappy, value: tile.metric)
     }
 
+    // MARK: Administration
+
+    /// The workspace's own settings and people, beside the tiles.
+    private func administration(_ access: HubAccess) -> some View {
+        SettingsSection("Administration") {
+            NavigationLink(value: SettingsDestination.organization) {
+                SettingsRow(
+                    icon: "building.2.fill", color: SettingsPalette.organization, title: "Workspace settings",
+                    subtitle: env.session.currentOrg?.name
+                )
+            }
+            .buttonStyle(MoreRowPressStyle())
+            NavigationLink(value: SettingsDestination.team) {
+                SettingsRow(icon: "person.3.fill", color: SettingsPalette.members, title: "Teams and roles", subtitle: "Members, invitations, roles and teams")
+            }
+            .buttonStyle(MoreRowPressStyle())
+            if access.crm {
+                NavigationLink(value: SettingsDestination.crm) {
+                    SettingsRow(icon: "rectangle.3.group.fill", color: SettingsPalette.deals, title: "CRM", subtitle: "Records, pipelines and provider sync")
+                }
+                .buttonStyle(MoreRowPressStyle())
+            }
+            Button { ctx.present(.agency) } label: {
+                SettingsRow(icon: "building.2.crop.circle.fill", color: SettingsPalette.agency, title: "Agency", subtitle: "Clients, staff and operations")
+            }
+            .buttonStyle(MoreRowPressStyle())
+        }
+        .reveal(appeared, 6)
+    }
+
     // MARK: Preferences
 
     private func preferences(_ access: HubAccess) -> some View {
@@ -367,7 +500,7 @@ struct SettingsTilesHub: View {
             }
             .buttonStyle(MoreRowPressStyle())
             NavigationLink(value: SettingsDestination.notifications) {
-                SettingsRow(icon: "bell.badge.fill", color: SettingsPalette.notifications, title: "Notifications", badge: store.unreadNotifications)
+                SettingsRow(icon: "bell.badge.fill", color: SettingsPalette.notifications, title: "Notifications", badge: store.unreadNotifications ?? 0)
             }
             .buttonStyle(MoreRowPressStyle())
             NavigationLink(value: SettingsDestination.security) {
@@ -378,14 +511,42 @@ struct SettingsTilesHub: View {
                 )
             }
             .buttonStyle(MoreRowPressStyle())
+            NavigationLink(value: SettingsDestination.invitations) {
+                SettingsRow(
+                    icon: "envelope.open.fill", color: SettingsPalette.invitations, title: "Invitations",
+                    subtitle: store.pendingInvitations > 0 ? "Workspaces waiting for you" : nil,
+                    badge: store.pendingInvitations
+                )
+            }
+            .buttonStyle(MoreRowPressStyle())
             if access.billing {
                 NavigationLink(value: SettingsDestination.billing) {
-                    SettingsRow(icon: "creditcard.fill", color: SettingsPalette.billing, title: "Billing", value: store.trialLabel ?? store.planName())
+                    SettingsRow(icon: "creditcard.fill", color: SettingsPalette.billing, title: "Billing", value: store.billingValue(access, env.session))
                 }
                 .buttonStyle(MoreRowPressStyle())
             }
         }
         .reveal(appeared, 7)
+    }
+}
+
+/// Opens search over pages, tools and settings; the touch twin of Command-K.
+struct SettingsSearchButton: View {
+    let action: @MainActor () -> Void
+
+    var body: some View {
+        Button { action() } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(WTheme.ink)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+                .glassEffect(.regular.interactive(), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .accessibilityLabel("Search")
+        .accessibilityHint("Find a page, tool or setting")
     }
 }
 

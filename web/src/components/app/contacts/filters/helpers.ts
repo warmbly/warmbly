@@ -3,9 +3,10 @@
 
 import type SearchContacts from "@/lib/api/models/app/contacts/SearchContacts";
 import type SearchContactsFilter from "@/lib/api/models/app/contacts/SearchContactsFilter";
+import { isValidCustomKey } from "../importShared";
 
 export function isCompleteCustomFilter(f: SearchContactsFilter): boolean {
-    return f.name.trim() !== "" && f.value.trim() !== "";
+    return isValidCustomKey(f.name) && f.value.trim() !== "";
 }
 
 export function countActiveFilters(f: SearchContacts, campaignContext: boolean): number {

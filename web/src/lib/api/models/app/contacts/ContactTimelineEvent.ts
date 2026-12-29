@@ -3,6 +3,8 @@ export type ContactTimelineEventType =
     | "email_opened"
     | "email_clicked"
     | "email_replied"
+    | "external_reply"
+    | "external_reply_undone"
     | "email_bounced"
     | "reply_received"
     | "deliverability"

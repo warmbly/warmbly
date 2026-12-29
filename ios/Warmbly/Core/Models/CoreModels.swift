@@ -32,6 +32,8 @@ struct LoginResult: Codable, Sendable {
     var linkRequired: Bool?
     var linkEmail: String?
     var linkProvider: String?
+    /// Login confirm only, when `remember_device` was asked and the server could remember this device.
+    var deviceToken: String?
 
     enum CodingKeys: String, CodingKey {
         case accessToken = "access_token"
@@ -44,6 +46,7 @@ struct LoginResult: Codable, Sendable {
         case linkRequired = "link_required"
         case linkEmail = "link_email"
         case linkProvider = "link_provider"
+        case deviceToken = "device_token"
     }
 
     var token: AuthToken? {
@@ -123,12 +126,14 @@ struct AuthProvidersInfo: Codable, Sendable {
 struct APIErrorPayload: Codable, Sendable {
     var error: String?
     var message: String?
+    var errorDescription: String?
     var code: String?
     var requestId: String?
     var retryAfterMs: Int?
 
     enum CodingKeys: String, CodingKey {
         case error, message, code
+        case errorDescription = "error_description"
         case requestId = "request_id"
         case retryAfterMs = "retry_after_ms"
     }
@@ -218,6 +223,11 @@ struct OrgPermissions: OptionSet, Sendable, Codable {
     static let useAI = OrgPermissions(rawValue: 32768)
 
     static let owner = OrgPermissions(rawValue: .max)
+
+    /// What any role gives a restricted member, read-only; mirrors `models.RestrictedReadPermissions`.
+    static let scopeReads: OrgPermissions = [.viewCampaigns, .viewAnalytics, .accessUnibox]
+    /// What a role that acts in scope may use inside the grants; mirrors `models.ScopeActionPermissions`.
+    static let scopeActions: OrgPermissions = [.viewCampaigns, .viewAnalytics, .accessUnibox, .manageCampaigns, .sendCampaigns]
 }
 
 // MARK: - User
@@ -243,25 +253,37 @@ struct User: Codable, Identifiable, Sendable {
     var email: String
     var avatarURL: String?
     var onboardingCompletedAt: Date?
+    /// True only when the server sends `product_tour_completed_at: null`; an older backend omits it and never replays the tour.
+    var productTourPending = false
+    var productTourCompletedAt: Date?
     var maxOrganizations: Int?
     var freeTrialUsed: Bool?
     var isAdmin: Bool?
+    /// The platform admin bitmask and whether this session verified a second factor; nil when an older server omits them.
+    var adminPermissions: UInt64?
+    var sessionMFAVerified: Bool?
     var deletionScheduledFor: Date?
     /// Undo window for instant sends; stale caches may omit it, default 30.
     var undoSendSeconds: Int
     var tags: [UserGroup]?
     var categories: [UserGroup]?
     var folders: [UserGroup]?
+    /// Signs in only through the partner that manages its workspace; an older server omits it.
+    var partnerAccount = false
 
     enum CodingKeys: String, CodingKey {
         case id, email, tags, categories, folders
+        case partnerAccount = "partner_account"
         case firstName = "first_name"
         case lastName = "last_name"
         case avatarURL = "avatar_url"
         case onboardingCompletedAt = "onboarding_completed_at"
+        case productTourCompletedAt = "product_tour_completed_at"
         case maxOrganizations = "max_organizations"
         case freeTrialUsed = "free_trial_used"
         case isAdmin = "is_admin"
+        case adminPermissions = "admin_permissions"
+        case sessionMFAVerified = "session_mfa_verified"
         case deletionScheduledFor = "deletion_scheduled_for"
         case undoSendSeconds = "undo_send_seconds"
     }
@@ -274,14 +296,19 @@ struct User: Codable, Identifiable, Sendable {
         lastName = try container.decodeIfPresent(String.self, forKey: .lastName)
         avatarURL = try container.decodeIfPresent(String.self, forKey: .avatarURL)
         onboardingCompletedAt = try container.decodeIfPresent(Date.self, forKey: .onboardingCompletedAt)
+        productTourPending = try container.contains(.productTourCompletedAt) && container.decodeNil(forKey: .productTourCompletedAt)
+        productTourCompletedAt = try productTourPending ? nil : container.decodeIfPresent(Date.self, forKey: .productTourCompletedAt)
         maxOrganizations = try container.decodeIfPresent(Int.self, forKey: .maxOrganizations)
         freeTrialUsed = try container.decodeIfPresent(Bool.self, forKey: .freeTrialUsed)
         isAdmin = try container.decodeIfPresent(Bool.self, forKey: .isAdmin)
+        adminPermissions = try? container.decodeIfPresent(UInt64.self, forKey: .adminPermissions)
+        sessionMFAVerified = try? container.decodeIfPresent(Bool.self, forKey: .sessionMFAVerified)
         deletionScheduledFor = try container.decodeIfPresent(Date.self, forKey: .deletionScheduledFor)
         undoSendSeconds = try container.decodeIfPresent(Int.self, forKey: .undoSendSeconds) ?? 30
         tags = try container.decodeIfPresent([UserGroup].self, forKey: .tags)
         categories = try container.decodeIfPresent([UserGroup].self, forKey: .categories)
         folders = try container.decodeIfPresent([UserGroup].self, forKey: .folders)
+        partnerAccount = try container.decodeIfPresent(Bool.self, forKey: .partnerAccount) ?? false
     }
 
     var displayName: String {
@@ -322,13 +349,30 @@ struct OrganizationMember: Codable, Identifiable, Sendable {
     var organizationID: String
     var userID: String
     var role: String?
+    var accessScope: String?
+    var scopeActions: UInt16?
     var permissions: UInt16?
     var invitedAt: Date?
     var acceptedAt: Date?
     var organization: Organization?
+    /// The agency this workspace is a client of, on the caller's own membership list.
+    var agency: AgencyRef?
+
+    struct AgencyRef: Codable, Sendable, Hashable {
+        var id: String
+        var name: String
+        var canLeave: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case id, name
+            case canLeave = "can_leave"
+        }
+    }
 
     enum CodingKeys: String, CodingKey {
-        case id, role, permissions, organization
+        case id, role, permissions, organization, agency
+        case accessScope = "access_scope"
+        case scopeActions = "scope_actions"
         case organizationID = "organization_id"
         case userID = "user_id"
         case invitedAt = "invited_at"
@@ -384,14 +428,39 @@ struct OrganizationCurrent: Codable, Sendable {
     var presenceShowActivity: Bool?
     var limits: OrgLimits?
     var counts: OrgCounts?
+    /// Set only for a workspace a reseller manages and bills; describes the workspace, never the signed-in account.
+    var partner: PartnerManaged?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, slug, limits, counts
+        case id, name, slug, limits, counts, partner
         case avatarURL = "avatar_url"
         case ownerUserID = "owner_user_id"
         case presenceShowOnline = "presence_show_online"
         case presenceShowActivity = "presence_show_activity"
     }
+}
+
+/// `organization/current`'s `partner` (`models.PartnerManagedRef`): the reseller that bills this workspace.
+struct PartnerManaged: Codable, Sendable, Equatable {
+    var displayName: String
+    /// `active`, `suspended` or `cancelled`; kept raw so a newer state is not misread as active.
+    var state: String
+    /// `billing`, `admin` or `reseller` while suspended.
+    var suspendedReason: String?
+    /// When a cancelled workspace is deleted unless the reseller restores it.
+    var deletesAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case state
+        case displayName = "display_name"
+        case suspendedReason = "suspended_reason"
+        case deletesAt = "deletes_at"
+    }
+
+    /// Anything but `active` leaves the workspace read-only with sending and warmup stopped, as on the web.
+    var paused: Bool { state != "active" }
+    var cancelled: Bool { state == "cancelled" }
+    var brand: String { displayName.isEmpty ? "your reseller" : displayName }
 }
 
 struct SwitchOrgResponse: Codable, Sendable {

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +16,21 @@ import (
 type pauseLeadRequest struct {
 	Until  *time.Time `json:"until"`
 	Reason string     `json:"reason"`
+	// OnlyIfUnheld refuses with 409 lead_already_held rather than replace a live hold.
+	OnlyIfUnheld bool `json:"only_if_unheld"`
+}
+
+// resumeLeadRequest optionally names the hold the caller reviewed. Absent or null keeps the unguarded resume.
+type resumeLeadRequest struct {
+	ExpectedHold *expectedLeadHold `json:"expected_hold"`
+}
+
+// expectedLeadHold is a hold as GET answers it; an absent or null until means no end, an absent reason empty.
+type expectedLeadHold struct {
+	Since  *time.Time `json:"since"`
+	Until  *time.Time `json:"until"`
+	Reason string     `json:"reason"`
+	Source string     `json:"source"`
 }
 
 // leadHoldResponse is the shape all three endpoints answer with. `hold` is
@@ -31,7 +47,7 @@ func leadHoldOK(c *gin.Context, campaignID, contactID uuid.UUID, hold *models.Le
 	})
 }
 
-// GetCampaignLeadHold reads whether one lead's flow is currently held.
+// GetCampaignLeadHold reads one lead's hold; effective=true answers the hold routing enforces (send_recovery, review, slot).
 //
 // GET /campaigns/:id/leads/:contactId/hold
 func (h *Handler) GetCampaignLeadHold(c *gin.Context) {
@@ -39,7 +55,18 @@ func (h *Handler) GetCampaignLeadHold(c *gin.Context) {
 	if !ok {
 		return
 	}
-	hold, xerr := h.CampaignService.GetLeadHold(c.Request.Context(), orgID, campaignID, contactID)
+	read := h.CampaignService.GetLeadHold
+	if raw := c.Query("effective"); raw != "" {
+		effective, err := strconv.ParseBool(raw)
+		if err != nil {
+			errx.JSON(c, errx.New(errx.BadRequest, "effective must be true or false"))
+			return
+		}
+		if effective {
+			read = h.CampaignService.GetEffectiveLeadHold
+		}
+	}
+	hold, xerr := read(c.Request.Context(), orgID, campaignID, contactID)
 	if xerr != nil {
 		errx.JSON(c, xerr)
 		return
@@ -52,7 +79,8 @@ func (h *Handler) GetCampaignLeadHold(c *gin.Context) {
 // campaign: this is not an unsubscribe and not a suppression.
 //
 // No Idempotency-Key: the request states an absolute hold, and replacing a
-// live hold keeps its start, so a retry lands on exactly the same row.
+// live hold keeps its start, so a retry lands on exactly the same row. With
+// only_if_unheld a retry of a write that landed answers 409; read the hold.
 //
 // POST /campaigns/:id/leads/:contactId/pause
 func (h *Handler) PauseCampaignLead(c *gin.Context) {
@@ -67,7 +95,11 @@ func (h *Handler) PauseCampaignLead(c *gin.Context) {
 			return
 		}
 	}
-	hold, xerr := h.CampaignService.PauseLead(c.Request.Context(), orgID, campaignID, contactID, req.Until, req.Reason)
+	pause := h.CampaignService.PauseLead
+	if req.OnlyIfUnheld {
+		pause = h.CampaignService.PauseLeadIfUnheld
+	}
+	hold, xerr := pause(c.Request.Context(), orgID, campaignID, contactID, req.Until, req.Reason)
 	if xerr != nil {
 		errx.JSON(c, xerr)
 		return
@@ -84,10 +116,39 @@ func (h *Handler) PauseCampaignLead(c *gin.Context) {
 // A contact that is not a lead of the campaign is still a 404, as it is for
 // pause.
 //
+// With expected_hold only that exact ordinary hold is lifted (409 lead_hold_changed or lead_hold_not_resumable otherwise).
+//
 // POST /campaigns/:id/leads/:contactId/resume
 func (h *Handler) ResumeCampaignLead(c *gin.Context) {
 	orgID, campaignID, contactID, ok := leadHoldParams(c)
 	if !ok {
+		return
+	}
+	var req resumeLeadRequest
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			errx.JSON(c, errx.InvalidBody(err))
+			return
+		}
+	}
+	if expected := req.ExpectedHold; expected != nil {
+		if expected.Since == nil {
+			errx.JSON(c, errx.New(errx.BadRequest, "expected_hold.since is required"))
+			return
+		}
+		lifted, xerr := h.CampaignService.ResumeLeadIfHeld(c.Request.Context(), orgID, campaignID, contactID, models.LeadHold{
+			Since: *expected.Since, Until: expected.Until, Reason: expected.Reason, Source: expected.Source,
+		})
+		if xerr != nil {
+			errx.JSON(c, xerr)
+			return
+		}
+		if lifted {
+			h.auditOrg(c, models.AuditActionResume, models.AuditEntityCampaignLead, &contactID, nil, map[string]string{
+				"campaign_id": campaignID.String(),
+			})
+		}
+		leadHoldOK(c, campaignID, contactID, nil)
 		return
 	}
 	if xerr := h.CampaignService.ResumeLead(c.Request.Context(), orgID, campaignID, contactID); xerr != nil {
