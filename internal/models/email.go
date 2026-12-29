@@ -863,6 +863,46 @@ type EmailsResult struct {
 	Pagination Pagination `json:"pagination"`
 }
 
+// InboxMailbox is a mailbox as inbox access alone sees it: who it is and what a
+// reply needs, with none of its sending, tracking, authentication or warmup settings.
+type InboxMailbox struct {
+	ID             uuid.UUID `json:"id"`
+	Email          string    `json:"email"`
+	Name           string    `json:"name"`
+	SendAsEmail    string    `json:"send_as_email"`
+	ReplyTo        string    `json:"reply_to"`
+	SignaturePlain string    `json:"signature_plain"`
+	SignatureHTML  string    `json:"signature_html"`
+	SignatureSync  bool      `json:"signature_sync"`
+	Provider       string    `json:"provider"`
+	MailHost       string    `json:"mail_host"`
+	AvatarURL      string    `json:"avatar_url"`
+	Status         string    `json:"status"`
+	Timezone       string    `json:"timezone"`
+	Tags           []string  `json:"tags"`
+}
+
+// InboxMailboxesResult is a page of mailboxes for a caller with inbox access alone.
+type InboxMailboxesResult struct {
+	Data       []InboxMailbox `json:"data"`
+	Pagination Pagination     `json:"pagination"`
+}
+
+// ForInbox reduces the page to what inbox access alone may see.
+func (r *EmailsResult) ForInbox() InboxMailboxesResult {
+	out := InboxMailboxesResult{Data: make([]InboxMailbox, 0, len(r.Data)), Pagination: r.Pagination}
+	for i := range r.Data {
+		e := &r.Data[i]
+		out.Data = append(out.Data, InboxMailbox{
+			ID: e.ID, Email: e.Email, Name: e.Name, SendAsEmail: e.SendAsEmail, ReplyTo: e.ReplyTo,
+			SignaturePlain: e.SignaturePlain, SignatureHTML: e.SignatureHTML, SignatureSync: e.SignatureSync,
+			Provider: e.Provider, MailHost: e.MailHost, AvatarURL: e.AvatarURL, Status: e.Status,
+			Timezone: e.Timezone, Tags: e.Tags,
+		})
+	}
+	return out
+}
+
 // TrackingDomainStatus is the state of a custom open/click tracking domain.
 // The backend resolves the record on save and on an explicit verify; Verified
 // is true once the customer's subdomain points at this install's tracking host.

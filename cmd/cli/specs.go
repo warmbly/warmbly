@@ -637,15 +637,16 @@ func mailboxSpec() resource {
 		Group:   groupWork,
 		Long: `Work with the mailboxes this workspace sends from.
 
-Connecting a new mailbox needs a browser (OAuth consent or a credential form),
-so that stays in the dashboard: ` + "`warmbly browse mailboxes`" + ` opens it.
-Everything after connection is here.`,
+Connecting a mailbox takes its owner and a browser (OAuth consent or a
+credential form). ` + "`warmbly mailbox connect`" + ` makes a link for that which needs no
+Warmbly sign-in, and ` + "`warmbly browse mailboxes`" + ` opens the dashboard instead.`,
+		Commands: mailboxCommands,
 		Endpoints: []endpoint{
 			{
 				Name: "list", Aliases: []string{"ls"}, Short: "List connected mailboxes",
 				Method: http.MethodGet, Path: "/emails", Paginate: true,
 				Flag:  withPaging(flagSpec{Name: "query", Short: "q", Help: "Search addresses", Query: true, Key: "q"}),
-				Table: output.Table{Root: "data", Columns: mailboxColumns, Empty: "No mailboxes connected. Connect one with `warmbly browse mailboxes`."},
+				Table: output.Table{Root: "data", Columns: mailboxColumns, Empty: "No mailboxes connected. Get a link to connect one with `warmbly mailbox connect`."},
 			},
 			{
 				Name: "view", Aliases: []string{"get", "show"}, Short: "Show one mailbox",

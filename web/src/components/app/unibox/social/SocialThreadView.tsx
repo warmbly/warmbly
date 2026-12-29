@@ -57,7 +57,8 @@ export function SocialThreadView({ conversationId, onClose }: { conversationId: 
     const c = conversation.data;
     const account = accounts.data?.data.find((a) => a.id === c?.account_id);
     const network = c ? channelLabel(c.channel) : "";
-    const name = c?.participant.full_name || c?.participant.handle || `${network || "Social"} contact`;
+    const name = c?.participant.full_name || c?.participant.public_id || `${network || "Social"} contact`;
+    const subtitle = c?.participant.headline || (c?.participant.full_name && c.participant.public_id);
 
     // Opening marks it read once; a later message arriving while it is open is marked as it lands.
     const unread = c?.unread_count ?? 0;
@@ -127,14 +128,14 @@ export function SocialThreadView({ conversationId, onClose }: { conversationId: 
                     <div className="min-w-0 flex-1">
                         <div className="flex min-w-0 items-center gap-1.5">
                             <h1 className="truncate text-[13.5px] font-semibold text-slate-900">{c ? name : "Loading…"}</h1>
-                            {c && <SocialProfileLink channel={c.channel} handle={c.participant.profile_url || c.participant.handle} label={name} className="shrink-0" />}
+                            {c && <SocialProfileLink channel={c.channel} handle={c.participant.profile_url || c.participant.public_id} label={name} className="shrink-0" />}
                             {c?.kind === "inmail" && <span className="shrink-0 rounded bg-amber-50 px-1 text-[10px] font-medium text-amber-700 ring-1 ring-amber-200">InMail</span>}
                         </div>
                         <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-slate-400">
-                            {(c?.participant.headline || c?.participant.handle) && <span className="min-w-0 truncate">{c?.participant.headline || c?.participant.handle}</span>}
+                            {subtitle && <span className="min-w-0 truncate">{subtitle}</span>}
                             {account && (
                                 <>
-                                    {(c?.participant.headline || c?.participant.handle) && <span aria-hidden className="text-slate-300">&middot;</span>}
+                                    {subtitle && <span aria-hidden className="text-slate-300">&middot;</span>}
                                     <span className="shrink-0 truncate">via {account.display_name}</span>
                                 </>
                             )}

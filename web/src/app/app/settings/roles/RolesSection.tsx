@@ -128,7 +128,7 @@ export default function RolesSection({ canManage }: { canManage: boolean }) {
     );
 }
 
-/** How a role reads for a client restricted to selected resources. */
+/** How a role reads for a member limited to selected resources. */
 function ClientFit({ role }: { role: OrganizationRole }) {
     const acts = !!role.acts_in_scope;
     const safe = roleScopeSafe(role.permissions, acts);
@@ -137,19 +137,19 @@ function ClientFit({ role }: { role: OrganizationRole }) {
         <span
             title={
                 safe
-                    ? "Every permission of this role applies to a client restricted to selected resources."
-                    : "Clients holding this role act inside what is shared with them; its workspace-wide permissions do not apply to them."
+                    ? "Every permission of this role applies to a member limited to selected resources."
+                    : "Members limited to selected resources can make changes there with this role; its workspace-wide permissions do not apply to them."
             }
             className={`shrink-0 inline-flex items-center h-[18px] px-1.5 rounded text-[10.5px] font-medium ${
                 safe ? "bg-sky-50 text-sky-700" : "bg-slate-100 text-slate-600"
             }`}
         >
-            {acts ? "Clients can act" : "Client role"}
+            {acts ? "Acts on selected" : "Views selected"}
         </span>
     );
 }
 
-/** One-click client roles: each preset is added to the workspace as an ordinary role. */
+/** One-click roles for selected resources: each preset is added to the workspace as an ordinary role. */
 function ClientPresets() {
     const clientRoles = useEnsureClientRole();
     const missing = CLIENT_ROLE_PRESETS.filter((p) => !clientRoles.roleFor(p));
@@ -157,7 +157,7 @@ function ClientPresets() {
     async function addAll() {
         try {
             for (const p of missing) await clientRoles.ensure(p);
-            toast.success(missing.length === 1 ? "Client role added" : "Client roles added");
+            toast.success(missing.length === 1 ? "Role added" : "Roles added");
         } catch (e) {
             toast.error(buildError(e as AppError));
         }
@@ -165,7 +165,7 @@ function ClientPresets() {
     return (
         <div className="rounded-md border border-slate-200 bg-slate-50/60 p-3">
             <div className="flex items-center gap-2">
-                <div className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">Client roles</div>
+                <div className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">Roles for selected resources</div>
                 <button
                     type="button"
                     onClick={addAll}
@@ -177,7 +177,7 @@ function ClientPresets() {
                 </button>
             </div>
             <p className="mt-1 text-[11.5px] text-slate-500 leading-relaxed">
-                For clients restricted to selected campaigns and mailboxes. They work only inside what you share with them.
+                For teammates and clients limited to selected campaigns and mailboxes. These roles work only inside what you select.
             </p>
             <ul className="mt-2 space-y-1">
                 {missing.map((p) => (
@@ -338,20 +338,20 @@ function RoleEditor({ role, onClose }: { role: OrganizationRole | null; onClose:
 
                     <div className="rounded-md border border-slate-200 p-2.5">
                         <div className="flex items-center gap-2">
-                            <span className="text-[12px] font-medium text-slate-900">Clients can act inside what is shared with them</span>
+                            <span className="text-[12px] font-medium text-slate-900">Allow changes with selected resources</span>
                             <span className="ml-auto">
-                                <Toggle value={actsInScope} onChange={setActsInScope} ariaLabel="Clients can act inside what is shared with them" />
+                                <Toggle value={actsInScope} onChange={setActsInScope} ariaLabel="Allow changes with selected resources" />
                             </span>
                         </div>
                         <p className="mt-1 text-[11px] text-slate-500 leading-relaxed">
-                            For a member restricted to selected campaigns and mailboxes. Off, the role only lets them read.
+                            For a teammate or client limited to selected campaigns and mailboxes. Off, the role only lets them read.
                             On, they can also use this role's inbox, campaign editing and start or pause permissions on
-                            what is shared with them. Team, billing, settings, contacts and mailbox settings never apply to them.
+                            what you selected for them. Team, billing, settings, contacts and mailbox settings never apply to them.
                         </p>
                         <p className="mt-1 text-[11px] text-slate-400">
                             {clientReach === 0
-                                ? "A client with this role sees nothing."
-                                : `A client with this role: ${EDITABLE_PERMISSIONS.filter((p) => (clientReach & p.bit) === p.bit).map((p) => p.label.toLowerCase()).join(", ")}.`}
+                                ? "A member limited to selected resources sees nothing with this role."
+                                : `Limited to selected resources, this role gives: ${EDITABLE_PERMISSIONS.filter((p) => (clientReach & p.bit) === p.bit).map((p) => p.label.toLowerCase()).join(", ")}.`}
                         </p>
                     </div>
 

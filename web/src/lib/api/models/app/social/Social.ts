@@ -6,7 +6,7 @@ import type { QuotePayment } from "@/lib/api/models/app/store/Store";
 
 export type SocialChannel = "linkedin" | "instagram" | "whatsapp" | "telegram" | "facebook";
 export type SocialMode = "none" | "managed" | "linked";
-export type SocialTier = "standard" | "agency" | "agency_pro";
+export type SocialTier = "standard" | "agency" | "agency_pro" | "enterprise";
 export type SocialBuyBlocked = "plan_required" | "partner_managed";
 
 export interface SocialStatus {
@@ -511,13 +511,12 @@ export interface LinkedInProfile {
 
 export interface SocialParticipant {
     provider_id?: string;
+    /** The participant's handle on the channel (profile slug, username or phone), where there is one. */
     public_id?: string;
     full_name: string;
     headline?: string;
     profile_url?: string;
     picture_url?: string;
-    /** The participant's handle on the channel (username or phone), where there is one. */
-    handle?: string;
 }
 
 export type ConversationKind = "chat" | "message" | "inmail" | string;

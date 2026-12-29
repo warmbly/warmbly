@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -55,6 +56,18 @@ func ParseScopes(raw string) (uint64, []string) {
 		}
 	}
 	return mask, unknown
+}
+
+// parseClientScopes is ParseScopes for a client's request: the OpenID and refresh scopes standard clients add name no Warmbly permission, so they are ignored.
+func parseClientScopes(raw string) (uint64, []string) {
+	mask, unknown := ParseScopes(raw)
+	return mask, slices.DeleteFunc(unknown, func(s string) bool {
+		switch s {
+		case "openid", "profile", "email", "offline_access":
+			return true
+		}
+		return false
+	})
 }
 
 // ScopeList expands a bitmask into its individual scope strings (for the consent
