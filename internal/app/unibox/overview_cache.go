@@ -20,8 +20,9 @@ const (
 // overviewScope is every input a shared count reads and so the cache key; a new narrowing input belongs here.
 type overviewScope struct {
 	OrgID uuid.UUID
-	// MailboxID narrows the unread count to one mailbox; zero is the whole workspace.
-	MailboxID uuid.UUID
+	// OneMailbox narrows the unread count to MailboxID, whatever id the caller named.
+	OneMailbox bool
+	MailboxID  uuid.UUID
 }
 
 type countFlight[V any] struct {

@@ -75,7 +75,7 @@ func (s *uniboxService) ForgetOverview(orgID uuid.UUID) {
 
 func (s *uniboxService) computeUnseen(ctx context.Context, scope overviewScope) (int64, error) {
 	var mailbox *uuid.UUID
-	if scope.MailboxID != uuid.Nil {
+	if scope.OneMailbox {
 		mailbox = &scope.MailboxID
 	}
 	return s.uniboxRepository.GetUnseenCount(ctx, scope.OrgID, mailbox)

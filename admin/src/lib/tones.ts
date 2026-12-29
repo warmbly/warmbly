@@ -23,7 +23,7 @@ export const TONE_TEXT: Record<Tone, string> = {
     success: "text-emerald-700 dark:text-emerald-400",
     warning: "text-amber-700 dark:text-amber-400",
     orange: "text-orange-700 dark:text-orange-400",
-    danger: "text-red-600 dark:text-red-400",
+    danger: "text-red-700 dark:text-red-400",
     info: "text-sky-700 dark:text-sky-400",
     strong: "text-foreground",
 };

@@ -65,7 +65,7 @@ func (s *uniboxService) GetUnseenCount(
 ) (int64, *errx.Error) {
 	scope := overviewScope{OrgID: orgID}
 	if emailAccountID != nil {
-		scope.MailboxID = *emailAccountID
+		scope.OneMailbox, scope.MailboxID = true, *emailAccountID
 	}
 	var (
 		count int64
