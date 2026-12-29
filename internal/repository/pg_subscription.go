@@ -343,8 +343,14 @@ func (r *subscriptionRepository) lockPremiumPoolSession(ctx context.Context, org
 		err := recordPremiumPoolSize(ctx, conn, orgID, size, itemID)
 		var refused *pgconn.PgError
 		if errors.As(err, &refused) && refused.Code == "42501" {
-			// The direct credential may be good for locks only; the refusal itself shows the session is still there.
-			return recordPremiumPoolSize(ctx, r.db, orgID, size, itemID)
+			// The direct credential may be good for locks only.
+			return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+				if err := recordPremiumPoolSize(ctx, tx, orgID, size, itemID); err != nil {
+					return err
+				}
+				// The row stays locked until commit, so a lock still held here means any later holder writes after this.
+				return conn.Ping(ctx)
+			})
 		}
 		return err
 	})
