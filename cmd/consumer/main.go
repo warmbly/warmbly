@@ -231,7 +231,7 @@ func main() {
 	if locks, err := primaryDB.SessionLocks(); err != nil {
 		log.Fatalf("Failed to prepare direct database sessions for warmup receipt locks: %v", err)
 	} else if locks != nil {
-		warmupRepo.(repository.WarmupSessionLocker).UseSessionLocks(locks)
+		warmupRepo.(repository.SessionLocker).UseSessionLocks(locks)
 	}
 	warmupService := warmupapp.NewService(warmupRepo)
 	// Push warmup-health transitions live to the dashboard. The health sweep

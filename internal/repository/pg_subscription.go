@@ -55,6 +55,8 @@ type SubscriptionRepository interface {
 
 type subscriptionRepository struct {
 	db *pgxpool.Pool
+	// sessionLocks is set behind a transaction pooler; see UseSessionLocks.
+	sessionLocks *pgxpool.Pool
 }
 
 func NewSubscriptionRepository(db *pgxpool.Pool) SubscriptionRepository {
@@ -159,7 +161,7 @@ func (r *subscriptionRepository) GetByStripeSubscriptionID(ctx context.Context, 
 }
 
 func (r *subscriptionRepository) scanSubscription(ctx context.Context, query string, args ...interface{}) (*models.Subscription, error) {
-	row := r.db.QueryRow(ctx, query, args...)
+	row := resultDB(ctx, r.db).QueryRow(ctx, query, args...)
 
 	var sub models.Subscription
 	err := row.Scan(
@@ -289,7 +291,13 @@ func (r *subscriptionRepository) ClearManagedPlan(ctx context.Context, orgID uui
 	return err
 }
 
+// UseSessionLocks holds the Premium pool lock on a direct connection from locks, since fn waits on Stripe and on the pool.
+func (r *subscriptionRepository) UseSessionLocks(locks *pgxpool.Pool) { r.sessionLocks = locks }
+
 func (r *subscriptionRepository) LockPremiumPool(ctx context.Context, orgID uuid.UUID, fn func(record func(size int, itemID *string) error) error) error {
+	if r.sessionLocks != nil {
+		return r.lockPremiumPoolSession(ctx, orgID, fn)
+	}
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -299,12 +307,42 @@ func (r *subscriptionRepository) LockPremiumPool(ctx context.Context, orgID uuid
 		return err
 	}
 	err = fn(func(size int, itemID *string) error {
-		_, err := tx.Exec(ctx, `UPDATE subscriptions SET premium_pool_size = $2, premium_pool_stripe_item_id = $3, updated_at = NOW()
-			WHERE organization_id = $1`, orgID, size, itemID)
-		return err
+		return recordPremiumPoolSize(ctx, tx, orgID, size, itemID)
 	})
 	if err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// lockPremiumPoolSession takes the transaction path's advisory key, so the two exclude each other during a rolling deploy.
+func (r *subscriptionRepository) lockPremiumPoolSession(ctx context.Context, orgID uuid.UUID, fn func(record func(size int, itemID *string) error) error) error {
+	conn, err := r.sessionLocks.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended('premium_pool:' || $1::text, 0))`, orgID); err != nil {
+		// The session's state is unknown, and closing it drops any lock it took.
+		_ = conn.Hijack().Close(context.WithoutCancel(ctx))
+		return err
+	}
+	defer func() {
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		var released bool
+		if err := conn.QueryRow(unlockCtx, `SELECT pg_advisory_unlock(hashtextextended('premium_pool:' || $1::text, 0))`, orgID).Scan(&released); err != nil || !released {
+			_ = conn.Hijack().Close(unlockCtx)
+			return
+		}
+		conn.Release()
+	}()
+	return fn(func(size int, itemID *string) error {
+		return recordPremiumPoolSize(ctx, r.db, orgID, size, itemID)
+	})
+}
+
+func recordPremiumPoolSize(ctx context.Context, db sendResultDB, orgID uuid.UUID, size int, itemID *string) error {
+	_, err := db.Exec(ctx, `UPDATE subscriptions SET premium_pool_size = $2, premium_pool_stripe_item_id = $3, updated_at = NOW()
+		WHERE organization_id = $1`, orgID, size, itemID)
+	return err
 }

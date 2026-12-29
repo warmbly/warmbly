@@ -40,6 +40,7 @@ export default function SearchPanel({
     onProvider,
     onLinkedIn,
     area,
+    canDraw,
     onClearArea,
     onTool,
     searching,
@@ -60,6 +61,8 @@ export default function SearchPanel({
     // Set when LinkedIn search is on: switches the page to the LinkedIn finder.
     onLinkedIn?: () => void;
     area: LeadArea | null;
+    // False without a map, where the area comes from the picked place.
+    canDraw: boolean;
     onClearArea: () => void;
     onTool: (t: MapTool) => void;
     searching: boolean;
@@ -118,23 +121,27 @@ export default function SearchPanel({
                                 transition={{ duration: 0.14 }}
                                 className={cn("block truncate", area ? "font-medium text-sky-700" : "text-slate-500")}
                             >
-                                {area ? describeArea(area) : "The visible map, or draw an area"}
+                                {area ? describeArea(area) : canDraw ? "The visible map, or draw an area" : "The place you pick"}
                             </motion.span>
                         </AnimatePresence>
                     </span>
-                    <ToolButton label="Draw a rectangle" onClick={() => onTool("rect")}>
-                        <SquareIcon className="size-3.5" />
-                    </ToolButton>
-                    <ToolButton label="Draw a circle" onClick={() => onTool("circle")}>
-                        <CircleIcon className="size-3.5" />
-                    </ToolButton>
-                    <ToolButton label="Draw a shape" onClick={() => onTool("polygon")}>
-                        <PentagonIcon className="size-3.5" />
-                    </ToolButton>
+                    {canDraw && (
+                        <>
+                            <ToolButton label="Draw a rectangle" onClick={() => onTool("rect")}>
+                                <SquareIcon className="size-3.5" />
+                            </ToolButton>
+                            <ToolButton label="Draw a circle" onClick={() => onTool("circle")}>
+                                <CircleIcon className="size-3.5" />
+                            </ToolButton>
+                            <ToolButton label="Draw a shape" onClick={() => onTool("polygon")}>
+                                <PentagonIcon className="size-3.5" />
+                            </ToolButton>
+                        </>
+                    )}
                     <AnimatePresence initial={false}>
                         {area && (
                             <motion.span key="clear" initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.6 }} transition={{ duration: 0.14 }}>
-                                <ToolButton label="Use the visible map instead" onClick={onClearArea}>
+                                <ToolButton label={canDraw ? "Use the visible map instead" : "Clear the area"} onClick={onClearArea}>
                                     <XIcon className="size-3.5" />
                                 </ToolButton>
                             </motion.span>
@@ -234,7 +241,7 @@ export default function SearchPanel({
                             className="relative inline-flex items-center gap-1.5"
                         >
                             {searching ? <Loader2Icon className="size-3.5 animate-spin" /> : <SearchIcon className="size-3.5" />}
-                            {searching ? "Searching…" : area ? "Search this area" : "Search the visible map"}
+                            {searching ? "Searching…" : area || !canDraw ? "Search this area" : "Search the visible map"}
                         </motion.span>
                     </AnimatePresence>
                 </motion.button>

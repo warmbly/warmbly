@@ -509,8 +509,10 @@ type addWorkerEmailPreload struct {
 	delta     map[string]string
 	mailboxes []models.Mailbox
 	managed   bool
+	push      *models.AddWorkerEmailPushData
 }
 
+// preloadAddWorkerEmail reads everything that needs its own connection, so the transport snapshot never waits on the pool while holding one.
 func (s *emailService) preloadAddWorkerEmail(ctx context.Context, acc *models.Email) (*addWorkerEmailPreload, error) {
 	userID, err := uuid.Parse(acc.UserID)
 	if err != nil {
@@ -520,7 +522,10 @@ func (s *emailService) preloadAddWorkerEmail(ctx context.Context, acc *models.Em
 	if err != nil {
 		return nil, err
 	}
-	p := &addWorkerEmailPreload{syncData: syncData}
+	p := &addWorkerEmailPreload{
+		syncData: syncData,
+		push:     s.push.For(ctx, acc.ID, models.InboxProvider(acc.Provider), acc.AuthMethod),
+	}
 	switch models.InboxProvider(acc.Provider) {
 	case models.InboxProviderGoogle:
 		p.historyID = s.lastHistoryFor(ctx, userID, acc.ID, nil)
@@ -537,10 +542,27 @@ func (s *emailService) preloadAddWorkerEmail(ctx context.Context, acc *models.Em
 			p.managed = link.Managed
 		}
 	}
+	if acc.AuthMethod != models.MailAuthDelegated && !p.managed && acc.OrganizationID != nil && s.mailCreds.SealsForOrganizations() {
+		// Opening the credentials inside the snapshot then finds the key in memory.
+		if _, err := s.mailCreds.Cipher(ctx, *acc.OrganizationID); err != nil {
+			return nil, fmt.Errorf("organization key lookup: %w", err)
+		}
+	}
 	return p, nil
 }
 
 func (s *emailService) buildAddWorkerEmail(ctx context.Context, acc *models.Email) (*models.AddWorkerEmail, error) {
+	payload, err := s.readAddWorkerEmail(ctx, acc)
+	if err != nil || payload == nil || payload.Brokered {
+		return payload, err
+	}
+	if err := s.sealForWorker(ctx, payload); err != nil {
+		return nil, err
+	}
+	return payload, nil
+}
+
+func (s *emailService) readAddWorkerEmail(ctx context.Context, acc *models.Email) (*models.AddWorkerEmail, error) {
 	if snapshots, ok := s.emailRepository.(repository.EmailTransportSnapshot); ok {
 		preload, err := s.preloadAddWorkerEmail(ctx, acc)
 		if err != nil {
@@ -576,6 +598,7 @@ func (s *emailService) buildAddWorkerEmailSnapshot(ctx context.Context, acc *mod
 	provider := models.InboxProvider(acc.Provider)
 
 	saveToSent := acc.SaveToSent
+	var push *models.AddWorkerEmailPushData
 	var sync *models.AddWorkerEmailSyncData
 	if preload != nil {
 		folders, xerr := repo.GetSyncSkipFolders(ctx, acc.ID)
@@ -585,12 +608,14 @@ func (s *emailService) buildAddWorkerEmailSnapshot(ctx context.Context, acc *mod
 		copy := *preload.syncData
 		copy.Policy.SkipFolders = folders
 		sync = &copy
+		push = preload.push
 	} else {
 		var err error
 		sync, err = s.syncDataFor(ctx, acc.ID, acc.OrganizationID, true)
 		if err != nil {
 			return nil, err
 		}
+		push = s.push.For(ctx, acc.ID, provider, acc.AuthMethod)
 	}
 	out := &models.AddWorkerEmail{
 		TransportGeneration: acc.TransportGeneration,
@@ -604,7 +629,7 @@ func (s *emailService) buildAddWorkerEmailSnapshot(ctx context.Context, acc *mod
 		Sync:                sync,
 		// Only SMTP/IMAP acts on this; Gmail and Graph file their own copy.
 		SaveToSent: &saveToSent,
-		Push:       s.push.For(ctx, acc.ID, provider, acc.AuthMethod),
+		Push:       push,
 	}
 	if provider == models.InboxProviderOutlook {
 		var links map[string]string
@@ -710,9 +735,6 @@ func (s *emailService) buildAddWorkerEmailSnapshot(ctx context.Context, acc *mod
 		return nil, nil
 	}
 
-	if err := s.sealForWorker(ctx, out); err != nil {
-		return nil, err
-	}
 	return out, nil
 }
 
