@@ -110,10 +110,13 @@ func (r *workspaceObjectErasureRepository) Erase(ctx context.Context, id uuid.UU
 	return true, tx.Commit(ctx)
 }
 
-// WithdrawWorkspaceObjectErasures cancels the deletion owed for keys an import is about to write, inside its transaction.
-func WithdrawWorkspaceObjectErasures(ctx context.Context, tx pgx.Tx, keys []string) error {
-	_, err := tx.Exec(ctx, `DELETE FROM workspace_object_erasures WHERE object_key = ANY($1)`, keys)
-	return err
+// WithdrawWorkspaceObjectErasure cancels the deletion owed for a key an import is about to write, inside its transaction.
+// A savepoint keeps a failure here from aborting the import.
+func WithdrawWorkspaceObjectErasure(ctx context.Context, tx pgx.Tx, key string) error {
+	return pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+		_, err := sp.Exec(ctx, `DELETE FROM workspace_object_erasures WHERE object_key = $1`, key)
+		return err
+	})
 }
 
 func (r *workspaceObjectErasureRepository) Fail(ctx context.Context, id uuid.UUID, cause string, retryAt time.Time) error {

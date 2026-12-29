@@ -1144,17 +1144,6 @@ func (s *service) restoreBlobs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, 
 		return []string{"Attachments were not restored: this instance could not confirm which objects the archive is allowed to write."}
 	}
 
-	// A deleted workspace may still owe the deletion of an object this archive restores.
-	var restored []string
-	for _, b := range m.Blobs {
-		if destKey, ok := scope.plan(b.Key); ok {
-			restored = append(restored, destKey)
-		}
-	}
-	if err := repository.WithdrawWorkspaceObjectErasures(ctx, tx, restored); err != nil {
-		return []string{"Attachments were not restored: this instance could not confirm that none of them is still being deleted."}
-	}
-
 	var failed, refused, notImage int
 	// Keys under the two org-scoped public prefixes are rewritten to this
 	// workspace, so the rows that name them have to be repointed or the bytes
@@ -1176,6 +1165,12 @@ func (s *service) restoreBlobs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, 
 		}
 		rc, err := entry.Open()
 		if err != nil {
+			failed++
+			continue
+		}
+		// A deleted workspace may still owe this object's deletion, which would take the restored copy.
+		if err := repository.WithdrawWorkspaceObjectErasure(ctx, tx, destKey); err != nil {
+			_ = rc.Close()
 			failed++
 			continue
 		}

@@ -27,6 +27,10 @@ func (attachmentScopeTx) Exec(context.Context, string, ...any) (pgconn.CommandTa
 	return pgconn.CommandTag{}, nil
 }
 
+func (tx attachmentScopeTx) Begin(context.Context) (pgx.Tx, error) { return tx, nil }
+func (attachmentScopeTx) Commit(context.Context) error             { return nil }
+func (attachmentScopeTx) Rollback(context.Context) error           { return nil }
+
 type attachmentScopeRows struct {
 	pgx.Rows
 	campaign uuid.UUID
