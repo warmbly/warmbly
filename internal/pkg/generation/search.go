@@ -642,7 +642,7 @@ func (c *tinyfishClient) Search(ctx context.Context, query string, limit int) ([
 	q := req.URL.Query()
 	q.Set("query", query)
 	req.URL.RawQuery = q.Encode()
-	req.URL.Path = strings.TrimSuffix(req.URL.Path, "/") + "/"
+	req.URL = req.URL.JoinPath("/")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-API-Key", c.apiKey)
 	req.Header.Set("X-TF-Client-Name", "warmbly")
@@ -760,7 +760,7 @@ func (c *searchapiClient) Search(ctx context.Context, query string, limit int) (
 	for _, r := range parsed.Results {
 		link := strings.TrimSpace(r.Link)
 		u, err := url.Parse(link)
-		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			continue
 		}
 		res := SearchResult{Title: r.Title, URL: link, Snippet: r.Snippet}
