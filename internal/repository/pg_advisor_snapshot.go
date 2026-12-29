@@ -404,7 +404,7 @@ func (r *advisorRepository) loadSteps(ctx context.Context, orgID uuid.UUID) ([]A
 const freeMailDomainsSQL = `'gmail.com','yahoo.com','hotmail.com','outlook.com','aol.com','icloud.com','gmx.com','proton.me','protonmail.com','mail.com','yandex.com','live.com','msn.com'`
 
 // rolePrefixes are the shared-inbox local parts.
-const rolePrefixesSQL = `'info','sales','support','contact','admin','hello','help','office','team','billing','careers','jobs','marketing','noreply','no-reply','webmaster','enquiries','enquiry'`
+const rolePrefixesSQL = `'info','sales','support','contact','admin','hello','help','office','team','billing','careers','jobs','marketing','noreply','no-reply','webmaster','enquiries','enquiry','postmaster','abuse'`
 
 func (r *advisorRepository) loadListStats(ctx context.Context, orgID uuid.UUID) (map[uuid.UUID]AdvisorListStats, error) {
 	query := `
