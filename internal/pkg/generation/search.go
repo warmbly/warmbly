@@ -114,6 +114,7 @@ func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 		if apiKey == "" {
 			return nil
 		}
+		hc.CheckRedirect = keepSearchHost
 		return &tinyfishClient{endpoint: endpoint, apiKey: apiKey, http: hc}
 	case "upapi":
 		if endpoint == "" {
@@ -122,10 +123,23 @@ func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 		if apiKey == "" {
 			return nil
 		}
+		hc.CheckRedirect = keepSearchHost
 		return &upapiClient{endpoint: endpoint, apiKey: apiKey, http: hc}
 	default:
 		return nil
 	}
+}
+
+// keepSearchHost follows a redirect only on the endpoint's own host and never down to http, so a key sent in a custom header stays with the provider.
+func keepSearchHost(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	from := via[0].URL
+	if !strings.EqualFold(req.URL.Hostname(), from.Hostname()) || (from.Scheme == "https" && req.URL.Scheme != "https") {
+		return http.ErrUseLastResponse
+	}
+	return nil
 }
 
 // SearchBackend is one configured search provider.
