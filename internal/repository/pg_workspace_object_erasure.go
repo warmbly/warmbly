@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -27,8 +28,8 @@ type WorkspaceObjectErasureRepository interface {
 	// Claim leases up to limit due rows for one pass, so two backends never
 	// work the same row at once.
 	Claim(ctx context.Context, limit int, lease time.Duration) ([]WorkspaceObjectErasure, error)
-	// Complete removes the row once its object is gone.
-	Complete(ctx context.Context, id uuid.UUID) error
+	// Erase runs del while it holds the row, then removes it, and reports false when an import has taken the object back.
+	Erase(ctx context.Context, id uuid.UUID, del func(context.Context) error) (bool, error)
 	// Fail records why and when to try again.
 	Fail(ctx context.Context, id uuid.UUID, cause string, retryAt time.Time) error
 	// PendingOlderThan counts outstanding erasures older than d.
@@ -85,13 +86,34 @@ func (r *workspaceObjectErasureRepository) Claim(ctx context.Context, limit int,
 	return out, rows.Err()
 }
 
-func (r *workspaceObjectErasureRepository) Complete(ctx context.Context, id uuid.UUID) error {
-	query := `DELETE FROM workspace_object_erasures WHERE id = $1`
-	if _, err := r.DB.Exec(ctx, query, id); err != nil {
-		db.CaptureError(err, query, []any{id}, "exec")
-		return err
+func (r *workspaceObjectErasureRepository) Erase(ctx context.Context, id uuid.UUID, del func(context.Context) error) (bool, error) {
+	tx, err := r.DB.Begin(ctx)
+	if err != nil {
+		return false, err
 	}
-	return nil
+	defer tx.Rollback(ctx)
+	// An import that restores the object holds this row until it commits, so the row is skipped rather than waited for.
+	var held bool
+	err = tx.QueryRow(ctx, `SELECT true FROM workspace_object_erasures WHERE id = $1 FOR UPDATE SKIP LOCKED`, id).Scan(&held)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := del(ctx); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM workspace_object_erasures WHERE id = $1`, id); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
+}
+
+// WithdrawWorkspaceObjectErasures cancels the deletion owed for keys an import is about to write, inside its transaction.
+func WithdrawWorkspaceObjectErasures(ctx context.Context, tx pgx.Tx, keys []string) error {
+	_, err := tx.Exec(ctx, `DELETE FROM workspace_object_erasures WHERE object_key = ANY($1)`, keys)
+	return err
 }
 
 func (r *workspaceObjectErasureRepository) Fail(ctx context.Context, id uuid.UUID, cause string, retryAt time.Time) error {
