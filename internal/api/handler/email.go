@@ -29,6 +29,15 @@ func (h *Handler) EmailsSearch(c *gin.Context) {
 		errx.Handle(c, err)
 		return
 	}
+	// Inbox access alone opens this list without the mailboxes' settings.
+	if denied := h.hasAccess(c, models.PermViewCampaigns, models.APIPermReadEmails); denied != nil {
+		if denied.Code != errx.Forbidden {
+			errx.Handle(c, denied)
+			return
+		}
+		c.JSON(http.StatusOK, resp.ForInbox())
+		return
+	}
 
 	c.JSON(http.StatusOK, resp)
 }

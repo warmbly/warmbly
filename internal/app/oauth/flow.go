@@ -247,7 +247,7 @@ func (s *Service) validateAuthorize(ctx context.Context, req AuthorizeRequest) (
 	if strings.TrimSpace(req.CodeChallenge) != "" && req.CodeChallengeMethod != "S256" {
 		return nil, 0, errInvalidRequest("code_challenge_method must be 'S256'")
 	}
-	mask, unknown := ParseScopes(req.Scope)
+	mask, unknown := parseClientScopes(req.Scope)
 	if len(unknown) > 0 {
 		return nil, 0, errInvalidScope("unknown scope: " + strings.Join(unknown, " "))
 	}

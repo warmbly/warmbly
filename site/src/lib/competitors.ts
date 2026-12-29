@@ -3,7 +3,7 @@
 // pages on CHECKED_ON and links to them. Leave a field out rather than guess:
 // a row with no verified value is not shown.
 
-import { channelList, socialPrice } from './addons';
+import { channelList, includedLinkedInShort, socialPrice } from './addons';
 
 export const CHECKED_ON = '30 November 2026';
 export const CHECKED_ON_ISO = '2026-11-30';
@@ -97,7 +97,7 @@ export const warmbly: Tool = {
     agencies:
       'Agency plans from $249 a month: unlimited client workspaces with no per-client fee, one shared monthly send pool and your own brand on client pages.',
     leads: 'A map-based lead finder for local businesses, plus Apollo and Clay integrations. No large B2B contact database.',
-    multichannel: `${channelList} steps in campaigns. Business includes one account. Each extra account costs $${socialPrice.standard} a month.`,
+    multichannel: `${channelList} steps in campaigns. ${includedLinkedInShort} Each extra account costs $${socialPrice.standard} a month.`,
     buyMailboxes: 'Google Workspace or Microsoft 365 mailboxes cost $2.50 to $3 a month each by plan in year one, then $2 more per month. Domains at cost.',
     openSource: 'Yes. Apache 2.0, self-hosted with one command. Self-hosted warmup pairs only that instance’s mailboxes.',
   },

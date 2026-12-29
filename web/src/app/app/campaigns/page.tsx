@@ -1,5 +1,6 @@
 import { NoAccess } from "@/components/layout/NoAccess";
 import { useAccessRestricted, usePermission } from "@/hooks/usePermission";
+import { gate, togglePermission } from "@/components/app/campaigns/useCampaignActions";
 import { useUserProfile } from "@/hooks/context/user";
 import useBrowseState from "@/hooks/useBrowseState";
 import { browseText, campaignStatusSchema, campaignSortSchema } from "@/lib/browse-contacts-campaigns";
@@ -284,11 +285,13 @@ export default function CampaignsPage() {
     // Row start/pause: pause asks first, start opens the launch dialog.
     function toggleRow(c: Campaign) {
         const cstatus = c.status ?? "draft";
-        if (cstatus === "active") {
-            confirm?.show(`Pause ${c.name}?`, () => toggleCampaign(c.id, cstatus));
-        } else {
-            setLaunchTarget(c);
-        }
+        gate(togglePermission(cstatus), () => {
+            if (cstatus === "active") {
+                confirm?.show(`Pause ${c.name}?`, () => toggleCampaign(c.id, cstatus));
+            } else {
+                setLaunchTarget(c);
+            }
+        })();
     }
 
     const campaignsData = useCampaigns({ query, folder });

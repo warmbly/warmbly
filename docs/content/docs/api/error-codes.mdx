@@ -495,7 +495,7 @@ The [inbox vendor](../guides/mailbox-import.mdx#import-from-an-inbox-vendor) rou
 | `mailbox_grant_state_invalid` | 400 | The Google sign-in or Microsoft consent `state` expired (15 minutes), was already used, or was started by another member or workspace, or Google did not accept the sign-in. Start again |
 | `mailbox_grant_proof_missing` | 400 | The workspace has not proved it controls the Google Workspace domain: the `_warmbly.<domain>` `TXT` record does not hold this workspace's `warmbly-verify=` value yet, or the Google sign-in was not the admin address entered on that domain. Also returned when the directory does not list the admin address as a super administrator, and, with status `403`, for a Microsoft 365 consent signed in by someone without the Global Administrator or Privileged Role Administrator role. Publish the record (DNS can take a while to appear) or sign in as that administrator, then finish again |
 | `mailbox_grant_unavailable` | 503 | Google, Microsoft or the DNS lookup for the proof did not answer. Nothing was recorded or changed, and a grant's status is left as it was. Try again in a minute |
-| `mailbox_grant_domain_mismatch` | 400 | The admin address is not on the domain entered, or the mailbox is on a domain the grant does not cover. Also returned by `POST /emails/grants/microsoft/consent-links` when `domain` is not a domain name |
+| `mailbox_grant_domain_mismatch` | 400 | The admin address is not on the domain entered, or the mailbox is on a domain the grant does not cover. Also returned by `POST /emails/grants/microsoft/consent-links` when `domain` is not a domain name, and when an administrator of another Microsoft 365 organization approves the one chosen with **Approve again** |
 | `mailbox_grant_mailbox_unreachable` | 400 | Google or Microsoft has no mailbox for the account: it does not exist, is suspended or disabled, or has no Exchange Online license |
 | `mailbox_grant_inactive` | 400 | The grant failed its last check, so it connects nothing. Check the grant (`POST /emails/grants/:id/check`), then retry |
 | `mailbox_vendor_domain_not_found` | 404 | `PUT /emails/domains/:domain/vendor-forwarding` or `POST /emails/domains/:domain/vendor-tracking` on a domain none of the workspace's active vendor accounts holds |
@@ -979,9 +979,9 @@ The [social accounts](../guides/social.mdx) routes (`/social/*`, see [social](./
 | `social_unpaid` | 402 | `POST /social/accounts/:id/resume` or `/resume-invites` on an account paused because its month went unpaid. Paying the month resumes the account. Any separate invitation pause stays in place. |
 | `store_managed_by_partner` | 403 | The workspace's seats are bought through its partner |
 | `social_mode_conflict` | 409 | Linking a GraphKit workspace while accounts Warmbly bills are connected. Remove them first |
-| `social_accept_required` | 409 | A paid connection requires `accept: true`. An account included with Business needs no charge acceptance. `details.quote` gives the price in `{"monthly_micros", "currency", "billed_by"}`, `billed_by` being `warmbly` or `linked_workspace` |
+| `social_accept_required` | 409 | A paid connection requires `accept: true`. An account included in the plan needs no charge acceptance. `details.quote` gives the price in `{"monthly_micros", "currency", "billed_by"}`, `billed_by` being `warmbly` or `linked_workspace` |
 | `social_session_expired` | 409 | The connection expired or was never paid for. Start a new one |
-| `social_state_conflict` | 409 | For an account update, read the account again and retry the change. For a new connection, finish or cancel any sign-in using the Business allowance and request a fresh quote before trying again |
+| `social_state_conflict` | 409 | For an account update, read the account again and retry the change. For a new connection, finish or cancel any sign-in using the plan's allowance and request a fresh quote before trying again |
 | `capability_unavailable` | 409 | The account cannot do that action on its channel (the provider has it switched off for the account, or a written voice note on an account with no voice). The `message` says why |
 | `licence_required` | 409 | The search needs an account with a Sales Navigator or Recruiter licence |
 | `search_limit_reached` | 409 | The account used its searches for the day; `usage.resets_at` says when they return |
@@ -1283,7 +1283,7 @@ Turning on two-factor authentication (`POST /auth/2fa/enroll/start` and `/confir
 
 #### Member access scope
 
-A member restricted to [selected resources](../guides/team-roles.mdx#access-scope), and any API key or OAuth app acting for one, reaches only the routes that filter to their grants, and writes only through a [client role](../guides/team-roles.mdx#client-roles) that acts in scope. The scope's own refusals:
+A member restricted to [selected resources](../guides/team-roles.mdx#access-scope), and any API key or OAuth app acting for one, reaches only the routes that filter to their grants, and writes only through a [role that allows changes there](../guides/team-roles.mdx#roles-for-selected-resources). The scope's own refusals:
 
 | `code` | Status | Meaning |
 |--------|--------|---------|

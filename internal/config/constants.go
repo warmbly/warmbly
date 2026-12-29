@@ -11,6 +11,9 @@ const (
 	LimitMin = 0
 	LimitMax = 5000
 
+	// PageLimitMax is the largest page a list serves when it has no lower maximum of its own.
+	PageLimitMax = 5000
+
 	CampaignDailyLimitMin = 3
 
 	// AppDirectoryPopularInstalls is how many workspaces must use a community
