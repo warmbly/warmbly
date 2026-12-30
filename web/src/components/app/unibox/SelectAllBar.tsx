@@ -50,6 +50,7 @@ export function SelectAllBar({ lists, count, everything, where, onSelectAll, onC
 
 function selectedCopy(count: number, { total, capped }: { total: number; capped: boolean }, where: string): string {
     if (count < total) return `${count.toLocaleString()} of ${total.toLocaleString()} conversations ${where} are selected.`;
+    if (count > total) return `${count.toLocaleString()} conversations selected.`;
     return `${capped ? "The first" : "All"} ${total.toLocaleString()} conversations ${where} are selected.`;
 }
 

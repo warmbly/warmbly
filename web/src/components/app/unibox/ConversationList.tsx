@@ -12,6 +12,7 @@
 import React from "react";
 import { startOfDay, subDays } from "date-fns";
 import { AnimatePresence, motion } from "framer-motion";
+import toast from "react-hot-toast/headless";
 import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { CheckIcon, Loader2Icon, PanelLeftIcon, SearchIcon, XIcon } from "lucide-react";
@@ -21,7 +22,8 @@ import { SelectAllBar } from "./SelectAllBar";
 import { SelectionBar } from "./SelectionBar";
 import { useConversationActions } from "@/hooks/useConversationActions";
 import useUniboxSearch from "@/lib/api/hooks/app/unibox/useUniboxSearch";
-import { leavesList, useFilingInFlight, type Filing } from "@/lib/api/hooks/app/unibox/filings";
+import { leavesList, useFilingsInFlight, type Filing } from "@/lib/api/hooks/app/unibox/filings";
+import { MAX_SELECTED } from "@/lib/api/hooks/app/unibox/useThreadIds";
 import { nextCursor, nextPageQuery, PAGE_SIZE, REFILL_BELOW } from "@/lib/api/hooks/app/unibox/nextPage";
 import { MAX_ANIMATED_ROWS, type RowExitKind } from "@/lib/unibox/rowMotion";
 import { useShortcutActions } from "@/hooks/useShortcutActions";
@@ -50,6 +52,19 @@ const BUCKET_LABELS: Record<Bucket, string> = {
   week: "This week",
   earlier: "Earlier",
 };
+
+/** The selection with these added, up to what one selection may hold. */
+function withPicked(prev: ReadonlySet<string>, ids: string[]): ReadonlySet<string> {
+  const out = new Set(prev);
+  for (const id of ids) {
+    if (out.size >= MAX_SELECTED) break;
+    out.add(id);
+  }
+  return out;
+}
+
+const selectionFull = () =>
+  toast.error(`One selection holds up to ${MAX_SELECTED.toLocaleString()} conversations`);
 
 type Row = ReturnType<typeof useUniboxSearch>["emails"][number];
 type ListItem =
@@ -222,6 +237,7 @@ export function ConversationList({
     [emails, picked, rowKey, everything],
   );
   const allSelected = emails.length > 0 && emails.every((r) => picked.has(rowKey(r)));
+  const full = picked.size >= MAX_SELECTED;
   const selecting = selectMode || selectedIds.length > 0;
   const clearSelection = React.useCallback(() => {
     setPicked(new Set<string>());
@@ -239,38 +255,41 @@ export function ConversationList({
       // already moved the anchor onto the row being clicked, and a shift-click
       // would extend a range from a row to itself.
       const anchor = lastPicked.current;
+      if (next && full) {
+        selectionFull();
+        return;
+      }
       setPicked((prev) => {
-        const out = new Set(prev);
         const from = anchor ? emails.findIndex((r) => rowKey(r) === anchor) : -1;
         const to = emails.findIndex((r) => rowKey(r) === threadId);
+        let ids = [threadId];
         if (extend && from >= 0 && to >= 0) {
           const [lo, hi] = from < to ? [from, to] : [to, from];
-          for (let i = lo; i <= hi; i++) {
-            if (next) out.add(rowKey(emails[i]));
-            else out.delete(rowKey(emails[i]));
-          }
-        } else if (next) {
-          out.add(threadId);
-        } else {
-          out.delete(threadId);
+          ids = emails.slice(lo, hi + 1).map(rowKey);
         }
+        if (next) return withPicked(prev, ids);
+        const out = new Set(prev);
+        for (const id of ids) out.delete(id);
         return out;
       });
       lastPicked.current = threadId;
     },
-    [emails, rowKey],
+    [emails, rowKey, full],
   );
 
   const toggleAll = React.useCallback(() => {
     if (allSelected) {
       setPicked(new Set<string>());
       setEverything(null);
+    } else if (full) {
+      selectionFull();
+      return;
     } else {
-      setPicked((prev) => new Set([...prev, ...emails.map(rowKey)]));
+      setPicked((prev) => withPicked(prev, emails.map(rowKey)));
     }
     setTickedAll(!allSelected);
     lastPicked.current = null;
-  }, [allSelected, emails, rowKey]);
+  }, [allSelected, emails, rowKey, full]);
 
   // A search or filter change keeps the previous rows on screen while
   // the new ones load (placeholderData). That is the moment to show progress:
@@ -310,18 +329,20 @@ export function ConversationList({
   // Filing a selection can empty the list while more is on the server. Paging
   // waits for the answer and the refetch behind it: a page asked for now would
   // be replaced by that refetch, and asking would cancel it.
-  const filing = useFilingInFlight();
+  const filings = useFilingsInFlight();
+  const filing = filings.length > 0;
   // A row filed on its own leaves a whole-view selection too, or the next bulk action would take it along.
   React.useEffect(() => {
-    if (!everything || !filing || !leavesList(merged, filing.kind)) return;
+    const gone = everything ? filings.filter((f) => leavesList(merged, f.kind)) : [];
+    if (gone.length === 0) return;
     setPicked((prev) => {
-      const next = new Set([...prev].filter((id) => !filing.threadIds.has(id)));
+      const next = new Set([...prev].filter((id) => !gone.some((f) => f.threadIds.has(id))));
       return next.size === prev.size ? prev : next;
     });
-  }, [everything, filing, merged]);
-  const refilling = emails.length === 0 && (!!filing || isFetching);
+  }, [everything, filings, merged]);
+  const refilling = emails.length === 0 && (filing || isFetching);
   // More than a page, with nothing to put in its place: say what is happening.
-  const bulkFiling = emails.length === 0 && filing && filing.threadIds.size > PAGE_SIZE ? filing : null;
+  const bulkFiling = emails.length === 0 ? filings.find((f) => f.threadIds.size > PAGE_SIZE) : undefined;
   // Filing most of the loaded rows would empty the list, so the page that
   // replaces them is read as soon as selecting starts (see nextPage.ts).
   const cursor = emptyScope || q.isPlaceholderData ? null : nextCursor(q.data);

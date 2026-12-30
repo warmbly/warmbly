@@ -32,10 +32,12 @@ export interface FilingHandle {
 const KEEP_SETTLED_MS = 60_000;
 
 let entries: readonly Entry[] = [];
+let inFlight: readonly Filing[] = [];
 const listeners = new Set<() => void>();
 
 function replace(next: readonly Entry[]) {
     entries = next;
+    inFlight = next.filter((e) => e.settledAt === null);
     for (const notify of [...listeners]) notify();
 }
 
@@ -87,9 +89,9 @@ const subscribe = (notify: () => void) => {
     listeners.add(notify);
     return () => void listeners.delete(notify);
 };
-const current = (): Filing | null => entries.find((e) => e.settledAt === null) ?? null;
+const current = () => inFlight;
 
-/** The filing the server has not answered yet, or null. */
-export function useFilingInFlight(): Filing | null {
+/** Every filing the server has not answered yet, oldest first. */
+export function useFilingsInFlight(): readonly Filing[] {
     return useSyncExternalStore(subscribe, current);
 }
