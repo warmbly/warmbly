@@ -43,6 +43,9 @@ type Finding struct {
 	EntityType  string
 	EntityID    *uuid.UUID
 	EntityLabel string
+	// Identity names what the finding is about when that is not the entity: a
+	// domain, whose anchor mailbox may change between runs.
+	Identity string
 	// ParentType / ParentID let a finding show up on the page someone would
 	// actually look at: a step's copy problem is listed on its campaign.
 	ParentType string
@@ -83,6 +86,9 @@ func (f Finding) Fingerprint() string {
 	entity := "org"
 	if f.EntityID != nil {
 		entity = f.EntityType + ":" + f.EntityID.String()
+	}
+	if f.Identity != "" {
+		entity = f.Identity
 	}
 	return f.Key + "|" + entity
 }

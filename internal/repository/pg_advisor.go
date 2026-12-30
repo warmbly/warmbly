@@ -100,6 +100,9 @@ type AdvisorMailbox struct {
 	// Gmail API, or smtp.gmail.com with full mail access.
 	WarmupViaAPI7d  int
 	WarmupViaSMTP7d int
+	// GoogleFullAccess is a Google sign-in recorded with full mail access;
+	// false when it lacks it or was made before that was recorded.
+	GoogleFullAccess bool
 	// The health sweep's reading of this mailbox's domain, when its own filter
 	// is out of line with its provider; zero otherwise.
 	StrictDomainGroup        string
@@ -402,6 +405,8 @@ func (r *advisorRepository) UpsertFinding(ctx context.Context, f *models.Advisor
 			severity      = EXCLUDED.severity,
 			category      = EXCLUDED.category,
 			surface       = EXCLUDED.surface,
+			-- A finding about a domain links to one of its mailboxes, which can change.
+			entity_id     = EXCLUDED.entity_id,
 			entity_label  = EXCLUDED.entity_label,
 			parent_type   = EXCLUDED.parent_type,
 			parent_id     = EXCLUDED.parent_id,

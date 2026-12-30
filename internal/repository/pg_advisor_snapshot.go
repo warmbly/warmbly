@@ -104,6 +104,7 @@ func (r *advisorRepository) SenderHealth(ctx context.Context, orgID uuid.UUID, n
 			COALESCE(fresh.major, 0), COALESCE(fresh.major_spam, 0),
 			inb.delivered, inb.arrived, inb.lost_by, bnc.orgs,
 			ea.auth_method, COALESCE(via.api, 0), COALESCE(via.smtp, 0),
+			EXISTS (SELECT 1 FROM email_accounts_oauth gs WHERE gs.email_account_id = ea.id AND '` + models.GoogleFullMailScope + `' = ANY(gs.granted_scopes)),
 			COALESCE(wsd.recipient_group, ''), COALESCE(wsd.delivered, 0), COALESCE(wsd.spam, 0), COALESCE(wsd.expected_spam, 0)
 		FROM email_accounts ea
 		LEFT JOIN warmup_strict_domains wsd ON wsd.ended_at IS NULL AND wsd.domain = lower(split_part(ea.email, '@', 2))
@@ -236,7 +237,7 @@ func (r *advisorRepository) SenderHealth(ctx context.Context, orgID uuid.UUID, n
 			&m.SendLifecycle, &m.LifecycleSince, &m.AdvisorCap, &m.AdvisorSince,
 			&m.AdvisorPlacement.MajorDelivered, &m.AdvisorPlacement.MajorSpam,
 			&m.WarmupDelivered7d, &m.WarmupArrived7d, &m.WarmupLostBy7d, &m.WarmupBouncedBy7d,
-			&m.AuthMethod, &m.WarmupViaAPI7d, &m.WarmupViaSMTP7d,
+			&m.AuthMethod, &m.WarmupViaAPI7d, &m.WarmupViaSMTP7d, &m.GoogleFullAccess,
 			&m.StrictDomainGroup, &m.StrictDomainDelivered, &m.StrictDomainSpam, &m.StrictDomainExpectedSpam,
 		); err != nil {
 			return nil, err

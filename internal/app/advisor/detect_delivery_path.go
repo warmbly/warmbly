@@ -6,6 +6,7 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/freemail"
 	"github.com/warmbly/warmbly/internal/pkg/mailhost"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -37,7 +38,7 @@ func deliveryPathDetectors() []Detector {
 }
 
 // domainGroup is the mailboxes of one workspace on one domain. The first
-// connected one anchors the finding, so its identity is stable between runs.
+// one is where the finding links to; the domain is its identity.
 type domainGroup struct {
 	domain    string
 	mailboxes []repository.AdvisorMailbox
@@ -77,9 +78,12 @@ func detectGmailFullAccessMissing(s *repository.AdvisorSnapshot) []Finding {
 	out := []Finding{}
 	for _, method := range []string{models.MailAuthDelegated, models.MailAuthOAuth} {
 		groups := groupByDomain(s.Mailboxes, func(m repository.AdvisorMailbox) string {
-			// One SMTP send proves the access is there; the API is then only a fallback.
-			if m.AuthMethod != method || m.Status != "active" || !m.WarmupActive || m.CloudOwnsWarmup ||
-				m.WarmupViaSMTP7d > 0 || m.WarmupViaAPI7d < minAPISendsForAccess {
+			// A sign-in recorded with full access is on the API for another reason, which a reconnect does not fix.
+			if m.AuthMethod != method || m.Status != "active" || !m.WarmupActive || m.CloudOwnsWarmup || m.GoogleFullAccess {
+				return ""
+			}
+			// An API send whose Message-ID could not be read back looks like SMTP, so a few do not prove access.
+			if m.WarmupViaAPI7d < minAPISendsForAccess || rate(m.WarmupViaSMTP7d, m.WarmupViaAPI7d+m.WarmupViaSMTP7d) >= smtpShareProvesAccess {
 				return ""
 			}
 			return models.EmailDomain(m.Email)
@@ -96,6 +100,7 @@ func detectGmailFullAccessMissing(s *repository.AdvisorSnapshot) []Finding {
 				EntityType:  "email_account",
 				EntityID:    ref(first.ID),
 				EntityLabel: g.domain,
+				Identity:    method + ":" + g.domain,
 				Impact:      clampImpact(40 + len(g.mailboxes)),
 				Title:       fmt.Sprintf("Warmup from %s on %s is not using full mail access", count, g.domain),
 				Evidence: map[string]any{
@@ -107,14 +112,14 @@ func detectGmailFullAccessMissing(s *repository.AdvisorSnapshot) []Finding {
 			}
 			const why = "So their warmup goes out through the Gmail API. With full mail access it goes out over smtp.gmail.com, the way a mail client sends, and warmup sent that way has landed in Gmail's spam folder less often across the pool."
 			if method == models.MailAuthDelegated {
-				f.Detail = fmt.Sprintf("The Google mailboxes on %s (%d here) connect through a domain-wide delegation entry that does not give Warmbly full mail access, or IMAP is turned off for them. %s", g.domain, len(g.mailboxes), why)
+				f.Detail = fmt.Sprintf("The Google mailboxes on %s (%d here) connect through a domain-wide delegation entry, and Google is not accepting full mail access for them. Most often the entry does not list it. %s", g.domain, len(g.mailboxes), why)
 				f.Remedy = "Have a super admin of the domain add one scope to the existing delegation entry. Nothing has to be reconnected, and the mailboxes keep working throughout."
 				f.Steps = []string{
 					"Sign in to admin.google.com as a super admin of the domain.",
 					"Open Security, then Access and data control, then API controls, then Manage domain-wide delegation.",
 					"Find the entry with Warmbly's Client ID and choose Edit.",
 					"Add the scope below next to the ones already listed. Leave the existing scopes in place; the grant stops working without them.",
-					"Save. Google can take up to a day to apply it, and mailboxes pick it up the next time they load.",
+					"Save. Google can take up to a day to apply it, and Warmbly tries again within about six hours of that.",
 					"If the scope is already listed, check that IMAP access is turned on for users under Apps, Google Workspace, Gmail, End User Access.",
 				}
 				f.Snippets = []models.AdvisorSnippet{{Label: "Scope to add", Value: models.GoogleFullMailScope}}
@@ -142,7 +147,7 @@ func detectCrowdedDomainSpam(s *repository.AdvisorSnapshot) []Finding {
 		}
 		// A free address shares its provider's domain with everyone on it.
 		root := registeredDomain(m)
-		if mailhost.SharedProvider(root) {
+		if mailhost.SharedProvider(root) || freemail.IsDomain(root) {
 			return ""
 		}
 		return root
@@ -181,6 +186,7 @@ func detectCrowdedDomainSpam(s *repository.AdvisorSnapshot) []Finding {
 			EntityType:  "email_account",
 			EntityID:    ref(g.mailboxes[0].ID),
 			EntityLabel: g.domain,
+			Identity:    "domain:" + g.domain,
 			Impact:      clampImpact(45 + int(r)),
 			Title:       fmt.Sprintf("%s carries %d mailboxes and lands in spam %s of the time", g.domain, len(g.mailboxes), pct(r)),
 			Detail: fmt.Sprintf(
@@ -241,6 +247,7 @@ func detectStrictRecipientFilter(s *repository.AdvisorSnapshot) []Finding {
 			EntityType:  "email_account",
 			EntityID:    ref(m.ID),
 			EntityLabel: g.domain,
+			Identity:    "domain:" + g.domain,
 			Impact:      clampImpact(35 + int(junked)),
 			Title:       fmt.Sprintf("%s junks %s of the warmup mail it receives", g.domain, pct(junked)),
 			Detail: fmt.Sprintf(

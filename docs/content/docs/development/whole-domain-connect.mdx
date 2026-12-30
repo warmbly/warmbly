@@ -150,7 +150,7 @@ To turn it on for a domain that is already connected, the super admin edits the 
 https://www.googleapis.com/auth/gmail.modify,https://www.googleapis.com/auth/gmail.settings.basic,https://www.googleapis.com/auth/admin.directory.user.readonly,https://mail.google.com/
 ```
 
-Nothing changes in Warmbly. While the entry does not list it, or while the domain has IMAP turned off, Google refuses the token or the sign-in, and the worker runs the same actions and sends warmup on the Gmail API, remembering that for the mailbox until it is next loaded onto a worker. A worker or backend from before this change only ever uses the Gmail API.
+Nothing changes in Warmbly. While the entry does not list it, or while the domain has IMAP turned off, Google refuses the token or the sign-in, and the worker runs the same actions and sends warmup on the Gmail API. It tries again after six hours, or sooner when the mailbox is next loaded onto a worker. A worker or backend from before this change only ever uses the Gmail API.
 
 ## Microsoft 365
 
