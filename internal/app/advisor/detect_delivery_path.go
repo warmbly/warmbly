@@ -2,6 +2,7 @@ package advisor
 
 import (
 	"fmt"
+	"math"
 
 	"golang.org/x/net/publicsuffix"
 
@@ -202,11 +203,13 @@ func detectCrowdedDomainSpam(s *repository.AdvisorSnapshot) []Finding {
 				"Watch the domain's placement on Deliverability before giving it more volume.",
 			},
 			Evidence: map[string]any{
-				"domain":                 g.domain,
-				"mailboxes":              len(g.mailboxes),
-				"domains_and_subdomains": len(hosts),
-				"spam_placement_percent": band(r),
-				"currently_sending_cold": cold,
+				"domain":                      g.domain,
+				"mailboxes":                   len(g.mailboxes),
+				"domains_and_subdomains":      len(hosts),
+				"major_provider_spam_7d":      p.MajorSpam,
+				"major_provider_delivered_7d": p.MajorDelivered,
+				"spam_placement_percent":      band(r),
+				"currently_sending_cold":      cold,
 			},
 		})
 	}
@@ -224,7 +227,9 @@ func detectStrictRecipientFilter(s *repository.AdvisorSnapshot) []Finding {
 	for _, g := range groups {
 		m := g.mailboxes[0]
 		junked := rate(m.StrictDomainSpam, m.StrictDomainDelivered)
-		expected := m.StrictDomainExpectedSpam / float64(m.StrictDomainDelivered) * 100
+		// Whole messages, so every number shown is in the evidence that refreshes the copy.
+		expectedSpam := int(math.Round(m.StrictDomainExpectedSpam))
+		expected := rate(expectedSpam, m.StrictDomainDelivered)
 		provider := models.WarmupRecipientGroupLabel(m.StrictDomainGroup)
 		steps := []string{
 			"Ask whoever administers mail for this domain to open its inbound anti-spam settings.",
@@ -259,6 +264,9 @@ func detectStrictRecipientFilter(s *repository.AdvisorSnapshot) []Finding {
 			Evidence: map[string]any{
 				"domain":                  g.domain,
 				"provider":                provider,
+				"delivered_7d":            m.StrictDomainDelivered,
+				"junked_7d":               m.StrictDomainSpam,
+				"expected_junked_7d":      expectedSpam,
 				"junked_percent":          band(junked),
 				"expected_junked_percent": band(expected),
 				"window_days":             7,
