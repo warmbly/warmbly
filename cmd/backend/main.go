@@ -816,6 +816,13 @@ func main() {
 
 		// New repositories for subscription & worker management
 		subscriptionRepository := repository.NewSubscriptionRepository(primaryDB.Pool)
+		// Behind a transaction pooler the Premium pool lock waits on Stripe from a direct session, never on a pooled connection.
+		if locks, err := primaryDB.SessionLocks(); err != nil {
+			errs.CaptureFatal(err)
+			log.Fatal(err)
+		} else if locks != nil {
+			subscriptionRepository.(repository.SessionLocker).UseSessionLocks(locks)
+		}
 		planRepository := repository.NewPlanRepository(primaryDB.Pool)
 
 		// Admin + discount management. Constructed before the Stripe service:

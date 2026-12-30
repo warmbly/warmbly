@@ -260,7 +260,12 @@ export default function AutomationFlow({
     const issueById = React.useMemo(() => new Map(issues.map((i) => [i.id, i])), [issues]);
 
     // A test trace describes the graph it ran on; an edit makes it stale.
-    React.useEffect(() => setTestResult(null), [graph]);
+    // While rendering, not in an effect: an update per keystroke trips React's update limit on a held key.
+    const [tracedGraph, setTracedGraph] = React.useState(graph);
+    if (tracedGraph !== graph) {
+        setTracedGraph(graph);
+        setTestResult(null);
+    }
     const traceById = React.useMemo(() => {
         const m = new Map<string, string>();
         for (const r of testResult?.trace ?? []) m.set(r.node_id, r.status);

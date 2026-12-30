@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,7 +61,31 @@ func beginResultTx(ctx context.Context, fallback sendResultBeginner) (pgx.Tx, er
 	return fallback.Begin(ctx)
 }
 
+// boundStatement ends tx's statements on the server soon after ctx does, so an abandoned read does not keep a pooled connection.
+func boundStatement(ctx context.Context, tx pgx.Tx) error {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return nil
+	}
+	left := time.Until(deadline) + time.Second
+	if left >= time.Minute || left <= 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, strconv.FormatInt(left.Milliseconds(), 10))
+	return err
+}
+
+type heldTxKey struct{}
+
+// withHeldTx lets a callback run under tx read through it instead of taking a second connection.
+func withHeldTx(ctx context.Context, tx pgx.Tx) context.Context {
+	return context.WithValue(ctx, heldTxKey{}, tx)
+}
+
 func resultDB(ctx context.Context, fallback sendResultDB) sendResultDB {
+	if tx, ok := ctx.Value(heldTxKey{}).(pgx.Tx); ok {
+		return tx
+	}
 	if state, ok := ctx.Value(sendResultKey{}).(sendResultContext); ok {
 		return state.tx
 	}

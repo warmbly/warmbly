@@ -44,6 +44,19 @@ func staleCredentialSQL(col string, creds *mailcred.Sealer, personal, legacyPlai
 	return out
 }
 
+var credentialsUseOrgKeySQL = func() string {
+	orgSealed := func(fields []mailcred.Field) string {
+		conds := make([]string, len(fields))
+		for i, f := range fields {
+			// A bare prefix is a blank value and needs no key.
+			conds[i] = `(` + string(f) + ` LIKE '` + mailcred.OrgPrefix + `_%' AND ` + string(f) + ` NOT LIKE '` + mailcred.InstanceBoundPrefix + `%')`
+		}
+		return strings.Join(conds, " OR ")
+	}
+	return `SELECT EXISTS (SELECT 1 FROM email_accounts_smtp_imap WHERE email_account_id = $1 AND (` + orgSealed(mailcred.SMTPIMAPFields) + `))
+		OR EXISTS (SELECT 1 FROM email_accounts_oauth WHERE email_account_id = $1 AND (` + orgSealed(mailcred.OAuthFields) + `))`
+}()
+
 // resealCandidatesSQL pages the mailboxes holding a value outside the configured format.
 func resealCandidatesSQL(creds *mailcred.Sealer) string {
 	holdsStale := func(personal bool) string {

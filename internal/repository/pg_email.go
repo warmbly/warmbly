@@ -273,6 +273,8 @@ type emailRepository struct {
 
 type EmailTransportSnapshot interface {
 	WithTransportSnapshot(context.Context, func(EmailRepository) error) error
+	// CredentialsUseOrganizationKey reports whether opening the mailbox's stored credentials needs its organization's key.
+	CredentialsUseOrganizationKey(ctx context.Context, emailAccountID uuid.UUID) (bool, error)
 }
 
 func (r *emailRepository) WithTransportSnapshot(ctx context.Context, read func(EmailRepository) error) error {
@@ -286,6 +288,12 @@ func (r *emailRepository) WithTransportSnapshot(ctx context.Context, read func(E
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func (r *emailRepository) CredentialsUseOrganizationKey(ctx context.Context, emailAccountID uuid.UUID) (bool, error) {
+	var uses bool
+	err := r.DB.QueryRow(ctx, credentialsUseOrgKeySQL, emailAccountID).Scan(&uses)
+	return uses, err
 }
 
 func (r *emailRepository) transportQueryRow(ctx context.Context, query string, args ...any) pgx.Row {

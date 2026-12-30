@@ -360,7 +360,7 @@ type FiledSentForward struct {
 
 func (r *uniboxRepository) FileSentForward(ctx context.Context, taskID uuid.UUID) ([]FiledSentForward, error) {
 	// Only the Sent copy can have raced the result, and (email_id, folder) is indexed.
-	rows, err := r.db.Query(ctx, `
+	rows, err := resultDB(ctx, r.db).Query(ctx, `
 		UPDATE unibox_emails ue
 		SET thread_id = et.forward_thread_id,
 		    filed_forward = true,
@@ -1054,7 +1054,7 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 		inner += fmt.Sprintf(` AND EXISTS (
 				SELECT 1 FROM unnest(ue.from_addr) AS f(addr)
 				WHERE f.addr ILIKE '%%' || $%d || '%%'
-			)`, argPos)
+			)`, argPos) + participantPrefilterSQL("ue", *params.Sender, argPos)
 		args = append(args, *params.Sender)
 		argPos++
 	}
@@ -1065,7 +1065,7 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 		inner += fmt.Sprintf(` AND EXISTS (
 				SELECT 1 FROM unnest(ue.from_addr || ue.to_addr) AS f(addr)
 				WHERE f.addr ILIKE '%%' || $%d || '%%'
-			)`, argPos)
+			)`, argPos) + participantPrefilterSQL("ue", *params.Address, argPos)
 		args = append(args, *params.Address)
 		argPos++
 	}
@@ -1125,12 +1125,19 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 	}
 
 	// Read state belongs to the whole matching thread, including older unread messages.
-	if params.Unseen != nil {
+	switch {
+	case params.Unseen == nil:
+	case *params.Unseen:
+		// As arrays the unread threads drive an index scan instead of reading the whole workspace.
+		query += `
+			AND (b.thread_id = ANY(ARRAY(SELECT unread.thread_id FROM matched unread WHERE NOT unread.seen AND unread.thread_id <> ''))
+			  OR b.id = ANY(ARRAY(SELECT unread.id FROM matched unread WHERE NOT unread.seen AND unread.thread_id = '')))`
+	default:
 		query += fmt.Sprintf(`
 			AND (NOT b.seen OR (b.thread_id <> '' AND EXISTS (
 				SELECT 1 FROM matched unread WHERE unread.thread_id = b.thread_id AND NOT unread.seen
 			))) = $%d`, argPos)
-		args = append(args, *params.Unseen)
+		args = append(args, false)
 		argPos++
 	}
 
@@ -1384,6 +1391,10 @@ func (r *uniboxRepository) beginWithoutJIT(ctx context.Context) (pgx.Tx, error) 
 		return nil, err
 	}
 	if _, err := tx.Exec(ctx, `SET LOCAL jit = off`); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, err
+	}
+	if err := boundStatement(ctx, tx); err != nil {
 		_ = tx.Rollback(ctx)
 		return nil, err
 	}
@@ -2421,7 +2432,7 @@ func (r *uniboxRepository) GroundingByAddress(ctx context.Context, orgID uuid.UU
 		FROM unibox_emails
 		WHERE email_id IN (SELECT id FROM email_accounts WHERE organization_id = $1)
 		  AND (EXISTS (SELECT 1 FROM unnest(from_addr) AS f(addr) WHERE f.addr ILIKE '%' || $2 || '%')
-		    OR EXISTS (SELECT 1 FROM unnest(to_addr) AS t(addr) WHERE t.addr ILIKE '%' || $2 || '%'))
+		    OR EXISTS (SELECT 1 FROM unnest(to_addr) AS t(addr) WHERE t.addr ILIKE '%' || $2 || '%'))` + participantPrefilterSQL("unibox_emails", address, 2) + `
 		ORDER BY internal_date DESC, id DESC
 		LIMIT $3
 	`
@@ -2496,6 +2507,15 @@ func hasWebSearchSyntax(input string) bool {
 		}
 	}
 	return false
+}
+
+// participantPrefilterSQL narrows an address match through the trigram index; every address it matches is in the
+// joined participants too. A backslash could anchor the pattern to one entry's end, so it gets no prefilter.
+func participantPrefilterSQL(alias, input string, argPos int) string {
+	if !participantSearchable(input) || strings.ContainsRune(input, '\\') {
+		return ""
+	}
+	return fmt.Sprintf(` AND public.unibox_participants(%[1]s.from_addr, %[1]s.to_addr, %[1]s.cc) ILIKE '%%' || $%[2]d || '%%'`, alias, argPos)
 }
 
 func participantSearchable(input string) bool {

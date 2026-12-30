@@ -34,6 +34,7 @@ import LeadMap, { type ColorBy, type FlyTarget, type MapControls, type MapLayerM
 import LeadSelectionBar from "@/components/app/leads/LeadSelectionBar";
 import LeadsTable from "@/components/app/leads/LeadsTable";
 import SavedSearches from "@/components/app/leads/SavedSearches";
+import { hasWebGL2 } from "@/components/app/leads/webgl";
 import SearchPanel from "@/components/app/leads/SearchPanel";
 import { areaKm2, boundsOf, inPolygon } from "@/components/app/leads/geo";
 import { useConfirm } from "@/hooks/context/confirm";
@@ -106,6 +107,18 @@ function boundsAt(v: MapView, center: LatLng, zoom: number): LeadBounds {
     const halfLng = ((v.bounds.east - v.bounds.west) / 2) * k;
     const halfLat = ((v.bounds.north - v.bounds.south) / 2) * k * (cos(center.lat) / cos(v.center.lat));
     return { south: center.lat - halfLat, north: center.lat + halfLat, west: center.lng - halfLng, east: center.lng + halfLng };
+}
+
+// The box reaching km from center on every side, cut at the edges of the map's coordinates.
+function boxAround(center: LatLng, km: number): LeadBounds {
+    const lat = km / 111.32;
+    const lng = lat / Math.cos((center.lat * Math.PI) / 180);
+    return {
+        south: Math.max(-90, center.lat - lat),
+        north: Math.min(90, center.lat + lat),
+        west: Math.max(-180, center.lng - lng),
+        east: Math.min(180, center.lng + lng),
+    };
 }
 
 function loadPrefs(): Prefs {
@@ -254,9 +267,11 @@ function Finder({ config, onLinkedIn }: { config: LeadFinderConfig; onLinkedIn?:
         : !providerInfo?.available
           ? `Connect ${providerInfo?.name ?? "this source"} under Integrations to search with it.`
           : searchArea && provider === "osm" && areaKm2(searchArea.bounds) > OSM_MAX_KM2
-            ? "Zoom in or draw a smaller area. OpenStreetMap searches up to 2,500 km² at a time."
+            ? `${hasWebGL2() ? "Zoom in or draw a smaller area." : "Pick a smaller place."} OpenStreetMap searches up to 2,500 km² at a time.`
             : !searchArea
-              ? "Move the map to where you want to search."
+              ? hasWebGL2()
+                  ? "Move the map to where you want to search."
+                  : "Pick a place to search in."
               : null;
 
     const runSearch = async () => {
@@ -314,6 +329,11 @@ function Finder({ config, onLinkedIn }: { config: LeadFinderConfig; onLinkedIn?:
 
     // Until the flight lands, a search covers where the map is going, not where it was.
     const onPlace = (r: GeocodeResult) => {
+        // With no map to move, the place itself is the area.
+        if (!hasWebGL2()) {
+            setArea({ kind: "bbox", bounds: r.bounds ?? boxAround(r.center, 2) });
+            return;
+        }
         setArea(null);
         const bounds = r.bounds;
         if (bounds) {
@@ -419,7 +439,8 @@ function Finder({ config, onLinkedIn }: { config: LeadFinderConfig; onLinkedIn?:
         return s;
     }, [selected, hoverId]);
 
-    const showMap = prefs.mode !== "list";
+    const mapWanted = prefs.mode !== "list";
+    const showMap = mapWanted && hasWebGL2();
     const showList = prefs.mode !== "map";
 
     // One column, no switching: the search form, then every past search under it.
@@ -457,6 +478,7 @@ function Finder({ config, onLinkedIn }: { config: LeadFinderConfig; onLinkedIn?:
                             onProvider={pickProvider}
                             onLinkedIn={onLinkedIn}
                             area={area}
+                            canDraw={hasWebGL2()}
                             onClearArea={() => {
                                 setArea(null);
                                 setSearched(null);
@@ -559,8 +581,9 @@ function Finder({ config, onLinkedIn }: { config: LeadFinderConfig; onLinkedIn?:
                 {sideOpen && <div className="md:hidden absolute inset-0 z-30 bg-white">{sidebar}</div>}
 
                 <div className="relative flex min-w-0 flex-1 flex-col">
-                    <LeadFilterBar text={text} onText={setText} value={refine} onChange={setRefine} facets={facets.data} />
+                    <LeadFilterBar text={text} onText={setText} value={refine} onChange={setRefine} facets={facets.data} hasMap={hasWebGL2()} />
                     {!showList && <EnrichmentProgress runs={runList} searching={searchingLabel} />}
+                    {mapWanted && !showMap && <MapUnavailable fill={!showList} onList={() => patchPrefs({ mode: "list" })} />}
                     {showMap && (
                         <div className={cn("relative min-h-0", showList ? "h-[48%] lg:h-[56%] border-b border-slate-200" : "flex-1")}>
                             <LeadMap
@@ -819,6 +842,22 @@ function Legend({ colorBy, layer, count, truncated }: { colorBy: ColorBy; layer:
                     </span>
                 ))}
             {layer === "heat" && <span>Brighter where leads are denser and better</span>}
+        </div>
+    );
+}
+
+function MapUnavailable({ fill, onList }: { fill: boolean; onList: () => void }) {
+    return (
+        <div role="status" className={cn("flex flex-col items-center justify-center gap-1 bg-slate-50 px-6 py-5 text-center", fill ? "flex-1" : "shrink-0 border-b border-slate-200")}>
+            <p className="text-[12.5px] font-medium text-slate-900">This browser cannot show the map</p>
+            <p className="max-w-[420px] text-[11.5px] leading-relaxed text-slate-500">
+                The map needs WebGL2. Turn on graphics acceleration in your browser settings and reload. You can still pick a place in the search panel and work from the list.
+            </p>
+            {fill && (
+                <button type="button" onClick={onList} className="mt-2 h-7 rounded-md border border-slate-200 bg-white px-2.5 text-[12px] font-medium text-slate-700 transition-colors hover:border-slate-300 hover:text-slate-900">
+                    Show the list
+                </button>
+            )}
         </div>
     );
 }
