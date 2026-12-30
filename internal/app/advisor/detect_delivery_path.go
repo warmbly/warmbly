@@ -30,7 +30,7 @@ func deliveryPathDetectors() []Detector {
 		{
 			Key:      "recipient_filter_strict",
 			Category: models.AdvisorCategoryDeliverability,
-			About:    "A mailbox domain at Google, Microsoft or Yahoo that junks far more incoming warmup than the same senders see at the provider's other domains. That points at the domain's own anti-spam policy, which can catch replies from real people too. It says nothing about how the domain's outgoing mail lands.",
+			About:    "A mailbox domain at Google or Microsoft that junks far more incoming warmup than the same senders see at the provider's other domains. That points at the domain's own anti-spam policy, which can catch replies from real people too. It says nothing about how the domain's outgoing mail lands.",
 			Run:      detectStrictRecipientFilter,
 		},
 	}

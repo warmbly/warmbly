@@ -106,7 +106,7 @@ func (r *advisorRepository) SenderHealth(ctx context.Context, orgID uuid.UUID, n
 			ea.auth_method, COALESCE(via.api, 0), COALESCE(via.smtp, 0),
 			COALESCE(wsd.recipient_group, ''), COALESCE(wsd.delivered, 0), COALESCE(wsd.spam, 0), COALESCE(wsd.expected_spam, 0)
 		FROM email_accounts ea
-		LEFT JOIN warmup_strict_domains wsd ON wsd.domain = lower(split_part(ea.email, '@', 2))
+		LEFT JOIN warmup_strict_domains wsd ON wsd.ended_at IS NULL AND wsd.domain = lower(split_part(ea.email, '@', 2))
 		LEFT JOIN LATERAL (
 			-- Google writes its own Message-ID on an API send and keeps ours on an SMTP one.
 			SELECT COUNT(*) FILTER (WHERE wt.sent_message_id ILIKE '%@mail.gmail.com>') AS api,
