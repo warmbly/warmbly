@@ -38,6 +38,17 @@ const (
 	spamPlacementSlowdown = 20.0
 	spamPlacementBlock    = 50.0
 
+	// minAPISendsForAccess is how many warmup sends in a week through the Gmail
+	// API, with less than smtpShareProvesAccess percent over SMTP, show a
+	// Google mailbox is not using full mail access.
+	minAPISendsForAccess  = 5
+	smtpShareProvesAccess = 10.0
+
+	// A domain is crowded at this many mailboxes, subdomains included, and is
+	// raised only when their combined warmup reaches the placement warning.
+	crowdedDomainMailboxes     = 10
+	crowdedDomainMinDeliveries = 100
+
 	// Google's bulk-sender line: 5,000 messages a day to personal Gmail
 	// accounts, where one-click unsubscribe becomes a requirement.
 	googleBulkSenderDaily = 5000
