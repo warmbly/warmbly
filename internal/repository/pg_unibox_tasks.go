@@ -188,16 +188,25 @@ func (r *uniboxRepository) DrainThreadUpdates(ctx context.Context, refresh Threa
 }
 
 // restoredFolderSQL is where Move to inbox puts a message: our own sent copies and drafts go back to Sent and Drafts.
-// Gmail keeps the SENT label wherever a copy is filed, and also sets it on mail sent to oneself, which belongs in Inbox.
+// Gmail holds one copy of mail sent to oneself, which belongs in Inbox. Rows imported without the SENT label are
+// known by their sender once Trash has replaced provider_folder.
 func restoredFolderSQL(alias string) string {
 	return fmt.Sprintf(`CASE
-			WHEN %[1]s.provider_folder IN ('sent', 'drafts') THEN %[1]s.provider_folder
-			WHEN 'SENT' = ANY(%[1]s.flags) AND NOT EXISTS (
-				SELECT 1 FROM unnest(%[1]s.to_addr || %[1]s.cc) AS rcpt(addr)
-				JOIN email_accounts own ON own.id = %[1]s.email_id
-				WHERE %[2]s = lower(own.email)
+			WHEN %[1]s.provider_folder = 'drafts' THEN 'drafts'
+			WHEN EXISTS (
+				SELECT 1 FROM email_accounts own
+				WHERE own.id = %[1]s.email_id AND CASE WHEN own.provider <> 'gmail' THEN %[1]s.provider_folder = 'sent' ELSE
+					(%[1]s.provider_folder = 'sent' OR 'SENT' = ANY(%[1]s.flags) OR (%[1]s.provider_folder = 'trash' AND %[2]s))
+					AND NOT %[3]s END
 			) THEN 'sent'
-			ELSE 'inbox' END`, alias, bareAddrSQL("rcpt.addr"))
+			ELSE 'inbox' END`, alias, namesMailboxSQL(alias+".from_addr"), namesMailboxSQL(alias+".to_addr || "+alias+".cc || "+alias+".bcc"))
+}
+
+// namesMailboxSQL is the predicate "this header names the mailbox joined as own", by its address or its From identity.
+func namesMailboxSQL(arrayExpr string) string {
+	return fmt.Sprintf(`EXISTS (
+		SELECT 1 FROM unnest(%s) AS entry(addr) WHERE %s IN (lower(own.email), NULLIF(lower(own.send_as_email), '')))`,
+		arrayExpr, bareAddrSQL("entry.addr"))
 }
 
 func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID, move *models.MoveFolder) ([]models.FiledMessage, error) {

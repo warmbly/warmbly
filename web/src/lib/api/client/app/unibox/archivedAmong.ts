@@ -21,17 +21,17 @@ async function listedAmong(wanted: string[], params: UniboxSearchParams): Promis
 
 /**
  * Which of these conversations are filed in Archive, or null when that could
- * not be read. A row does not say, and only All mail and an open conversation
- * mix archived mail with the rest. `within` narrows the read to one list.
+ * not be read. A list row does not say, and a list's filters match single
+ * messages, so whole conversations are looked up without them. `sortBy` starts
+ * at the end the rows came from.
  */
 export default async function archivedAmong(
   threadIds: string[],
-  within: UniboxSearchParams = {},
+  sortBy?: UniboxSearchParams["sortBy"],
 ): Promise<ReadonlySet<string> | null> {
-  // Read state is per message, and an archived conversation can hold both.
-  const base = { ...within, includeArchived: undefined, unseen: undefined, snoozed: within.snoozed ?? "any" } as const;
+  const base = { sortBy, snoozed: "any" } as const;
   try {
-    // A conversation with newer mail in Inbox belongs there, whatever else is archived.
+    // A conversation with any mail in Inbox belongs there, whatever else is archived.
     const inInbox = await listedAmong(threadIds, { ...base, folder: "inbox" });
     return await listedAmong(threadIds.filter((id) => !inInbox.has(id)), { ...base, folder: "archive" });
   } catch {

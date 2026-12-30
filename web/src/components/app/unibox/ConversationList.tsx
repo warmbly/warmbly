@@ -205,11 +205,9 @@ export function ConversationList({
   // Thread ids, not row indexes: the list re-orders under a refetch, and an
   // index would then name a different conversation than the one ticked.
   const archivedOf = React.useCallback<ArchivedLookup>(
-    (threadIds) => {
-      if (merged.folder === "archive") return new Set(threadIds);
-      return merged.includeArchived && !merged.folder ? archivedAmong(threadIds, merged) : new Set();
-    },
-    [merged],
+    // Every other view can hold a conversation with archived mail in it.
+    (threadIds) => (merged.folder === "inbox" ? new Set() : archivedAmong(threadIds, merged.sortBy)),
+    [merged.folder, merged.sortBy],
   );
   const actions = useConversationActions(archivedOf);
   const [picked, setPicked] = React.useState<ReadonlySet<string>>(

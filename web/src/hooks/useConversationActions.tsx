@@ -48,8 +48,8 @@ function partlyDone(done: string, err: unknown, total: number, rest = " The rest
 }
 
 /**
- * Which of these conversations are filed in Archive now, so filing them again
- * skips them and Undo puts them back there. Null when that could not be read.
+ * Which of these conversations are filed in Archive now, so Undo puts them back
+ * there. Null when that could not be read.
  */
 export type ArchivedLookup = (threadIds: string[]) => Promise<ReadonlySet<string> | null> | ReadonlySet<string>;
 
@@ -125,32 +125,26 @@ export function useConversationActions(archivedOf: ArchivedLookup = noneArchived
             if (threadIds.length === 0) return;
             const copy = FILE_COPY[folder];
             let archived: ReadonlySet<string> | null = NONE;
-            let sent = threadIds;
             // Read before the move, which changes the answer.
-            const narrow = async () => {
-                const known = await archivedOf(threadIds);
-                archived = known;
-                if (known && folder === "archive") sent = threadIds.filter((id) => !known.has(id));
-                return sent;
+            const before = async () => {
+                archived = await archivedOf(threadIds);
             };
             try {
-                await moveFolder.mutateAsync({ ids, folder, threadIds, narrow: folder === "inbox" ? undefined : narrow });
-                if (sent.length === 0) {
-                    toast.success("Already archived");
-                    return;
-                }
-                const done = sent.length === 1 ? copy.done : `${copy.done} ${sent.length.toLocaleString()}`;
-                // Without knowing where they came from, Undo could pull archived mail into the Inbox.
-                if (folder === "inbox" || !archived) toast.success(done);
-                else offerUndo(done, sent, archived);
+                await moveFolder.mutateAsync({ ids, folder, threadIds, before: folder === "inbox" ? undefined : before });
+                const known: ReadonlySet<string> | null = archived;
+                const done = threadIds.length === 1 ? copy.done : `${copy.done} ${threadIds.length.toLocaleString()}`;
+                // Archiving left the already archived ones where they were. Without knowing which, Undo could pull them into the Inbox.
+                const undoable = !known || folder === "inbox" ? [] : folder === "archive" ? threadIds.filter((id) => !known.has(id)) : threadIds;
+                if (!known || undoable.length === 0) toast.success(done);
+                else offerUndo(done, undoable, known);
             } catch (err) {
                 // The rows left the list on click; the refetch is putting them
                 // back, and the toast has to say so or it reads as a glitch.
                 toast.error(
-                    partlyDone(copy.done, err, sent.length) ??
-                        (sent.length === 1
+                    partlyDone(copy.done, err, threadIds.length) ??
+                        (threadIds.length === 1
                             ? `${copy.failed}. It's back in the list.`
-                            : `${copy.failed} ${sent.length.toLocaleString()} conversations. They're back in the list.`),
+                            : `${copy.failed} ${threadIds.length.toLocaleString()} conversations. They're back in the list.`),
                 );
             }
         },

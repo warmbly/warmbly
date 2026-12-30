@@ -263,7 +263,7 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
   // filed thread has left the list the reader is looking at.
   const { scope: urlScope } = useParams({ strict: false });
   // Links open archived conversations under any view.
-  const actions = useConversationActions((ids) => (urlScope === "archive" ? new Set(ids) : archivedAmong(ids)));
+  const actions = useConversationActions((ids) => archivedAmong(ids));
   const setSelectedThreadId = useAppStore((s) => s.setSelectedThreadId);
   const threadIds = () => (q.data?.data ?? []).map((m) => m.id);
   const markUnread = () => {

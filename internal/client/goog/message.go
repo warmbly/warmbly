@@ -190,6 +190,9 @@ func GmailMessageToEmailData(msg *gmail.Message) *models.EmailMessageData {
 					flags = append(flags, "\\Important")
 				case "DRAFT":
 					flags = append(flags, "\\Draft")
+				case Sent:
+					// Tells our own copy apart after it leaves Sent.
+					flags = append(flags, Sent)
 				case "SPAM":
 					// Drives warmup spam-placement detection and placement
 					// tests (containsSpamFlag matches "SPAM").
