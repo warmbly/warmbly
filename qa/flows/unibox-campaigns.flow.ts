@@ -45,8 +45,8 @@ test("read one or several campaigns from the inbox sidebar, or the mail outside 
 
   // Combined with a read state, the two filters narrow together.
   const unread = page.waitForResponse((r) => {
-    const q = new URL(r.url()).searchParams;
-    return q.get("no_campaign") === "true" && (q.get("read_state") === "unread" || q.get("unseen") === "true");
+    const { pathname, searchParams: q } = new URL(r.url());
+    return pathname === "/v1/unibox/outside-campaigns" && (q.get("read_state") === "unread" || q.get("unseen") === "true");
   });
   await page.getByRole("button", { name: /^Filters/ }).click();
   await page.getByRole("dialog", { name: "Filters" }).getByRole("button", { name: "Unread", exact: true }).click();

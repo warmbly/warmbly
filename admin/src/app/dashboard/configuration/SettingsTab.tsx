@@ -49,7 +49,7 @@ const SYNC_FIELDS = [
         label: "Import window (days)",
         min: 1,
         max: 730,
-        help: "How far back the initial import reaches when a mailbox is connected. Newest mail first. Raising it continues finished imports at each mailbox's next full check.",
+        help: "How far back the initial import reaches when a mailbox is connected. Newest mail first. Raising it continues finished imports at each mailbox's next full check, unless the import cap is used up; raise that too. Gmail imports finished on an older version need Restart backfill.",
     },
     {
         key: "backfillMessages",

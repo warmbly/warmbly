@@ -17,18 +17,19 @@ const widerWindowSlack = time.Hour
 // resumeBackfill reopens a complete import when the limits now allow more than
 // it took: a higher message limit continues one that limit stopped, a longer
 // window reaches further back. An import with no trace of this provider was
-// made through another one, whose message ids differ, and is left alone.
-func (w *WMail) resumeBackfill(policy models.SyncPolicy) {
+// made through another one, whose message ids differ, and is left alone. False
+// means the reopening could not be reported and the pass must end.
+func (w *WMail) resumeBackfill(policy models.SyncPolicy) bool {
 	t := w.tracker
 	st := &t.state
 	if st.BackfillStatus != models.SyncBackfillComplete || st.BackfillSynced >= policy.BackfillMessages {
-		return
+		return true
 	}
 	end, ended := st.BackfillCursor.Folders[importEndCursor]
 	keys := w.importCursors()
 	paged := w.EmailType == models.InboxProviderGoogle && st.BackfillCursor.PageToken != ""
 	if !ended && !paged && len(keys) == 0 {
-		return
+		return true
 	}
 
 	stopped := ended && !end.Done
@@ -49,7 +50,7 @@ func (w *WMail) resumeBackfill(policy models.SyncPolicy) {
 		}
 	}
 	if !stopped && !wider {
-		return
+		return true
 	}
 
 	// A folder listed again skips what is already stored.
@@ -60,10 +61,37 @@ func (w *WMail) resumeBackfill(policy models.SyncPolicy) {
 			t.setFolder(key, models.SyncFolderCursor{})
 		}
 	}
+	if wider {
+		w.widenRecovered(*st.BackfillSince)
+	}
 	delete(st.BackfillCursor.Folders, importEndCursor)
 	st.BackfillStatus = models.SyncBackfillRunning
 	st.BackfillCompletedAt = nil
 	t.dirty = true
+	// Reported before any mail moves, so a pass that also finishes reads as a second completion.
+	t.flush(time.Now())
+	return !t.dirty
+}
+
+// widenRecovered extends the import's longer window to folders recovered since
+// it finished: a finished one is listed again, a running one reaches further back.
+func (w *WMail) widenRecovered(since time.Time) {
+	if w.EmailType != models.InboxProviderSMTPIMAP || w.SmtpImapData == nil {
+		return
+	}
+	for _, box := range w.SmtpImapData.Mailboxes {
+		cur := w.tracker.folder(box.Name)
+		recovery := imapRecoveryCursor(cur)
+		if recovery == nil || recovery.Initial || !imapBackfillEligible(box) {
+			continue
+		}
+		if cur.Done {
+			w.tracker.setFolder(box.Name, models.SyncFolderCursor{})
+		} else if since.Before(recovery.Since) {
+			recovery.Since = since
+			w.imapImportCursor(box.Name, 0, false, recovery)
+		}
+	}
 }
 
 // importCursors are the folders whose cursors the import itself wrote. A folder

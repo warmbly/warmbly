@@ -117,15 +117,20 @@ func parseUniboxCampaigns(one, many string) ([]uuid.UUID, *errx.Error) {
 }
 
 func (h *Handler) GetUniboxIncoming(c *gin.Context) {
-	h.getUniboxIncoming(c, c.Query("waiting_on_me"))
+	h.getUniboxIncoming(c, c.Query("waiting_on_me"), c.Query("no_campaign"))
 }
 
 // Clients use this route when they require filtering even during a rolling upgrade.
 func (h *Handler) GetUniboxWaitingOnMe(c *gin.Context) {
-	h.getUniboxIncoming(c, "true")
+	h.getUniboxIncoming(c, "true", c.Query("no_campaign"))
 }
 
-func (h *Handler) getUniboxIncoming(c *gin.Context, waiting string) {
+// GetUniboxOutsideCampaigns requires the no_campaign filter the same way.
+func (h *Handler) GetUniboxOutsideCampaigns(c *gin.Context) {
+	h.getUniboxIncoming(c, c.Query("waiting_on_me"), "true")
+}
+
+func (h *Handler) getUniboxIncoming(c *gin.Context, waiting, noCampaign string) {
 	defer boundUniboxRead(c)()
 
 	orgID := middleware.GetOrganizationID(c)
@@ -276,7 +281,7 @@ func (h *Handler) getUniboxIncoming(c *gin.Context, waiting string) {
 		errx.Handle(c, xerr)
 		return
 	}
-	switch c.Query("no_campaign") {
+	switch noCampaign {
 	case "true":
 		if len(params.CampaignIDs) > 0 {
 			errx.Handle(c, invalidUniboxFilter("no_campaign cannot be combined with campaign_id or campaign_ids."))

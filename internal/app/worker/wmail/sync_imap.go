@@ -793,7 +793,11 @@ func (w *WMail) imapStoreFetched(ctx context.Context, f *imap.Fetched, backfill 
 		// A capped initial import still reconciles known handles, without admitting more history.
 		return recovery != nil && recovery.Initial, nil
 	}
-	if !w.admit(ctx, w.laneOf(ctx, f.Email.MessageID, f.Email, backfill), stats) {
+	lane := historyLane(recovery)
+	if !backfill {
+		lane = w.laneOf(ctx, f.Email.MessageID, f.Email)
+	}
+	if !w.admit(ctx, lane, stats) {
 		return false, nil
 	}
 	if err := w.SmtpImapData.ImapClient.FetchBody(f); err != nil {
@@ -938,7 +942,10 @@ func (w *WMail) imapStore(ctx context.Context, msg *models.EmailMessageData) err
 func (w *WMail) imapBackfill(ctx context.Context, folders []models.Mailbox, stats *tickStats) *errx.MailError {
 	st := &w.tracker.state
 	policy := w.gov.Policy()
-	w.resumeBackfill(policy)
+	if !w.resumeBackfill(policy) {
+		stats.aborted = true
+		return nil
+	}
 	if st.BackfillStatus == models.SyncBackfillComplete {
 		return nil
 	}
@@ -952,7 +959,7 @@ func (w *WMail) imapBackfill(ctx context.Context, folders []models.Mailbox, stat
 		if !imapBackfillEligible(box) {
 			continue
 		}
-		if stats.aborted || stats.laneDenied(LaneBackfill) {
+		if stats.aborted || stats.laneDenied(LaneImport) {
 			return nil
 		}
 		key := box.Name

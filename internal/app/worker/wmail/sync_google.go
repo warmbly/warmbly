@@ -282,7 +282,7 @@ func (w *WMail) onGoogleMessageAdded(ctx context.Context, id, threadID string) (
 		if msg.ThreadID == "" {
 			msg.ThreadID = threadID
 		}
-		lane = w.laneOf(ctx, id, msg, false)
+		lane = w.laneOf(ctx, id, msg)
 	}
 	if !w.admit(ctx, lane, stats) {
 		return false, nil
@@ -350,14 +350,17 @@ func (w *WMail) googleStore(ctx context.Context, msg *models.EmailMessageData) e
 func (w *WMail) googleBackfill(ctx context.Context, stats *tickStats) *errx.MailError {
 	st := &w.tracker.state
 	policy := w.gov.Policy()
-	w.resumeBackfill(policy)
+	if !w.resumeBackfill(policy) {
+		stats.aborted = true
+		return nil
+	}
 	if st.BackfillStatus == models.SyncBackfillComplete {
 		return nil
 	}
 	w.tracker.startBackfill(time.Now(), policy.BackfillDays)
 	q := fmt.Sprintf("after:%d -in:trash -in:spam -in:chats", st.BackfillSince.Unix())
 
-	for !stats.aborted && !stats.laneDenied(LaneBackfill) {
+	for !stats.aborted && !stats.laneDenied(LaneImport) {
 		if st.BackfillSynced >= policy.BackfillMessages {
 			w.tracker.completeBackfill(time.Now(), policy.BackfillMessages)
 			return nil
@@ -389,7 +392,7 @@ func (w *WMail) googleBackfill(ctx context.Context, stats *tickStats) *errx.Mail
 			if known != nil {
 				continue
 			}
-			if !w.admit(ctx, LaneBackfill, stats) {
+			if !w.admit(ctx, LaneImport, stats) {
 				// Pacing: the page token is not advanced, and the ids already
 				// stored are skipped as known when the page is re-listed.
 				return nil

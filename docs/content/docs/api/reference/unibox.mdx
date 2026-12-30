@@ -13,7 +13,7 @@ The list, thread, message, overview, unread-count and conversation-label reads a
 
 `GET /unibox`
 
-Use `GET /unibox/waiting-on-me` for the same list with `waiting_on_me=true` enforced. This path lets clients detect older servers that do not support the filter.
+Use `GET /unibox/waiting-on-me` for the same list with `waiting_on_me=true` enforced. `GET /unibox/outside-campaigns` does the same for `no_campaign=true`. These paths let clients detect older servers that do not support the filter.
 
 Returns the inbox list, collapsed to one row per thread (the newest message), with filtering and cursor pagination. Auth: **Scope** `READ_UNIBOX` · **Org permission** `access_unibox`.
 
@@ -26,7 +26,7 @@ Returns the inbox list, collapsed to one row per thread (the newest message), wi
 | `direction` | query | string | `sent` returns only messages from one of your mailboxes, `received` only the rest. Omit for both. |
 | `campaign_id` | query | string | Campaign UUID. Matches the campaign's sent copies, replies naming them in `In-Reply-To` and messages threaded with either. A malformed id returns `400`. A campaign outside your workspace or campaign grants returns `404`. |
 | `campaign_ids` | query | string | Comma-separated campaign UUIDs. A conversation matches if it belongs to any of them. Adds to `campaign_id` when both are sent. The same `400` and `404` rules apply to every id. |
-| `no_campaign` | query | boolean | `true` returns only conversations that do not come from a campaign: none of their messages is a campaign send or answers one, in any of the workspace's campaigns, including deleted ones and ones you cannot open. Cannot be combined with `campaign_id` or `campaign_ids`. |
+| `no_campaign` | query | boolean | `true` returns only conversations that do not come from a campaign: none of their messages is a campaign send or answers one, in any of the workspace's campaigns, including deleted ones and ones you cannot open. `true` cannot be combined with `campaign_id` or `campaign_ids`. |
 | `contact_id` | query | string | Contact UUID. Returns the conversations tied to a campaign send to this contact, plus any mail from or to the contact's email address. Combined with `campaign_id`, only that campaign's conversations with the contact are returned, without the address match. A malformed id returns `400`; a contact outside your workspace returns `404`. |
 | `folder` | query | string | One of `inbox`, `sent`, `drafts`, `archive`, `spam`, `trash`. Omit for every folder except `spam` and `trash` (junk never bleeds into the combined view). An unknown value returns `400`. |
 | `subject` | query | string | Filter by subject (substring). |

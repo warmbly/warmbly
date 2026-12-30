@@ -270,8 +270,8 @@ func TestGoogleBackfillExpiredPageResumesAfterReloadWithinWindowAndBudgets(t *te
 		t.Fatalf("known mail or capped mail was imported: gets=%v arrivals=%d budget=%+v", gets, len(newEmails(events)), budget)
 	}
 	for _, lane := range budget.lanes {
-		if lane != LaneBackfill {
-			t.Fatalf("import charged %s instead of backfill", lane)
+		if lane != LaneImport {
+			t.Fatalf("import charged %s instead of import", lane)
 		}
 	}
 	reload(w.tracker.state)

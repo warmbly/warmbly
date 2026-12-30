@@ -52,7 +52,6 @@ export default async function searchIncoming(
   const campaignId = p.campaignId ?? p.campaignIds?.[0];
   if (campaignId) usp.set("campaign_id", campaignId);
   if (!p.campaignId && p.campaignIds && p.campaignIds.length > 1) usp.set("campaign_ids", p.campaignIds.join(","));
-  if (p.noCampaign) usp.set("no_campaign", "true");
   if (p.folder) usp.set("folder", p.folder);
   if (p.includeArchived) usp.set("include_archived", "true");
   if (p.unseen === true) usp.set("unseen", "true");
@@ -72,8 +71,9 @@ export default async function searchIncoming(
   if (p.cursor) usp.set("cursor", p.cursor);
   if (p.limit) usp.set("limit", String(p.limit));
 
-  // Older servers must fail this view instead of silently ignoring the filter.
-  const path = p.waitingOnMe ? "/unibox/waiting-on-me" : "/unibox";
+  // Older servers must fail these views instead of silently ignoring the filter.
+  if (p.noCampaign && p.waitingOnMe) usp.set("waiting_on_me", "true");
+  const path = p.noCampaign ? "/unibox/outside-campaigns" : p.waitingOnMe ? "/unibox/waiting-on-me" : "/unibox";
   const qs = usp.toString();
   return Request<UniboxListResponse>({
     method: "GET",

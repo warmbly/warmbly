@@ -11622,7 +11622,7 @@
             "name": "no_campaign",
             "in": "query",
             "required": false,
-            "description": "`true` returns only conversations that do not come from a campaign: none of their messages is a campaign send or answers one. Cannot be combined with `campaign_id` or `campaign_ids` (`400`, `invalid_filter`).",
+            "description": "`true` returns only conversations that do not come from a campaign: none of their messages is a campaign send or answers one. `true` cannot be combined with `campaign_id` or `campaign_ids` (`400`, `invalid_filter`).",
             "schema": {
               "type": "boolean"
             }
