@@ -94,6 +94,18 @@ type AdvisorMailbox struct {
 	// WarmupBouncedBy7d is how many sender workspaces' warmup mail to this
 	// address bounced as unknown with nothing arriving since.
 	WarmupBouncedBy7d int
+	// AuthMethod is how the mailbox signs in: oauth, delegated or app_password.
+	AuthMethod string
+	// A Google mailbox's warmup sends over seven days by how they left: the
+	// Gmail API, or smtp.gmail.com with full mail access.
+	WarmupViaAPI7d  int
+	WarmupViaSMTP7d int
+	// The health sweep's reading of this mailbox's domain, when its own filter
+	// is out of line with its provider; zero otherwise.
+	StrictDomainGroup        string
+	StrictDomainDelivered    int
+	StrictDomainSpam         int
+	StrictDomainExpectedSpam float64
 }
 
 // WarmupUnreachable reports a mailbox the pool has stopped drawing as a recipient.

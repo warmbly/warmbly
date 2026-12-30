@@ -146,6 +146,7 @@ func (d Detector) held(s *repository.AdvisorSnapshot) bool {
 func AllDetectors() []Detector {
 	var all []Detector
 	all = append(all, deliverabilityDetectors()...)
+	all = append(all, deliveryPathDetectors()...)
 	all = append(all, mailboxDetectors()...)
 	all = append(all, warmupDetectors()...)
 	all = append(all, campaignDetectors()...)
