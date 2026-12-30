@@ -62,7 +62,7 @@ func commandRejected(err error) bool {
 		(reply.Code == "" || reply.Code == imap.ResponseCodeParse || reply.Code == imap.ResponseCodeClientBug)
 }
 
-var retryAfterPattern = regexp.MustCompile(`(?i)retry after (\d{1,4}) ?s`)
+var retryAfterPattern = regexp.MustCompile(`(?i)retry after (\d{1,5}) ?s`)
 
 // withRetryAfter keeps the wait a server names when it refuses a command, such as "Rate limit exceeded; retry after 40s".
 func withRetryAfter(base *errx.MailError, text string) *errx.MailError {
@@ -72,7 +72,7 @@ func withRetryAfter(base *errx.MailError, text string) *errx.MailError {
 	}
 	seconds, _ := strconv.Atoi(match[1])
 	result := *base
-	result.RetryAfter = time.Duration(seconds) * time.Second
+	result.RetryAfter = min(time.Duration(seconds)*time.Second, 24*time.Hour)
 	return &result
 }
 
