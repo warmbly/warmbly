@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/warmbly/warmbly/internal/pkg/mailauth"
 	"golang.org/x/oauth2"
 )
 
@@ -25,7 +26,7 @@ func BoundedContext(ctx context.Context) context.Context {
 
 func HTTPClient(ctx context.Context, source oauth2.TokenSource) *http.Client {
 	ctx = BoundedContext(ctx)
-	client := oauth2.NewClient(ctx, source)
+	client := oauth2.NewClient(ctx, mailauth.MarkNoToken(source))
 	client.Timeout = ctx.Value(oauth2.HTTPClient).(*http.Client).Timeout
 	return client
 }

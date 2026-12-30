@@ -325,6 +325,8 @@ const (
 	// SendBlockedPause re-probes a mailbox the provider restricted, doubling up to SendBlockedPauseMax.
 	SendBlockedPause    = 3 * time.Hour
 	SendBlockedPauseMax = 24 * time.Hour
+	// SendAccessRefusedPause rests a mailbox whose access token was refused; nothing can leave until an administrator or the owner restores access.
+	SendAccessRefusedPause = time.Hour
 	// SendHoldProbe releases a permanent or domain-authentication hold for one more try, doubling up to SendHoldProbeMax.
 	SendHoldProbe    = 3 * time.Hour
 	SendHoldProbeMax = 24 * time.Hour
