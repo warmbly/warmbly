@@ -187,6 +187,19 @@ func (r *uniboxRepository) DrainThreadUpdates(ctx context.Context, refresh Threa
 	return failures
 }
 
+// restoredFolderSQL is where Move to inbox puts a message: our own sent copies and drafts go back to Sent and Drafts.
+// Gmail keeps the SENT label wherever a copy is filed, and also sets it on mail sent to oneself, which belongs in Inbox.
+func restoredFolderSQL(alias string) string {
+	return fmt.Sprintf(`CASE
+			WHEN %[1]s.provider_folder IN ('sent', 'drafts') THEN %[1]s.provider_folder
+			WHEN 'SENT' = ANY(%[1]s.flags) AND NOT EXISTS (
+				SELECT 1 FROM unnest(%[1]s.to_addr || %[1]s.cc) AS rcpt(addr)
+				JOIN email_accounts own ON own.id = %[1]s.email_id
+				WHERE %[2]s = lower(own.email)
+			) THEN 'sent'
+			ELSE 'inbox' END`, alias, bareAddrSQL("rcpt.addr"))
+}
+
 func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID, move *models.MoveFolder) ([]models.FiledMessage, error) {
 	if len(move.EmailIDs) == 0 && len(move.ThreadIDs) == 0 {
 		return nil, nil
@@ -232,10 +245,10 @@ func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID
 			SELECT id, folder `+selected+`
 			ORDER BY id FOR UPDATE
 		)
-		UPDATE unibox_emails m SET folder = $4, updated_at = NOW(),
+		UPDATE unibox_emails m SET folder = CASE WHEN $4 = 'inbox' THEN `+restoredFolderSQL("m")+` ELSE $4 END, updated_at = NOW(),
 			thread_archived_at = CASE WHEN $4 = 'archive' THEN m.thread_archived_at END
 		FROM selected s WHERE m.id = s.id
-		RETURNING m.id, s.folder <> $4, s.folder = 'inbox'`, orgID, move.EmailIDs, move.ThreadIDs, move.Folder)
+		RETURNING m.id, s.folder <> m.folder, s.folder = 'inbox', s.folder = 'trash'`, orgID, move.EmailIDs, move.ThreadIDs, move.Folder)
 	if err != nil {
 		return nil, err
 	}

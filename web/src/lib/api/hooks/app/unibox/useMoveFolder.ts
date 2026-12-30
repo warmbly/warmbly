@@ -11,14 +11,19 @@ interface MoveFolderInput {
      * server files every message in each, which a list row could not name.
      */
     threadIds?: string[];
+    /** Runs once the rows have gone and answers which conversations to send. */
+    narrow?: () => Promise<string[]>;
 }
 
 export default function useMoveFolder() {
     const queryClient = useQueryClient();
 
     return useMutation({
-        mutationFn: ({ ids, folder, threadIds }: MoveFolderInput) =>
-            moveFolder({ ids, threadIds, folder }),
+        mutationFn: async ({ ids, folder, threadIds, narrow }: MoveFolderInput) => {
+            const named = narrow ? await narrow() : threadIds;
+            if (narrow && !named?.length) return;
+            await moveFolder({ ids, threadIds: named, folder });
+        },
         // The rows go now; the refetch below confirms it.
         onMutate: async ({ threadIds, folder }) => {
             if (!threadIds?.length) return;

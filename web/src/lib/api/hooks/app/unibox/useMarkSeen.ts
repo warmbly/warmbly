@@ -2,6 +2,7 @@ import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-
 import markSeen from "@/lib/api/client/app/unibox/markSeen";
 import type { UniboxListRow } from "@/lib/api/client/app/unibox/searchIncoming";
 import type UniboxThread from "@/lib/api/models/app/unibox/UniboxThread";
+import { PAGE_SIZE } from "./nextPage";
 import { isSearchRefreshing } from "./refreshListHead";
 
 interface SearchPage {
@@ -99,7 +100,7 @@ export default function useMarkSeen() {
         onError: () => {
             queryClient.invalidateQueries({ queryKey: ["unibox"] });
         },
-        onSuccess: (_data, { folder, loadedThread, seen = true }, context) => {
+        onSuccess: (_data, { folder, loadedThread, threadIds, seen = true }, context) => {
             // Reading a message reads its reply notification server side.
             if (seen) queryClient.invalidateQueries({ queryKey: ["notifications", "feed"] });
             // A folder sweep touches rows we have no ids for, and unread skips
@@ -113,7 +114,9 @@ export default function useMarkSeen() {
                 });
             } else {
                 // Refresh Read now, but keep the open Unread list still until the next visit.
-                if (context?.refreshSearch || (loadedThread && isSearchRefreshing(queryClient))) {
+                // A page read while a large selection went through still holds unread rows.
+                const bulk = (threadIds?.length ?? 0) > PAGE_SIZE;
+                if (bulk || context?.refreshSearch || (loadedThread && isSearchRefreshing(queryClient))) {
                     queryClient.invalidateQueries({ queryKey: ["unibox", "search", { unseen: undefined }] });
                 }
                 queryClient.invalidateQueries({ queryKey: ["unibox", "search", { unseen: false }] });

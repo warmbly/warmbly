@@ -19,7 +19,7 @@ import useMoveFolder from "@/lib/api/hooks/app/unibox/useMoveFolder";
 import moveFolderRequest, {
     type FilableFolder,
 } from "@/lib/api/client/app/unibox/moveFolder";
-import { PartialBulkError } from "@/lib/api/client/app/unibox/chunks";
+import { PartialBulkError, UNIBOX_BULK_MAX } from "@/lib/api/client/app/unibox/chunks";
 import { removeThreadsFromLists } from "@/lib/api/hooks/app/unibox/listCache";
 import {
     snoozeThreads,
@@ -42,10 +42,19 @@ function plural(n: number, one: string): string {
 }
 
 // A large selection goes in batches, so a failure can leave the first ones done.
-function partlyDone(done: string, err: unknown, total: number): string | null {
+function partlyDone(done: string, err: unknown, total: number, rest = " The rest are back in the list."): string | null {
     if (!(err instanceof PartialBulkError)) return null;
-    return `${done} ${err.done.toLocaleString()} of ${total.toLocaleString()}. The rest are back in the list.`;
+    return `${done} ${err.done.toLocaleString()} of ${total.toLocaleString()}.${rest}`;
 }
+
+/**
+ * Which of these conversations are filed in Archive now, so filing them again
+ * skips them and Undo puts them back there. Null when that could not be read.
+ */
+export type ArchivedLookup = (threadIds: string[]) => Promise<ReadonlySet<string> | null> | ReadonlySet<string>;
+
+const NONE: ReadonlySet<string> = new Set();
+const noneArchived: ArchivedLookup = () => NONE;
 
 export interface ConversationActions {
     /** Archive / Trash / Move to inbox. Optional ids cover a loaded thread. */
@@ -55,13 +64,13 @@ export interface ConversationActions {
      * (`everything`); onStart runs once it goes ahead.
      */
     trashSelection: (threadIds: string[], everything: boolean, onStart: () => void) => void;
-    setSeen: (threadIds: string[], seen: boolean) => void;
+    setSeen: (threadIds: string[], seen: boolean) => Promise<void>;
     snooze: (threadIds: string[], until: Date) => Promise<void>;
     unsnooze: (threadIds: string[]) => Promise<void>;
     filing: boolean;
 }
 
-export function useConversationActions(): ConversationActions {
+export function useConversationActions(archivedOf: ArchivedLookup = noneArchived): ConversationActions {
     const queryClient = useQueryClient();
     const moveFolder = useMoveFolder();
     const markSeen = useMarkSeen();
@@ -72,7 +81,26 @@ export function useConversationActions(): ConversationActions {
     // mutation: whatever offered it may have unmounted by the time it is
     // clicked, and react-query drops an unmounted observer's callbacks.
     const offerUndo = React.useCallback(
-        (message: string, threadIds: string[]) => {
+        (message: string, threadIds: string[], archived: ReadonlySet<string>) => {
+            const undo = async () => {
+                const toArchive = threadIds.filter((id) => archived.has(id));
+                const toInbox = threadIds.filter((id) => !archived.has(id));
+                // Several requests take a moment; the message that offered Undo is already gone.
+                const id = threadIds.length > UNIBOX_BULK_MAX ? toast.loading("Moving back…") : undefined;
+                try {
+                    if (toInbox.length > 0) await moveFolderRequest({ threadIds: toInbox, folder: "inbox" });
+                    if (toArchive.length > 0) await moveFolderRequest({ threadIds: toArchive, folder: "archive" });
+                    toast.success(
+                        toArchive.length === 0 ? "Moved back to Inbox" : toInbox.length === 0 ? "Moved back to Archive" : "Moved back",
+                        { id },
+                    );
+                } catch {
+                    toast.error(threadIds.length === 1 ? "Couldn't undo" : "Couldn't undo everything. Some conversations may still be filed.", { id });
+                } finally {
+                    // Some batches may have gone through before a failure.
+                    queryClient.invalidateQueries({ queryKey: ["unibox"] });
+                }
+            };
             toast((t) => (
                 <span className="flex items-center gap-3 text-[12.5px] text-slate-700">
                     {message}
@@ -80,12 +108,7 @@ export function useConversationActions(): ConversationActions {
                         type="button"
                         onClick={() => {
                             toast.dismiss(t.id);
-                            moveFolderRequest({ threadIds, folder: "inbox" })
-                                .then(() => {
-                                    queryClient.invalidateQueries({ queryKey: ["unibox"] });
-                                    toast.success("Moved back to Inbox");
-                                })
-                                .catch(() => toast.error("Couldn't undo"));
+                            void undo();
                         }}
                         className="h-6 px-2 rounded-md border border-slate-200 hover:border-slate-300 text-[11.5px] font-medium text-sky-700 hover:bg-sky-50 transition-colors"
                     >
@@ -101,26 +124,37 @@ export function useConversationActions(): ConversationActions {
         async (threadIds: string[], folder: FilableFolder, ids?: string[]) => {
             if (threadIds.length === 0) return;
             const copy = FILE_COPY[folder];
-            const done =
-                threadIds.length === 1
-                    ? copy.done
-                    : `${copy.done} ${threadIds.length.toLocaleString()}`;
+            let archived: ReadonlySet<string> | null = NONE;
+            let sent = threadIds;
+            // Read before the move, which changes the answer.
+            const narrow = async () => {
+                const known = await archivedOf(threadIds);
+                archived = known;
+                if (known && folder === "archive") sent = threadIds.filter((id) => !known.has(id));
+                return sent;
+            };
             try {
-                await moveFolder.mutateAsync({ ids, folder, threadIds });
-                if (folder === "inbox") toast.success(done);
-                else offerUndo(done, threadIds);
+                await moveFolder.mutateAsync({ ids, folder, threadIds, narrow: folder === "inbox" ? undefined : narrow });
+                if (sent.length === 0) {
+                    toast.success("Already archived");
+                    return;
+                }
+                const done = sent.length === 1 ? copy.done : `${copy.done} ${sent.length.toLocaleString()}`;
+                // Without knowing where they came from, Undo could pull archived mail into the Inbox.
+                if (folder === "inbox" || !archived) toast.success(done);
+                else offerUndo(done, sent, archived);
             } catch (err) {
                 // The rows left the list on click; the refetch is putting them
                 // back, and the toast has to say so or it reads as a glitch.
                 toast.error(
-                    partlyDone(copy.done, err, threadIds.length) ??
-                        (threadIds.length === 1
+                    partlyDone(copy.done, err, sent.length) ??
+                        (sent.length === 1
                             ? `${copy.failed}. It's back in the list.`
-                            : `${copy.failed} ${threadIds.length.toLocaleString()} conversations. They're back in the list.`),
+                            : `${copy.failed} ${sent.length.toLocaleString()} conversations. They're back in the list.`),
                 );
             }
         },
-        [moveFolder, offerUndo],
+        [archivedOf, moveFolder, offerUndo],
     );
 
     const trashSelection = React.useCallback(
@@ -141,17 +175,21 @@ export function useConversationActions(): ConversationActions {
     );
 
     const setSeen = React.useCallback(
-        (threadIds: string[], seen: boolean) => {
+        async (threadIds: string[], seen: boolean) => {
             if (threadIds.length === 0) return;
             // An open reader marks what it shows as read, so unread closes it.
             const store = useAppStore.getState();
             if (!seen && store.selectedThreadId && threadIds.includes(store.selectedThreadId)) {
                 store.setSelectedThreadId(null);
             }
-            markSeen.mutate({ threadIds, seen });
-            if (threadIds.length > 1) {
-                toast.success(
-                    `${plural(threadIds.length, "Conversation")} marked as ${seen ? "read" : "unread"}`,
+            const state = seen ? "read" : "unread";
+            try {
+                await markSeen.mutateAsync({ threadIds, seen });
+                if (threadIds.length > 1) toast.success(`${plural(threadIds.length, "Conversation")} marked as ${state}`);
+            } catch (err) {
+                toast.error(
+                    partlyDone(`Marked as ${state}:`, err, threadIds.length, "") ??
+                        `Couldn't mark ${plural(threadIds.length, "the conversation")} as ${state}`,
                 );
             }
         },
@@ -198,9 +236,9 @@ export function useConversationActions(): ConversationActions {
             if (threadIds.length === 0) return;
             try {
                 await unsnoozeThreads(threadIds);
-                toast.success("Un-snoozed");
-            } catch {
-                toast.error("Couldn't un-snooze");
+                toast.success(threadIds.length === 1 ? "Un-snoozed" : `Un-snoozed ${threadIds.length.toLocaleString()}`);
+            } catch (err) {
+                toast.error(partlyDone("Un-snoozed", err, threadIds.length, " The rest are still snoozed.") ?? "Couldn't un-snooze");
             } finally {
                 queryClient.invalidateQueries({ queryKey: ["unibox"] });
             }

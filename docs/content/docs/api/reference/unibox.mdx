@@ -298,7 +298,7 @@ Returns the resulting label set in a `data` array.
 
 `PATCH /unibox/folder`
 
-Send `{"thread_ids":["thread-af83b21"],"folder":"archive"}` to file the entire conversation. An archive clears [task labels](../../guides/unibox.mdx#labels) and raises [`thread.archived`](./webhooks.mdx#thread-archived-payload). Filing individual messages with `email_ids` keeps the tasks while another message remains in Inbox. Archiving requires `WRITE_UNIBOX` and access to every mailbox in the affected conversation, even when the request names one message.
+Send `{"thread_ids":["thread-af83b21"],"folder":"archive"}` to file the entire conversation. With `"folder":"inbox"`, received messages go to Inbox, while your own sent copies return to Sent and drafts to Drafts. An archive clears [task labels](../../guides/unibox.mdx#labels) and raises [`thread.archived`](./webhooks.mdx#thread-archived-payload). Filing individual messages with `email_ids` keeps the tasks while another message remains in Inbox. Archiving requires `WRITE_UNIBOX` and access to every mailbox in the affected conversation, even when the request names one message.
 
 ## List pending agent drafts
 

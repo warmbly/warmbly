@@ -699,6 +699,7 @@ type FiledMessage struct {
 	ID        uuid.UUID
 	Moved     bool
 	FromInbox bool
+	FromTrash bool
 }
 
 // FolderRelayChunk bounds one MESSAGE_FOLDER event, under Gmail's 1000 ids

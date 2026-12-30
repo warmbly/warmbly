@@ -48,6 +48,7 @@ import { CategoryChip } from "@/components/app/contacts/CategoryPicker";
 import useThread from "@/lib/api/hooks/app/unibox/useThread";
 import useMarkSeen from "@/lib/api/hooks/app/unibox/useMarkSeen";
 import { useConversationActions } from "@/hooks/useConversationActions";
+import archivedAmong from "@/lib/api/client/app/unibox/archivedAmong";
 import { SNOOZE_PRESETS, offsetHours } from "@/lib/unibox/snooze";
 import type { FilableFolder } from "@/lib/api/client/app/unibox/moveFolder";
 import { bareEmail, nameFromAddr, wrappedEmail } from "@/lib/helper/emailAddress";
@@ -260,7 +261,9 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
   // Header actions. Each one closes the thread: the effect above would
   // otherwise re-mark an "unread" thread as seen on the next refetch, and a
   // filed thread has left the list the reader is looking at.
-  const actions = useConversationActions();
+  const { scope: urlScope } = useParams({ strict: false });
+  // Links open archived conversations under any view.
+  const actions = useConversationActions((ids) => (urlScope === "archive" ? new Set(ids) : archivedAmong(ids)));
   const setSelectedThreadId = useAppStore((s) => s.setSelectedThreadId);
   const threadIds = () => (q.data?.data ?? []).map((m) => m.id);
   const markUnread = () => {
@@ -281,7 +284,6 @@ export function ThreadView({ threadId, emailId, onClose }: ThreadViewProps) {
   };
 
   // Restoring is only offered where the user can see what they are restoring.
-  const { scope: urlScope } = useParams({ strict: false });
   const filed = urlScope === "trash" || urlScope === "archive";
 
   const snooze = useMutation({

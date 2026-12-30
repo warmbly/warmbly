@@ -20,11 +20,12 @@ import { AnimatedRow } from "./AnimatedRow";
 import { ConversationItem } from "./ConversationItem";
 import { SelectAllBar } from "./SelectAllBar";
 import { SelectionBar } from "./SelectionBar";
-import { useConversationActions } from "@/hooks/useConversationActions";
+import { useConversationActions, type ArchivedLookup } from "@/hooks/useConversationActions";
+import archivedAmong from "@/lib/api/client/app/unibox/archivedAmong";
 import useUniboxSearch from "@/lib/api/hooks/app/unibox/useUniboxSearch";
 import { leavesList, useFilingsInFlight, type Filing } from "@/lib/api/hooks/app/unibox/filings";
 import { MAX_SELECTED } from "@/lib/api/hooks/app/unibox/useThreadIds";
-import { nextCursor, nextPageQuery, PAGE_SIZE, REFILL_BELOW } from "@/lib/api/hooks/app/unibox/nextPage";
+import { nextCursor, nextPageQuery, PAGE_SIZE } from "@/lib/api/hooks/app/unibox/nextPage";
 import { MAX_ANIMATED_ROWS, type RowExitKind } from "@/lib/unibox/rowMotion";
 import { useShortcutActions } from "@/hooks/useShortcutActions";
 import { useScopeReadOnly } from "@/hooks/usePermission";
@@ -53,9 +54,13 @@ const BUCKET_LABELS: Record<Bucket, string> = {
   earlier: "Earlier",
 };
 
-/** The selection with these added, up to what one selection may hold. */
-function withPicked(prev: ReadonlySet<string>, ids: string[]): ReadonlySet<string> {
-  const out = new Set(prev);
+/**
+ * The selection with these added, up to what one selection may hold. Ticks left
+ * on rows no longer listed make way first: nothing acts on them.
+ */
+function withPicked(prev: ReadonlySet<string>, ids: string[], listed: ReadonlySet<string> | null): ReadonlySet<string> {
+  const crowded = listed && prev.size + ids.length > MAX_SELECTED;
+  const out = new Set(crowded ? [...prev].filter((id) => listed.has(id)) : prev);
   for (const id of ids) {
     if (out.size >= MAX_SELECTED) break;
     out.add(id);
@@ -199,7 +204,14 @@ export function ConversationList({
   // ── Multi-select ───────────────────────────────────────────────
   // Thread ids, not row indexes: the list re-orders under a refetch, and an
   // index would then name a different conversation than the one ticked.
-  const actions = useConversationActions();
+  const archivedOf = React.useCallback<ArchivedLookup>(
+    (threadIds) => {
+      if (merged.folder === "archive") return new Set(threadIds);
+      return merged.includeArchived && !merged.folder ? archivedAmong(threadIds, merged) : new Set();
+    },
+    [merged],
+  );
+  const actions = useConversationActions(archivedOf);
   const [picked, setPicked] = React.useState<ReadonlySet<string>>(
     () => new Set<string>(),
   );
@@ -237,7 +249,7 @@ export function ConversationList({
     [emails, picked, rowKey, everything],
   );
   const allSelected = emails.length > 0 && emails.every((r) => picked.has(rowKey(r)));
-  const full = picked.size >= MAX_SELECTED;
+  const full = selectedIds.length >= MAX_SELECTED;
   const selecting = selectMode || selectedIds.length > 0;
   const clearSelection = React.useCallback(() => {
     setPicked(new Set<string>());
@@ -245,6 +257,9 @@ export function ConversationList({
     setTickedAll(false);
     setSelectMode(false);
   }, []);
+
+  // Null while the whole view is selected, where ticks reach rows not listed.
+  const listed = React.useMemo(() => (everything ? null : new Set(emails.map(rowKey))), [everything, emails, rowKey]);
 
   // Shift extends from the last row ticked, the way a file list does.
   const lastPicked = React.useRef<string | null>(null);
@@ -267,14 +282,14 @@ export function ConversationList({
           const [lo, hi] = from < to ? [from, to] : [to, from];
           ids = emails.slice(lo, hi + 1).map(rowKey);
         }
-        if (next) return withPicked(prev, ids);
+        if (next) return withPicked(prev, ids, listed);
         const out = new Set(prev);
         for (const id of ids) out.delete(id);
         return out;
       });
       lastPicked.current = threadId;
     },
-    [emails, rowKey, full],
+    [emails, rowKey, full, listed],
   );
 
   const toggleAll = React.useCallback(() => {
@@ -285,11 +300,11 @@ export function ConversationList({
       selectionFull();
       return;
     } else {
-      setPicked((prev) => withPicked(prev, emails.map(rowKey)));
+      setPicked((prev) => withPicked(prev, emails.map(rowKey), listed));
     }
     setTickedAll(!allSelected);
     lastPicked.current = null;
-  }, [allSelected, emails, rowKey, full]);
+  }, [allSelected, emails, rowKey, full, listed]);
 
   // A search or filter change keeps the previous rows on screen while
   // the new ones load (placeholderData). That is the moment to show progress:
@@ -329,24 +344,25 @@ export function ConversationList({
   // Filing a selection can empty the list while more is on the server. Paging
   // waits for the answer and the refetch behind it: a page asked for now would
   // be replaced by that refetch, and asking would cancel it.
-  const filings = useFilingsInFlight();
+  // Filing that keeps the rows here, such as archiving in All mail, holds nothing up.
+  const inFlight = useFilingsInFlight();
+  const filings = React.useMemo(() => inFlight.filter((f) => leavesList(merged, f.kind)), [inFlight, merged]);
   const filing = filings.length > 0;
   // A row filed on its own leaves a whole-view selection too, or the next bulk action would take it along.
   React.useEffect(() => {
-    const gone = everything ? filings.filter((f) => leavesList(merged, f.kind)) : [];
-    if (gone.length === 0) return;
+    if (!everything || filings.length === 0) return;
     setPicked((prev) => {
-      const next = new Set([...prev].filter((id) => !gone.some((f) => f.threadIds.has(id))));
+      const next = new Set([...prev].filter((id) => !filings.some((f) => f.threadIds.has(id))));
       return next.size === prev.size ? prev : next;
     });
-  }, [everything, filings, merged]);
+  }, [everything, filings]);
   const refilling = emails.length === 0 && (filing || isFetching);
-  // More than a page, with nothing to put in its place: say what is happening.
-  const bulkFiling = emails.length === 0 ? filings.find((f) => f.threadIds.size > PAGE_SIZE) : undefined;
+  // Paging waits for it, so the end of the list says what is happening.
+  const bulkFiling = filings.find((f) => f.threadIds.size > PAGE_SIZE);
   // Filing most of the loaded rows would empty the list, so the page that
-  // replaces them is read as soon as selecting starts (see nextPage.ts).
+  // replaces them is read with the first tick (see nextPage.ts).
   const cursor = emptyScope || q.isPlaceholderData ? null : nextCursor(q.data);
-  const readAhead = !!cursor && (selectMode || (selectedIds.length > 0 && q.emails.length - selectedIds.length < REFILL_BELOW));
+  const readAhead = !!cursor && selecting;
   const hasNextPage = q.hasNextPage || (draftsFolder && agent.hasNextPage);
   React.useEffect(() => {
     const root = listRef.current;
@@ -902,7 +918,7 @@ export function ConversationList({
                 </motion.div>
               )}
             </AnimatePresence>
-            {bulkFiling && <BulkFiling filing={bulkFiling} />}
+            {bulkFiling && <BulkFiling filing={bulkFiling} empty={emails.length === 0} />}
             {hasNextPage && !bulkFiling && (
               <div ref={setSentinel}>
                 {isFetchingNextPage || refilling ? (
@@ -952,16 +968,16 @@ const FILING_COPY: Record<RowExitKind, string> = {
   snooze: "Snoozing",
 };
 
-// What an emptied list shows while a selection of several requests goes through.
 /** Reads the next page while mounted. */
 function NextPageReader({ params, cursor }: { params: UniboxSearchParams; cursor: string }) {
   useQuery(nextPageQuery(params, cursor));
   return null;
 }
 
-function BulkFiling({ filing }: { filing: Filing }) {
+// The end of a list while a selection of several requests leaves it.
+function BulkFiling({ filing, empty }: { filing: Filing; empty: boolean }) {
   return (
-    <div role="status" className="px-5 py-16 flex items-center justify-center gap-2 text-[12.5px] text-slate-600">
+    <div role="status" className={cn("px-5 flex items-center justify-center gap-2 text-[12.5px] text-slate-600", empty ? "py-16" : "py-4")}>
       <Loader2Icon className="w-3.5 h-3.5 animate-spin text-slate-400" />
       {FILING_COPY[filing.kind]} {filing.threadIds.size.toLocaleString()} conversations…
     </div>
