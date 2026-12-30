@@ -1,0 +1,83 @@
+import { expect, test } from "../lib/proof.ts";
+
+const enabled = process.env.QA_UNIBOX_BULK_FIXTURES === "1";
+test.skip(!enabled, "apply fixtures/unibox-bulk.sql, then set QA_UNIBOX_BULK_FIXTURES=1");
+
+// The local database answers in milliseconds; a hosted one does not, and the wait is what this shows.
+test.beforeEach(async ({ page }) => {
+  await page.route("**/v1/unibox/folder", async (route) => {
+    if (route.request().method() === "PATCH") await new Promise((done) => setTimeout(done, 700));
+    await route.continue();
+  });
+});
+
+test("archive the loaded conversations in All mail and they stay put", async ({ page, proof }) => {
+  await page.goto("/app/unibox/all");
+  const rows = page.getByRole("button").filter({ has: page.getByLabel("Conversation actions") });
+  await expect(rows.nth(8)).toBeVisible({ timeout: 30_000 });
+  await proof.chapter("All mail", "Select the loaded conversations and archive them");
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Select all loaded" }).click();
+  const bar = page.getByRole("toolbar", { name: "Selection actions" });
+  await expect(bar).toBeVisible();
+  await proof.dwell(900);
+  await proof.shot("all-mail-selected", { caption: "All loaded conversations are ticked" });
+  const filed = page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().endsWith("/unibox/folder"));
+  await bar.getByRole("button", { name: "Archive" }).click();
+  await filed;
+  await proof.dwell(2500);
+  await expect(rows.nth(8)).toBeVisible();
+  await proof.shot("all-mail-archived", { caption: "All mail keeps archived conversations, so no row leaves" });
+});
+
+test("archive the loaded conversations in Inbox in one step", async ({ page, proof }) => {
+  await page.goto("/app/unibox/inbox");
+  const rows = page.getByRole("button").filter({ has: page.getByLabel("Conversation actions") });
+  await expect(rows.nth(8)).toBeVisible({ timeout: 30_000 });
+  await proof.chapter("Inbox", "Archive the loaded conversations");
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Select all loaded" }).click();
+  const bar = page.getByRole("toolbar", { name: "Selection actions" });
+  await expect(bar).toBeVisible();
+  await proof.dwell(900);
+  const filed = page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().endsWith("/unibox/folder"));
+  await bar.getByRole("button", { name: "Archive" }).click();
+  await expect(rows.nth(8)).toBeVisible();
+  await filed;
+  await proof.dwell(2500);
+  await expect(rows.nth(8)).toBeVisible();
+  await proof.shot("inbox-archived", { caption: "The next conversations take their place" });
+});
+
+test("select every conversation in Inbox and archive them together", async ({ page, proof }) => {
+  await page.goto("/app/unibox/inbox");
+  const rows = page.getByRole("button").filter({ has: page.getByLabel("Conversation actions") });
+  await expect(rows.nth(8)).toBeVisible({ timeout: 30_000 });
+  await proof.chapter("Inbox", "Take the whole view, not only the loaded rows");
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Select all loaded" }).click();
+  const rest = page.getByRole("button", { name: /^Select all 1,\d{3} in Inbox$/ });
+  await expect(rest).toBeVisible();
+  await proof.dwell();
+  await proof.shot("select-all-offer", { caption: "The strip says how many are ticked and offers the rest" });
+  await rest.click();
+  await expect(page.getByText(/^All 1,\d{3} conversations in Inbox are selected\.$/)).toBeVisible();
+  await proof.dwell();
+  await proof.shot("everything-selected", { caption: "The whole Inbox is selected" });
+
+  const bar = page.getByRole("toolbar", { name: "Selection actions" });
+  await bar.getByRole("button", { name: "Delete" }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm.getByText(/not loaded in the list/)).toBeVisible();
+  await proof.dwell();
+  await proof.shot("delete-confirm", { caption: "Deleting a whole view asks first" });
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toBeHidden();
+
+  await bar.getByRole("button", { name: "Archive" }).click();
+  await expect(page.getByText(/Archiving 1,\d{3} conversations/)).toBeVisible();
+  await proof.shot("archiving", { caption: "Progress while the batches go through" });
+  await expect(page.getByText(/Archiving 1,\d{3} conversations/)).toBeHidden({ timeout: 60_000 });
+  await proof.dwell(1500);
+  await proof.shot("inbox-empty", { caption: "Every conversation was filed, with Undo on the message" });
+});

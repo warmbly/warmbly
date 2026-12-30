@@ -90,7 +90,9 @@ interface ConversationItemProps {
    * A right-click on it then acts on all of them, as a file list does.
    */
   selection?: string[];
-  /** Called once a right-click acted on `selection`. */
+  /** `selection` reaches past the loaded rows, to the whole view. */
+  everything?: boolean;
+  /** Called as a right-click starts acting on `selection`. */
   onSelectionDone?: () => void;
   /**
    * Filing, read state and snooze. Passed in rather than taken from the hook
@@ -107,6 +109,7 @@ export function ConversationItem({
   selecting = false,
   onToggleSelect: toggleSelect,
   selection,
+  everything = false,
   onSelectionDone,
   actions,
 }: ConversationItemProps) {
@@ -339,6 +342,7 @@ export function ConversationItem({
           actions={actions}
           menu={menu}
           selection={selection}
+          everything={everything}
           onSelectionDone={onSelectionDone}
         />
       )}
@@ -356,6 +360,7 @@ function RowActions({
   actions,
   menu,
   selection,
+  everything,
   onSelectionDone,
 }: {
   threadId: string;
@@ -364,6 +369,7 @@ function RowActions({
   actions: ConversationActions;
   menu: ReturnType<typeof useAnchoredMenu>;
   selection?: string[];
+  everything: boolean;
   onSelectionDone?: () => void;
 }) {
   const [mode, setMode] = React.useState<"actions" | "snooze" | "labels">("actions");
@@ -384,13 +390,16 @@ function RowActions({
   // Anything that takes the conversation out of the list closes it in the
   // reader too, as the reader's own buttons do. Marking it unread has to as
   // well, or the open reader marks it read again straight away.
-  const run = (fn: () => void | Promise<void>, closesReader = true) => {
+  const start = (closesReader = true) => {
     if (closesReader && openThreadId && targets.includes(openThreadId)) {
       setSelectedThreadId(null);
       setSelectedAccountId(null);
     }
-    const done = Promise.resolve(fn());
-    if (bulk) void done.finally(() => onSelectionDone?.());
+    if (bulk) onSelectionDone?.();
+  };
+  const run = (fn: () => void | Promise<void>, closesReader = true) => {
+    start(closesReader);
+    void fn();
   };
 
   const openInNewTab = () => {
@@ -572,7 +581,7 @@ function RowActions({
                     danger
                     icon={<TrashIcon className="w-3.5 h-3.5" />}
                     disabled={actions.filing}
-                    onSelect={() => run(() => actions.file(targets, "trash"))}
+                    onSelect={() => actions.trashSelection(targets, !!bulk && everything, start)}
                   >
                     Delete
                   </PopoverMenuItem>

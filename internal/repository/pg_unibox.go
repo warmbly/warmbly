@@ -56,6 +56,8 @@ type UniboxRepository interface {
 	// GetBySender is the organization's mail from sender, newest first, across every mailbox.
 	GetBySender(ctx context.Context, orgID uuid.UUID, sender string, limit int, cursor string) (*models.MailSearchResult, error)
 	Search(ctx context.Context, orgID uuid.UUID, params *models.MailSearchParams) (*models.MailSearchResult, error)
+	// SearchThreadIDs is Search answering only with each conversation's key: its thread id, or the message id without one.
+	SearchThreadIDs(ctx context.Context, orgID uuid.UUID, params *models.MailSearchParams) (*models.ThreadIDResult, error)
 	// SearchScopeOwned reports whether each given campaign and contact belongs to the organization; a nil id passes.
 	SearchScopeOwned(ctx context.Context, orgID uuid.UUID, campaignID, contactID *uuid.UUID) (campaign, contact bool, err error)
 	GetUnseenCount(ctx context.Context, orgID uuid.UUID, emailAccountID *uuid.UUID) (int64, error)
@@ -910,6 +912,38 @@ func (r *uniboxRepository) Search(ctx context.Context, orgID uuid.UUID, params *
 	return r.queryThreadList(ctx, query, args, params.PageSize)
 }
 
+func (r *uniboxRepository) SearchThreadIDs(ctx context.Context, orgID uuid.UUID, params *models.MailSearchParams) (*models.ThreadIDResult, error) {
+	query, args := uniboxThreadIDsQuery(orgID, params)
+	tx, err := r.beginWithoutJIT(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	rows, err := tx.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := &models.ThreadIDResult{Data: []string{}}
+	var last string
+	for rows.Next() {
+		var id, key string
+		if err := rows.Scan(&id, &key); err != nil {
+			return nil, err
+		}
+		// The probe row past the page only says there is more.
+		if len(out.Data) == params.PageSize {
+			cursor := last
+			out.Pagination = models.CPagination{HasMore: true, NextCursor: &cursor}
+			break
+		}
+		last = id
+		out.Data = append(out.Data, key)
+	}
+	return out, rows.Err()
+}
+
 func (r *uniboxRepository) SearchScopeOwned(ctx context.Context, orgID uuid.UUID, campaignID, contactID *uuid.UUID) (bool, bool, error) {
 	var campaign, contact bool
 	err := r.db.QueryRow(ctx, `
@@ -919,7 +953,18 @@ func (r *uniboxRepository) SearchScopeOwned(ctx context.Context, orgID uuid.UUID
 	return campaign, contact, err
 }
 
-func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string, []any) {
+// uniboxPage is the filtered, ordered and limited page of conversations every inbox list reads from.
+type uniboxPage struct {
+	ctes  string
+	args  []any
+	order string
+	// campaignPos is the campaign filter's argument, 0 without one.
+	campaignPos          int
+	campaignMailboxScope string
+}
+
+// uniboxPageQuery builds the WITH list ending in "page", whose rows are matched's columns.
+func uniboxPageQuery(orgID uuid.UUID, params *models.MailSearchParams) uniboxPage {
 	previewCols := make([]string, len(mailFieldsPreview))
 	for i, c := range mailFieldsPreview {
 		previewCols[i] = "ue." + c
@@ -1103,10 +1148,6 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 		argPos++
 	}
 
-	outerCols := make([]string, len(mailFieldsPreview))
-	for i, c := range mailFieldsPreview {
-		outerCols[i] = "b." + c
-	}
 	// Probe only a candidate's thread, instead of windowing every matching body.
 	query := fmt.Sprintf(`WITH %smatched AS NOT MATERIALIZED (%s), page AS MATERIALIZED (
 		SELECT b.* FROM matched b
@@ -1229,17 +1270,35 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 		}
 	}
 
-	query += fmt.Sprintf(` ORDER BY %s LIMIT $%d`, order, argPos)
+	query += fmt.Sprintf(` ORDER BY %s LIMIT $%d
+		)`, order, argPos)
 	args = append(args, params.PageSize+1)
+
+	return uniboxPage{ctes: query, args: args, order: order, campaignPos: campaignPos, campaignMailboxScope: campaignMailboxScope}
+}
+
+// uniboxThreadIDsQuery lists the page's conversation keys without the per-row counts, labels and campaign.
+func uniboxThreadIDsQuery(orgID uuid.UUID, params *models.MailSearchParams) (string, []any) {
+	page := uniboxPageQuery(orgID, params)
+	return page.ctes + `
+		SELECT b.id::text, COALESCE(NULLIF(b.thread_id, ''), b.id::text) FROM page b
+		ORDER BY ` + page.order, page.args
+}
+
+func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string, []any) {
+	page := uniboxPageQuery(orgID, params)
+	outerCols := make([]string, len(mailFieldsPreview))
+	for i, c := range mailFieldsPreview {
+		outerCols[i] = "b." + c
+	}
 
 	// The filtered campaign wins when a conversation answers more than one.
 	campaignOrder := ""
-	if campaignPos > 0 {
-		campaignOrder = fmt.Sprintf(`ct.campaign_id = $%d DESC, `, campaignPos)
+	if page.campaignPos > 0 {
+		campaignOrder = fmt.Sprintf(`ct.campaign_id = $%d DESC, `, page.campaignPos)
 	}
 
-	query += fmt.Sprintf(`
-		)
+	query := page.ctes + fmt.Sprintf(`
 		SELECT %s, stats.message_count, stats.has_unread,
 			COALESCE((
 				SELECT json_agg(json_build_object('id', c.id, 'title', c.title, 'color', c.color) ORDER BY c.position ASC, c.title ASC)
@@ -1269,8 +1328,8 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 			ORDER BY %scm.internal_date DESC, t.created_at DESC
 			LIMIT 1
 		) camp ON true
-		ORDER BY %s`, strings.Join(outerCols, ", "), messageKeysSQL("cm"), campaignMailboxScope, campaignOrder, order)
-	return query, args
+		ORDER BY %s`, strings.Join(outerCols, ", "), messageKeysSQL("cm"), page.campaignMailboxScope, campaignOrder, page.order)
+	return query, page.args
 }
 
 // messageKeysSQL is every RFC Message-ID a stored message names (its own, its

@@ -7,6 +7,9 @@ const (
 	LimitMax     = 100
 	DefaultLimit = 50
 
+	// ThreadIDLimitMax bounds one page of conversation ids, and so the dashboard's "select all".
+	ThreadIDLimitMax = 10000
+
 	// Threads are bounded by what a real human conversation can hold;
 	// 500 messages is well above anything organic. We surface the
 	// whole thread in one request so the reader doesn't need to
