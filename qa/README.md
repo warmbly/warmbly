@@ -183,6 +183,12 @@ one inert pending agent reply and places one synthetic mailbox message in Drafts
 The walkthrough opens the agent reply for review without sending it.
 Run `QA_UNIBOX_DRAFTS_FIXTURES=1 pnpm proof unibox-replies` with the same fixture for workspace preferences, the unanswered filter and Ctrl+J. This walkthrough saves preferences in the local seed and simulates the model response.
 
+## Unibox campaigns proof fixtures
+
+Apply `fixtures/unibox-campaigns.sql` to this worktree's isolated rich-seed database, clear the stack's private
+Redis, then run `QA_UNIBOX_CAMPAIGNS_FIXTURES=1 pnpm proof unibox-campaigns`. The fixture pauses the seeded draft
+campaign and records the campaign sends the seeded conversations answer, one of them from a deleted campaign.
+
 ## Fleet admin proof fixtures
 
 `flows/fleet-telemetry.flow.ts` is opt-in: apply `fixtures/fleet-telemetry.sql`

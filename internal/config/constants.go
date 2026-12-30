@@ -109,6 +109,7 @@ const (
 	SyncBurstPer5Min                = 300   // live messages one mailbox may store in any 5 minute window
 	SyncHourlyPerMailbox            = 1_000 // live messages one mailbox may store in any clock hour
 	SyncBackfillPerMinute           = 240   // backfill pacing per mailbox
+	SyncOrgLiveReservePercent       = 20    // share of the organization's daily budget imports leave for new mail
 	SyncFloodPerHour                = 5_000 // new live messages observed in one hour that mark a mailbox as flooding
 	SyncThrottleEscalationDays      = 3     // throttled UTC days out of the last 7 that deactivate a mailbox
 	SyncFullCheckMinMinutesDefault  = 15    // full check interval for a workspace with room left under its plan

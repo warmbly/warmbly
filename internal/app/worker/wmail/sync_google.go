@@ -349,16 +349,17 @@ func (w *WMail) googleStore(ctx context.Context, msg *models.EmailMessageData) e
 // IMAP, so the Drafts scope is not empty of everything written before connect.
 func (w *WMail) googleBackfill(ctx context.Context, stats *tickStats) *errx.MailError {
 	st := &w.tracker.state
+	policy := w.gov.Policy()
+	w.resumeBackfill(policy)
 	if st.BackfillStatus == models.SyncBackfillComplete {
 		return nil
 	}
-	policy := w.gov.Policy()
 	w.tracker.startBackfill(time.Now(), policy.BackfillDays)
 	q := fmt.Sprintf("after:%d -in:trash -in:spam -in:chats", st.BackfillSince.Unix())
 
 	for !stats.aborted && !stats.laneDenied(LaneBackfill) {
 		if st.BackfillSynced >= policy.BackfillMessages {
-			w.tracker.completeBackfill(time.Now())
+			w.tracker.completeBackfill(time.Now(), policy.BackfillMessages)
 			return nil
 		}
 		ids, next, err := w.GoogleData.Client.ListMessages(ctx, q, st.BackfillCursor.PageToken, googleBackfillPage)
@@ -378,7 +379,7 @@ func (w *WMail) googleBackfill(ctx context.Context, stats *tickStats) *errx.Mail
 		}
 		for _, id := range ids {
 			if st.BackfillSynced >= policy.BackfillMessages {
-				w.tracker.completeBackfill(time.Now())
+				w.tracker.completeBackfill(time.Now(), policy.BackfillMessages)
 				return nil
 			}
 			known, err := w.EmailMessageMapRepository.Get(ctx, w.UserID, w.ID, id)
@@ -415,7 +416,7 @@ func (w *WMail) googleBackfill(ctx context.Context, stats *tickStats) *errx.Mail
 		st.BackfillCursor.PageToken = next
 		w.tracker.mark()
 		if next == "" {
-			w.tracker.completeBackfill(time.Now())
+			w.tracker.completeBackfill(time.Now(), policy.BackfillMessages)
 			return nil
 		}
 	}

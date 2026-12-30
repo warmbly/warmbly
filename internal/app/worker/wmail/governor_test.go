@@ -134,7 +134,7 @@ func TestSyncTrackerBackfillWindowIsFixed(t *testing.T) {
 	if !tr.state.BackfillSince.Equal(first) {
 		t.Fatal("backfill window moved after start")
 	}
-	tr.completeBackfill(now)
+	tr.completeBackfill(now, 1)
 	if tr.state.BackfillStatus != models.SyncBackfillComplete || tr.state.BackfillCompletedAt == nil {
 		t.Fatal("not completed")
 	}

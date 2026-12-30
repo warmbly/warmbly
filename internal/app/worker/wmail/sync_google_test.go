@@ -333,7 +333,7 @@ func TestGoogleBackfillCompletedOrCappedImportDoesNotRestartExpiredPage(t *testi
 		status models.SyncBackfillStatus
 		synced int
 	}{
-		{"completed below cap", models.SyncBackfillComplete, 1},
+		{"completed at cap", models.SyncBackfillComplete, 4},
 		{"running at cap", models.SyncBackfillRunning, 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

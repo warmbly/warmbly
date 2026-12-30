@@ -275,10 +275,11 @@ func (w *WMail) graphStore(ctx context.Context, msg *models.EmailMessageData) er
 // nextLink.
 func (w *WMail) graphBackfill(ctx context.Context, stats *tickStats) *errx.MailError {
 	st := &w.tracker.state
+	policy := w.gov.Policy()
+	w.resumeBackfill(policy)
 	if st.BackfillStatus == models.SyncBackfillComplete {
 		return nil
 	}
-	policy := w.gov.Policy()
 	w.tracker.startBackfill(time.Now(), policy.BackfillDays)
 	since := *st.BackfillSince
 
@@ -294,7 +295,7 @@ func (w *WMail) graphBackfill(ctx context.Context, stats *tickStats) *errx.MailE
 		allDone = false
 		for !stats.aborted && !stats.laneDenied(LaneBackfill) {
 			if st.BackfillSynced >= policy.BackfillMessages {
-				w.tracker.completeBackfill(time.Now())
+				w.tracker.completeBackfill(time.Now(), policy.BackfillMessages)
 				return nil
 			}
 			msgs, next, err := w.GraphData.Client.ListMessagesSince(ctx, folder, since, cur.Next, graphBackfillPage)
@@ -320,7 +321,7 @@ func (w *WMail) graphBackfill(ctx context.Context, stats *tickStats) *errx.MailE
 			}
 			for _, full := range msgs {
 				if st.BackfillSynced >= policy.BackfillMessages {
-					w.tracker.completeBackfill(time.Now())
+					w.tracker.completeBackfill(time.Now(), policy.BackfillMessages)
 					return nil
 				}
 				known, err := w.EmailMessageMapRepository.Get(ctx, w.UserID, w.ID, full.ID)
@@ -353,7 +354,7 @@ func (w *WMail) graphBackfill(ctx context.Context, stats *tickStats) *errx.MailE
 		}
 	}
 	if allDone {
-		w.tracker.completeBackfill(time.Now())
+		w.tracker.completeBackfill(time.Now(), policy.BackfillMessages)
 	}
 	return nil
 }

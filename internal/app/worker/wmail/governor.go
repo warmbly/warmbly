@@ -172,7 +172,9 @@ func (g *governor) windows(lane SyncLane, now time.Time) []window {
 	case LaneBackfill:
 		ws = append(ws, window{g.key("bf:1m:", now.Unix()/60), config.SyncBackfillPerMinute, 3 * time.Minute, models.SyncThrottleBurst, minuteEnd})
 		if k := g.orgKey(day); k != "" {
-			ws = append(ws, window{k, policy.OrgDailyMessages, 48 * time.Hour, models.SyncThrottleOrgDaily, dayEnd})
+			// Imports stop short of the shared budget, so they never hold up the day's new mail.
+			share := policy.OrgDailyMessages - policy.OrgDailyMessages*config.SyncOrgLiveReservePercent/100
+			ws = append(ws, window{k, share, 48 * time.Hour, models.SyncThrottleOrgDaily, dayEnd})
 		}
 	}
 	return ws

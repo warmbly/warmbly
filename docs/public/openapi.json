@@ -11610,6 +11610,24 @@
             }
           },
           {
+            "name": "campaign_ids",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated campaign UUIDs. A conversation matches if it belongs to any of them. Adds to `campaign_id` when both are sent. A malformed id returns `400` (`invalid_filter`). A campaign outside the workspace or the caller's grants returns `404`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "no_campaign",
+            "in": "query",
+            "required": false,
+            "description": "`true` returns only conversations that do not come from a campaign: none of their messages is a campaign send or answers one. Cannot be combined with `campaign_id` or `campaign_ids` (`400`, `invalid_filter`).",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "contact_id",
             "in": "query",
             "required": false,
