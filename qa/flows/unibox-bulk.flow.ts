@@ -49,6 +49,22 @@ test("archive the loaded conversations in Inbox in one step", async ({ page, pro
   await proof.shot("inbox-archived", { caption: "The next conversations take their place" });
 });
 
+test("take the whole Inbox on a phone", async ({ page, proof }) => {
+  await page.goto("/app/unibox/inbox");
+  const rows = page.getByRole("button").filter({ has: page.getByLabel("Conversation actions") });
+  await expect(rows.nth(3)).toBeVisible({ timeout: 30_000 });
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Select all loaded" }).click();
+  await page.getByRole("button", { name: /^Select all 1,\d{3} in Inbox$/ }).click();
+  await expect(page.getByRole("button", { name: "Clear selection", exact: true })).toBeInViewport({ ratio: 0.99 });
+  const archive = page.getByRole("toolbar", { name: "Selection actions" }).getByRole("button", { name: "Archive" });
+  await expect(archive).toBeInViewport({ ratio: 0.99 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the page fits").toBe(true);
+  await proof.dwell(600);
+  await proof.shot("phone-everything-selected", { caption: "The strip and the actions fit a 360 px phone" });
+});
+
 test("select every conversation in Inbox and archive them together", async ({ page, proof }) => {
   await page.goto("/app/unibox/inbox");
   const rows = page.getByRole("button").filter({ has: page.getByLabel("Conversation actions") });

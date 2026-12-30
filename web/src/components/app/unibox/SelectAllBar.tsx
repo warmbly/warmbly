@@ -26,7 +26,7 @@ export function SelectAllBar({ lists, count, everything, where, onSelectAll, onC
     return (
         <div
             role="status"
-            className="shrink-0 px-3 py-2 bg-sky-50/70 border-b border-sky-100 text-[12px] text-sky-900 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-center"
+            className="shrink-0 px-3 py-2 bg-sky-50/70 border-b border-sky-100 text-[12px] text-sky-900 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-center [overflow-wrap:anywhere]"
         >
             {everything ? (
                 <>
