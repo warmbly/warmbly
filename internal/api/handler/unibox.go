@@ -130,9 +130,47 @@ func (h *Handler) GetUniboxOutsideCampaigns(c *gin.Context) {
 	h.getUniboxIncoming(c, c.Query("waiting_on_me"), "true")
 }
 
+// GetUniboxThreadIDs names every conversation the list would show for the same filters.
+// GET /unibox/thread-ids
+func (h *Handler) GetUniboxThreadIDs(c *gin.Context) {
+	defer boundUniboxRead(c)()
+
+	orgID, params, ok := h.uniboxSearchRequest(c, c.Query("waiting_on_me"), c.Query("no_campaign"))
+	if !ok {
+		return
+	}
+	resp, xerr := h.UniboxService.SearchThreadIDs(c.Request.Context(), orgID, params)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
 func (h *Handler) getUniboxIncoming(c *gin.Context, waiting, noCampaign string) {
 	defer boundUniboxRead(c)()
 
+	orgID, params, ok := h.uniboxSearchRequest(c, waiting, noCampaign)
+	if !ok {
+		return
+	}
+	resp, xerr := h.UniboxService.Search(c.Request.Context(), orgID, params)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+
+	for i := range resp.Data {
+		if id := resp.Data[i].CampaignID; id != nil && !middleware.CampaignAllowed(c, *id) {
+			resp.Data[i].CampaignID = nil
+		}
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// uniboxSearchRequest reads the list filters, held to the caller's grants. When
+// ok is false the refusal is already written.
+func (h *Handler) uniboxSearchRequest(c *gin.Context, waiting, noCampaign string) (org uuid.UUID, params *models.MailSearchParams, ok bool) {
 	orgID := middleware.GetOrganizationID(c)
 	if orgID == nil {
 		errx.Handle(c, errx.New(errx.BadRequest, "no organization selected"))
@@ -140,19 +178,12 @@ func (h *Handler) getUniboxIncoming(c *gin.Context, waiting, noCampaign string) 
 	}
 
 	// Check if organization can use unibox (active free trial or paid subscription)
-	if h.FeatureGateService != nil {
-		orgID := middleware.GetOrganizationID(c)
-		if orgID != nil {
-			canUse, _ := h.FeatureGateService.CanUseUnibox(c.Request.Context(), *orgID)
-			if !canUse {
-				errx.Handle(c, errx.New(errx.Forbidden, "Unibox requires an active trial or paid subscription"))
-				return
-			}
-		}
+	if !h.gateUnibox(c) {
+		return
 	}
 
 	// Build search params from query
-	params := &models.MailSearchParams{
+	params = &models.MailSearchParams{
 		Cursor: c.Query("cursor"),
 	}
 
@@ -374,18 +405,7 @@ func (h *Handler) getUniboxIncoming(c *gin.Context, waiting, noCampaign string) 
 		}
 	}
 
-	resp, xerr := h.UniboxService.Search(c.Request.Context(), *orgID, params)
-	if xerr != nil {
-		errx.Handle(c, xerr)
-		return
-	}
-
-	for i := range resp.Data {
-		if id := resp.Data[i].CampaignID; id != nil && !middleware.CampaignAllowed(c, *id) {
-			resp.Data[i].CampaignID = nil
-		}
-	}
-	c.JSON(http.StatusOK, resp)
+	return *orgID, params, true
 }
 
 func (h *Handler) uniboxMessageAccess(c *gin.Context) (uuid.UUID, uuid.UUID, bool) {

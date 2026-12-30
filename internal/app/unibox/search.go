@@ -29,18 +29,8 @@ func (s *uniboxService) Search(
 		params.PageSize = LimitMax
 	}
 
-	if len(params.CampaignIDs) > 0 || params.ContactID != nil {
-		campaign, contact, err := s.uniboxRepository.SearchScopeOwned(ctx, orgID, params.CampaignIDs, params.ContactID)
-		if err != nil {
-			errs.CaptureException(err)
-			return nil, errx.InternalError()
-		}
-		if !campaign {
-			return nil, ErrSearchCampaignNotFound
-		}
-		if !contact {
-			return nil, ErrSearchContactNotFound
-		}
+	if xerr := s.searchScopeOwned(ctx, orgID, params); xerr != nil {
+		return nil, xerr
 	}
 
 	// Everything goes through Search: it collapses messages into one row
@@ -55,6 +45,41 @@ func (s *uniboxService) Search(
 	}
 
 	return resp, nil
+}
+
+// SearchThreadIDs is Search for a caller that needs only which conversations match.
+func (s *uniboxService) SearchThreadIDs(ctx context.Context, orgID uuid.UUID, params *models.MailSearchParams) (*models.ThreadIDResult, *errx.Error) {
+	if params.PageSize < LimitMin || params.PageSize > ThreadIDLimitMax {
+		params.PageSize = ThreadIDLimitMax
+	}
+	if xerr := s.searchScopeOwned(ctx, orgID, params); xerr != nil {
+		return nil, xerr
+	}
+	resp, err := s.uniboxRepository.SearchThreadIDs(ctx, orgID, params)
+	if err != nil {
+		errs.CaptureException(err)
+		return nil, errx.InternalError()
+	}
+	return resp, nil
+}
+
+// searchScopeOwned refuses a campaign or contact filter naming another organization's record.
+func (s *uniboxService) searchScopeOwned(ctx context.Context, orgID uuid.UUID, params *models.MailSearchParams) *errx.Error {
+	if len(params.CampaignIDs) == 0 && params.ContactID == nil {
+		return nil
+	}
+	campaign, contact, err := s.uniboxRepository.SearchScopeOwned(ctx, orgID, params.CampaignIDs, params.ContactID)
+	if err != nil {
+		errs.CaptureException(err)
+		return errx.InternalError()
+	}
+	if !campaign {
+		return ErrSearchCampaignNotFound
+	}
+	if !contact {
+		return ErrSearchContactNotFound
+	}
+	return nil
 }
 
 // GetUnseenCount returns the count of unseen emails; callers asking for the same count at once share it.

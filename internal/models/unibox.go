@@ -457,6 +457,12 @@ type MailSearchParams struct {
 	Cursor          string
 }
 
+// ThreadIDResult is every conversation a search matches, by the key the bulk endpoints take in thread_ids.
+type ThreadIDResult struct {
+	Data       []string    `json:"data"`
+	Pagination CPagination `json:"pagination"`
+}
+
 type MarkSeen struct {
 	EmailIDs []uuid.UUID `json:"email_ids"`
 	// ThreadIDs marks whole conversations, so a caller holding a list row

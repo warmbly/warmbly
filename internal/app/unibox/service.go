@@ -20,6 +20,8 @@ type UniboxService interface {
 		orgID uuid.UUID,
 		params *models.MailSearchParams,
 	) (*models.MailSearchResult, *errx.Error)
+	// SearchThreadIDs names every conversation Search would list, for acting on a whole view.
+	SearchThreadIDs(ctx context.Context, orgID uuid.UUID, params *models.MailSearchParams) (*models.ThreadIDResult, *errx.Error)
 	GetByID(
 		ctx context.Context,
 		orgID, id uuid.UUID,

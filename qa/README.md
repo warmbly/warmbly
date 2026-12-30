@@ -175,6 +175,12 @@ Run `pnpm proof contact-sent-email` on `sandbox` after the worker sends
 The first full sync can follow the send by several minutes. This flow reads
 the actual sandbox message, so a send event alone is too early.
 
+## Inbox bulk selection proof fixtures
+
+Apply `fixtures/unibox-bulk.sql` to this worktree's isolated rich-seed database before every recording, then
+run `QA_UNIBOX_BULK_FIXTURES=1 pnpm proof unibox-bulk`. The fixture fills the Inbox with 1,300 synthetic
+conversations; the flow archives them, holding each archive request for 700 ms so the wait can be seen.
+
 ## Unibox Drafts proof fixtures
 
 Apply `fixtures/unibox-drafts.sql` to this worktree's isolated rich-seed database,

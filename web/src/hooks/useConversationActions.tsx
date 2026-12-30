@@ -19,12 +19,14 @@ import useMoveFolder from "@/lib/api/hooks/app/unibox/useMoveFolder";
 import moveFolderRequest, {
     type FilableFolder,
 } from "@/lib/api/client/app/unibox/moveFolder";
+import { PartialBulkError } from "@/lib/api/client/app/unibox/chunks";
 import { removeThreadsFromLists } from "@/lib/api/hooks/app/unibox/listCache";
 import {
     snoozeThreads,
     unsnoozeThreads,
 } from "@/lib/api/client/app/unibox/snoozeThread";
 import { SNOOZE_MAX_MS } from "@/lib/unibox/snooze";
+import { useConfirm } from "@/hooks/context/confirm";
 import { useAppStore } from "@/stores";
 
 // Filing copy, per destination. "Deleted" is deliberately not said anywhere:
@@ -39,9 +41,20 @@ function plural(n: number, one: string): string {
     return n === 1 ? one : `${n.toLocaleString()} conversations`;
 }
 
+// A large selection goes in batches, so a failure can leave the first ones done.
+function partlyDone(done: string, err: unknown, total: number): string | null {
+    if (!(err instanceof PartialBulkError)) return null;
+    return `${done} ${err.done.toLocaleString()} of ${total.toLocaleString()}. The rest are back in the list.`;
+}
+
 export interface ConversationActions {
     /** Archive / Trash / Move to inbox. Optional ids cover a loaded thread. */
     file: (threadIds: string[], folder: FilableFolder, ids?: string[]) => Promise<void>;
+    /**
+     * Trash for a selection. Asks first when it reaches past the loaded rows
+     * (`everything`); onStart runs once it goes ahead.
+     */
+    trashSelection: (threadIds: string[], everything: boolean, onStart: () => void) => void;
     setSeen: (threadIds: string[], seen: boolean) => void;
     snooze: (threadIds: string[], until: Date) => Promise<void>;
     unsnooze: (threadIds: string[]) => Promise<void>;
@@ -52,6 +65,7 @@ export function useConversationActions(): ConversationActions {
     const queryClient = useQueryClient();
     const moveFolder = useMoveFolder();
     const markSeen = useMarkSeen();
+    const confirm = useConfirm();
 
     // One click and the conversations are gone from the list, so the way back
     // belongs on screen. The undo calls the endpoint directly rather than the
@@ -95,17 +109,35 @@ export function useConversationActions(): ConversationActions {
                 await moveFolder.mutateAsync({ ids, folder, threadIds });
                 if (folder === "inbox") toast.success(done);
                 else offerUndo(done, threadIds);
-            } catch {
+            } catch (err) {
                 // The rows left the list on click; the refetch is putting them
                 // back, and the toast has to say so or it reads as a glitch.
                 toast.error(
-                    threadIds.length === 1
-                        ? `${copy.failed}. It's back in the list.`
-                        : `${copy.failed} ${threadIds.length.toLocaleString()} conversations. They're back in the list.`,
+                    partlyDone(copy.done, err, threadIds.length) ??
+                        (threadIds.length === 1
+                            ? `${copy.failed}. It's back in the list.`
+                            : `${copy.failed} ${threadIds.length.toLocaleString()} conversations. They're back in the list.`),
                 );
             }
         },
         [moveFolder, offerUndo],
+    );
+
+    const trashSelection = React.useCallback(
+        (threadIds: string[], everything: boolean, onStart: () => void) => {
+            const go = () => {
+                onStart();
+                void file(threadIds, "trash");
+            };
+            if (!everything) return go();
+            confirm.show(
+                `Move ${plural(threadIds.length, "1 conversation")} to Trash? This includes conversations that are not loaded in the list.`,
+                go,
+                undefined,
+                { confirmLabel: "Move to Trash" },
+            );
+        },
+        [confirm, file],
     );
 
     const setSeen = React.useCallback(
@@ -142,16 +174,18 @@ export function useConversationActions(): ConversationActions {
             }
             // Gone from the list the moment it is snoozed; the refetch confirms
             // it, and on error that same refetch is the rollback.
-            await removeThreadsFromLists(queryClient, threadIds, "snooze");
+            const filing = await removeThreadsFromLists(queryClient, threadIds, "snooze");
             try {
                 await snoozeThreads(threadIds, until);
+                filing.settle();
                 toast.success(
                     threadIds.length === 1
                         ? "Snoozed"
                         : `Snoozed ${threadIds.length.toLocaleString()}`,
                 );
-            } catch {
-                toast.error("Couldn't snooze");
+            } catch (err) {
+                filing.abort();
+                toast.error(partlyDone("Snoozed", err, threadIds.length) ?? "Couldn't snooze");
             } finally {
                 queryClient.invalidateQueries({ queryKey: ["unibox"] });
             }
@@ -174,5 +208,5 @@ export function useConversationActions(): ConversationActions {
         [queryClient],
     );
 
-    return { file, setSeen, snooze, unsnooze, filing: moveFolder.isPending };
+    return { file, trashSelection, setSeen, snooze, unsnooze, filing: moveFolder.isPending };
 }

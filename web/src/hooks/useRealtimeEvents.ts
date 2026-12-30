@@ -22,6 +22,8 @@ import type { SentCopy } from '@/lib/api/client/app/contacts/getContactEmail'
 const INBOX_AGGREGATES: QueryKey[] = [
   ['unibox', 'unseen-count'],
   ['unibox', 'search'],
+  ['unibox', 'thread-ids'],
+  ['unibox', 'next-page'],
   ['unibox', 'incoming'],
   ['unibox', 'scheduled'],
   ['analytics'],

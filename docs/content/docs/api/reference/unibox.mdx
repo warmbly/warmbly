@@ -81,6 +81,31 @@ A conversation counts toward `campaign_id`, `campaign_ids` and `contact_id` thro
 }
 ```
 
+## List matching conversation IDs
+
+`GET /unibox/thread-ids`
+
+Returns the `thread_id` of every conversation the list would show for the same filters, in the same order, without the rows themselves. Use it to act on a whole view: pass the ids to `PATCH /unibox/folder` or `PATCH /unibox/seen` in batches of up to 500. Auth: **Scope** `READ_UNIBOX` · **Org permission** `access_unibox`.
+
+It takes every filter of [List incoming mail](#list-incoming-mail), with the same validation. Paging differs only in size:
+
+| Parameter | In | Type | Description |
+| --- | --- | --- | --- |
+| `cursor` | query | string | Opaque pagination cursor from a previous response. |
+| `limit` | query | integer | IDs per page. The default and the maximum are both 10,000; a value outside the range uses the default. |
+
+### Response
+
+```json
+{
+  "data": ["thread-af83b21", "thread-c91d004"],
+  "pagination": {
+    "next_cursor": null,
+    "has_more": false
+  }
+}
+```
+
 ## Get unread count
 
 `GET /unibox/count`
