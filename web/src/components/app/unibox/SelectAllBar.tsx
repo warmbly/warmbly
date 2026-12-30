@@ -55,9 +55,15 @@ function selectedCopy(count: number, { total, capped }: { total: number; capped:
 
 function SelectRest({ lists, where, onSelectAll }: Pick<SelectAllBarProps, "lists" | "where" | "onSelectAll">) {
     const { data, isError, isFetching, refetch } = useThreadIds(lists);
-    if (data) {
+    if (data && !isError) {
         return (
-            <button type="button" onClick={() => onSelectAll(data.ids, data.capped)} className={LINK}>
+            <button
+                type="button"
+                // A list being re-read may name conversations that have since left it.
+                disabled={isFetching}
+                onClick={() => onSelectAll(data.ids, data.capped)}
+                className={`${LINK} disabled:opacity-60`}
+            >
                 Select {data.capped ? "the first" : "all"} {data.ids.length.toLocaleString()} {where}
             </button>
         );

@@ -63,16 +63,18 @@ export function leavesList(params: UniboxSearchParams, kind: RowExitKind): boole
 
 type Page = Awaited<ReturnType<typeof searchIncoming>>;
 
-/** The page without the rows filed since `readAt`, which it cannot know about. */
-export function dropFiled(page: Page, params: UniboxSearchParams, readAt: number): Page {
+/** Whether a conversation left this list after a read that started at `readAt`. */
+export function filedSince(params: UniboxSearchParams, readAt: number): (threadId: string) => boolean {
     const gone = entries.filter(
         (e) => (e.settledAt === null || readAt < e.settledAt) && leavesList(params, e.kind),
     );
-    if (gone.length === 0) return page;
-    return {
-        ...page,
-        data: (page.data ?? []).filter((row) => !gone.some((e) => e.threadIds.has(row?.thread_id || row?.id))),
-    };
+    return (threadId) => gone.some((e) => e.threadIds.has(threadId));
+}
+
+/** The page without the rows filed since `readAt`, which it cannot know about. */
+export function dropFiled(page: Page, params: UniboxSearchParams, readAt: number): Page {
+    const filed = filedSince(params, readAt);
+    return { ...page, data: (page.data ?? []).filter((row) => !filed(row?.thread_id || row?.id)) };
 }
 
 /** One page of a conversation list, without the rows filed since it was asked for. */

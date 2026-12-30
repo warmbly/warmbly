@@ -31,6 +31,11 @@ test("archive the loaded conversations in All mail and they stay put", async ({ 
 });
 
 test("archive the loaded conversations in Inbox in one step", async ({ page, proof }) => {
+  // How many conversations each selection was offered, as the server answered it.
+  const offered: number[] = [];
+  page.on("response", async (r) => {
+    if (r.request().method() === "GET" && r.url().includes("/unibox/thread-ids")) offered.push(((await r.json()) as { data: string[] }).data.length);
+  });
   await page.goto("/app/unibox/inbox");
   const rows = page.getByRole("button").filter({ has: page.getByLabel("Conversation actions") });
   await expect(rows.nth(8)).toBeVisible({ timeout: 30_000 });
@@ -47,6 +52,11 @@ test("archive the loaded conversations in Inbox in one step", async ({ page, pro
   await proof.dwell(2500);
   await expect(rows.nth(8)).toBeVisible();
   await proof.shot("inbox-archived", { caption: "The next conversations take their place" });
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Select all loaded" }).click();
+  await expect.poll(() => offered.length).toBe(2);
+  expect(offered[0] - offered[1], "the archived conversations are not offered again").toBe(50);
+  await expect(page.getByRole("button", { name: `Select all ${offered[1].toLocaleString("en-US")} in Inbox` })).toBeEnabled();
 });
 
 test("take the whole Inbox on a phone", async ({ page, proof }) => {
@@ -93,7 +103,8 @@ test("select every conversation in Inbox and archive them together", async ({ pa
   await bar.getByRole("button", { name: "Archive" }).click();
   await expect(page.getByText(/Archiving 1,\d{3} conversations/)).toBeVisible();
   await proof.shot("archiving", { caption: "Progress while the batches go through" });
-  await expect(page.getByText(/Archiving 1,\d{3} conversations/)).toBeHidden({ timeout: 60_000 });
+  await expect(page.getByText(/^Archived 1,\d{3}/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("All caught up")).toBeVisible();
   await proof.dwell(1500);
   await proof.shot("inbox-empty", { caption: "Every conversation was filed, with Undo on the message" });
 });

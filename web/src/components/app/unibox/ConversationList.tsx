@@ -21,7 +21,7 @@ import { SelectAllBar } from "./SelectAllBar";
 import { SelectionBar } from "./SelectionBar";
 import { useConversationActions } from "@/hooks/useConversationActions";
 import useUniboxSearch from "@/lib/api/hooks/app/unibox/useUniboxSearch";
-import { useFilingInFlight, type Filing } from "@/lib/api/hooks/app/unibox/filings";
+import { leavesList, useFilingInFlight, type Filing } from "@/lib/api/hooks/app/unibox/filings";
 import { nextCursor, nextPageQuery, PAGE_SIZE, REFILL_BELOW } from "@/lib/api/hooks/app/unibox/nextPage";
 import { MAX_ANIMATED_ROWS, type RowExitKind } from "@/lib/unibox/rowMotion";
 import { useShortcutActions } from "@/hooks/useShortcutActions";
@@ -311,6 +311,14 @@ export function ConversationList({
   // waits for the answer and the refetch behind it: a page asked for now would
   // be replaced by that refetch, and asking would cancel it.
   const filing = useFilingInFlight();
+  // A row filed on its own leaves a whole-view selection too, or the next bulk action would take it along.
+  React.useEffect(() => {
+    if (!everything || !filing || !leavesList(merged, filing.kind)) return;
+    setPicked((prev) => {
+      const next = new Set([...prev].filter((id) => !filing.threadIds.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [everything, filing, merged]);
   const refilling = emails.length === 0 && (!!filing || isFetching);
   // More than a page, with nothing to put in its place: say what is happening.
   const bulkFiling = emails.length === 0 && filing && filing.threadIds.size > PAGE_SIZE ? filing : null;
@@ -715,7 +723,7 @@ export function ConversationList({
 
       {selectedIds.length > 0 && (everything || ((tickedAll || allSelected) && hasNextPage)) && (
         <SelectAllBar
-          lists={draftsFolder ? [merged, agentParams] : [merged]}
+          lists={draftsFolder ? [agentParams, merged] : [merged]}
           count={selectedIds.length}
           everything={everything}
           where={filtering || merged.waitingOnMe ? "matching your filters" : `in ${scopeLabel}`}
