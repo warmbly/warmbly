@@ -54,7 +54,7 @@ export function AnimatedRow({
         </span>
         <span className={`${UNDERLAY} justify-end pr-5 bg-emerald-50 text-emerald-700 group-data-[exit=inbox]/row:flex`}>
           <InboxIcon className="w-3.5 h-3.5" />
-          Moved to Inbox
+          Restored
         </span>
         <span className={`${UNDERLAY} pl-5 bg-amber-50 text-amber-700 group-data-[exit=snooze]/row:flex`}>
           <MoonIcon className="w-3.5 h-3.5" />

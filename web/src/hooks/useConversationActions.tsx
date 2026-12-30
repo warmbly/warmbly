@@ -34,7 +34,8 @@ import { useAppStore } from "@/stores";
 const FILE_COPY: Record<FilableFolder, { done: string; failed: string }> = {
     archive: { done: "Archived", failed: "Couldn't archive" },
     trash: { done: "Moved to Trash", failed: "Couldn't move to Trash" },
-    inbox: { done: "Moved to Inbox", failed: "Couldn't move to Inbox" },
+    // Sent copies and drafts go back to their own folders, so this names none.
+    inbox: { done: "Restored", failed: "Couldn't move to Inbox" },
 };
 
 function plural(n: number, one: string): string {
@@ -90,10 +91,7 @@ export function useConversationActions(archivedOf: ArchivedLookup = noneArchived
                 try {
                     if (toInbox.length > 0) await moveFolderRequest({ threadIds: toInbox, folder: "inbox" });
                     if (toArchive.length > 0) await moveFolderRequest({ threadIds: toArchive, folder: "archive" });
-                    toast.success(
-                        toArchive.length === 0 ? "Moved back to Inbox" : toInbox.length === 0 ? "Moved back to Archive" : "Moved back",
-                        { id },
-                    );
+                    toast.success("Moved back", { id });
                 } catch {
                     toast.error(threadIds.length === 1 ? "Couldn't undo" : "Couldn't undo everything. Some conversations may still be filed.", { id });
                 } finally {

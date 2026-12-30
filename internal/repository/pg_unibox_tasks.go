@@ -251,11 +251,15 @@ func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID
 	// lock. Repeated filings may need another provider relay but no new event.
 	rows, err := tx.Query(ctx, `
 		WITH selected AS (
-			SELECT id, folder `+selected+`
+			SELECT id, folder, CASE WHEN $4::text = 'inbox' THEN `+restoredFolderSQL("unibox_emails")+` ELSE $4::text END AS target `+selected+`
 			ORDER BY id FOR UPDATE
 		)
-		UPDATE unibox_emails m SET folder = CASE WHEN $4 = 'inbox' THEN `+restoredFolderSQL("m")+` ELSE $4 END, updated_at = NOW(),
-			thread_archived_at = CASE WHEN $4 = 'archive' THEN m.thread_archived_at END
+		UPDATE unibox_emails m SET folder = s.target, updated_at = NOW(),
+			thread_archived_at = CASE WHEN $4 = 'archive' THEN m.thread_archived_at END,
+			-- A Gmail sent copy known only by its place or sender keeps the label from now on.
+			flags = CASE WHEN s.target = 'sent' AND NOT ('SENT' = ANY(m.flags))
+				AND EXISTS (SELECT 1 FROM email_accounts own WHERE own.id = m.email_id AND own.provider = 'gmail')
+				THEN array_append(m.flags, 'SENT') ELSE m.flags END
 		FROM selected s WHERE m.id = s.id
 		RETURNING m.id, s.folder <> m.folder, s.folder = 'inbox', s.folder = 'trash'`, orgID, move.EmailIDs, move.ThreadIDs, move.Folder)
 	if err != nil {
