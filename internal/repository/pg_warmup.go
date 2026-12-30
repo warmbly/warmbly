@@ -136,6 +136,9 @@ type WarmupRepository interface {
 	// with no live pool row once the retention window has lapsed, and reports
 	// how many.
 	PurgeExpiredReputationLedger(ctx context.Context) (int64, error)
+	// RefreshStrictDomains re-measures which recipient domains filter far
+	// harder than their provider, whose verdicts are not held against senders.
+	RefreshStrictDomains(ctx context.Context) (int64, error)
 	// MoveExistingToPool moves an existing member, keeping its role; a mailbox in no pool stays out.
 	MoveExistingToPool(ctx context.Context, poolID, accountID uuid.UUID) (bool, error)
 	// LeaveAllPools removes the mailbox from warmup. Removal is never pool-scoped: the caller

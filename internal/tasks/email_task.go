@@ -776,8 +776,8 @@ const (
 	// and the boost fades as the pool pays it back, so traffic settles near
 	// parity instead of overshooting.
 	reciprocityBoostK = 3.0
-	// weight *= 1/(1 + k*junk). A small host whose own filter junks what the
-	// pool sends it earns no sender anything, so it is drawn less, never excluded.
+	// weight *= 1/(1 + k*junk). A small host or strict domain whose own filter
+	// junks what the pool sends it earns no sender anything, so it is drawn less, never excluded.
 	recipientFilterPenaltyK = 3.0
 )
 
@@ -794,7 +794,7 @@ type partnerSignals struct {
 	ruleWeight map[uuid.UUID]float64
 	// starvation is how far behind each candidate is on what it sent (0..1).
 	starvation map[uuid.UUID]float64
-	// filterJunk is how much warmup mail a small-host candidate's own filter
+	// filterJunk is how much warmup mail a small-host or strict-domain candidate's own filter
 	// junks (0..1); absent when nothing is known or the host is a major one.
 	filterJunk map[uuid.UUID]float64
 	// arrival is the share of the pool's mail to a candidate that verifiably
@@ -853,7 +853,7 @@ func (sig partnerSignals) hostPenalty(partnerID uuid.UUID) float64 {
 //   - balanced host coverage with inverse-frequency domains within each host
 //   - this sender's recent junk rate at the partner's mail host (feedback)
 //   - how far behind the partner is on what it sent (reciprocity)
-//   - how much a small-host partner's own filter junks (recipient quality)
+//   - how much a small-host or strict-domain partner's own filter junks (recipient quality)
 //   - how much of the pool's mail to the partner arrives (reachability)
 //   - customer-defined routing rule multipliers (preference)
 //

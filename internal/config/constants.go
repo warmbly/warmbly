@@ -714,7 +714,17 @@ const (
 	// An address that hard-bounced pool warmup as unknown stays out of the
 	// draw this long, unless warmup mail verifiably arrives at it since.
 	WarmupRecipientBounceDays = 7
-	DailyThrottleNewOrgs      = 3 // new workspaces per owner per day
+	// A recipient domain at Google, Microsoft or Yahoo filters on its own terms
+	// when, over seven days, it junks at least this share of the pool's mail and
+	// this many times what the same senders see at the provider's other domains.
+	// The exit lines are lower, so a domain near a line does not flip.
+	WarmupStrictDomainMinDelivered  = 100
+	WarmupStrictDomainMinSenderOrgs = 10
+	WarmupStrictDomainEnterPercent  = 20
+	WarmupStrictDomainEnterRatio    = 3
+	WarmupStrictDomainExitPercent   = 12
+	WarmupStrictDomainExitRatio     = 2
+	DailyThrottleNewOrgs            = 3 // new workspaces per owner per day
 
 	// CLI sign-in handshake (`warmbly auth login`). Shorter-lived than the pool
 	// link handshake because a person is watching the terminal while it runs.

@@ -992,6 +992,14 @@ func (s *service) EvaluateAllParticipants(ctx context.Context) (int, int, *errx.
 		log.Info().Int64("purged", purged).Msg("warmup: reputation ledger rows lapsed")
 	}
 
+	// Before anyone is judged, so this pass already leaves strict domains out.
+	// A failed read keeps the last measurement.
+	if strict, err := s.repo.RefreshStrictDomains(ctx); err != nil {
+		log.Warn().Err(err).Msg("warmup: could not measure strict recipient domains")
+	} else if strict > 0 {
+		log.Info().Int64("domains", strict).Msg("warmup: recipient domains filtering harder than their provider")
+	}
+
 	// The listing carries the rows, stalest evaluation first, so the loop
 	// reads nothing per mailbox before judging it (#492).
 	participants, err := s.repo.ListParticipantHealth(ctx)
