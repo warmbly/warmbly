@@ -23,6 +23,7 @@ import { useAppStore } from "@/stores";
 import { useUserProfile } from "@/hooks/context/user";
 import { cn } from "@/lib/utils";
 import type { UniboxSearchParams } from "@/lib/api/models/app/unibox/UniboxSearch";
+import { scopesCampaign } from "@/lib/unibox/campaignScope";
 
 type Setter = React.Dispatch<React.SetStateAction<UniboxSearchParams>>;
 
@@ -329,7 +330,7 @@ function FilterPanel({
           />
         </Row>
 
-        {campaignNames && !base.campaignId && (
+        {campaignNames && !scopesCampaign(base) && (
           <Row label="Campaign">
             <CampaignPicker
               campaignId={params.campaignId ?? null}

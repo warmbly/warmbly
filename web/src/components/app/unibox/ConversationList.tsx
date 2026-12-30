@@ -87,7 +87,7 @@ const NO_ROWS: ReturnType<typeof useUniboxSearch>["emails"] = [];
 
 // Views where an empty list means the work is done rather than that nothing
 // ever landed there.
-const CAUGHT_UP_SCOPES = new Set(["folder:inbox", "unread", "awaiting", "all"]);
+const CAUGHT_UP_SCOPES = new Set(["folder:inbox", "unread", "awaiting", "all", "no_campaign"]);
 
 interface ConversationListProps {
   /** Identity of the current scope. */
@@ -606,7 +606,7 @@ export function ConversationList({
             <PanelLeftIcon className="w-4 h-4" />
           </button>
         )}
-        <h1 className="text-[13.5px] font-semibold text-slate-900 truncate min-w-0">
+        <h1 title={scopeLabel} className="text-[13.5px] font-semibold text-slate-900 truncate min-w-0">
           {scopeLabel}
         </h1>
         {totalShown > 0 && (

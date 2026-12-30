@@ -18,7 +18,10 @@ export function searchQuery(p: UniboxSearchParams): URLSearchParams {
   }
   // The server resolves a tag to the workspace's mailboxes carrying it.
   if (p.tagId) usp.set("tag_ids", p.tagId);
-  if (p.campaignId) usp.set("campaign_id", p.campaignId);
+  // A server without campaign_ids still narrows to the first campaign.
+  const campaignId = p.campaignId ?? p.campaignIds?.[0];
+  if (campaignId) usp.set("campaign_id", campaignId);
+  if (!p.campaignId && p.campaignIds && p.campaignIds.length > 1) usp.set("campaign_ids", p.campaignIds.join(","));
   if (p.folder) usp.set("folder", p.folder);
   if (p.includeArchived) usp.set("include_archived", "true");
   if (p.unseen === true) usp.set("unseen", "true");

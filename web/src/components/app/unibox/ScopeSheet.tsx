@@ -5,11 +5,12 @@
 // Inbox / Unread / Today / Awaiting / Snoozed / Scheduled / mailboxes
 // / tags. This sheet surfaces the same ScopeRail in a slide-over,
 // dismissed by tapping the backdrop, the close handle, or by
-// picking any scope (which is what the user came in for).
+// picking any scope (which is what the user came in for). Ticking
+// campaigns keeps it open, since several can be picked in a row.
 
 import { AnimatePresence, motion } from "framer-motion";
 import { XIcon } from "lucide-react";
-import { ScopeRail, type UniboxScope } from "./ScopeRail";
+import { ScopeRail, type RailCampaign, type UniboxScope } from "./ScopeRail";
 
 interface ScopeSheetProps {
     open: boolean;
@@ -17,12 +18,13 @@ interface ScopeSheetProps {
     scope: UniboxScope;
     onChange: (s: UniboxScope) => void;
     social?: { unread: number };
+    campaigns?: RailCampaign[];
 }
 
-export function ScopeSheet({ open, setOpen, scope, onChange, social }: ScopeSheetProps) {
-    const pick = (s: UniboxScope) => {
+export function ScopeSheet({ open, setOpen, scope, onChange, social, campaigns }: ScopeSheetProps) {
+    const pick = (s: UniboxScope, opts?: { keepOpen?: boolean }) => {
         onChange(s);
-        setOpen(false);
+        if (!opts?.keepOpen) setOpen(false);
     };
 
     return (
@@ -58,7 +60,7 @@ export function ScopeSheet({ open, setOpen, scope, onChange, social }: ScopeShee
                             </button>
                         </div>
                         <div className="flex-1 min-h-0">
-                            <ScopeRail browseKey="mobile" scope={scope} onChange={pick} social={social} />
+                            <ScopeRail browseKey="mobile" scope={scope} onChange={pick} social={social} campaigns={campaigns} />
                         </div>
                     </motion.aside>
                 </motion.div>

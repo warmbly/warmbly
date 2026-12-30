@@ -33,9 +33,11 @@ export default async function searchIncoming(
   p: UniboxSearchParams = {},
   signal?: AbortSignal,
 ): Promise<UniboxListResponse> {
-  // Older servers must fail this view instead of silently ignoring the filter.
-  const path = p.waitingOnMe ? "/unibox/waiting-on-me" : "/unibox";
-  const qs = searchQuery(p).toString();
+  const usp = searchQuery(p);
+  // Older servers must fail these views instead of silently ignoring the filter.
+  if (p.noCampaign && p.waitingOnMe) usp.set("waiting_on_me", "true");
+  const path = p.noCampaign ? "/unibox/outside-campaigns" : p.waitingOnMe ? "/unibox/waiting-on-me" : "/unibox";
+  const qs = usp.toString();
   return Request<UniboxListResponse>({
     method: "GET",
     url: `${path}${qs ? `?${qs}` : ""}`,

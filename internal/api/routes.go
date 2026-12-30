@@ -1396,6 +1396,7 @@ func Run(
 			{
 				unibox.GET("", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxIncoming)
 				unibox.GET("/waiting-on-me", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxWaitingOnMe)
+				unibox.GET("/outside-campaigns", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxOutsideCampaigns)
 				unibox.GET("/thread-ids", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxThreadIDs)
 				unibox.GET("/count", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUnseenCount)
 				unibox.GET("/overview", m.RequireAccess(models.PermAccessUnibox, models.APIPermReadUnibox), h.GetUniboxOverview)

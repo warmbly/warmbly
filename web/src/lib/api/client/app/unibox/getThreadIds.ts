@@ -19,6 +19,7 @@ export default async function getThreadIds(
 ): Promise<ThreadIdsResponse> {
   const usp = searchQuery(p);
   if (p.waitingOnMe) usp.set("waiting_on_me", "true");
+  if (p.noCampaign) usp.set("no_campaign", "true");
   return Request<ThreadIdsResponse>({
     method: "GET",
     url: `/unibox/thread-ids?${usp.toString()}`,

@@ -40,7 +40,16 @@ type Client struct {
 // TypedCommandPath selects routes that old servers cannot mistake for an unfiltered
 // list or a detached step. The raw API command keeps the exact URL its caller gave.
 func TypedCommandPath(path string, query url.Values) string {
+	if path == "/unibox" && query.Get("campaign_id") == "" {
+		// A server without campaign_ids still narrows to the first campaign.
+		if first, _, _ := strings.Cut(query.Get("campaign_ids"), ","); strings.TrimSpace(first) != "" {
+			query.Set("campaign_id", strings.TrimSpace(first))
+		}
+	}
 	switch {
+	case path == "/unibox" && query.Get("no_campaign") == "true":
+		query.Del("no_campaign")
+		return path + "/outside-campaigns"
 	case path == "/unibox" && query.Get("waiting_on_me") == "true":
 		query.Del("waiting_on_me")
 		return path + "/waiting-on-me"

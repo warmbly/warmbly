@@ -87,13 +87,47 @@ func parseUniboxWindow(sinceRaw, untilRaw string) (since, before *time.Time, xer
 	return since, before, nil
 }
 
+// parseUniboxCampaigns merges campaign_id and the comma-separated campaign_ids
+// into one distinct list; anything that is not a UUID refuses the request.
+func parseUniboxCampaigns(one, many string) ([]uuid.UUID, *errx.Error) {
+	var ids []uuid.UUID
+	add := func(raw, msg string) *errx.Error {
+		id, err := uuid.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			return invalidUniboxFilter(msg)
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+		return nil
+	}
+	if strings.TrimSpace(one) != "" {
+		if xerr := add(one, "campaign_id must be a UUID."); xerr != nil {
+			return nil, xerr
+		}
+	}
+	if strings.TrimSpace(many) != "" {
+		for _, raw := range strings.Split(many, ",") {
+			if xerr := add(raw, "campaign_ids must be a comma-separated list of UUIDs."); xerr != nil {
+				return nil, xerr
+			}
+		}
+	}
+	return ids, nil
+}
+
 func (h *Handler) GetUniboxIncoming(c *gin.Context) {
-	h.getUniboxIncoming(c, c.Query("waiting_on_me"))
+	h.getUniboxIncoming(c, c.Query("waiting_on_me"), c.Query("no_campaign"))
 }
 
 // Clients use this route when they require filtering even during a rolling upgrade.
 func (h *Handler) GetUniboxWaitingOnMe(c *gin.Context) {
-	h.getUniboxIncoming(c, "true")
+	h.getUniboxIncoming(c, "true", c.Query("no_campaign"))
+}
+
+// GetUniboxOutsideCampaigns requires the no_campaign filter the same way.
+func (h *Handler) GetUniboxOutsideCampaigns(c *gin.Context) {
+	h.getUniboxIncoming(c, c.Query("waiting_on_me"), "true")
 }
 
 // GetUniboxThreadIDs names every conversation the list would show for the same filters.
@@ -101,7 +135,7 @@ func (h *Handler) GetUniboxWaitingOnMe(c *gin.Context) {
 func (h *Handler) GetUniboxThreadIDs(c *gin.Context) {
 	defer boundUniboxRead(c)()
 
-	orgID, params, ok := h.uniboxSearchRequest(c, c.Query("waiting_on_me"))
+	orgID, params, ok := h.uniboxSearchRequest(c, c.Query("waiting_on_me"), c.Query("no_campaign"))
 	if !ok {
 		return
 	}
@@ -113,10 +147,10 @@ func (h *Handler) GetUniboxThreadIDs(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
-func (h *Handler) getUniboxIncoming(c *gin.Context, waiting string) {
+func (h *Handler) getUniboxIncoming(c *gin.Context, waiting, noCampaign string) {
 	defer boundUniboxRead(c)()
 
-	orgID, params, ok := h.uniboxSearchRequest(c, waiting)
+	orgID, params, ok := h.uniboxSearchRequest(c, waiting, noCampaign)
 	if !ok {
 		return
 	}
@@ -136,7 +170,7 @@ func (h *Handler) getUniboxIncoming(c *gin.Context, waiting string) {
 
 // uniboxSearchRequest reads the list filters, held to the caller's grants. When
 // ok is false the refusal is already written.
-func (h *Handler) uniboxSearchRequest(c *gin.Context, waiting string) (org uuid.UUID, params *models.MailSearchParams, ok bool) {
+func (h *Handler) uniboxSearchRequest(c *gin.Context, waiting, noCampaign string) (org uuid.UUID, params *models.MailSearchParams, ok bool) {
 	orgID := middleware.GetOrganizationID(c)
 	if orgID == nil {
 		errx.Handle(c, errx.New(errx.BadRequest, "no organization selected"))
@@ -266,20 +300,29 @@ func (h *Handler) uniboxSearchRequest(c *gin.Context, waiting string) (org uuid.
 	}
 	params.Since, params.Before = since, before
 
-	for _, f := range []struct {
-		name string
-		dst  **uuid.UUID
-	}{{"campaign_id", &params.CampaignID}, {"contact_id", &params.ContactID}} {
-		raw := strings.TrimSpace(c.Query(f.name))
-		if raw == "" {
-			continue
-		}
+	if raw := strings.TrimSpace(c.Query("contact_id")); raw != "" {
 		id, err := uuid.Parse(raw)
 		if err != nil {
-			errx.Handle(c, invalidUniboxFilter(f.name+" must be a UUID."))
+			errx.Handle(c, invalidUniboxFilter("contact_id must be a UUID."))
 			return
 		}
-		*f.dst = &id
+		params.ContactID = &id
+	}
+	if params.CampaignIDs, xerr = parseUniboxCampaigns(c.Query("campaign_id"), c.Query("campaign_ids")); xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	switch noCampaign {
+	case "true":
+		if len(params.CampaignIDs) > 0 {
+			errx.Handle(c, invalidUniboxFilter("no_campaign cannot be combined with campaign_id or campaign_ids."))
+			return
+		}
+		params.NoCampaign = true
+	case "", "false":
+	default:
+		errx.Handle(c, invalidUniboxFilter("no_campaign must be true or false."))
+		return
 	}
 
 	// Parse email account filter. Accepts either:
@@ -355,9 +398,11 @@ func (h *Handler) uniboxSearchRequest(c *gin.Context, waiting string) (org uuid.
 	}
 	params.EmailAccountIDs = scoped
 	params.AllowedMailboxes = restrictedMailboxes(c)
-	if params.CampaignID != nil && !middleware.CampaignAllowed(c, *params.CampaignID) {
-		errx.Handle(c, unibox.ErrSearchCampaignNotFound)
-		return
+	for _, id := range params.CampaignIDs {
+		if !middleware.CampaignAllowed(c, id) {
+			errx.Handle(c, unibox.ErrSearchCampaignNotFound)
+			return
+		}
 	}
 
 	return *orgID, params, true
