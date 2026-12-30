@@ -14,6 +14,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/mailauth"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 )
 
@@ -52,7 +53,7 @@ func (c *Client) SendMessage(
 	draftID, assignedID, err := c.createDraft(ctx, raw)
 	if err != nil {
 		var mailErr *errx.MailError
-		if errors.As(err, &mailErr) && mailErr.Failure != nil {
+		if errors.As(err, &mailErr) && mailErr.Failure != nil && mailErr.Failure.Stage != errx.SendStageToken {
 			mailErr.Failure.Stage = "create_draft"
 		}
 		if errors.As(err, &mailErr) && (mailErr.Type == errx.MailErrorCritical || mailErr.Failure != nil) &&
@@ -138,7 +139,7 @@ func (c *Client) createDraft(ctx context.Context, raw []byte) (string, string, e
 	encoded := base64.StdEncoding.EncodeToString(raw)
 	resp, err := c.do(ctx, http.MethodPost, c.root()+"/messages", "text/plain", []byte(encoded))
 	if err != nil {
-		return "", "", transportError(err)
+		return "", "", sendTransportError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -174,7 +175,7 @@ func (c *Client) draftMessageID(ctx context.Context, draftID string) string {
 func (c *Client) sendDraft(ctx context.Context, draftID string) error {
 	resp, err := c.do(ctx, http.MethodPost, c.messageURL(draftID)+"/send", "", nil)
 	if err != nil {
-		return submissionFailure(transportError(err))
+		return submissionFailure(sendTransportError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -213,7 +214,7 @@ func (c *Client) sendMIME(ctx context.Context, raw []byte) error {
 	encoded := base64.StdEncoding.EncodeToString(raw)
 	resp, err := c.do(ctx, http.MethodPost, c.root()+"/sendMail", "text/plain", []byte(encoded))
 	if err != nil {
-		return submissionFailure(transportError(err))
+		return submissionFailure(sendTransportError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -223,8 +224,20 @@ func (c *Client) sendMIME(ctx context.Context, raw []byte) error {
 	return nil
 }
 
+// sendTransportError is transportError with the evidence that a call without an access token never left.
+func sendTransportError(err error) *errx.MailError {
+	mailErr := transportError(err)
+	if missing, refused := mailauth.NoToken(err); missing && mailErr.Type != errx.MailErrorCritical {
+		return errx.WithSendFailure(mailErr, errx.NoTokenFailure("microsoft", refused, time.Now().UTC()))
+	}
+	return mailErr
+}
+
 func submissionFailure(mailErr *errx.MailError) *errx.MailError {
 	if mailErr.Type == errx.MailErrorCritical {
+		return mailErr
+	}
+	if mailErr.Failure != nil && mailErr.Failure.Stage == errx.SendStageToken {
 		return mailErr
 	}
 	if mailErr.Failure == nil {

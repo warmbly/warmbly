@@ -550,7 +550,7 @@ func (s *JobsService) logCampaignSendFailure(ctx context.Context, campaignID uui
 		eventType = "email_deferred"
 		meta["level"] = "info"
 		meta["sender_paused"] = true
-		msg = fmt.Sprintf("Sending to %s was delayed because the provider paused this mailbox's sending (a sending limit or a temporary restriction), not because of %s. Nothing was sent and no attempt was counted; the mailbox rests until the provider's limit resets and the step is retried: %s", who, who, reason)
+		msg = fmt.Sprintf("Sending to %s was delayed because the provider is not letting this mailbox send right now (a sending limit, a temporary restriction or refused access), not because of %s. Nothing was sent and no attempt was counted; the mailbox rests and the step is retried: %s", who, who, reason)
 	}
 	entry := &repository.CampaignLogEntry{
 		CampaignID: campaignID,
