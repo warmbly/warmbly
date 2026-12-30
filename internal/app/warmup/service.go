@@ -964,7 +964,7 @@ func placementPrior(p *models.WarmupParticipantHealth) models.WarmupHealthState 
 func placementSummary(m *models.WarmupHealthMetrics) string {
 	out := fmt.Sprintf("%s %s over 7 days (%d delivered).", fmtPct(m.SpamPlacementRate), placementReasonMarker, m.PlacementSample)
 	if m.OtherDelivered > 0 && m.OtherSpamRate > 0 {
-		out += fmt.Sprintf(" Other mail hosts (%s of %d) run their own filters and are not counted.", fmtPct(m.OtherSpamRate), m.OtherDelivered)
+		out += fmt.Sprintf(" Other mail hosts and unusually strict business domains (%s of %d) run their own filters and are not counted.", fmtPct(m.OtherSpamRate), m.OtherDelivered)
 	}
 	return out
 }
