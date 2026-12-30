@@ -19,7 +19,7 @@ func deliveryPathDetectors() []Detector {
 		{
 			Key:      "gmail_full_access_missing",
 			Category: models.AdvisorCategoryDeliverability,
-			About:    "Google mailboxes whose warmup still goes out through the Gmail API because their sign-in or their domain's delegation entry does not carry full mail access. With it, warmup goes out over smtp.gmail.com the way a mail client sends. Better access removes a disadvantage; it does not guarantee inbox placement.",
+			About:    "Google mailboxes whose warmup still goes out through the Gmail API because full mail access is not on record for their sign-in, or Google is not accepting it for their domain's delegation entry. With it, warmup goes out over smtp.gmail.com the way a mail client sends. Better access removes a disadvantage; it does not guarantee inbox placement.",
 			Run:      detectGmailFullAccessMissing,
 		},
 		{
@@ -124,13 +124,14 @@ func detectGmailFullAccessMissing(s *repository.AdvisorSnapshot) []Finding {
 				}
 				f.Snippets = []models.AdvisorSnippet{{Label: "Scope to add", Value: models.GoogleFullMailScope}}
 			} else {
-				f.Detail = fmt.Sprintf("The Google mailboxes on %s (%d here) signed in without full mail access, usually before Warmbly asked for it. %s", g.domain, len(g.mailboxes), why)
+				f.Detail = fmt.Sprintf("The Google mailboxes on %s (%d here) have no full mail access on record, usually because they signed in before Warmbly asked for it. %s", g.domain, len(g.mailboxes), why)
 				f.Remedy = "Reconnect with Google and leave full mail access ticked. History, campaigns and warmup progress stay as they are."
 				f.Steps = []string{
 					"Open Accounts and choose one of the mailboxes on this domain.",
 					"In its Sign-in section choose Reconnect with Google, and sign in as that mailbox.",
 					"On Google's permission screen, leave full mail access ticked.",
 					"Repeat for any other mailbox on the domain.",
+					"If a reconnected mailbox still shows here after a week, ask the domain's administrator whether IMAP access is turned off for it.",
 				}
 			}
 			out = append(out, f)
