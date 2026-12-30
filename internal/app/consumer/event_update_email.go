@@ -150,11 +150,12 @@ func (s *JobsService) applyRelayedFolder(ctx context.Context, e *models.JobEvent
 	provider := e.Folder
 	if provider == models.FolderArchive {
 		// Gmail reports an archived message that keeps its SENT label as sent, not archived.
+		// Only IMAP rows have a UID, and there SENT is a keyword that says nothing about the folder.
 		email, err := s.UniboxRepository.GetForSync(ctx, e.UserID, e.EmailID, e.ID)
 		if err != nil && !errors.Is(err, repository.ErrEmailNotFound) {
 			return err
 		}
-		if err == nil && slices.Contains(email.Flags, models.FlagSent) {
+		if err == nil && email.UID == 0 && slices.Contains(email.Flags, models.FlagSent) {
 			provider = models.FolderSent
 		}
 	}
