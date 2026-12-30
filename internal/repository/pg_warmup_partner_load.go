@@ -97,6 +97,8 @@ func (c *poolSnapshot[T]) refresh(ctx context.Context, done chan struct{}) {
 type partnerWeek struct {
 	sent, received, junked     int
 	delivered, arrived, lostBy int
+	// strict is a mailbox on a domain whose filter is out of line with its provider.
+	strict bool
 }
 
 func (w partnerWeek) unreachable() bool {
@@ -138,7 +140,10 @@ var partnerWeekSQL = `
 		GROUP BY 1
 	)
 	SELECT COALESCE(recv.id, sent.id, inbound.id), COALESCE(sent.week, 0), COALESCE(recv.week, 0), COALESCE(recv.junk, 0),
-	       COALESCE(inbound.delivered, 0), COALESCE(inbound.arrived, 0), COALESCE(inbound.lost_by, 0)
+	       COALESCE(inbound.delivered, 0), COALESCE(inbound.arrived, 0), COALESCE(inbound.lost_by, 0),
+	       COALESCE(recv.id, sent.id, inbound.id) IN (
+	           SELECT ea.id FROM email_accounts ea
+	           JOIN warmup_strict_domains wsd ON wsd.ended_at IS NULL AND wsd.domain = lower(split_part(ea.email, '@', 2)))
 	FROM recv FULL JOIN sent ON sent.id = recv.id
 	FULL JOIN inbound ON inbound.id = COALESCE(recv.id, sent.id)`
 
@@ -152,7 +157,7 @@ func loadPartnerWeeks(ctx context.Context, db sendResultDB) (map[uuid.UUID]partn
 	for rows.Next() {
 		var id uuid.UUID
 		var w partnerWeek
-		if err := rows.Scan(&id, &w.sent, &w.received, &w.junked, &w.delivered, &w.arrived, &w.lostBy); err != nil {
+		if err := rows.Scan(&id, &w.sent, &w.received, &w.junked, &w.delivered, &w.arrived, &w.lostBy, &w.strict); err != nil {
 			return nil, err
 		}
 		out[id] = w
@@ -321,6 +326,7 @@ func (r *warmupRepository) capPartnerCandidates(ctx context.Context, poolType st
 		}
 		c.Sent7d, c.Received7d, c.Junked7d = w.sent, w.received, w.junked
 		c.Delivered7d, c.Arrived7d = w.delivered, w.arrived
+		c.StrictFilter = w.strict
 		out = append(out, c)
 	}
 	return out, nil

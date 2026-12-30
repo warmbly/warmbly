@@ -24,15 +24,16 @@ func consumerAddressSQL(alias string) string {
 		OR lower(split_part(%[1]s.email, '@', 2)) ~ '^(hotmail|live|outlook)\.[a-z]{2,3}(\.[a-z]{2})?$')`, alias)
 }
 
-// majorRecipientSQL holds for a spam report filed at Google, Microsoft or
-// Yahoo by a trusted reporter, the only placements held against a sender.
+// majorRecipientSQL holds for a spam report filed by a trusted reporter whose
+// verdict judged a sender when it landed, the only placements that hold a ramp.
 var majorRecipientSQL = fmt.Sprintf(`EXISTS (
 	SELECT 1 FROM email_accounts rec
-	WHERE rec.id = sr.reporter_account_id AND %s <> 'other' AND %s)`, recipientGroupSQL("rec"), trustedReporterSQL("rec.id"))
+	WHERE rec.id = sr.reporter_account_id AND %s AND %s)`, rampRecipientSQL("rec", reportArrivalSQL), trustedReporterSQL("rec.id"))
 
 // placementEvidenceSQL selects models.WarmupPlacementEvidence for one sender
 // since a time, read through its verified receipts at recipients whose
-// placement reports are trusted; both are SQL expressions.
+// placement reports are trusted; both are SQL expressions. A strict domain's
+// deliveries count as other.
 func placementEvidenceSQL(sender, since string) string {
 	return fmt.Sprintf(`
 		SELECT
@@ -41,7 +42,7 @@ func placementEvidenceSQL(sender, since string) string {
 			COUNT(*) FILTER (WHERE other) AS other,
 			COUNT(*) FILTER (WHERE other AND spam) AS other_spam
 		FROM (
-			SELECT %[3]s = 'other' AS other, (wr.first_landing = 'spam' OR wr.landed_spam OR sr.id IS NOT NULL) AS spam
+			SELECT NOT %[3]s AS other, (wr.first_landing = 'spam' OR wr.landed_spam OR sr.id IS NOT NULL) AS spam
 			FROM warmup_received wr
 			JOIN email_accounts rec ON rec.id = wr.email_account_id
 			LEFT JOIN warmup_spam_reports sr
@@ -50,5 +51,5 @@ func placementEvidenceSQL(sender, since string) string {
 			WHERE wr.sender_account_id = %[1]s AND wr.created_at >= %[2]s AND wr.message_id <> ''
 			  AND %[4]s
 			  AND (wr.first_landing IN ('inbox','tabs','spam') OR wr.landed_spam OR sr.id IS NOT NULL)
-		) d`, sender, since, recipientGroupSQL("rec"), trustedReporterSQL("wr.email_account_id"))
+		) d`, sender, since, judgedRecipientSQL("rec"), trustedReporterSQL("wr.email_account_id"))
 }

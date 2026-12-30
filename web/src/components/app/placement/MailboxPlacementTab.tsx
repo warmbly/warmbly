@@ -200,7 +200,8 @@ export default function MailboxPlacementTab({ mailboxId, poolHealth }: { mailbox
                     <li>Unclassified receipts: {report.summary.unknown == null ? "unavailable on this API version" : `${fmtNum(report.summary.unknown)} unknown, ${fmtNum(report.summary.archived)} archive, ${fmtNum(report.summary.custom)} custom folder`}. Historical classifications are retained, not reconstructed as new first observations.</li>
                     <li>
                         The mailbox's standing is judged at the same three providers. Other mail hosts run their own filters, so what lands in their
-                        spam folders is shown in the breakdown and never counted in the rate or held against this mailbox. Spam at the major providers only slows sending down; it never removes the
+                        spam folders is shown in the breakdown and never counted in the rate or held against this mailbox. A business domain at Google or Microsoft
+                        that junks far more than its provider does elsewhere still counts in the rate, but not toward the standing. Spam at the major providers only slows sending down; it never removes the
                         mailbox from warmup.
                     </li>
                     <li>Days are UTC. This covers warmup mail only, not campaign sends.</li>
