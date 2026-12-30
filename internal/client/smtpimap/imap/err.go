@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/rs/zerolog/log"
@@ -59,6 +62,20 @@ func commandRejected(err error) bool {
 		(reply.Code == "" || reply.Code == imap.ResponseCodeParse || reply.Code == imap.ResponseCodeClientBug)
 }
 
+var retryAfterPattern = regexp.MustCompile(`(?i)retry after (\d{1,4}) ?s`)
+
+// withRetryAfter keeps the wait a server names when it refuses a command, such as "Rate limit exceeded; retry after 40s".
+func withRetryAfter(base *errx.MailError, text string) *errx.MailError {
+	match := retryAfterPattern.FindStringSubmatch(text)
+	if match == nil {
+		return base
+	}
+	seconds, _ := strconv.Atoi(match[1])
+	result := *base
+	result.RetryAfter = time.Duration(seconds) * time.Second
+	return &result
+}
+
 // Keep the command name when a server gives the same BAD reply to unrelated requests.
 func (c *Client) commandError(stage string, err error) *errx.MailError {
 	mailErr := c.handleError(err)
@@ -91,10 +108,10 @@ func (c *Client) handleError(err error) *errx.MailError {
 			// minutes. Falling through to the unknown-IMAP error told every
 			// mailbox on the provider to reconnect (resolve method RELOAD) over
 			// a blip the next pass clears on its own. SERVERBUG is the server's own fault.
-			return errx.ErrMailServerUnreachable
+			return withRetryAfter(errx.ErrMailServerUnreachable, imapErr.Text)
 		case imap.ResponseCodeLimit:
 			// A server limit (connections, commands per window) is a throttle to back off from.
-			return errx.ErrMailSendingTooFast
+			return withRetryAfter(errx.ErrMailSendingTooFast, imapErr.Text)
 		case imap.ResponseCodeNonExistent, imap.ResponseCodeTryCreate:
 			// The folder or message asked for is gone, which the folder walk
 			// recovers from by re-listing. Not a reason to reconnect a mailbox.
