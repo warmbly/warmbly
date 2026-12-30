@@ -56,8 +56,8 @@ type UniboxRepository interface {
 	// GetBySender is the organization's mail from sender, newest first, across every mailbox.
 	GetBySender(ctx context.Context, orgID uuid.UUID, sender string, limit int, cursor string) (*models.MailSearchResult, error)
 	Search(ctx context.Context, orgID uuid.UUID, params *models.MailSearchParams) (*models.MailSearchResult, error)
-	// SearchScopeOwned reports whether each given campaign and contact belongs to the organization; a nil id passes.
-	SearchScopeOwned(ctx context.Context, orgID uuid.UUID, campaignID, contactID *uuid.UUID) (campaign, contact bool, err error)
+	// SearchScopeOwned reports whether every given campaign and the contact belong to the organization; an absent filter passes.
+	SearchScopeOwned(ctx context.Context, orgID uuid.UUID, campaignIDs []uuid.UUID, contactID *uuid.UUID) (campaigns, contact bool, err error)
 	GetUnseenCount(ctx context.Context, orgID uuid.UUID, emailAccountID *uuid.UUID) (int64, error)
 	MarkSeen(ctx context.Context, userID, id uuid.UUID, seen bool) error
 	// MarkSeenBulk flips the read state of the given messages and returns the
@@ -910,13 +910,19 @@ func (r *uniboxRepository) Search(ctx context.Context, orgID uuid.UUID, params *
 	return r.queryThreadList(ctx, query, args, params.PageSize)
 }
 
-func (r *uniboxRepository) SearchScopeOwned(ctx context.Context, orgID uuid.UUID, campaignID, contactID *uuid.UUID) (bool, bool, error) {
-	var campaign, contact bool
+func (r *uniboxRepository) SearchScopeOwned(ctx context.Context, orgID uuid.UUID, campaignIDs []uuid.UUID, contactID *uuid.UUID) (bool, bool, error) {
+	if campaignIDs == nil {
+		campaignIDs = []uuid.UUID{}
+	}
+	var campaigns, contact bool
 	err := r.db.QueryRow(ctx, `
-		SELECT $2::uuid IS NULL OR EXISTS (SELECT 1 FROM campaigns WHERE id = $2 AND organization_id = $1),
+		SELECT NOT EXISTS (
+		           SELECT 1 FROM unnest($2::uuid[]) AS want(id)
+		           WHERE NOT EXISTS (SELECT 1 FROM campaigns c WHERE c.id = want.id AND c.organization_id = $1)
+		       ),
 		       $3::uuid IS NULL OR EXISTS (SELECT 1 FROM contacts WHERE id = $3 AND organization_id = $1)`,
-		orgID, campaignID, contactID).Scan(&campaign, &contact)
-	return campaign, contact, err
+		orgID, campaignIDs, contactID).Scan(&campaigns, &contact)
+	return campaigns, contact, err
 }
 
 func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string, []any) {
@@ -1081,7 +1087,7 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 
 	scopeCTEs := ""
 	campaignPos := 0
-	if params.CampaignID != nil || params.ContactID != nil {
+	if len(params.CampaignIDs) > 0 || params.ContactID != nil {
 		scopeCTEs, campaignPos, args, argPos = conversationScopeCTEs(params, args, argPos)
 	}
 
@@ -1108,13 +1114,12 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 		outerCols[i] = "b." + c
 	}
 	// Probe only a candidate's thread, instead of windowing every matching body.
-	query := fmt.Sprintf(`WITH %smatched AS NOT MATERIALIZED (%s), page AS MATERIALIZED (
-		SELECT b.* FROM matched b
+	query := `
 		WHERE (b.thread_id = '' OR NOT EXISTS (
 			SELECT 1 FROM matched newer
 			WHERE newer.thread_id = b.thread_id
 			  AND (newer.internal_date, newer.id) > (b.internal_date, b.id)
-		))`, scopeCTEs, inner)
+		))`
 
 	// The scope holds whole conversations, so only the representative row needs
 	// it, and as arrays it drives an index scan instead of probing every message.
@@ -1229,13 +1234,22 @@ func uniboxSearchQuery(orgID uuid.UUID, params *models.MailSearchParams) (string
 		}
 	}
 
+	pageHead, pageTail := "SELECT b.* FROM matched b", ""
+	if params.NoCampaign {
+		// Walk the ordered candidates and stop at a full page, instead of tracing every conversation.
+		pageHead = "SELECT b.* FROM (SELECT b.* FROM matched b"
+		pageTail = fmt.Sprintf(` ORDER BY %s OFFSET 0) b WHERE NOT %s`, order, campaignThreadSQL("b.thread_id", "b.id", "$1"))
+	}
+	query = fmt.Sprintf(`WITH %smatched AS NOT MATERIALIZED (%s), page AS MATERIALIZED (
+		%s`, scopeCTEs, inner, pageHead) + query + pageTail
+
 	query += fmt.Sprintf(` ORDER BY %s LIMIT $%d`, order, argPos)
 	args = append(args, params.PageSize+1)
 
-	// The filtered campaign wins when a conversation answers more than one.
+	// A filtered campaign wins when a conversation answers more than one.
 	campaignOrder := ""
 	if campaignPos > 0 {
-		campaignOrder = fmt.Sprintf(`ct.campaign_id = $%d DESC, `, campaignPos)
+		campaignOrder = fmt.Sprintf(`ct.campaign_id = ANY($%d) DESC, `, campaignPos)
 	}
 
 	query += fmt.Sprintf(`
@@ -1284,22 +1298,39 @@ func messageKeysSQL(alias string) string {
 			)`, alias)
 }
 
-// conversationScopeCTEs materializes the campaign sends a campaign_id or
+// campaignThreadSQL is the predicate "this conversation answers a campaign send
+// from the organization". It reads every mailbox the organization has, and holds
+// for sends of a campaign that has since been deleted.
+func campaignThreadSQL(threadExpr, idExpr, orgArg string) string {
+	return fmt.Sprintf(`EXISTS (
+				SELECT 1
+				FROM unibox_emails cm
+				CROSS JOIN LATERAL (SELECT %[1]s AS keys) k
+				JOIN tasks t ON t.task_type = 'campaign'
+				 AND ((t.message_id <> '' AND t.message_id = ANY(k.keys))
+				   OR (cm.thread_id <> '' AND t.thread_id <> '' AND t.email_account_id = cm.email_id AND t.thread_id = cm.thread_id))
+				WHERE cm.email_id = ANY(ARRAY(SELECT id FROM email_accounts WHERE organization_id = %[4]s))
+				  AND t.email_account_id = ANY(ARRAY(SELECT id FROM email_accounts WHERE organization_id = %[4]s))
+				  AND ((%[2]s <> '' AND cm.thread_id = %[2]s) OR cm.id = %[3]s)
+			)`, messageKeysSQL("cm"), threadExpr, idExpr, orgArg)
+}
+
+// conversationScopeCTEs materializes the campaign sends a campaign or
 // contact_id filter selects and the stored messages tied to them. Each branch
 // is an index lookup or a hash join, so the cost follows the scope's size.
 func conversationScopeCTEs(params *models.MailSearchParams, args []any, argPos int) (string, int, []any, int) {
 	sendFilter := ""
 	campaignPos := 0
-	if params.CampaignID != nil {
+	if len(params.CampaignIDs) > 0 {
 		campaignPos = argPos
-		sendFilter += fmt.Sprintf(` AND ct.campaign_id = $%d`, argPos)
-		args = append(args, *params.CampaignID)
+		sendFilter += fmt.Sprintf(` AND ct.campaign_id = ANY($%d)`, argPos)
+		args = append(args, params.CampaignIDs)
 		argPos++
 	}
 	contactCTE, contactHits := "", ""
 	if params.ContactID != nil {
 		sendFilter += fmt.Sprintf(` AND ct.contact_id = $%d`, argPos)
-		if params.CampaignID == nil {
+		if len(params.CampaignIDs) == 0 {
 			// Mail exchanged with the contact's address: the trigram index finds
 			// candidates, the parsed address decides.
 			contactCTE = fmt.Sprintf(`scope_contact AS MATERIALIZED (

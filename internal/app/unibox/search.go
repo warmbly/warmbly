@@ -9,7 +9,7 @@ import (
 	"github.com/warmbly/warmbly/internal/observability/errs"
 )
 
-// A campaign_id or contact_id outside the organization answers as not found.
+// A campaign or contact filter outside the organization answers as not found.
 var (
 	ErrSearchCampaignNotFound = errx.New(errx.NotFound, "Campaign not found.")
 	ErrSearchContactNotFound  = errx.New(errx.NotFound, "Contact not found.")
@@ -29,8 +29,8 @@ func (s *uniboxService) Search(
 		params.PageSize = LimitMax
 	}
 
-	if params.CampaignID != nil || params.ContactID != nil {
-		campaign, contact, err := s.uniboxRepository.SearchScopeOwned(ctx, orgID, params.CampaignID, params.ContactID)
+	if len(params.CampaignIDs) > 0 || params.ContactID != nil {
+		campaign, contact, err := s.uniboxRepository.SearchScopeOwned(ctx, orgID, params.CampaignIDs, params.ContactID)
 		if err != nil {
 			errs.CaptureException(err)
 			return nil, errx.InternalError()

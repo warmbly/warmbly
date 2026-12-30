@@ -24,8 +24,11 @@ const (
 	LanePriority SyncLane = "priority"
 	// LaneLive is new mail arriving after connect.
 	LaneLive SyncLane = "live"
-	// LaneBackfill is the initial import of history.
+	// LaneBackfill is history re-read by a recovery, which new mail can wait on.
 	LaneBackfill SyncLane = "backfill"
+	// LaneImport is the initial import of history. It leaves part of the
+	// organization's daily budget to new mail.
+	LaneImport SyncLane = "import"
 )
 
 // Admission is the governor's answer for one message.
@@ -169,10 +172,15 @@ func (g *governor) windows(lane SyncLane, now time.Time) []window {
 		if k := g.orgKey(day); k != "" {
 			ws = append(ws, window{k, policy.OrgDailyMessages, 48 * time.Hour, models.SyncThrottleOrgDaily, dayEnd})
 		}
-	case LaneBackfill:
+	case LaneBackfill, LaneImport:
 		ws = append(ws, window{g.key("bf:1m:", now.Unix()/60), config.SyncBackfillPerMinute, 3 * time.Minute, models.SyncThrottleBurst, minuteEnd})
 		if k := g.orgKey(day); k != "" {
-			ws = append(ws, window{k, policy.OrgDailyMessages, 48 * time.Hour, models.SyncThrottleOrgDaily, dayEnd})
+			limit := policy.OrgDailyMessages
+			if lane == LaneImport {
+				// At least one, so the smallest budget still imports.
+				limit = max(1, limit*(100-config.SyncOrgLiveReservePercent)/100)
+			}
+			ws = append(ws, window{k, limit, 48 * time.Hour, models.SyncThrottleOrgDaily, dayEnd})
 		}
 	}
 	return ws

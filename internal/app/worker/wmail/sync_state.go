@@ -126,7 +126,8 @@ func (t *syncTracker) relay(now time.Time) error {
 }
 
 // startBackfill fixes the window when the import first runs, so an operator
-// changing the setting later does not move the goalposts mid-walk.
+// changing the setting later does not move the goalposts mid-walk; a longer
+// window is taken up once the import is complete (resumeBackfill).
 func (t *syncTracker) startBackfill(now time.Time, days int) {
 	if t.state.BackfillStatus != models.SyncBackfillPending {
 		return
@@ -138,10 +139,12 @@ func (t *syncTracker) startBackfill(now time.Time, days int) {
 	t.dirty = true
 }
 
-func (t *syncTracker) completeBackfill(now time.Time) {
+// completeBackfill ends the import and records whether limit is what ended it.
+func (t *syncTracker) completeBackfill(now time.Time, limit int) {
 	if t.state.BackfillStatus == models.SyncBackfillComplete {
 		return
 	}
+	t.setFolder(importEndCursor, models.SyncFolderCursor{Done: t.state.BackfillSynced < limit})
 	t.state.BackfillStatus = models.SyncBackfillComplete
 	t.state.BackfillCompletedAt = &now
 	t.dirty = true

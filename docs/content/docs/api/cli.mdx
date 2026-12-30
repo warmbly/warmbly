@@ -348,6 +348,8 @@ warmbly campaign set-lead-cc CAMPAIGN_ID CONTACT_ID --cc COLLEAGUE_ID
 # The inbox
 warmbly inbox list --unseen --limit 20
 warmbly inbox list --waiting-on-me
+warmbly inbox list --campaigns CAMPAIGN_ID,OTHER_CAMPAIGN_ID
+warmbly inbox list --no-campaign
 warmbly inbox thread --email-id EMAIL_ID
 warmbly inbox set-labels --input '{"thread_id":"THREAD_ID","category_ids":["LABEL_ID"]}'
 

@@ -1,6 +1,7 @@
 import { useCallback, useRef, type Dispatch, type SetStateAction } from "react";
 import useBrowseState from "@/hooks/useBrowseState";
 import { composeInboxParams, inboxCampaignSchema, inboxListSchema, inboxUserOverrides, type InboxListState } from "@/lib/browse-inbox";
+import { scopesCampaign } from "@/lib/unibox/campaignScope";
 import type { UniboxSearchParams } from "@/lib/api/models/app/unibox/UniboxSearch";
 
 export default function useInboxBrowseState(scope: string, base: UniboxSearchParams, canViewCampaigns = true) {
@@ -14,7 +15,9 @@ export default function useInboxBrowseState(scope: string, base: UniboxSearchPar
     keepSearch.current = false;
     setSaved(current);
   }
-  const canRestore = canViewCampaigns && saved.scope === scope && campaign?.scope === scope && !base.campaignId;
+  // A scope that already decides the campaign leaves nothing for the filter to pick.
+  const canFilterCampaign = canViewCampaigns && !scopesCampaign(base);
+  const canRestore = canFilterCampaign && saved.scope === scope && campaign?.scope === scope;
   if (campaign && !canRestore) setCampaign(null);
   const baseParams = { ...base, sortBy: current.sortBy };
   const params = composeInboxParams(baseParams, current.filters);
@@ -22,7 +25,7 @@ export default function useInboxBrowseState(scope: string, base: UniboxSearchPar
   const setParams: Dispatch<SetStateAction<UniboxSearchParams>> = (action) => {
     const next = typeof action === "function" ? action(params) : action;
     if (next === params) return;
-    if (canViewCampaigns && !base.campaignId && next.campaignId !== params.campaignId) {
+    if (canFilterCampaign && next.campaignId !== params.campaignId) {
       setCampaign(next.campaignId ? { scope, id: next.campaignId } : null);
     }
     const filters = inboxUserOverrides(next, baseParams);

@@ -31,6 +31,9 @@ type tickStats struct {
 	aborted bool
 }
 
+// paced reports a lane that reads history: running out is pacing, not fair use.
+func (l SyncLane) paced() bool { return l == LaneBackfill || l == LaneImport }
+
 func (s *tickStats) laneDenied(lane SyncLane) bool {
 	_, ok := s.denied[lane]
 	return ok
@@ -40,10 +43,7 @@ func (s *tickStats) laneDenied(lane SyncLane) bool {
 // conversation this mailbox owns rides the priority lane; the lookup goes to
 // the control plane and fails closed to live, so an unreachable backend only
 // costs priority, never correctness.
-func (w *WMail) laneFor(ctx context.Context, msg *models.EmailMessageData, backfill bool) SyncLane {
-	if backfill {
-		return LaneBackfill
-	}
+func (w *WMail) laneFor(ctx context.Context, msg *models.EmailMessageData) SyncLane {
 	if w.SyncContext == nil || msg == nil {
 		return LaneLive
 	}
@@ -67,7 +67,7 @@ func (w *WMail) laneFor(ctx context.Context, msg *models.EmailMessageData, backf
 // server for a later pass.
 func (w *WMail) admit(ctx context.Context, lane SyncLane, stats *tickStats) bool {
 	if stats.laneDenied(lane) {
-		if lane != LaneBackfill {
+		if !lane.paced() {
 			stats.deferred++
 		}
 		return false
@@ -80,7 +80,7 @@ func (w *WMail) admit(ctx context.Context, lane SyncLane, stats *tickStats) bool
 		stats.denied = map[SyncLane]Admission{}
 	}
 	stats.denied[lane] = adm
-	if lane == LaneBackfill {
+	if lane.paced() {
 		// Pacing, not fair use: the import simply continues next tick.
 		return false
 	}
@@ -120,14 +120,11 @@ func (w *WMail) observeLive(ctx context.Context, ids []string, stats *tickStats)
 
 // laneOf classifies a new message once and remembers the answer until it is
 // stored, so a deferred message costs one lookup, not one per pass.
-func (w *WMail) laneOf(ctx context.Context, key string, msg *models.EmailMessageData, backfill bool) SyncLane {
-	if backfill {
-		return LaneBackfill
-	}
+func (w *WMail) laneOf(ctx context.Context, key string, msg *models.EmailMessageData) SyncLane {
 	if lane, ok := w.laneCache.get(key); ok {
 		return lane
 	}
-	lane := w.laneFor(ctx, msg, false)
+	lane := w.laneFor(ctx, msg)
 	w.laneCache.put(key, lane)
 	return lane
 }
