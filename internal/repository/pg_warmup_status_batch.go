@@ -200,7 +200,7 @@ var poolPlacementSQL = `
 			SELECT date_trunc('hour', sr.created_at) AS h, COUNT(*) AS n
 			FROM warmup_spam_reports sr JOIN rec ON rec.id = sr.reporter_account_id
 			WHERE sr.created_at >= now() - make_interval(days => $1::int) AND sr.report_type = 'spam_placement'
-			  AND ` + rampRecipientSQL("rec", "sr.created_at") + `
+			  AND ` + rampRecipientSQL("rec", reportArrivalSQL) + `
 			GROUP BY 1
 		)
 		SELECT h, COALESCE(d.n, 0), COALESCE(s.n, 0) FROM d FULL JOIN s USING (h)`

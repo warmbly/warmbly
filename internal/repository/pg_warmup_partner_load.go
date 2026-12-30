@@ -143,7 +143,7 @@ var partnerWeekSQL = `
 	       COALESCE(inbound.delivered, 0), COALESCE(inbound.arrived, 0), COALESCE(inbound.lost_by, 0),
 	       COALESCE(recv.id, sent.id, inbound.id) IN (
 	           SELECT ea.id FROM email_accounts ea
-	           JOIN warmup_strict_domains wsd ON wsd.domain = lower(split_part(ea.email, '@', 2)))
+	           JOIN warmup_strict_domains wsd ON wsd.ended_at IS NULL AND wsd.domain = lower(split_part(ea.email, '@', 2)))
 	FROM recv FULL JOIN sent ON sent.id = recv.id
 	FULL JOIN inbound ON inbound.id = COALESCE(recv.id, sent.id)`
 

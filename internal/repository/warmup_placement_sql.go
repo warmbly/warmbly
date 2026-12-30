@@ -28,7 +28,7 @@ func consumerAddressSQL(alias string) string {
 // verdict judged a sender when it landed, the only placements that hold a ramp.
 var majorRecipientSQL = fmt.Sprintf(`EXISTS (
 	SELECT 1 FROM email_accounts rec
-	WHERE rec.id = sr.reporter_account_id AND %s AND %s)`, rampRecipientSQL("rec", "sr.created_at"), trustedReporterSQL("rec.id"))
+	WHERE rec.id = sr.reporter_account_id AND %s AND %s)`, rampRecipientSQL("rec", reportArrivalSQL), trustedReporterSQL("rec.id"))
 
 // placementEvidenceSQL selects models.WarmupPlacementEvidence for one sender
 // since a time, read through its verified receipts at recipients whose

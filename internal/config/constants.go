@@ -714,7 +714,7 @@ const (
 	// An address that hard-bounced pool warmup as unknown stays out of the
 	// draw this long, unless warmup mail verifiably arrives at it since.
 	WarmupRecipientBounceDays = 7
-	// A recipient domain at Google, Microsoft or Yahoo filters on its own terms
+	// A recipient domain at Google or Microsoft filters on its own terms
 	// when, over seven days, it junks at least this share of the pool's mail and
 	// this many times what the same senders see at the provider's other domains.
 	// The exit lines are lower, so a domain near a line does not flip.
