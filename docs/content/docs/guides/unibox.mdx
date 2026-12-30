@@ -338,9 +338,9 @@ Like read state, filing travels to the mailbox itself, so a conversation you cle
 | --- | --- | --- | --- |
 | Archive | Takes off the Inbox label | Moves to Archive | Moves to the Archive folder |
 | Delete | Moves to Trash | Moves to Deleted Items | Moves to the Trash folder |
-| Move to inbox | Puts the Inbox label back | Moves to Inbox | Moves to INBOX |
+| Move to inbox | Puts the Inbox label back on received mail | Moves to Inbox | Moves to INBOX |
 
-Delete never removes mail for good: it lands in the mailbox's own trash, where Undo, **Move to inbox** or the mail client can bring it back until the provider empties it. An IMAP server with no Archive folder gets one, named Archive, as Apple Mail and Outlook do; a server with no Trash folder keeps its copy where it is. Your own sent copies stay in Sent on Outlook and IMAP, as their own clients leave them when you archive a conversation; Gmail files a conversation as a whole, so there they follow it into the trash or back to the inbox. Drafts are never moved, and neither is warmup mail.
+Delete never removes mail for good: it lands in the mailbox's own trash, where Undo, **Move to inbox** or the mail client can bring it back until the provider empties it. An IMAP server with no Archive folder gets one, named Archive, as Apple Mail and Outlook do; a server with no Trash folder keeps its copy where it is. Your own sent copies stay in Sent on Outlook and IMAP, as their own clients leave them when you archive a conversation; Gmail files a conversation as a whole, so there they follow it into the trash and come back out to Sent. Gmail keeps a single copy of mail you send to yourself, and that one goes back to Inbox. Drafts are never moved, and neither is warmup mail.
 
 The move runs on the worker that holds the mailbox, just after Warmbly's own copy is filed, so the list never waits on it. The worker then reports where the provider has each message, which is how the next sync knows the move was yours and not the provider's. If the mailbox is between workers at that moment, or the provider refuses, the conversation stays filed here and keeps its place at the provider; nothing retries.
 

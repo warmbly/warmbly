@@ -214,7 +214,9 @@ func (s *uniboxService) publishFolderRelay(ctx context.Context, orgID uuid.UUID,
 	workers := make(map[uuid.UUID]uuid.UUID, len(targets))
 	var order []relayKey
 	for _, t := range targets {
-		if t.Folder == models.FolderSent && t.Provider == string(models.InboxProviderGoogle) && fromTrash[t.Ref.ID] {
+		// provider_folder can lag behind an Undo, and still names Trash when an earlier restore never reached Gmail.
+		trashed := fromTrash[t.Ref.ID] || t.Ref.ProviderFolder == models.FolderTrash
+		if t.Folder == models.FolderSent && t.Provider == string(models.InboxProviderGoogle) && trashed {
 			// Gmail took this sent copy to its trash. Archiving takes it out with only SENT left, so Gmail reports it as sent.
 			t.Folder = models.FolderArchive
 		} else if !models.RelaysFolderMove(t.Provider, t.Ref.ProviderFolder, t.Folder, moved[t.Ref.ID]) {

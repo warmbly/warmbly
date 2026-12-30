@@ -744,6 +744,9 @@ const FlagSeen = `\Seen`
 // FlagFlagged is the star: Gmail STARRED, IMAP \Flagged.
 const FlagFlagged = `\Flagged`
 
+// FlagSent is Gmail's SENT label. It stays on a sent copy wherever the copy is filed.
+const FlagSent = "SENT"
+
 // SeenFromFlags reads a message's read state out of its flags. The stored
 // `seen` column has to follow the provider: mail the customer already read in
 // their own client is read in Warmbly, and a copy the worker files in Sent
