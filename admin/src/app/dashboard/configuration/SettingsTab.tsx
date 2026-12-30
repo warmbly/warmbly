@@ -73,7 +73,7 @@ const SYNC_FIELDS = [
         label: "Daily budget (messages per organization)",
         min: 1,
         max: 2000000,
-        help: "New plus imported mail across one organization per UTC day. Imports use at most 80% of it, so new mail always has room.",
+        help: "New plus imported mail across one organization per UTC day. Imports stop at about 80% of it, which keeps room for new mail.",
     },
     {
         key: "fullCheckMin",
