@@ -10,11 +10,12 @@ import {
     useDeleteDnsRecord,
     useRegenerateStoreDomainConnection,
     useStoreDomain,
+    useStoreDomainLookup,
     useStoreDomains,
 } from "@/lib/api/hooks/app/store/useStore";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import type { DnsConflict, StoreDomain } from "@/lib/api/models/app/store/Store";
-import { cloudflareReturnPath, parentOf, recordsByHand, timeLeft } from "@/lib/buy/connection";
+import { cloudflareReturnPath, followParent, parentOf, recordsByHand, timeLeft } from "@/lib/buy/connection";
 import { connectErrorMessage } from "@/lib/buy/errors";
 import { cn } from "@/lib/utils";
 import CloudflareConnect from "./CloudflareConnect";
@@ -80,11 +81,11 @@ export default function ConnectionGuide(props: { domain: StoreDomain; canEdit: b
     const parentName = parentOf(d);
     const list = useStoreDomains(!!parentName);
     const row = parentName ? list.data?.data.find((x) => x.name === parentName) : undefined;
-    const detail = useStoreDomain(row?.id ?? null);
+    // A long list can leave the parent out; the lookup still names it.
+    const lookup = useStoreDomainLookup(parentName && list.isSuccess && !row ? parentName : "");
+    const detail = useStoreDomain(row?.id ?? lookup.data?.existing_id ?? null);
     const parent = detail.data ?? row;
-    if (!parent?.connection || !d.connection) return <Guide {...props} />;
-    // The parent's own state wins: the subdomain's last check can predate the parent's move.
-    if (parent.connection.status === "active" && !recordsByHand(parent)) return <Guide {...props} domain={{ ...d, connection: { ...d.connection, records_check: null } }} />;
+    if (!parent?.connection || (parent.connection.status === "active" && !recordsByHand(parent))) return <Guide {...props} domain={followParent(d, parent)} />;
     const conflicts = d.dns_conflicts ?? [];
     return (
         <div className="space-y-3">

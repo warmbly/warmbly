@@ -33,7 +33,7 @@ import {
     useTransferOutStoreDomain,
 } from "@/lib/api/hooks/app/store/useStore";
 import type { StoreDomain, StoreStatus } from "@/lib/api/models/app/store/Store";
-import { parentOf, recordsByHand } from "@/lib/buy/connection";
+import { followParent, parentOf, recordsByHand } from "@/lib/buy/connection";
 import { forwardingProblem, normalizeForwarding } from "@/lib/buy/addresses";
 import { fmtMicros, fmtYearly } from "@/lib/buy/money";
 import { storeErrorCode, storeErrorMessage } from "@/lib/buy/errors";
@@ -395,7 +395,9 @@ function DomainDrawer({
     const confirm = useConfirm();
     // The detail read reaches GraphKit for the DNS records, so it waits with everything else while paused.
     const detail = useStoreDomain(paused ? null : row.id);
-    const d = detail.data ? { ...row, ...detail.data } : row;
+    const siblings = useStoreDomains(!paused);
+    const merged = detail.data ? { ...row, ...detail.data } : row;
+    const d = followParent(merged, siblings.data?.data.find((x) => x.name === merged.parent_domain));
     const patch = usePatchStoreDomain();
     const [fwd, setFwd] = React.useState<string | null>(null);
     const fwdValue = fwd ?? d.forwarding_url ?? "";

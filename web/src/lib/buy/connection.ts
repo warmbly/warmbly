@@ -34,6 +34,13 @@ export function parentOf(d: Pick<StoreDomain, "parent_domain" | "connection">): 
     return d.connection?.method === "subdomain" ? (d.parent_domain ?? null) : null;
 }
 
+/** A subdomain without its own last records check once its parent's DNS is with Warmbly: that check can predate the parent's move. */
+export function followParent(d: StoreDomain, parent: StoreDomain | undefined): StoreDomain {
+    if (!parentOf(d) || !d.connection?.records_check || !parent) return d;
+    if (parent.source === "connected" && (parent.connection?.status !== "active" || recordsByHand(parent))) return d;
+    return { ...d, connection: { ...d.connection, records_check: null } };
+}
+
 /** Warmbly does not manage its DNS: a manual connection, or a subdomain under one (only those are checked). */
 export function recordsByHand(d: Pick<StoreDomain, "source" | "connection" | "parent_domain">): boolean {
     const c = d.connection;

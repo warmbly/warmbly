@@ -55,6 +55,7 @@ import type {
     StoreMailbox,
     StoreStatus,
 } from "@/lib/api/models/app/store/Store";
+import { followParent } from "@/lib/buy/connection";
 import { storeErrorMessage } from "@/lib/buy/errors";
 import { orderPollMs } from "@/lib/buy/track";
 import { useConnectionStatus } from "@/stores";
@@ -235,8 +236,12 @@ export const storeDomainsQuery = queryOptions({
     staleTime: 30_000,
 });
 
+function subdomainsFollowParents(list: List<StoreDomain>): List<StoreDomain> {
+    return { ...list, data: list.data.map((d) => followParent(d, list.data.find((p) => p.name === d.parent_domain))) };
+}
+
 export function useStoreDomains(enabled = true) {
-    return useQuery({ ...storeDomainsQuery, enabled });
+    return useQuery({ ...storeDomainsQuery, enabled, select: subdomainsFollowParents });
 }
 
 export const storeDomainQuery = (id: string) =>

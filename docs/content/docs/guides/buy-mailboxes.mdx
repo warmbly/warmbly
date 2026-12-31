@@ -125,7 +125,11 @@ The token is stored encrypted and never shown again. Warmbly uses it only to add
 
 ### Domains connected before with your own records
 
-Mailboxes need Warmbly to manage the domain's DNS, so there are no records to add yourself. That holds for every order, including one placed while a domain was still connected with records you added at your DNS provider. Such a domain, and any subdomain of it, says **Change nameservers** on its page, or **Connect Cloudflare** when its DNS is in Cloudflare:
+Mailboxes need Warmbly to manage the domain's DNS, so there are no records to add yourself. That holds for every order, including one placed while a domain was still connected with records you added at your DNS provider. Such a domain, and any subdomain of it, shows what to do on its page.
+
+When its DNS is in Cloudflare, choose **Connect Cloudflare** and [connect the account](#connecting-cloudflare). Warmbly adds the records there, and the nameservers stay as they are.
+
+For any other domain:
 
 1. Open the domain, or a subdomain of it, and choose **Change nameservers**. The records it serves today are copied over.
 2. Under **DNS records**, check that the ones for your website and current mail are there, and add any that are missing.
