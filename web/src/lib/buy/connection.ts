@@ -18,9 +18,9 @@ export function looksLikeDomain(d: string): boolean {
     return /^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/.test(d);
 }
 
-/** Mailboxes can be bought for it: purchased and active, or connected, active and with nothing in the way. */
+/** Mailboxes can be bought for it: purchased and active, or connected, active, with DNS Warmbly writes and nothing in the way. */
 export function readyForMailboxes(d: StoreDomain): boolean {
-    if (d.source === "connected") return d.connection?.status === "active" && (d.dns_conflicts ?? []).length === 0;
+    if (d.source === "connected") return d.connection?.status === "active" && !recordsByHand(d) && (d.dns_conflicts ?? []).length === 0;
     return d.status === "active";
 }
 

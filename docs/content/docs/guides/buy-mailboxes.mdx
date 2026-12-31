@@ -125,19 +125,20 @@ The token is stored encrypted and never shown again. Warmbly uses it only to add
 
 ### Records added by hand
 
-Adding the records yourself at another DNS provider is no longer offered for new domains: mailboxes waited on records typed in by hand, sometimes for days. A domain connected that way before keeps working as described here, and can move to Cloudflare or Warmbly's nameservers from its page. If its instructions expired, select **Start again** first.
+Adding the records yourself at another DNS provider is no longer offered for new domains: mailboxes waited on records typed in by hand, sometimes for days. A domain connected that way before keeps its mailboxes working as described here, but neither it nor a subdomain of it takes new mailboxes until Warmbly manages its DNS. Move it to Cloudflare or to Warmbly's nameservers from its page, then order. If its instructions expired, select **Start again** first.
 
 When you add the records yourself, the domain's page lists each one with **Found** or **Not found yet**, names your DNS provider and links to its guide for adding a record. If records are still missing a while after you connected the domain, members with **Manage mailboxes** get an email listing exactly which ones to add, with a reminder after a day and again after three days, and another email once they are all in place.
 
 A domain whose DNS is in Cloudflare is not connected this way: Warmbly adds its records through your Cloudflare account instead. One added by hand before that, or whose DNS moved to Cloudflare later, shows **Connect Cloudflare** first on its page, and its emails ask you to connect the account rather than listing records. The records stay on the page under **Add the records by hand instead**.
 
-You can change your mind without starting over. When the domain's DNS is in Cloudflare, **Connect Cloudflare** on the domain lets Warmbly add the records for you. Otherwise, **Change nameservers instead** moves the domain to Warmbly's nameservers, with today's records copied over.
+You can change your mind without starting over. When the domain's DNS is in Cloudflare, **Connect Cloudflare** on the domain lets Warmbly add the records for you. Otherwise, **Change nameservers** moves the domain to Warmbly's nameservers, with today's records copied over.
 
 The instructions last 48 hours. If the change has not shown up by then, the connection times out, you get a notification, and **Start again** on the domain gives you a fresh set of nameservers or a fresh ownership record. Anything you already changed for the old set has to be changed again.
 
-Once the domain is connected, add it to your order and set its mailboxes as you would for a new domain. Mailboxes can be bought on it when both of these are true:
+Once the domain is connected, add it to your order and set its mailboxes as you would for a new domain. Mailboxes can be bought on it when all of these are true:
 
 - **It is connected.** A domain still waiting for its nameservers or records is not ready yet.
+- **Warmbly manages its DNS.** That is every domain connected by nameservers or through Cloudflare. One whose [records are added by hand](#records-added-by-hand) has to switch first.
 - **Nothing on it clashes with mail.** A record that conflicts with the mail records the domain needs, such as another provider's MX record, is listed on the domain as in the way. Delete it there when Warmbly holds the domain's DNS; otherwise remove it at your DNS provider. Mailboxes cannot be ordered until every one is gone.
 
 Some mail setups need the mail provider to hold the domain's DNS. When that applies, the summary says so: after the order, set the new nameservers shown on the domain at your registrar.
@@ -159,12 +160,12 @@ A subdomain such as `sales.acme.com` can take mailboxes of its own, so its outre
 - **Nothing to register.** A subdomain costs nothing beyond its mailboxes, and it has no renewal, website forward or transfer of its own.
 - **Its own account.** It gets its own Google Workspace or Microsoft 365 account, separate from any mailboxes on the domain above it. Each subdomain uses one mail provider, chosen on its card.
 - **One level down.** `sales.acme.com` works; `a.sales.acme.com` does not. `www` and `autodiscover` are kept for the website and mail setup.
-- **Under a domain in the order or in your workspace.** The domain above it can be one you are buying in the same order, one you bought here, or one you connected that is active. Removing a domain you are buying from the order removes its subdomains too.
+- **Under a domain in the order or in your workspace.** The domain above it can be one you are buying in the same order, one you bought here, or one you connected that is active and whose DNS Warmbly manages. Removing a domain you are buying from the order removes its subdomains too.
 
 Its records live in the DNS of the domain above it, under the subdomain's name, next to that domain's own records:
 
 - When Warmbly holds that DNS (a domain bought here or connected by nameservers) or writes it through your Cloudflare account, Warmbly adds and keeps the subdomain's records itself.
-- When you add that domain's records by hand, you add the subdomain's too. Its page lists them as named in the DNS of the domain above it (`sales`, `_dmarc.sales`), and Warmbly checks them and emails you what is still missing, as for [records added by hand](#records-added-by-hand).
+- When you add that domain's records by hand, no new subdomain can be ordered under it. For one you already have, you add its records too: its page lists them as named in the DNS of the domain above it (`sales`, `_dmarc.sales`), and Warmbly checks them and emails you what is still missing, as for [records added by hand](#records-added-by-hand).
 
 A record on the domain above it that would clash with the subdomain's mail is refused, and one already there is listed on the subdomain as in the way. A domain whose mail provider hosts its DNS cannot take subdomains. To remove a subdomain, cancel its mailboxes, then choose **Remove domain** on its page. The domain above it cannot be removed while it has subdomains.
 
