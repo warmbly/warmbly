@@ -11,7 +11,7 @@ import { useSearchParams } from "@/hooks/useSearchParams";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import { useConnectStoreDomain, useStoreDomain, useStoreDomainLookup, useStoreDomains } from "@/lib/api/hooks/app/store/useStore";
 import type { ConnectMethod, DomainLookup, StoreDomain } from "@/lib/api/models/app/store/Store";
-import { cloudflareReturnPath, looksLikeDomain, normalizeDomainInput, OWN_DOMAIN_PARAM, readyForMailboxes, recordsByHand } from "@/lib/buy/connection";
+import { cloudflareReturnPath, followParent, looksLikeDomain, normalizeDomainInput, OWN_DOMAIN_PARAM, readyForMailboxes, recordsByHand } from "@/lib/buy/connection";
 import { connectErrorMessage, isPlanRequired, unavailableReason } from "@/lib/buy/errors";
 import { HOVER_LIFT, PRESS_SPRING } from "@/lib/buy/motion";
 import { cn } from "@/lib/utils";
@@ -352,7 +352,9 @@ function GuideView({
     onBack: () => void;
 }) {
     const detail = useStoreDomain(id);
-    const d = detail.data ?? seed;
+    const list = useStoreDomains();
+    const own = detail.data ?? seed;
+    const d = own && followParent(own, list.data?.data.find((p) => p.name === own.parent_domain));
     if (!d) {
         return (
             <div className="py-10 flex justify-center text-slate-300" aria-busy="true">
