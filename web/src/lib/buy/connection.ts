@@ -1,5 +1,5 @@
 // A domain the customer already owns, connected to Warmbly: what to show while its DNS moves over.
-import type { DnsRecord, StoreDomain } from "@/lib/api/models/app/store/Store";
+import type { StoreDomain } from "@/lib/api/models/app/store/Store";
 import type { OwnedDomain } from "./cart";
 
 /** What a typed domain is sent as: lowercase, no scheme, path or leading www. */
@@ -34,24 +34,17 @@ export function parentOf(d: Pick<StoreDomain, "parent_domain" | "connection">): 
     return d.connection?.method === "subdomain" ? (d.parent_domain ?? null) : null;
 }
 
-/** Its records are typed in by hand at a DNS provider: a manual connection, or a subdomain under one (only those are checked). */
+/** A subdomain without its own last records check once its parent's DNS is with Warmbly: that check can predate the parent's move. */
+export function followParent(d: StoreDomain, parent: StoreDomain | undefined): StoreDomain {
+    if (!parentOf(d) || !d.connection?.records_check || !parent) return d;
+    if (parent.source === "connected" && (parent.connection?.status !== "active" || recordsByHand(parent))) return d;
+    return { ...d, connection: { ...d.connection, records_check: null } };
+}
+
+/** Warmbly does not manage its DNS: a manual connection, or a subdomain under one (only those are checked). */
 export function recordsByHand(d: Pick<StoreDomain, "source" | "connection" | "parent_domain">): boolean {
     const c = d.connection;
     return d.source === "connected" && (c?.method === "manual" || (c?.method === "subdomain" && !!c.records_check));
-}
-
-/** A record name as the zone it is typed into has it: a subdomain's records sit under its label in its parent's zone. */
-export function zoneRecordName(name: string, d: Pick<StoreDomain, "name" | "parent_domain" | "connection">): string {
-    const parent = parentOf(d);
-    if (!parent || !d.name.endsWith(`.${parent}`)) return name;
-    const label = d.name.slice(0, -parent.length - 1);
-    return !name || name === "@" ? label : `${name}.${label}`;
-}
-
-/** Records to add at the DNS provider, the ownership record first. */
-export function manualRecords(dns: DnsRecord[] | undefined): DnsRecord[] {
-    const rank = (r: DnsRecord) => (r.purpose === "ownership" ? 0 : r.purpose === "verification" ? 1 : 2);
-    return [...(dns ?? [])].sort((a, b) => rank(a) - rank(b));
 }
 
 /** "47 h 12 min left", "12 min left", or null once it has passed or when there is no deadline. */
@@ -64,12 +57,6 @@ export function timeLeft(expiresAt: Date | string | null | undefined, now = Date
     const h = Math.floor(mins / 60);
     const m = mins % 60;
     return h > 0 ? `${h} h ${m} min left` : `${m} min left`;
-}
-
-/** The host a record name stands for, so it can be pasted into a provider that wants the full name. */
-export function fullRecordName(name: string, domain: string): string {
-    if (!name || name === "@") return domain;
-    return name.endsWith(`.${domain}`) || name === domain ? name : `${name}.${domain}`;
 }
 
 /** Where the buy flow's own-domain panel reopens, with the domain filled in, after Cloudflare's sign-in. */

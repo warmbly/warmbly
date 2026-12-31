@@ -111,7 +111,7 @@ On **Buy new mailboxes**, open **Use a domain I already own** under the search a
 | **Connect Cloudflare** (recommended when the DNS is in Cloudflare) | Connect the Cloudflare account that holds the domain, by signing in with Cloudflare or with an API token | Adds every record the domain needs in your Cloudflare zone and keeps them up to date, including those for mailboxes you add later. The domain is connected at once and nothing else in the zone changes |
 | **Change nameservers** (recommended otherwise) | At your registrar, replace the domain's nameservers with the two Warmbly shows, and turn DNSSEC off if it is on, or the change does not take | Copies the records the domain serves today, so your website and other services keep working, then keeps every mail record right from then on |
 
-The domain's page shows where the connection stands and updates live: waiting for the nameservers or records, connected, or moved away. Warmbly checks on its own, often at first, and **Check now** checks straight away. Members with **Manage mailboxes** get a notification when the domain connects.
+The domain's page shows where the connection stands and updates live: waiting for the nameservers, connected, or moved away. Warmbly checks on its own, often at first, and **Check now** checks straight away. Members with **Manage mailboxes** get a notification when the domain connects.
 
 ### Connecting Cloudflare
 
@@ -123,22 +123,28 @@ The domain's page shows where the connection stands and updates live: waiting fo
 
 The token is stored encrypted and never shown again. Warmbly uses it only to add and update the domain's records. A connected Cloudflare account appears for every domain you connect afterwards, so you only do this once.
 
-### Records added by hand
+### Domains connected before with your own records
 
-Adding the records yourself at another DNS provider is no longer offered for new domains: mailboxes waited on records typed in by hand, sometimes for days. A domain connected that way before keeps its mailboxes working as described here, but neither it nor a subdomain of it takes new mailboxes until Warmbly manages its DNS. Move it to Cloudflare or to Warmbly's nameservers from its page, then order. If its instructions expired, select **Start again** first.
+Mailboxes need Warmbly to manage the domain's DNS, so there are no records to add yourself. That holds for every order, including one placed while a domain was still connected with records you added at your DNS provider. Such a domain, and any subdomain of it, shows what to do on its page.
 
-When you add the records yourself, the domain's page lists each one with **Found** or **Not found yet**, names your DNS provider and links to its guide for adding a record. If records are still missing a while after you connected the domain, members with **Manage mailboxes** get an email listing exactly which ones to add, with a reminder after a day and again after three days, and another email once they are all in place.
+When its DNS is in Cloudflare, choose **Connect Cloudflare** and [connect the account](#connecting-cloudflare). Warmbly adds the records there, and the nameservers stay as they are.
 
-A domain whose DNS is in Cloudflare is not connected this way: Warmbly adds its records through your Cloudflare account instead. One added by hand before that, or whose DNS moved to Cloudflare later, shows **Connect Cloudflare** first on its page, and its emails ask you to connect the account rather than listing records. The records stay on the page under **Add the records by hand instead**.
+For any other domain:
 
-You can change your mind without starting over. When the domain's DNS is in Cloudflare, **Connect Cloudflare** on the domain lets Warmbly add the records for you. Otherwise, **Change nameservers** moves the domain to Warmbly's nameservers, with today's records copied over.
+1. Open the domain, or a subdomain of it, and choose **Change nameservers**. The records it serves today are copied over.
+2. Under **DNS records**, check that the ones for your website and current mail are there, and add any that are missing.
+3. At your registrar, replace the domain's nameservers with the two shown.
 
-The instructions last 48 hours. If the change has not shown up by then, the connection times out, you get a notification, and **Start again** on the domain gives you a fresh set of nameservers or a fresh ownership record. Anything you already changed for the old set has to be changed again.
+A waiting order carries on by itself once the change is live. Until then, members with **Manage mailboxes** get an email asking for the change, with reminders. Records you already added keep working where they are.
+
+### Once you have started
+
+The instructions last 48 hours. If the change has not shown up by then, the connection times out, you get a notification, and **Start again** on the domain gives you a fresh set of nameservers. Anything you already changed for the old set has to be changed again.
 
 Once the domain is connected, add it to your order and set its mailboxes as you would for a new domain. Mailboxes can be bought on it when all of these are true:
 
-- **It is connected.** A domain still waiting for its nameservers or records is not ready yet.
-- **Warmbly manages its DNS.** That is every domain connected by nameservers or through Cloudflare. One whose [records are added by hand](#records-added-by-hand) has to switch first.
+- **It is connected.** A domain still waiting for its nameservers is not ready yet.
+- **Warmbly manages its DNS.** That is every domain connected by nameservers or through Cloudflare. One [connected before with your own records](#domains-connected-before-with-your-own-records) has to switch first.
 - **Nothing on it clashes with mail.** A record that conflicts with the mail records the domain needs, such as another provider's MX record, is listed on the domain as in the way. Delete it there when Warmbly holds the domain's DNS; otherwise remove it at your DNS provider. Mailboxes cannot be ordered until every one is gone.
 
 Some mail setups need the mail provider to hold the domain's DNS. When that applies, the summary says so: after the order, set the new nameservers shown on the domain at your registrar.
@@ -165,7 +171,7 @@ A subdomain such as `sales.acme.com` can take mailboxes of its own, so its outre
 Its records live in the DNS of the domain above it, under the subdomain's name, next to that domain's own records:
 
 - When Warmbly holds that DNS (a domain bought here or connected by nameservers) or writes it through your Cloudflare account, Warmbly adds and keeps the subdomain's records itself.
-- When you add that domain's records by hand, no new subdomain can be ordered under it. For one you already have, you add its records too: its page lists them as named in the DNS of the domain above it (`sales`, `_dmarc.sales`), and Warmbly checks them and emails you what is still missing, as for [records added by hand](#records-added-by-hand).
+- When Warmbly does not manage that DNS, the subdomain's mailboxes wait until it does. The subdomain's page shows the change to make on the domain above it, as for [domains connected before with your own records](#domains-connected-before-with-your-own-records).
 
 A record on the domain above it that would clash with the subdomain's mail is refused, and one already there is listed on the subdomain as in the way. A domain whose mail provider hosts its DNS cannot take subdomains. To remove a subdomain, cancel its mailboxes, then choose **Remove domain** on its page. The domain above it cannot be removed while it has subdomains.
 

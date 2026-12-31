@@ -2,18 +2,20 @@
 // registrar or DNS provider, and anything in the way of mail. Used in the buy flow and the domain drawer.
 import React from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { AlertTriangleIcon, CheckCircle2Icon, CheckIcon, ClockIcon, ExternalLinkIcon, Loader2Icon, RefreshCwIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
+import { AlertTriangleIcon, CheckCircle2Icon, ClockIcon, Loader2Icon, RefreshCwIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { useConfirm } from "@/hooks/context/confirm";
 import {
     useChangeStoreDomainConnection,
     useCheckStoreDomainConnection,
     useDeleteDnsRecord,
-    useDnsRecordStatus,
     useRegenerateStoreDomainConnection,
+    useStoreDomain,
+    useStoreDomainLookup,
+    useStoreDomains,
 } from "@/lib/api/hooks/app/store/useStore";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import type { DnsConflict, StoreDomain } from "@/lib/api/models/app/store/Store";
-import { cloudflareReturnPath, fullRecordName, manualRecords, parentOf, timeLeft, zoneRecordName } from "@/lib/buy/connection";
+import { cloudflareReturnPath, followParent, parentOf, recordsByHand, timeLeft } from "@/lib/buy/connection";
 import { connectErrorMessage } from "@/lib/buy/errors";
 import { cn } from "@/lib/utils";
 import CloudflareConnect from "./CloudflareConnect";
@@ -48,57 +50,73 @@ const TONES: Record<Tone, string> = {
     red: "bg-red-50 border-red-100 text-red-800",
 };
 
-/** Records added by hand that public DNS does not show yet, from the last check. */
-function missingRecords(d: StoreDomain): number {
-    const m = d.connection?.method;
-    const rc = m === "manual" || m === "subdomain" ? d.connection?.records_check : null;
-    return rc?.status === "missing" ? rc.missing : 0;
-}
-
 function headline(d: StoreDomain): { text: string; tone: Tone } {
     const c = d.connection;
     const ns = c?.method === "nameservers";
+    // Warmbly does not manage this DNS, so the way forward is the same whatever the last check found.
+    if (c?.method === "manual") {
+        return { text: c.dns_provider?.connect === "cloudflare" ? "Connect Cloudflare to finish" : "Change nameservers to finish", tone: "amber" };
+    }
     switch (c?.status) {
         case "active": {
             if ((d.dns_conflicts ?? []).length > 0) return { text: "Connected, with records in the way of mail", tone: "amber" };
-            const missing = missingRecords(d);
-            if (missing > 0 && c.method === "manual" && c.dns_provider?.connect === "cloudflare") return { text: "Connect Cloudflare to finish", tone: "amber" };
-            if (missing > 0) return { text: `Connected, ${missing} ${missing === 1 ? "record" : "records"} still to add`, tone: "amber" };
             if (c.method === "subdomain") return { text: `Subdomain of ${parentOf(d) ?? "its domain"}`, tone: "emerald" };
             return { text: c.method === "cloudflare" ? "Connected through Cloudflare" : "Connected", tone: "emerald" };
         }
         case "moved":
-            return { text: ns ? "The nameservers moved away from Warmbly" : "Records Warmbly needs went missing", tone: "red" };
+            return { text: ns ? "The nameservers moved away from Warmbly" : "The DNS moved away from Warmbly", tone: "red" };
         case "expired":
             return { text: "These instructions expired", tone: "amber" };
         default:
-            return { text: ns ? "Waiting for the new nameservers" : "Waiting for the records", tone: "sky" };
+            return { text: ns ? "Waiting for the new nameservers" : "Waiting for DNS", tone: "sky" };
     }
 }
 
-export default function ConnectionGuide({ domain: d, canEdit, connectCloudflare }: { domain: StoreDomain; canEdit: boolean; connectCloudflare?: boolean }) {
+/**
+ * Where a connected domain stands. A subdomain whose parent's DNS is not with Warmbly yet shows the parent's
+ * guide, because that is the domain to change.
+ */
+export default function ConnectionGuide(props: { domain: StoreDomain; canEdit: boolean; connectCloudflare?: boolean }) {
+    const d = props.domain;
+    const parentName = parentOf(d);
+    const list = useStoreDomains(!!parentName);
+    const row = parentName ? list.data?.data.find((x) => x.name === parentName) : undefined;
+    // A long list can leave the parent out; the lookup still names it.
+    const lookup = useStoreDomainLookup(parentName && list.isSuccess && !row ? parentName : "");
+    const detail = useStoreDomain(row?.id ?? lookup.data?.existing_id ?? null);
+    const parent = detail.data ?? row;
+    if (!parent?.connection || (parent.connection.status === "active" && !recordsByHand(parent))) return <Guide {...props} domain={followParent(d, parent)} />;
+    const conflicts = d.dns_conflicts ?? [];
+    return (
+        <div className="space-y-3">
+            <p className="text-[12px] text-slate-600 leading-relaxed">
+                {d.name} uses the DNS of {parent.name}. Its mailboxes are set up once Warmbly manages {parent.name}.
+            </p>
+            <Guide domain={parent} canEdit={props.canEdit} connectCloudflare={props.connectCloudflare} />
+            {conflicts.length > 0 && <Conflicts d={d} conflicts={conflicts} canEdit={props.canEdit} />}
+        </div>
+    );
+}
+
+function Guide({ domain: d, canEdit, connectCloudflare }: { domain: StoreDomain; canEdit: boolean; connectCloudflare?: boolean }) {
     const reduced = useReducedMotion();
     const now = useNow();
     const check = useCheckStoreDomainConnection();
     const regenerate = useRegenerateStoreDomainConnection();
-    const [byHand, setByHand] = React.useState(false);
     const c = d.connection;
     if (!c) return null;
     const head = headline(d);
-    const left = c.status === "pending" ? timeLeft(c.expires_at, now) : null;
+    const left = c.status === "pending" && c.method !== "manual" ? timeLeft(c.expires_at, now) : null;
     const checked = ago(c.checked_at, now);
     const parent = parentOf(d);
-    const byHandRecords = c.method === "manual" || (c.method === "subdomain" && !!c.records_check);
-    const showSteps = c.status === "pending" || c.status === "moved" || (byHandRecords && missingRecords(d) > 0);
+    const byHand = recordsByHand(d);
+    const showSteps = c.method === "nameservers" && (c.status === "pending" || c.status === "moved");
     const conflicts = d.dns_conflicts ?? [];
-    // A hand-added domain whose DNS is in Cloudflare: connecting the account comes first, the records only on request.
-    const cloudflareFirst = canEdit && c.method === "manual" && c.status !== "expired" && c.dns_provider?.connect === "cloudflare";
-    const manualSteps = showSteps && byHandRecords && (!cloudflareFirst || byHand);
 
     return (
         <div className="space-y-3">
             <div className={cn("rounded-md border px-3 py-2 flex flex-wrap items-center gap-x-2.5 gap-y-1", TONES[head.tone])} role="status" aria-live="polite">
-                <StatusIcon status={c.status} tone={head.tone} />
+                <StatusIcon status={c.method === "manual" ? "moved" : c.status} tone={head.tone} />
                 <span className="text-[12.5px] font-medium">{head.text}</span>
                 <span className="ml-auto flex items-center gap-2 text-[11px] opacity-80">
                     {left && (
@@ -110,7 +128,7 @@ export default function ConnectionGuide({ domain: d, canEdit, connectCloudflare 
                 </span>
             </div>
 
-            {cloudflareFirst && <SwitchMethod d={d} openCloudflare />}
+            {canEdit && c.method === "manual" && <SwitchMethod d={d} openCloudflare={!!connectCloudflare} />}
 
             <AnimatePresence initial={false} mode="wait">
                 <motion.div
@@ -121,51 +139,34 @@ export default function ConnectionGuide({ domain: d, canEdit, connectCloudflare 
                     transition={{ duration: 0.18 }}
                     className="space-y-3"
                 >
-                    {c.status === "expired" && (
+                    {c.status === "expired" && !byHand && (
                         <p className="text-[12px] text-slate-600 leading-relaxed">
                             The change did not show up within 48 hours, so these instructions lapsed. Start again for a fresh set; anything you already changed
                             can stay as it is until then.
                         </p>
                     )}
-                    {c.status === "active" && conflicts.length === 0 && !showSteps && (
+                    {c.status === "active" && conflicts.length === 0 && !byHand && (
                         <p className="text-[12px] text-slate-600 leading-relaxed">
                             {c.method === "subdomain"
-                                ? c.records_check
-                                    ? `${d.name} is a subdomain of ${parent}, with its own mailboxes. Keep its records in place in the DNS of ${parent}.`
-                                    : `${d.name} is a subdomain of ${parent}, with its own mailboxes. Warmbly keeps its records in the DNS of ${parent}.`
+                                ? `${d.name} is a subdomain of ${parent}, with its own mailboxes. Warmbly keeps its records in the DNS of ${parent}.`
                                 : c.method === "nameservers"
                                 ? `${d.name} runs on Warmbly's DNS now. Keep these nameservers in place at your registrar.`
-                                : c.method === "cloudflare"
-                                  ? `Warmbly adds and updates the records for ${d.name} in your Cloudflare account, including those new mailboxes need. Keep the account connected.`
-                                  : `${d.name} is connected. Keep the records in place at your DNS provider.`}
+                                : `Warmbly adds and updates the records for ${d.name} in your Cloudflare account, including those new mailboxes need. Keep the account connected.`}
                         </p>
                     )}
-                    {showSteps && c.method === "nameservers" && <NameserverSteps d={d} moved={c.status === "moved"} />}
-                    {manualSteps && <ManualSteps d={d} moved={c.status === "moved"} />}
+                    {showSteps && <NameserverSteps d={d} moved={c.status === "moved"} />}
                 </motion.div>
             </AnimatePresence>
 
-            {cloudflareFirst && showSteps && (
-                <button
-                    type="button"
-                    onClick={() => setByHand((v) => !v)}
-                    className="text-[11.5px] text-slate-500 hover:text-slate-900 transition-colors"
-                    aria-expanded={byHand}
-                >
-                    {byHand ? "Hide the records" : "Add the records by hand instead"}
-                </button>
-            )}
-            {canEdit && c.method === "manual" && c.status !== "expired" && !cloudflareFirst && <SwitchMethod d={d} openCloudflare={!!connectCloudflare} />}
-
-            {c.method === "subdomain" && !!c.records_check && (
-                <p className="text-[11.5px] text-slate-500 leading-relaxed">
-                    New mailboxes need Warmbly to manage the DNS of {parent}. Open {parent} under your domains to change its nameservers or connect Cloudflare.
+            {c.method === "subdomain" && byHand && (
+                <p className="text-[12px] text-slate-600 leading-relaxed">
+                    Mailboxes on {d.name} need Warmbly to manage the DNS of {parent}. Open {parent} under your domains to change its nameservers.
                 </p>
             )}
 
             {conflicts.length > 0 && <Conflicts d={d} conflicts={conflicts} canEdit={canEdit} />}
 
-            {canEdit && (c.method !== "subdomain" || !!c.records_check) && (
+            {canEdit && c.method !== "subdomain" && !byHand && (
                 <div className="flex flex-wrap items-center gap-2">
                     {c.status === "expired" ? (
                         <PressButton disabled={regenerate.isPending} onClick={() => regenerate.mutate(d.id)}>
@@ -209,7 +210,13 @@ function NameserverSteps({ d, moved }: { d: StoreDomain; moved: boolean }) {
     const current = d.connection?.current_nameservers ?? [];
     return (
         <ol className="space-y-3">
-            <Step n={1}>
+            {!moved && (
+                <Step n={1}>
+                    The records {d.name} serves today are copied over. Under DNS records on its page, check that the ones for your website and current mail are
+                    there, and add any that are missing.
+                </Step>
+            )}
+            <Step n={moved ? 1 : 2}>
                 {moved
                     ? `Set the nameservers for ${d.name} back to these two at its registrar.`
                     : `Sign in where you registered ${d.name} and replace its nameservers with these two.`}
@@ -228,90 +235,17 @@ function NameserverSteps({ d, moved }: { d: StoreDomain; moved: boolean }) {
                     </p>
                 )}
             </Step>
-            <Step n={2}>Turn DNSSEC off for {d.name} at the registrar if it is on, or the change does not take.</Step>
+            <Step n={moved ? 2 : 3}>Turn DNSSEC off for {d.name} at the registrar if it is on, or the change does not take.</Step>
             {!moved && (
-                <Step n={3}>
-                    That is all. The records {d.name} serves today are copied over, so your website and current mail keep working. Most registrars apply the
-                    change within an hour; it can take longer.
+                <Step n={4}>
+                    That is all. Most registrars apply the change within an hour; it can take longer.
                 </Step>
             )}
         </ol>
     );
 }
 
-function ManualSteps({ d, moved }: { d: StoreDomain; moved: boolean }) {
-    const records = manualRecords(d.dns);
-    const checked = useDnsRecordStatus(d.id, records.length > 0);
-    const state = new Map((checked.data?.records ?? []).map((r) => [r.id, r.status]));
-    const p = d.connection?.dns_provider;
-    const parent = parentOf(d);
-    const where = p ? p.name : `the DNS provider for ${parent ?? d.name}`;
-    return (
-        <div className="space-y-2">
-            <p className="text-[12px] text-slate-700 leading-relaxed">
-                {moved
-                    ? `Add these records back at ${where}.`
-                    : `Add these records at ${where}, starting with the ownership record. Leave the records you have now as they are, unless one is listed as in the way below.`}
-                {p?.help_url && (
-                    <>
-                        {" "}
-                        <a href={p.help_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-sky-700 hover:underline">
-                            {p.name}'s guide <ExternalLinkIcon className="w-3 h-3" />
-                        </a>
-                    </>
-                )}
-            </p>
-            {records.length === 0 ? (
-                <div className="space-y-1.5" aria-busy="true">
-                    {Array.from({ length: 3 }).map((_, i) => (
-                        <div key={i} className="h-9 rounded skeleton-shimmer" />
-                    ))}
-                </div>
-            ) : (
-                <ul className="rounded-md border border-slate-200 divide-y divide-slate-100 bg-white">
-                    {records.map((r) => (
-                        <li key={r.id} className={cn("px-2.5 py-2 space-y-1", r.purpose === "ownership" && "bg-sky-50/40")}>
-                            <div className="flex items-center gap-2 min-w-0">
-                                <span className="w-12 shrink-0 font-mono text-[10.5px] text-slate-500">{r.type}</span>
-                                <code className="flex-1 min-w-0 font-mono text-[11.5px] text-slate-900 truncate" title={fullRecordName(r.name, d.name)}>
-                                    {zoneRecordName(r.name, d)}
-                                </code>
-                                {state.get(r.id) === "ok" ? (
-                                    <span className="shrink-0 h-[18px] px-1.5 rounded-full bg-emerald-50 border border-emerald-100 text-emerald-700 text-[10px] font-medium inline-flex items-center gap-0.5">
-                                        <CheckIcon className="w-2.5 h-2.5" strokeWidth={3} /> Found
-                                    </span>
-                                ) : state.get(r.id) === "missing" ? (
-                                    <span className="shrink-0 h-[18px] px-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-medium inline-flex items-center">
-                                        Not found yet
-                                    </span>
-                                ) : (
-                                    r.purpose === "ownership" && (
-                                        <span className="shrink-0 h-[18px] px-1.5 rounded-full bg-sky-50 border border-sky-100 text-sky-700 text-[10px] font-medium inline-flex items-center">
-                                            First
-                                        </span>
-                                    )
-                                )}
-                                <CopyButton value={zoneRecordName(r.name, d)} label={`${r.type} name`} />
-                            </div>
-                            <div className="flex items-center gap-2 min-w-0 pl-14">
-                                <code className="flex-1 min-w-0 font-mono text-[11px] text-slate-600 break-all">
-                                    {r.priority !== null && r.priority !== undefined ? `${r.priority} ` : ""}
-                                    {r.content}
-                                </code>
-                                <CopyButton value={r.content} label={`${r.type} value`} />
-                            </div>
-                        </li>
-                    ))}
-                </ul>
-            )}
-            <p className="text-[11px] text-slate-400">
-                {parent ? `Names are within ${parent}. ` : ""}Some providers want the full name, like {fullRecordName("_dmarc", d.name)}. TTL can stay at its default.
-            </p>
-        </div>
-    );
-}
-
-/** Records added by hand: let Warmbly write them in the workspace's Cloudflare account, or move to Warmbly's nameservers. */
+/** A domain whose DNS Warmbly does not manage: connect the Cloudflare account that holds it, or move to Warmbly's nameservers. */
 function SwitchMethod({ d, openCloudflare }: { d: StoreDomain; openCloudflare: boolean }) {
     const confirm = useConfirm();
     const change = useChangeStoreDomainConnection();
@@ -346,7 +280,7 @@ function SwitchMethod({ d, openCloudflare }: { d: StoreDomain; openCloudflare: b
                 <div>
                     <div className="text-[12.5px] font-medium text-slate-900">Let Warmbly manage these records in Cloudflare</div>
                     <p className="mt-0.5 text-[11.5px] text-slate-600 leading-relaxed">
-                        The DNS for {d.name} is in Cloudflare. New mailboxes need the account connected: Warmbly then writes every record there itself. Nothing
+                        The DNS for {d.name} is in Cloudflare. Its mailboxes need the account connected: Warmbly then writes every record there itself. Nothing
                         else in the zone changes.
                     </p>
                 </div>
@@ -390,12 +324,18 @@ function SwitchMethod({ d, openCloudflare }: { d: StoreDomain; openCloudflare: b
             { title: "Change nameservers", confirmLabel: "Use nameservers" },
         );
     return (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-slate-500">
-            <span>New mailboxes need Warmbly to manage this domain's DNS.</span>
-            <button type="button" onClick={toNameservers} disabled={change.isPending} className="text-sky-700 hover:underline disabled:opacity-60">
-                Change nameservers
-            </button>
-            {error && <span className="basis-full text-red-700">{error}</span>}
+        <div className="rounded-md border border-sky-100 bg-sky-50/40 p-3 space-y-2.5">
+            <div>
+                <div className="text-[12.5px] font-medium text-slate-900">Move {d.name} to Warmbly's nameservers</div>
+                <p className="mt-0.5 text-[11.5px] text-slate-600 leading-relaxed">
+                    Mailboxes need Warmbly to manage this domain's DNS. The records it serves today are copied over, and Warmbly adds every record mail needs. You
+                    only change two nameservers at your registrar.
+                </p>
+            </div>
+            <PressButton onClick={toNameservers} disabled={change.isPending}>
+                {change.isPending && <Loader2Icon className="w-3 h-3 animate-spin" />} Change nameservers
+            </PressButton>
+            {error && <p className="text-[11.5px] text-red-700">{error}</p>}
         </div>
     );
 }

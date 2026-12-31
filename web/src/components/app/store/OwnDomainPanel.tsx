@@ -11,7 +11,7 @@ import { useSearchParams } from "@/hooks/useSearchParams";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import { useConnectStoreDomain, useStoreDomain, useStoreDomainLookup, useStoreDomains } from "@/lib/api/hooks/app/store/useStore";
 import type { ConnectMethod, DomainLookup, StoreDomain } from "@/lib/api/models/app/store/Store";
-import { cloudflareReturnPath, looksLikeDomain, normalizeDomainInput, OWN_DOMAIN_PARAM, readyForMailboxes, recordsByHand } from "@/lib/buy/connection";
+import { cloudflareReturnPath, followParent, looksLikeDomain, normalizeDomainInput, OWN_DOMAIN_PARAM, readyForMailboxes, recordsByHand } from "@/lib/buy/connection";
 import { connectErrorMessage, isPlanRequired, unavailableReason } from "@/lib/buy/errors";
 import { HOVER_LIFT, PRESS_SPRING } from "@/lib/buy/motion";
 import { cn } from "@/lib/utils";
@@ -273,7 +273,7 @@ function DetectedHost({ lookup, onOpen }: { lookup: DomainLookup; onOpen: (id: s
 function rowState(d: StoreDomain): { text: string; tone: string } {
     if (d.source !== "connected") return { text: d.mailbox_count > 0 ? `Bought here · ${d.mailbox_count} ${d.mailbox_count === 1 ? "mailbox" : "mailboxes"}` : "Bought here", tone: "text-slate-500" };
     const c = d.connection?.status;
-    if (c === "active" && recordsByHand(d)) return { text: "Needs a DNS change before new mailboxes", tone: "text-amber-700" };
+    if (recordsByHand(d)) return { text: d.connection?.dns_provider?.connect === "cloudflare" ? "Connect Cloudflare" : "Change nameservers", tone: "text-amber-700" };
     if (c === "active") return (d.dns_conflicts ?? []).length > 0 ? { text: "Records in the way of mail", tone: "text-amber-700" } : { text: "Connected", tone: "text-emerald-700" };
     if (c === "expired") return { text: "Instructions expired", tone: "text-amber-700" };
     if (c === "moved") return { text: "DNS moved away", tone: "text-red-600" };
@@ -352,7 +352,9 @@ function GuideView({
     onBack: () => void;
 }) {
     const detail = useStoreDomain(id);
-    const d = detail.data ?? seed;
+    const list = useStoreDomains();
+    const own = detail.data ?? seed;
+    const d = own && followParent(own, list.data?.data.find((p) => p.name === own.parent_domain));
     if (!d) {
         return (
             <div className="py-10 flex justify-center text-slate-300" aria-busy="true">
