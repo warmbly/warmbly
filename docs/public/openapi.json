@@ -57944,7 +57944,7 @@
             }
           },
           "409": {
-            "description": "domain_not_ready or dns_record_conflict on a connected domain.",
+            "description": "domain_not_ready or dns_record_conflict on a connected domain, or connect_method_unavailable when its DNS records are added by hand.",
             "content": {
               "application/json": {
                 "schema": {

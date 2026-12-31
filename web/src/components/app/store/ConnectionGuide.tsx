@@ -157,6 +157,12 @@ export default function ConnectionGuide({ domain: d, canEdit, connectCloudflare 
             )}
             {canEdit && c.method === "manual" && c.status !== "expired" && !cloudflareFirst && <SwitchMethod d={d} openCloudflare={!!connectCloudflare} />}
 
+            {c.method === "subdomain" && !!c.records_check && (
+                <p className="text-[11.5px] text-slate-500 leading-relaxed">
+                    New mailboxes need Warmbly to manage the DNS of {parent}. Open {parent} under your domains to change its nameservers or connect Cloudflare.
+                </p>
+            )}
+
             {conflicts.length > 0 && <Conflicts d={d} conflicts={conflicts} canEdit={canEdit} />}
 
             {canEdit && (c.method !== "subdomain" || !!c.records_check) && (
@@ -338,9 +344,9 @@ function SwitchMethod({ d, openCloudflare }: { d: StoreDomain; openCloudflare: b
         return (
             <div ref={ref} className="rounded-md border border-sky-100 bg-sky-50/40 p-3 space-y-2.5">
                 <div>
-                    <div className="text-[12.5px] font-medium text-slate-900">Let Warmbly add these records in Cloudflare</div>
+                    <div className="text-[12.5px] font-medium text-slate-900">Let Warmbly manage these records in Cloudflare</div>
                     <p className="mt-0.5 text-[11.5px] text-slate-600 leading-relaxed">
-                        The DNS for {d.name} is in Cloudflare. Connect the account and Warmbly writes every record there, now and when you add mailboxes. Nothing
+                        The DNS for {d.name} is in Cloudflare. New mailboxes need the account connected: Warmbly then writes every record there itself. Nothing
                         else in the zone changes.
                     </p>
                 </div>
@@ -381,13 +387,13 @@ function SwitchMethod({ d, openCloudflare }: { d: StoreDomain; openCloudflare: b
             `Move ${d.name} to Warmbly's nameservers? The records it serves today are copied over, so the website and current mail keep working. You change two nameservers at the registrar, and Warmbly keeps every record right from then on.`,
             () => run("nameservers"),
             undefined,
-            { title: "Change nameservers instead", confirmLabel: "Use nameservers" },
+            { title: "Change nameservers", confirmLabel: "Use nameservers" },
         );
     return (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-slate-500">
-            <span>Rather not add records by hand?</span>
+            <span>New mailboxes need Warmbly to manage this domain's DNS.</span>
             <button type="button" onClick={toNameservers} disabled={change.isPending} className="text-sky-700 hover:underline disabled:opacity-60">
-                Change nameservers instead
+                Change nameservers
             </button>
             {error && <span className="basis-full text-red-700">{error}</span>}
         </div>
