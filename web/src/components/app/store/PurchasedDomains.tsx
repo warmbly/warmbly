@@ -33,7 +33,7 @@ import {
     useTransferOutStoreDomain,
 } from "@/lib/api/hooks/app/store/useStore";
 import type { StoreDomain, StoreStatus } from "@/lib/api/models/app/store/Store";
-import { parentOf } from "@/lib/buy/connection";
+import { parentOf, recordsByHand } from "@/lib/buy/connection";
 import { forwardingProblem, normalizeForwarding } from "@/lib/buy/addresses";
 import { fmtMicros, fmtYearly } from "@/lib/buy/money";
 import { storeErrorCode, storeErrorMessage } from "@/lib/buy/errors";
@@ -80,6 +80,7 @@ const fmtDay = (d: Date) => d.toLocaleDateString(undefined, { month: "short", da
 /** "Renews Nov 16, 2027" / "Expires in 12 days", with a tone for the row. */
 function expiryLine(d: StoreDomain): { text: string; tone: keyof typeof TONE } {
     if (d.source === "connected" && d.connection) {
+        if (recordsByHand(d)) return { text: d.connection.dns_provider?.connect === "cloudflare" ? "Connect Cloudflare" : "Change nameservers", tone: "amber" };
         const c = CONNECTION_LABEL[d.connection.status];
         if (d.connection.status === "active" && (d.dns_conflicts ?? []).length > 0) return { text: "Records in the way of mail", tone: "amber" };
         const parent = parentOf(d);
@@ -609,7 +610,7 @@ function DomainDrawer({
                         </p>
                     </section>
 
-                    {!paused && <DnsRecords domain={d} loading={detail.isPending} canEdit />}
+                    {!paused && !recordsByHand(d) && <DnsRecords domain={d} loading={detail.isPending} canEdit />}
 
                     {!paused && (
                     <section className="px-5 py-5 space-y-3">

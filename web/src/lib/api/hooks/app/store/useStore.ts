@@ -618,14 +618,3 @@ export function useDeleteDnsRecord() {
 export function useCheckDnsRecords() {
     return useMutation({ mutationFn: (domainId: string) => checkDnsRecords(domainId), gcTime: 0 });
 }
-
-/** Each record's state in public DNS, for records added by hand; checked again every minute while shown. */
-export function useDnsRecordStatus(domainId: string, enabled: boolean) {
-    return useQuery({
-        queryKey: [...STORE_KEY, "dns-status", domainId],
-        queryFn: () => checkDnsRecords(domainId),
-        enabled,
-        refetchInterval: 60_000,
-        retry: false,
-    });
-}

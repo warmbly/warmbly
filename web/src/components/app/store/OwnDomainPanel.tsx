@@ -273,7 +273,7 @@ function DetectedHost({ lookup, onOpen }: { lookup: DomainLookup; onOpen: (id: s
 function rowState(d: StoreDomain): { text: string; tone: string } {
     if (d.source !== "connected") return { text: d.mailbox_count > 0 ? `Bought here · ${d.mailbox_count} ${d.mailbox_count === 1 ? "mailbox" : "mailboxes"}` : "Bought here", tone: "text-slate-500" };
     const c = d.connection?.status;
-    if (c === "active" && recordsByHand(d)) return { text: "Needs a DNS change before new mailboxes", tone: "text-amber-700" };
+    if (recordsByHand(d)) return { text: d.connection?.dns_provider?.connect === "cloudflare" ? "Connect Cloudflare" : "Change nameservers", tone: "text-amber-700" };
     if (c === "active") return (d.dns_conflicts ?? []).length > 0 ? { text: "Records in the way of mail", tone: "text-amber-700" } : { text: "Connected", tone: "text-emerald-700" };
     if (c === "expired") return { text: "Instructions expired", tone: "text-amber-700" };
     if (c === "moved") return { text: "DNS moved away", tone: "text-red-600" };
