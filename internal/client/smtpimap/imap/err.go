@@ -64,6 +64,9 @@ func commandRejected(err error) bool {
 
 var retryAfterPattern = regexp.MustCompile(`(?i)retry after (\d{1,5}) ?s`)
 
+// retryAfterMax bounds a wait read from free text, so one odd reply never holds a mailbox's sync for longer.
+const retryAfterMax = time.Hour
+
 // withRetryAfter keeps the wait a server names when it refuses a command, such as "Rate limit exceeded; retry after 40s".
 func withRetryAfter(base *errx.MailError, text string) *errx.MailError {
 	match := retryAfterPattern.FindStringSubmatch(text)
@@ -72,7 +75,7 @@ func withRetryAfter(base *errx.MailError, text string) *errx.MailError {
 	}
 	seconds, _ := strconv.Atoi(match[1])
 	result := *base
-	result.RetryAfter = min(time.Duration(seconds)*time.Second, 24*time.Hour)
+	result.RetryAfter = min(time.Duration(seconds)*time.Second, retryAfterMax)
 	return &result
 }
 
