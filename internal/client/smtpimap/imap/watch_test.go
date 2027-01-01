@@ -55,8 +55,12 @@ func TestWatchInboxReportsNewMailWithinIdle(t *testing.T) {
 	}
 }
 
-func TestSyncSessionOptionsUnchangedWithoutWatcher(t *testing.T) {
-	if (&Client{}).options(nil) != nil {
-		t.Fatal("a sync session without TLS config must keep go-imap's default options")
+func TestSyncSessionOptionsWithoutWatcher(t *testing.T) {
+	opts := (&Client{}).options(nil)
+	if opts == nil || opts.WordDecoder == nil {
+		t.Fatal("every session must carry the legacy-charset word decoder")
+	}
+	if opts.UnilateralDataHandler != nil {
+		t.Fatal("a sync session without a watcher must not install the change handler")
 	}
 }
