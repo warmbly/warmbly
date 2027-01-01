@@ -233,11 +233,6 @@ export interface AdminMailboxSearch {
 export interface DailyEmailStat {
     date: string;
     total_sent: number;
-    total_delivered: number;
-    total_bounced: number;
-    total_opened: number;
-    total_clicked: number;
-    total_replied: number;
 }
 
 export interface HourlyEmailStat {
@@ -252,10 +247,9 @@ export interface UserGrowthStat {
 }
 
 export interface AnalyticsTrends {
-    users_growth_percent: number;
-    emails_growth_percent: number;
-    campaigns_growth_percent: number;
-    revenue_growth_percent: number;
+    users_growth_percent?: number;
+    emails_growth_percent?: number;
+    campaigns_growth_percent?: number;
 }
 
 // /admin/outreach — platform-mailer composer (send from noreply@warmbly.com

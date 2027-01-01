@@ -514,7 +514,7 @@ type AdminMailboxSearch struct {
 	SortDesc bool   `form:"sort_desc"`
 }
 
-// DailyEmailStats represents daily email statistics for graphs
+// DailyEmailStats is one UTC day of the instance's sending. Only TotalSent is measured; the other fields stay 0 for panels of earlier releases.
 type DailyEmailStats struct {
 	Date           time.Time `json:"date"`
 	TotalSent      int64     `json:"total_sent"`
@@ -538,12 +538,11 @@ type UserGrowthStats struct {
 	TotalUsers int64     `json:"total_users"`
 }
 
-// AnalyticsTrends represents trend data for analytics
+// AnalyticsTrends is the last 7 days against the 7 before. A figure is absent when the earlier period had nothing to compare with.
 type AnalyticsTrends struct {
-	UsersGrowthPercent     float64 `json:"users_growth_percent"`
-	EmailsGrowthPercent    float64 `json:"emails_growth_percent"`
-	CampaignsGrowthPercent float64 `json:"campaigns_growth_percent"`
-	RevenueGrowthPercent   float64 `json:"revenue_growth_percent"`
+	UsersGrowthPercent     *float64 `json:"users_growth_percent,omitempty"`
+	EmailsGrowthPercent    *float64 `json:"emails_growth_percent,omitempty"`
+	CampaignsGrowthPercent *float64 `json:"campaigns_growth_percent,omitempty"`
 }
 
 // AdminInfo represents an admin user for listing

@@ -49,7 +49,9 @@ The panel is dark by default. The account menu at the bottom of the sidebar (you
 
 ## Overview
 
-The landing page. Instance-wide counters and their trends, acquisition by channel, and a strip of open instance problems at the top, which is the same list as the Findings tab of [Setup and health](./instance-health.mdx).
+The landing page. Instance-wide counters, their growth over the last 7 days against the 7 before, sends per day and per hour, new accounts, acquisition by channel, and a strip of open instance problems at the top, which is the same list as the Findings tab of [Setup and health](./instance-health.mdx).
+
+**Email volume**, **Today by hour** and the **Emails sent** figures count the same thing: campaign and warmup emails the sending provider accepted, by UTC day and hour. Warmbly cannot observe delivery, so there is no delivered figure. A growth figure shows a dash while the earlier week had nothing to compare with.
 
 **Operational monitoring** adds recorded failure evidence, unverified recovery, safety restrictions, missing telemetry and measured backlogs. Positive Kafka lag or JetStream pending/ack-pending/redelivered counts stay visible separately, even when their backend condition is unknown. These are observations, not proof of an outage or provider delivery. Counts are per metric and can overlap; the attention count is a count of signals, not customers or failed messages.
 

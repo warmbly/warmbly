@@ -100,7 +100,7 @@ export default function OverviewPage() {
                         <Counters />
                     </Section>
 
-                    <Section title="Growth" description="Each metric against the previous period of the same length.">
+                    <Section title="Growth" description="The last 7 days against the 7 days before.">
                         <TrendCards />
                     </Section>
 
@@ -220,11 +220,10 @@ function TrendCards() {
     });
 
     return (
-        <StatGrid>
+        <StatGrid className="grid-cols-1 sm:grid-cols-3 md:grid-cols-3">
             <TrendStat icon={Users} label="Users" pct={data?.users_growth_percent} loading={isLoading} />
             <TrendStat icon={Mail} label="Emails sent" pct={data?.emails_growth_percent} loading={isLoading} />
             <TrendStat icon={Megaphone} label="Campaigns" pct={data?.campaigns_growth_percent} loading={isLoading} />
-            <TrendStat icon={BarChart3} label="Revenue" pct={data?.revenue_growth_percent} loading={isLoading} />
         </StatGrid>
     );
 }
@@ -252,7 +251,7 @@ function TrendStat({
             sub={
                 <span className="inline-flex items-center gap-1">
                     {Arrow && <Arrow className={cn("size-3", v > 0 ? TONE_TEXT.success : TONE_TEXT.danger)} />}
-                    vs. previous period
+                    {value == null && !loading ? "nothing to compare with yet" : "vs. previous period"}
                 </span>
             }
         />
@@ -331,32 +330,17 @@ function Column({ title, children }: { title: string; children: ReactNode }) {
     );
 }
 
-function ChartLegend({
-    items,
-}: {
-    items: { label: string; color: string; value?: string }[];
-}) {
-    return (
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            {items.map((it) => (
-                <div key={it.label} className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <span className={cn("size-2 rounded-[2px]", it.color)} />
-                    {it.label}
-                    {it.value !== undefined && (
-                        <span className="font-medium text-foreground tabular-nums">{it.value}</span>
-                    )}
-                </div>
-            ))}
-        </div>
-    );
-}
-
 function sum<T>(rows: T[], pick: (r: T) => number): number {
     return rows.reduce((acc, r) => acc + pick(r), 0);
 }
 
+// Days are UTC days, so they are labelled in UTC too.
 function shortDate(iso: string): string {
-    return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+}
+
+function fullDate(iso: string): string {
+    return new Date(iso).toLocaleDateString(undefined, { timeZone: "UTC" });
 }
 
 function DailyEmailChart({ days }: { days: number }) {
@@ -368,7 +352,20 @@ function DailyEmailChart({ days }: { days: number }) {
     const rows = data ?? [];
 
     return (
-        <Panel title="Email volume" description={`Last ${days} days`}>
+        <Panel
+            title="Email volume"
+            description={`Campaign and warmup sends, last ${days} days`}
+            actions={
+                rows.length > 0 && (
+                    <span className="text-xs text-muted-foreground">
+                        <span className="font-medium text-foreground tabular-nums">
+                            {formatNum(sum(rows, (r) => r.total_sent))}
+                        </span>{" "}
+                        sent
+                    </span>
+                )
+            }
+        >
             {isLoading ? (
                 <Skeleton className="h-56" />
             ) : rows.length === 0 ? (
@@ -389,55 +386,28 @@ function DailyBars({ rows }: { rows: DailyEmailStat[] }) {
     const max = niceCeil(Math.max(1, ...rows.map((r) => r.total_sent)));
     // Show about eight dates, always including the most recent one.
     const step = Math.max(1, Math.ceil(rows.length / 8));
-    const showLabel = (i: number) => (rows.length - 1 - i) % step === 0;
 
     return (
-        <>
-            <ChartLegend
-                items={[
-                    { label: "Sent", color: "bg-border-strong", value: formatNum(sum(rows, (r) => r.total_sent)) },
-                    { label: "Delivered", color: "bg-[var(--admin-accent)]", value: formatNum(sum(rows, (r) => r.total_delivered)) },
-                    { label: "Replied", color: TONE_DOT.success, value: formatNum(sum(rows, (r) => r.total_replied)) },
-                    { label: "Bounced", color: TONE_DOT.danger, value: formatNum(sum(rows, (r) => r.total_bounced)) },
-                ]}
-            />
-            <div className="mt-5">
-                <ChartFrame
-                    max={max}
-                    height="h-44"
-                    axis={rows.map((r, i) => (
-                        <AxisLabel key={r.date} show={showLabel(i)}>
-                            {shortDate(r.date)}
-                        </AxisLabel>
-                    ))}
-                >
-                    {rows.map((r) => (
-                        <DayBar key={r.date} stat={r} max={max} />
-                    ))}
-                </ChartFrame>
-            </div>
-        </>
-    );
-}
-
-function DayBar({ stat, max }: { stat: DailyEmailStat; max: number }) {
-    const other = Math.max(0, stat.total_delivered - stat.total_replied - stat.total_bounced);
-    const stacked = stat.total_bounced + stat.total_replied + other;
-    return (
-        <Column
-            title={`${new Date(stat.date).toLocaleDateString()}\nsent: ${stat.total_sent}\ndelivered: ${stat.total_delivered}\nbounced: ${stat.total_bounced}\nreplied: ${stat.total_replied}`}
+        <ChartFrame
+            max={max}
+            height="h-44"
+            axis={rows.map((r, i) => (
+                <AxisLabel key={r.date} show={(rows.length - 1 - i) % step === 0}>
+                    {shortDate(r.date)}
+                </AxisLabel>
+            ))}
         >
-            {stacked > 0 && (
-                <div
-                    className="relative flex min-h-[2px] w-full flex-col gap-px overflow-hidden rounded-t-[2px]"
-                    style={{ height: pct(stacked, max) }}
-                >
-                    {stat.total_bounced > 0 && <div className={TONE_DOT.danger} style={{ flexGrow: stat.total_bounced }} />}
-                    {stat.total_replied > 0 && <div className={TONE_DOT.success} style={{ flexGrow: stat.total_replied }} />}
-                    {other > 0 && <div className="bg-[var(--admin-accent)]" style={{ flexGrow: other }} />}
-                </div>
-            )}
-        </Column>
+            {rows.map((r) => (
+                <Column key={r.date} title={`${fullDate(r.date)}, ${formatNum(r.total_sent)} sent`}>
+                    {r.total_sent > 0 && (
+                        <div
+                            className="relative min-h-[2px] w-full rounded-t-[2px] bg-[var(--admin-accent)]"
+                            style={{ height: pct(r.total_sent, max) }}
+                        />
+                    )}
+                </Column>
+            ))}
+        </ChartFrame>
     );
 }
 
@@ -455,7 +425,7 @@ function HourlyChart() {
     return (
         <Panel
             title="Today by hour"
-            description="Sends per hour"
+            description="Sends per hour, UTC"
             actions={
                 rows.length > 0 && (
                     <span className="text-xs text-muted-foreground">
@@ -551,7 +521,7 @@ function UserGrowthChart({ days }: { days: number }) {
                         {rows.map((r) => (
                             <Column
                                 key={r.date}
-                                title={`${new Date(r.date).toLocaleDateString()}\n+${r.new_users} new (${r.total_users} total)`}
+                                title={`${fullDate(r.date)}\n+${r.new_users} new (${r.total_users} total)`}
                             >
                                 {r.new_users > 0 && (
                                     <div

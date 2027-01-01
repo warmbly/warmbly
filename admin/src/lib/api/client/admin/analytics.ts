@@ -55,7 +55,7 @@ function isoDate(d: Date): string {
 // parseDateRange on the backend reads start_date/end_date as YYYY-MM-DD.
 function rangeQuery(days: number): string {
     const end = new Date();
-    const start = new Date(end.getTime() - days * 24 * 60 * 60 * 1000);
+    const start = new Date(end.getTime() - (days - 1) * 24 * 60 * 60 * 1000);
     return `start_date=${isoDate(start)}&end_date=${isoDate(end)}`;
 }
 
