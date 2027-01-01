@@ -4,11 +4,13 @@ ALTER TABLE public.subscriptions ADD COLUMN IF NOT EXISTS first_paid_at timestam
 ALTER TABLE public.agencies ADD COLUMN IF NOT EXISTS first_paid_at timestamptz;
 
 -- A period that began within a month of the row is the first one there was.
+-- Stripe opens a period when a trial ends, before charging for it, so a past
+-- trial proves a payment only while the subscription is active.
 UPDATE public.subscriptions SET first_paid_at = current_period_start
 WHERE stripe_subscription_id IS NOT NULL
   AND status IN ('active', 'past_due', 'canceled', 'unpaid', 'paused')
   AND current_period_start < created_at + interval '1 month'
-  AND (trial_end IS NULL OR trial_end <= current_period_start);
+  AND (trial_end IS NULL OR (status = 'active' AND trial_end <= current_period_start));
 
 UPDATE public.agencies SET first_paid_at = current_period_start
 WHERE stripe_subscription_id IS NOT NULL
@@ -16,7 +18,6 @@ WHERE stripe_subscription_id IS NOT NULL
   AND current_period_start < created_at + interval '1 month';
 
 -- Otherwise the first billing event in the audit trail, where the trail covers the workspace's whole life.
--- A subscription that never got past its trial was never paid for and stays NULL.
 UPDATE public.subscriptions s SET first_paid_at = GREATEST(first_event.at, s.trial_end)
 FROM (
     SELECT p.id, (
@@ -27,7 +28,7 @@ FROM (
     FROM public.subscriptions p
     WHERE p.first_paid_at IS NULL AND p.stripe_subscription_id IS NOT NULL
       AND p.status IN ('active', 'past_due', 'canceled', 'unpaid', 'paused')
-      AND (p.trial_end IS NULL OR p.current_period_start >= p.trial_end)
+      AND (p.trial_end IS NULL OR (p.status = 'active' AND p.trial_end <= p.current_period_start))
       AND p.created_at > (SELECT min(created_at) FROM public.audit_logs)
 ) first_event
 WHERE s.id = first_event.id AND first_event.at IS NOT NULL;
