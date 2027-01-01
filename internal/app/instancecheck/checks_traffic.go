@@ -18,7 +18,7 @@ const (
 	trafficMinStopped    = 10 // stopped mailboxes below this are individual problems
 	trafficMinFailed     = 50 // failed sends in the window below this are individual problems
 	syncStoppedPercent   = 10 // of all recently syncing mailboxes
-	sendFailedPercent    = 20 // of all attempted sends
+	sendFailedPercent    = 20 // of all answered sends
 	trafficGroupPercent  = 50 // of one worker's or one provider's share
 	trafficSeverePercent = 50 // instance-wide share that is an error
 	syncSmallInstanceMin = 3  // a small instance reports only when every mailbox stopped
@@ -175,7 +175,7 @@ func checkMailboxesStoppedSyncing(ctx context.Context, d Deps, _ Input) *Finding
 			GROUP BY GROUPING SETS ((), (worker_id), (host))
 		)
 		SELECT g.kind, COALESCE(NULLIF(n.name, ''), g.worker_id::text, g.host, ''), g.total, g.bad, g.bad_orgs,
-		       (SELECT count(DISTINCT organization_id) FROM m)
+		       (SELECT count(*) FROM (SELECT 1 FROM organizations LIMIT 2) o)
 		FROM g LEFT JOIN fleet_nodes n ON n.id = g.worker_id
 		WHERE g.bad > 0
 	`, stale.Seconds(), syncAbandonedAfter.Seconds())
@@ -196,7 +196,7 @@ func checkMailboxesStoppedSyncing(ctx context.Context, d Deps, _ Input) *Finding
 	return f
 }
 
-// checkSendsFailing reads worker counters, not tasks, which has no index on recent results and is polled every minute.
+// checkSendsFailing counts outcomes, so a send in progress is not a failure. It reads worker counters because tasks has no index for this.
 func checkSendsFailing(ctx context.Context, d Deps, _ Input) *Finding {
 	if d.DB == nil {
 		return nil
@@ -205,8 +205,8 @@ func checkSendsFailing(ctx context.Context, d Deps, _ Input) *Finding {
 		WITH g AS (
 			SELECT CASE WHEN GROUPING(worker_id) = 0 THEN 'worker' ELSE 'all' END AS kind,
 			       worker_id,
-			       sum(sends_attempted)::bigint AS total,
-			       GREATEST(sum(sends_attempted - sends_succeeded - bounces_hard), 0)::bigint AS bad
+			       sum(sends_succeeded + bounces_hard + bounces_soft + auth_errors + rate_limit_errors)::bigint AS total,
+			       sum(bounces_hard + bounces_soft + auth_errors + rate_limit_errors)::bigint AS bad
 			FROM worker_health_samples
 			WHERE observed_at > now() - interval '1 hour'
 			GROUP BY GROUPING SETS ((), (worker_id))
@@ -223,8 +223,8 @@ func checkSendsFailing(ctx context.Context, d Deps, _ Input) *Finding {
 		return nil
 	}
 	f := result(CategoryWorkers, g.severity(), "Many sends are failing",
-		fmt.Sprintf("%d of %d sends%s (%d%%) failed in the last hour, not counting mail refused outright by the receiving side. "+
-			"So many at once points at a worker's network, sign-in or a provider limit rather than at one mailbox: "+
+		fmt.Sprintf("%d of %d sends%s (%d%%) failed in the last hour. "+
+			"So many at once points at a worker's network, sign-in or a provider refusing mail rather than at one mailbox: "+
 			"check Sends > Failures and the worker logs.",
 			g.bad, g.total, g.where(), g.percent()),
 		docsHealthTraffic)

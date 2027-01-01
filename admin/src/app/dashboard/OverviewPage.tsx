@@ -311,7 +311,7 @@ function DailyEmails({ days, growth, className }: { days: RangeDays; growth?: nu
             className={className}
             actions={
                 <span className="text-xs text-muted-foreground">
-                    <PercentDelta pct={growth} note={`on the ${days} days before`} />
+                    <PercentDelta pct={growth} note={`on the ${days} days before, without today`} />
                 </span>
             }
         >

@@ -20,7 +20,7 @@ export const CHANNELS: Record<SignupChannel, { label: string; icon: LucideIcon; 
     email: { label: "Email", icon: Mail, hint: "Newsletters and links opened in webmail" },
     referral: { label: "Other websites", icon: Link2, hint: "Directories, blogs and any other site that links here" },
     partner: { label: "Partners and referrals", icon: Handshake, hint: "Friends and colleagues, partner links, customer referrals and workspaces an agency or platform opened" },
-    existing: { label: "Existing users", icon: UserRoundPlus, hint: "Another workspace by someone who already had an account" },
+    existing: { label: "Existing users", icon: UserRoundPlus, hint: "Another workspace by someone who was already in one" },
     unknown: { label: "Direct or unknown", icon: CircleHelp, hint: "No link, referrer or answer told us where they came from" },
 };
 

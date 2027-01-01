@@ -16,6 +16,7 @@ WHERE stripe_subscription_id IS NOT NULL
   AND current_period_start < created_at + interval '1 month';
 
 -- Otherwise the first billing event in the audit trail, where the trail covers the workspace's whole life.
+-- A subscription that never got past its trial was never paid for and stays NULL.
 UPDATE public.subscriptions s SET first_paid_at = GREATEST(first_event.at, s.trial_end)
 FROM (
     SELECT p.id, (
@@ -26,12 +27,15 @@ FROM (
     FROM public.subscriptions p
     WHERE p.first_paid_at IS NULL AND p.stripe_subscription_id IS NOT NULL
       AND p.status IN ('active', 'past_due', 'canceled', 'unpaid', 'paused')
+      AND (p.trial_end IS NULL OR p.current_period_start >= p.trial_end)
       AND p.created_at > (SELECT min(created_at) FROM public.audit_logs)
 ) first_event
 WHERE s.id = first_event.id AND first_event.at IS NOT NULL;
 
 -- A trigger, so a previous release still running stamps it too. Only the step
--- from not yet paying to paying counts: a renewal or a return never does.
+-- from not yet paying to paying counts: a renewal or a return never does, unless
+-- the cancelled subscription had not got past its trial. Agencies have no trial
+-- columns, so those are read through jsonb.
 CREATE OR REPLACE FUNCTION public.stamp_first_paid() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.first_paid_at IS NULL
@@ -39,7 +43,9 @@ BEGIN
        AND NEW.status::text IN ('active', 'past_due')
        AND (TG_OP = 'INSERT'
             OR OLD.stripe_subscription_id IS NULL
-            OR OLD.status::text IN ('trialing', 'incomplete')) THEN
+            OR OLD.status::text IN ('trialing', 'incomplete')
+            OR (OLD.status::text = 'canceled'
+                AND (to_jsonb(OLD) ->> 'current_period_start')::timestamptz < (to_jsonb(OLD) ->> 'trial_end')::timestamptz)) THEN
         NEW.first_paid_at := now();
     END IF;
     RETURN NEW;

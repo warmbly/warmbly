@@ -327,7 +327,7 @@ Check the workers under **Fleet**, then their logs. When one provider is named, 
 
 ### sends_failing
 
-Workers report many failed sends over the last hour. It reports when at least 50 sends failed and they are 20% or more of all attempts (an error from 50%), or 50% or more of one worker's attempts. Mail the receiving side refused outright is not counted.
+Workers report many failed sends over the last hour. It reports when at least 50 sends failed and they are 20% or more of all finished sends (an error from 50%), or 50% or more of one worker's. Every refusal a mail server gives while the message is handed over counts, including refused recipients; a bounce that arrives later does not, and neither does a send still in progress.
 
 Check **Sends > Failures** for the reason, then the worker's network access and logs.
 

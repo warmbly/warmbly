@@ -106,7 +106,7 @@ export default function AcquisitionPage() {
             )}
 
             {data?.sources ? (
-                <div className={cn("transition-opacity", isPlaceholderData && "opacity-60")}>
+                <div aria-busy={isPlaceholderData} className={cn("transition-opacity", isPlaceholderData && "opacity-60")}>
                     <Report
                         a={data}
                         days={days}

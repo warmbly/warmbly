@@ -1820,16 +1820,15 @@ func (r *adminRepository) GetDailyEmailStats(ctx context.Context, startDate, end
 	return stats, rows.Err()
 }
 
-// GetHourlyEmailStats sums the worker health samples of one UTC day, every hour
-// so far included. Samples are kept for a week, so an older day reads as zero.
+// GetHourlyEmailStats sums the send outcomes workers reported on one UTC day,
+// every hour so far included. Samples are kept for a week, so an older day reads as zero.
 func (r *adminRepository) GetHourlyEmailStats(ctx context.Context, date time.Time) ([]models.HourlyEmailStats, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT extract(hour FROM h.at AT TIME ZONE 'UTC')::int,
 		       COALESCE(SUM(s.sends_succeeded), 0)::bigint,
-		       COALESCE(SUM(GREATEST(s.sends_attempted - s.sends_succeeded - s.bounces_hard, 0)), 0)::bigint
+		       COALESCE(SUM(s.bounces_hard + s.bounces_soft + s.auth_errors + s.rate_limit_errors), 0)::bigint
 		FROM generate_series($1::timestamptz, LEAST($1::timestamptz + interval '23 hours', NOW()), interval '1 hour') AS h(at)
 		LEFT JOIN worker_health_samples s ON s.observed_at >= h.at AND s.observed_at < h.at + interval '1 hour'
-			AND s.sends_attempted > 0
 		GROUP BY h.at ORDER BY h.at
 	`, date.UTC().Truncate(24*time.Hour))
 	if err != nil {

@@ -188,7 +188,7 @@ func hostWithin(host, parent string) bool {
 // sourceForHost names a host, longest known parent first.
 func sourceForHost(host string) (knownSource, bool) {
 	host = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(host)), "www.")
-	if host == "" {
+	if !strings.Contains(host, ".") {
 		return knownSource{}, false
 	}
 	for _, signIn := range signInHosts {
@@ -226,14 +226,15 @@ func sourceForTag(source, medium string) (knownSource, bool) {
 	switch {
 	case known:
 	case source == "":
-		s = knownSource{"tag:" + medium, "Tagged " + medium, SignupChannelReferral}
-	case strings.Contains(source, "."):
+		s = knownSource{"medium:" + medium, "Tagged " + medium, SignupChannelReferral}
+	case strings.Contains(source, ".") && !strings.Contains(source, ":"):
 		s, known = sourceForHost(source)
 		if !known {
 			s = knownSource{source, source, SignupChannelReferral}
 		}
 	default:
-		s = knownSource{source, source, SignupChannelReferral}
+		// Namespaced: a link can carry any word, including one of our own keys.
+		s = knownSource{"tag:" + source, source, SignupChannelReferral}
 	}
 	switch {
 	case paidMediums[medium]:

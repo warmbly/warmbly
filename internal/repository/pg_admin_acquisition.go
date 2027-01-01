@@ -21,14 +21,17 @@ const (
 
 // acquisitionSQL reads one row per workspace that signed up since $1, pays now,
 // started paying since $1 or cancelled since $1. $2 is the start of the window:
-// only its signups need the steps after signup. An agency's own plan is counted
-// on its owner's first workspace.
+// only its signups need the steps after signup. Agency plans are counted on their
+// owner's first workspace.
 const acquisitionSQL = `
 	SELECT o.id, o.name, o.created_at,
 	       COALESCE(a.utm_source, ''), COALESCE(a.utm_medium, ''), COALESCE(a.utm_campaign, ''),
 	       COALESCE(a.referrer_host, ''), COALESCE(a.landing_path, ''),
 	       COALESCE(u.referral_source, ''), COALESCE(u.job_role, ''), COALESCE(u.team_size, ''),
-	       COALESCE(u.created_at < o.created_at - interval '1 hour', false),
+	       EXISTS (SELECT 1 FROM organizations e
+	               WHERE e.owner_user_id = o.owner_user_id AND (e.created_at, e.id) < (o.created_at, o.id))
+	         OR EXISTS (SELECT 1 FROM organization_members m
+	               WHERE m.user_id = o.owner_user_id AND m.organization_id <> o.id AND m.accepted_at < o.created_at),
 	       CASE
 	           WHEN po.id IS NOT NULL THEN 'platform'
 	           WHEN s.managed_by_agency_id IS NOT NULL THEN 'agency_client'
@@ -62,14 +65,16 @@ const acquisitionSQL = `
 	               THEN COALESCE(p.price_yearly / 12, p.price) ELSE p.price END) AS cents
 	) sp ON true
 	LEFT JOIN LATERAL (
-	    SELECT ag.status IN ('active', 'past_due') AS paying, gp.name AS plan, ag.first_paid_at,
+	    SELECT bool_or(a.paying) AS paying, min(a.first_paid_at) AS first_paid_at,
+	           COALESCE(sum(a.cents) FILTER (WHERE a.paying), 0) AS cents,
+	           (array_agg(a.plan ORDER BY a.cents DESC) FILTER (WHERE a.paying))[1] AS plan
+	    FROM (SELECT ag.status IN ('active', 'past_due') AS paying, gp.name AS plan, ag.first_paid_at,
 	           COALESCE(round(100 * CASE WHEN gp.duration_id = (SELECT id FROM durations WHERE title = 'year') THEN gp.price / 12
 	               WHEN ag.current_period_end - ag.current_period_start > interval '45 days'
 	               THEN COALESCE(gp.price_yearly / 12, gp.price) ELSE gp.price END), 0) AS cents
 	    FROM agencies ag LEFT JOIN plans gp ON gp.id = ag.plan_id
 	    WHERE ag.owner_user_id = o.owner_user_id AND ag.stripe_subscription_id IS NOT NULL
-	      AND o.id = (SELECT f.id FROM organizations f WHERE f.owner_user_id = o.owner_user_id ORDER BY f.created_at, f.id LIMIT 1)
-	    ORDER BY ag.created_at LIMIT 1
+	      AND o.id = (SELECT f.id FROM organizations f WHERE f.owner_user_id = o.owner_user_id ORDER BY f.created_at, f.id LIMIT 1)) a
 	) g ON true
 	WHERE (o.created_at >= $1 OR sp.paying OR g.paying OR s.first_paid_at >= $1 OR g.first_paid_at >= $1
 	       OR (s.status = 'canceled' AND s.canceled_at >= $1)
