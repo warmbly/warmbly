@@ -35,6 +35,18 @@ in the PR description and the pre-merge report. If no UI can be affected, say
 why. A changed head or base requires a fresh review. Fix blocking findings
 and recheck before proceeding.
 
+### Change how email works only when you are very sure
+
+Email is complicated: every mail server behaves differently, and a small change can stop mailboxes or hurt a sender's reputation long before anyone notices. This covers sending, sync, IMAP, SMTP, warmup, address verification, bounces and suppression.
+
+- Change this behavior only when you are very sure it is right and can show why: the code path you read, the real server replies, the before and after you compared. A plausible argument, a review comment, or an issue written from reading the code is not enough.
+- If you are not sure, change nothing. Say what you do not know and ask the maintainer.
+- Never remove, weaken or turn off by default something that protects sender reputation or deliverability (address checks, limits, pacing, suppression, bounce handling) to solve a different problem. Keep it on; document it or add an off switch instead.
+- Work out what changes for existing customers and for self-hosts that upgrade. A new default reaches them too, and an upgrade must never quietly make their sending worse.
+- Before recommending or merging such a change, tell the maintainer in plain words what gets worse, not only what gets better.
+
+See [Mail Servers Are Dialects](#mail-servers-are-dialects) and [Sending Safety Policy](#sending-safety-policy).
+
 ### Warmup content and deliverability
 
 - Warmup mail reads as ordinary correspondence and never describes itself. The one exception is the opt-in per-mailbox filter tag (`email_accounts.warmup_filter_tag`, off by default), appended after linting to warmup a mailbox receives so its owner can filter it elsewhere; never turn it on by default or extend it to other mail. `generation.ValidateWarmupWording` refuses any outgoing turn that calls itself simulated, diagnostic, hypothetical, fictional, automated, generated, a test message or a warmup; generation, review and the hand-written library all have to pass it. No fixed phrases, shared subject prefixes or repeated footers.
