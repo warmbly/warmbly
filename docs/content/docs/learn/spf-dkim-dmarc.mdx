@@ -100,7 +100,7 @@ Most senders should use relaxed alignment. Strict only matters when you're tryin
 
 ## Common mistakes
 
-- Multiple SPF records on the same domain: receivers treat that as PermError. There must be exactly one SPF record.
+- Multiple SPF records on the same domain: receivers treat that as PermError. There must be exactly one SPF record. If you send through several providers, list them all in it: `v=spf1 include:_spf.google.com include:sendgrid.net ~all`.
 - Forgetting `include:` for a new sending service. Mail still leaves; reputation slowly tanks.
 - 1024-bit DKIM keys never rotated. Mailbox providers are starting to penalise stale keys.
 - DMARC `p=reject` on a domain with services you forgot about, which makes legitimate mail start disappearing.

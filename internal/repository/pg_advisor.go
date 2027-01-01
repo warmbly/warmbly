@@ -40,6 +40,8 @@ type AdvisorMailbox struct {
 	AuthDKIM        bool
 	AuthDMARC       bool
 	AuthDMARCPolicy string
+	// AuthReason is the last DNS check's one-line summary.
+	AuthReason string
 	// AuthFailingSince is when the sending domain entered "failing". The send
 	// gate measures its grace window from here, so the advisor uses it to say
 	// whether sending has already stopped or is only about to.

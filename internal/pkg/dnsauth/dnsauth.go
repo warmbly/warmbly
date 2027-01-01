@@ -30,11 +30,16 @@ const (
 
 // Result is the outcome of an authentication check for one domain.
 type Result struct {
-	Domain        string   `json:"domain"`
-	SPFFound      bool     `json:"spf_found"`
-	SPFRecord     string   `json:"spf_record,omitempty"`
-	DKIMFound     bool     `json:"dkim_found"`
-	DKIMSelectors []string `json:"dkim_selectors,omitempty"`
+	Domain    string `json:"domain"`
+	SPFFound  bool   `json:"spf_found"`
+	SPFRecord string `json:"spf_record,omitempty"`
+	// SPFRecords holds every SPF record when the domain publishes more than one, which receivers answer with
+	// permerror (RFC 7208 section 4.5). It is a warning and never changes State.
+	SPFRecords []string `json:"spf_records,omitempty"`
+	// SPFMergedRecord is those records combined into one, absent when that cannot be done safely.
+	SPFMergedRecord string   `json:"spf_merged_record,omitempty"`
+	DKIMFound       bool     `json:"dkim_found"`
+	DKIMSelectors   []string `json:"dkim_selectors,omitempty"`
 	// DKIMStatus is the tri-state DKIMFound cannot express. DKIMFound is only
 	// ever a positive: false means the probed selectors did not answer, which
 	// is not evidence the domain has no DKIM. Present a DKIMStatusUndetermined
@@ -273,12 +278,20 @@ func checkWith(domain string, dkimSelectors []string, l lookups) Result {
 	// inherit from a parent domain, so this must be published on the exact
 	// sending domain and there is no fallback to try.
 	spfTxts, spfErr, spfFromZone := l.record(name, isSPF)
+	var spfRecords []string
 	for _, t := range spfTxts {
 		if isSPF(t) {
-			res.SPFFound = true
-			res.SPFRecord = strings.TrimSpace(t)
-			break
+			spfRecords = append(spfRecords, strings.TrimSpace(t))
 		}
+	}
+	if len(spfRecords) > 0 {
+		res.SPFFound = true
+		res.SPFRecord = spfRecords[0]
+	}
+	if len(spfRecords) > 1 {
+		slices.Sort(spfRecords) // resolvers rotate their answers
+		res.SPFRecord, res.SPFRecords = spfRecords[0], spfRecords
+		res.SPFMergedRecord = mergeSPF(spfRecords)
 	}
 
 	var dmarcFromZone bool
@@ -299,7 +312,7 @@ func checkWith(domain string, dkimSelectors []string, l lookups) Result {
 		if l.mx != nil {
 			mxHosts, _ = l.mx(name)
 		}
-		dkimSelectors = dedupe(append(selectorHints(res.SPFRecord, mxHosts), defaultSelectors...))
+		dkimSelectors = dedupe(append(selectorHints(strings.Join(spfRecords, " "), mxHosts), defaultSelectors...))
 	} else {
 		dkimSelectors = dedupe(dkimSelectors)
 	}
@@ -323,7 +336,7 @@ func checkWith(domain string, dkimSelectors []string, l lookups) Result {
 		res.DKIMStatus = DKIMStatusFound
 	}
 
-	res.AllAligned = res.SPFFound && res.DKIMFound && res.DMARCFound
+	res.AllAligned = res.allAligned()
 	res.Summary = summarize(res)
 	return res
 }
@@ -538,8 +551,12 @@ func (r *Result) ConfirmDKIMOnDelivery(selector string) {
 	if selector != "" {
 		r.DKIMSelectors = []string{selector}
 	}
-	r.AllAligned = r.SPFFound && r.DKIMFound && r.DMARCFound
+	r.AllAligned = r.allAligned()
 	r.Summary = summarize(*r)
+}
+
+func (r Result) allAligned() bool {
+	return r.SPFFound && len(r.SPFRecords) == 0 && r.DKIMFound && r.DMARCFound
 }
 
 func summarize(r Result) string {
@@ -559,12 +576,19 @@ func summarize(r Result) string {
 		missing = append(missing, "DMARC")
 	}
 	if len(missing) > 0 {
-		return "missing: " + joinAnd(missing)
+		s := "missing: " + joinAnd(missing)
+		if n := len(r.SPFRecords); n > 1 {
+			s += "; " + spfDuplicateSummary(n)
+		}
+		return s
 	}
 
 	policy := r.DMARCPolicy
 	if policy == "" {
 		policy = "none"
+	}
+	if n := len(r.SPFRecords); n > 1 {
+		return spfDuplicateSummary(n) + " (DMARC policy: " + policy + ")"
 	}
 	s := "SPF, DKIM and DMARC all present (DMARC policy: " + policy + ")"
 	if !r.DKIMFound {
