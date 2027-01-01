@@ -30,18 +30,18 @@ type SearchResult struct {
 
 // SearchClient is the pluggable web-search backend the search_web tool (M2)
 // calls. Kept an interface so the hosted product and self-hosters can swap
-// backends (Serper, SearXNG, DDGS, Jina, Brave, Tavily, Keenable, Firecrawl, TinySearch, upAPI, SearchApi) without touching the tool.
+// backends (Serper, SearXNG, DDGS, Jina, Brave, Tavily, Keenable, Firecrawl, TinySearch, upAPI, SearchApi, SerpApi) without touching the tool.
 type SearchClient interface {
 	Search(ctx context.Context, query string, limit int) ([]SearchResult, error)
 }
 
 // SearchProviders are the web-search backends NewSearchClient speaks.
-var SearchProviders = []string{"serper", "searxng", "ddgs", "jina", "brave", "tavily", "keenable", "firecrawl", "tinyfish", "upapi", "searchapi"}
+var SearchProviders = []string{"serper", "searxng", "ddgs", "jina", "brave", "tavily", "keenable", "firecrawl", "tinyfish", "upapi", "searchapi", "serpapi"}
 
 // NewSearchClient builds the configured search backend, or nil when search is
 // disabled (empty provider). apiURL overrides the backend endpoint (required for
 // the self-hosted searxng and ddgs); apiKey is the backend key (serper, brave,
-// tavily, tinyfish, upapi and searchapi need one, jina search does too; keenable works without one, and
+// tavily, tinyfish, upapi, searchapi and serpapi need one, jina search does too; keenable works without one, and
 // firecrawl does on a self-hosted server).
 func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 	provider = strings.ToLower(strings.TrimSpace(provider))
@@ -138,6 +138,16 @@ func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 		}
 		hc.CheckRedirect = keepSearchHost
 		return &searchapiClient{endpoint: endpoint, apiKey: apiKey, http: hc}
+	case "serpapi":
+		endpoint = strings.TrimSpace(apiURL)
+		if endpoint == "" {
+			endpoint = "https://serpapi.com/search.json"
+		}
+		if apiKey == "" {
+			return nil
+		}
+		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return &serpapiClient{endpoint: endpoint, apiKey: apiKey, http: hc}
 	default:
 		return nil
 	}
@@ -789,6 +799,77 @@ func (c *searchapiClient) Search(ctx context.Context, query string, limit int) (
 func isGoogleRedirect(u *url.URL) bool {
 	host := strings.ToLower(u.Hostname())
 	return u.Path == "/goto" && (host == "google.com" || strings.HasSuffix(host, ".google.com"))
+}
+
+// serpapiClient calls SerpApi's Google Light engine.
+type serpapiClient struct {
+	endpoint string
+	apiKey   string
+	http     *http.Client
+}
+
+func (c *serpapiClient) Search(ctx context.Context, query string, limit int) ([]SearchResult, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint, nil)
+	if err != nil || req.URL.Scheme != "https" || req.URL.Hostname() == "" {
+		return nil, errors.New("search: SerpApi endpoint must be an HTTPS URL")
+	}
+	q := req.URL.Query()
+	q.Set("engine", "google_light")
+	q.Set("q", query)
+	q.Set("api_key", c.apiKey)
+	req.URL.RawQuery = q.Encode()
+	req.Header.Set("Accept", "application/json")
+
+	// Do not return transport errors or response text: either can contain the key.
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("search: SerpApi request failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("search: SerpApi status %d", resp.StatusCode)
+	}
+	var parsed struct {
+		Error    string    `json:"error"`
+		Metadata *struct{} `json:"search_metadata"`
+		Results  []struct {
+			Title   string `json:"title"`
+			Link    string `json:"link"`
+			Snippet string `json:"snippet"`
+		} `json:"organic_results"`
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil || json.Unmarshal(raw, &parsed) != nil {
+		return nil, errors.New("search: decode SerpApi response")
+	}
+	if msg := strings.TrimSpace(parsed.Error); msg != "" {
+		if strings.Contains(msg, "hasn't returned any results") {
+			return nil, nil
+		}
+		return nil, errors.New("search: SerpApi answered with an error")
+	}
+	if len(parsed.Results) == 0 && parsed.Metadata == nil {
+		return nil, errors.New("search: SerpApi answered without results or search metadata")
+	}
+
+	// Google Light ignores the requested count, so cut the returned page here.
+	limit = clampSearchLimit(limit)
+	out := make([]SearchResult, 0, min(limit, len(parsed.Results)))
+	for _, r := range parsed.Results {
+		link := strings.TrimSpace(r.Link)
+		u, err := url.Parse(link)
+		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			continue
+		}
+		out = append(out, SearchResult{Title: r.Title, URL: link, Snippet: r.Snippet})
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
 }
 
 // FormatSearchResults renders results as a compact numbered list for feeding

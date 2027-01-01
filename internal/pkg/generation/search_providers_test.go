@@ -275,6 +275,136 @@ func TestSearchApiTellsNoResultsFromFailures(t *testing.T) {
 	}
 }
 
+func TestSerpApiSearchFromConfig(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		want := url.Values{"engine": {"google_light"}, "q": {"acme & co"}, "api_key": {"test-key"}, "tenant": {"acme/"}}
+		if r.Method != http.MethodGet || r.URL.Path != "/search.json" || !maps.EqualFunc(r.URL.Query(), want, slices.Equal) {
+			http.Error(w, "unexpected search request", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"organic_results":[
+			{"title":"Acme","link":"https://acme.example/","snippet":"Plumbing","position":1},
+			{"title":"Unusable","link":"https://:443/","position":2},
+			{"title":"Other","link":"https://other.example/","position":3},
+			{"title":"Over the limit","link":"https://more.example/","position":4}]}`))
+	}))
+	defer srv.Close()
+	env := map[string]string{
+		"SEARCH_PROVIDER":        "serpapi",
+		"SEARCH_SERPAPI_API_KEY": "test-key",
+		"SEARCH_SERPAPI_URL":     srv.URL + "/search.json?engine=other&tenant=acme/",
+	}
+	c := SearchFromConfig(func(k, _ string, _ bool) string { return env[k] })
+	if c == nil {
+		t.Fatal("SerpApi not configured")
+	}
+	got, err := trustSerpApiTestServer(c, srv).Search(context.Background(), "acme & co", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []SearchResult{
+		{Title: "Acme", URL: "https://acme.example/", Snippet: "Plumbing"},
+		{Title: "Other", URL: "https://other.example/"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestSerpApiTellsNoResultsFromFailures(t *testing.T) {
+	const key = "test-key"
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		err    string
+	}{
+		"nothing found":       {200, `{"error":"Google Light hasn't returned any results for this query."}`, ""},
+		"Google no results":   {200, `{"error":"Google hasn't returned any results for this query."}`, ""},
+		"no organic results":  {200, `{"search_metadata":{},"organic_results":[]}`, ""},
+		"not a search answer": {200, `{}`, "without results or search metadata"},
+		"another error":       {200, `{"error":"` + key + `"}`, "answered with an error"},
+		"rejected key":        {401, `{"error":"` + key + `"}`, "status 401"},
+		"account denied":      {403, `{"error":"` + key + `"}`, "status 403"},
+		"rate limited":        {429, `{"error":"` + key + `"}`, "status 429"},
+		"not JSON":            {200, `<html>` + key + `</html>`, "decode SerpApi response"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			c := trustSerpApiTestServer(NewSearchClient("serpapi", srv.URL, key), srv)
+			res, err := c.Search(context.Background(), "acme", 3)
+			if len(res) != 0 {
+				t.Fatalf("results = %+v", res)
+			}
+			if tc.err == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Fatalf("err = %v, want %q", err, tc.err)
+			}
+			if strings.Contains(err.Error(), key) {
+				t.Fatal("error includes the key")
+			}
+		})
+	}
+}
+
+func TestSerpApiRefusesRedirects(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/search.json" {
+			http.Redirect(w, r, "/redirected?"+r.URL.RawQuery, http.StatusFound)
+			return
+		}
+		t.Error("SerpApi followed a same-host redirect")
+		_, _ = w.Write([]byte(`{"organic_results":[{"title":"Acme","link":"https://acme.example/"}]}`))
+	}))
+	defer srv.Close()
+	c := trustSerpApiTestServer(NewSearchClient("serpapi", srv.URL+"/search.json", "test-key"), srv)
+	_, err := c.Search(context.Background(), "acme", 3)
+	if err == nil || !strings.Contains(err.Error(), "status 302") {
+		t.Fatalf("err = %v, want status 302", err)
+	}
+}
+
+func TestSerpApiRedactsTransportErrors(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// net/http reports a bad Location with the original request URL.
+		w.Header().Set("Location", "%zz")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer srv.Close()
+	c := trustSerpApiTestServer(NewSearchClient("serpapi", srv.URL, "test-key"), srv)
+	_, err := c.Search(context.Background(), "acme", 3)
+	if err == nil {
+		t.Fatal("expected request failure")
+	}
+	if strings.Contains(err.Error(), "test-key") || strings.Contains(err.Error(), srv.URL) {
+		t.Fatal("transport error includes the request URL or key")
+	}
+}
+
+func TestSerpApiRefusesPlaintextEndpoints(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("SerpApi sent a plaintext request")
+	}))
+	defer srv.Close()
+	_, err := NewSearchClient("serpapi", srv.URL, "test-key").Search(context.Background(), "acme", 3)
+	if err == nil || !strings.Contains(err.Error(), "must be an HTTPS URL") {
+		t.Fatalf("err = %v, want HTTPS requirement", err)
+	}
+}
+
+func trustSerpApiTestServer(c SearchClient, srv *httptest.Server) SearchClient {
+	c.(*serpapiClient).http.Transport = srv.Client().Transport
+	return c
+}
+
 func TestSearchApiRejectsAKeyAHeaderCannotCarry(t *testing.T) {
 	called := false
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
