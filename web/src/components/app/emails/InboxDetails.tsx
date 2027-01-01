@@ -1290,7 +1290,7 @@ function DuplicateSPF({ records, merged }: { records: string[]; merged?: string 
         <div className="space-y-1.5">
             <p>
                 Receivers accept one SPF record per domain, so SPF fails while there {records.length === 2 ? "are two" : `are ${records.length}`}. Using several email
-                providers is fine when one record lists them all. Sending is not stopped.
+                providers is fine when one record lists them all. This alone does not stop sending.
             </p>
             <ul className="space-y-0.5">
                 {records.map((r, i) => (
@@ -1306,7 +1306,7 @@ function DuplicateSPF({ records, merged }: { records: string[]; merged?: string 
                     </div>
                 </div>
             ) : (
-                <p className="text-slate-700">Combine them by hand: these records use terms that cannot be joined safely for you.</p>
+                <p className="text-slate-700">Combine them by hand: Warmbly cannot be sure of a joined record here. Keep it within ten DNS lookups.</p>
             )}
         </div>
     );

@@ -42,7 +42,7 @@ func deliverabilityDetectors() []Detector {
 		{
 			Key:      "mailbox_spf_duplicate",
 			Category: models.AdvisorCategoryDeliverability,
-			About:    "Whether a mailbox's sending domain publishes more than one SPF record. Using several email providers is fine, but all of them belong in one record: RFC 7208 has receivers treat two records as an error and pass neither. Warmbly keeps sending either way.",
+			About:    "Whether a mailbox's sending domain publishes more than one SPF record. Using several email providers is fine, but all of them belong in one record: RFC 7208 has receivers treat two records as an error and pass neither. This alone does not stop sending.",
 			Run:      detectDuplicateSPF,
 		},
 		{
@@ -339,7 +339,7 @@ func detectDuplicateSPF(s *repository.AdvisorSnapshot) []Finding {
 			Impact:      60,
 			Title:       fmt.Sprintf("%s has more than one SPF record", domain),
 			Detail: fmt.Sprintf(
-				"%s publishes more than one SPF record. Receivers accept only one per domain, so SPF fails for every service listed in them, including the one %s sends through. Mail signed with DKIM can still pass DMARC, so sending is not stopped. Using several email providers is fine as long as they share one record.",
+				"%s publishes more than one SPF record. Receivers accept only one per domain, so SPF fails for every service listed in them, including the one %s sends through. Mail signed with DKIM can still pass DMARC, so this alone does not stop sending. Using several email providers is fine as long as they share one record.",
 				domain, m.Email),
 			Remedy: "Combine the SPF records into one at your DNS provider, then re-check the domain from the mailbox.",
 			Steps: []string{

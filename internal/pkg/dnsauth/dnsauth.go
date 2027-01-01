@@ -291,7 +291,7 @@ func checkWith(domain string, dkimSelectors []string, l lookups) Result {
 	if len(spfRecords) > 1 {
 		slices.Sort(spfRecords) // resolvers rotate their answers
 		res.SPFRecord, res.SPFRecords = spfRecords[0], spfRecords
-		res.SPFMergedRecord = mergeSPF(spfRecords)
+		res.SPFMergedRecord = mergeSPF(spfRecords, l.txt)
 	}
 
 	var dmarcFromZone bool

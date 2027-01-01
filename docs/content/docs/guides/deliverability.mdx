@@ -164,7 +164,7 @@ The readiness explanation lists DNS discovery, receiver authentication, delivery
 
 A `TXT` record counts as SPF only when its first term is exactly `v=spf1`, in either letter case, as RFC 7208 defines it. A record that starts `v=spf10` or runs the version into the next term (`v=spf1-all`) is not an SPF record under that rule and reads as no SPF here.
 
-More than one SPF record on a domain is a warning, not a Failing state. Using several email providers is fine, but they have to share one record: receivers treat two SPF records as an error and SPF then passes for none of them. The mailbox's check lists the records and, when they can be combined safely, gives the single record to publish, and the [advisor](./advisor.mdx) raises it. Sending is not stopped, because mail signed with DKIM can still pass DMARC.
+More than one SPF record on a domain is a warning, not a Failing state. Using several email providers is fine, but they have to share one record: receivers treat two SPF records as an error and SPF then passes for none of them. The mailbox's check lists the records and, when they can be combined safely, gives the single record to publish, and the [advisor](./advisor.mdx) raises it. This alone does not stop sending, because mail signed with DKIM can still pass DMARC.
 
 A DMARC record on the parent domain covers its subdomains, so a dedicated sending subdomain like `mail.yourdomain.com` passes on the record published at `yourdomain.com`. Where the parent sets `sp=`, that is the policy shown, because `sp=` is what the parent publishes for its subdomains. SPF works the other way: it never inherits, so every sending subdomain needs its own SPF record.
 
