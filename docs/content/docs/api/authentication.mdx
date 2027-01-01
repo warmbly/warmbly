@@ -29,6 +29,8 @@ An [agency API key](#agency-api-keys) has the same shape with its own prefix, `w
 
 All three produce the same thing: a `wmbly_` key with a scope bitmask, listed under Resources > API Keys, revocable there.
 
+To change a key later, open it under Resources > API Keys and choose **Edit**: its name, description, permissions, rate limit and allowed IPs can all be changed, and the secret stays the same, so nothing that uses the key has to be updated. Changes apply from the key's next request. You can only set permissions your own role includes, and a key that holds more than that keeps its permissions until someone whose role covers them edits it. [`PATCH /v1/api-keys/:id`](./reference/api-keys.mdx#update-an-api-key) does the same.
+
 ### The CLI device flow
 
 `warmbly auth login` uses a device-code handshake, so the terminal never handles your password and the browser never handles the key:

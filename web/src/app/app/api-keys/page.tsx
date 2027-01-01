@@ -81,10 +81,12 @@ export default function APIKeysPage() {
     }, [analytics.data?.buckets]);
 
     const [createOpen, setCreateOpen] = React.useState(false);
-    const [selected, setSelected] = React.useState<APIKey | null>(null);
+    const [selectedID, setSelectedID] = React.useState<string | null>(null);
     const [search, setSearch] = useBrowseState("api-keys.list.search", "", browseSearchSchema);
 
     const all = keys.data?.data ?? [];
+    // Read from the list, so the drawer follows an edit made here or by a teammate.
+    const selected = all.find((k) => k.id === selectedID) ?? null;
     const filtered = search.trim()
         ? all.filter(
               (k) =>
@@ -223,14 +225,14 @@ export default function APIKeysPage() {
                 ) : (
                     <div className="divide-y divide-slate-200/60">
                         {filtered.map((k) => (
-                            <KeyRow key={k.id} apiKey={k} onClick={() => setSelected(k)} />
+                            <KeyRow key={k.id} apiKey={k} onClick={() => setSelectedID(k.id)} />
                         ))}
                     </div>
                 )}
             </PageBody>
 
             <CreateKeyModal open={createOpen} onClose={() => setCreateOpen(false)} />
-            <KeyDetailDrawer apiKey={selected} onClose={() => setSelected(null)} />
+            <KeyDetailDrawer apiKey={selected} onClose={() => setSelectedID(null)} />
         </Page>
     );
 }
