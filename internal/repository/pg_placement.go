@@ -83,6 +83,7 @@ type PlacementBundle struct {
 	Test    *models.PlacementTest
 	Results []models.PlacementResult
 	Tasks   []Task
+	Managed []models.PlacementSeed
 }
 
 // PlacementRemoteReport is a delivered cloud probe the instance still has to
@@ -101,6 +102,11 @@ type PlacementRemoteReport struct {
 // PlacementRepository stores placement tests, their probes, the seed panels
 // and the monitors. Control plane only.
 type PlacementRepository interface {
+	RecordPlacementArrival(ctx context.Context, msg *models.EmailMessageStoreData, from, to string, at time.Time) (bool, error)
+	IsManagedReport(ctx context.Context, senderID uuid.UUID, originalMessageID string) (bool, error)
+	ManagedCapacity(ctx context.Context, orgID, senderID uuid.UUID) (int, error)
+	ManagedRecipients(ctx context.Context, orgID, senderID uuid.UUID, candidates []uuid.UUID) ([]SeedAccount, error)
+	ManagedDestination(ctx context.Context, orgID, taskID uuid.UUID) (string, error)
 	// CreateTest writes a test, one pending result per probe and, for probes
 	// sent from this instance, the pending task that sends each one, in one
 	// transaction. tasks may be nil for a test with nothing to send here.
@@ -141,7 +147,7 @@ type PlacementRepository interface {
 	// ExpireProbes marks delivered probes not seen since sentBefore missing,
 	// and probes never sent by scheduledBefore failed. On the cloud, a copy
 	// its instance never reported by remoteBefore fails too.
-	ExpireProbes(ctx context.Context, sentBefore, scheduledBefore, remoteBefore time.Time) error
+	ExpireProbes(ctx context.Context, sentBefore, scheduledBefore, remoteBefore, managedBefore time.Time) error
 	// FinishTests closes every running or cancelled test with nothing pending
 	// and returns the ones it closed.
 	FinishTests(ctx context.Context) ([]PlacementFinished, error)
@@ -223,14 +229,14 @@ func NewPlacementRepository(db *db.DB) PlacementRepository {
 const placementTestCols = `id, organization_id, sender_account_id, sender_email, created_by, campaign_id,
 	sequence_id, contact_id, monitor_id, subject, body_plain, body_html, open_tracking, link_tracking,
 	compare_group_id, origin, panel, status, error, remote_instance_id, remote_test_id, pace, credits_charged,
-	credits_refunded, credits_settled_at, created_at, finished_at, batch_id, batch_sender_id, charged_micro, refunded_micro`
+	credits_refunded, credits_settled_at, created_at, finished_at, batch_id, batch_sender_id, charged_micro, refunded_micro, managed_gap_minutes`
 
 func scanPlacementTest(row pgx.Row) (*models.PlacementTest, error) {
 	var t models.PlacementTest
 	err := row.Scan(&t.ID, &t.OrganizationID, &t.SenderAccountID, &t.SenderEmail, &t.CreatedBy, &t.CampaignID,
 		&t.SequenceID, &t.ContactID, &t.MonitorID, &t.Subject, &t.BodyPlain, &t.BodyHTML, &t.OpenTracking, &t.LinkTracking,
 		&t.CompareGroupID, &t.Origin, &t.Panel, &t.Status, &t.Error, &t.RemoteInstanceID, &t.RemoteTestID, &t.Pace, &t.CreditsCharged,
-		&t.CreditsRefunded, &t.CreditsSettledAt, &t.CreatedAt, &t.FinishedAt, &t.BatchID, &t.BatchSenderID, &t.ChargedMicro, &t.RefundedMicro)
+		&t.CreditsRefunded, &t.CreditsSettledAt, &t.CreatedAt, &t.FinishedAt, &t.BatchID, &t.BatchSenderID, &t.ChargedMicro, &t.RefundedMicro, &t.GapMinutes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -271,6 +277,11 @@ func (r *placementRepository) CreateTests(ctx context.Context, bundles []Placeme
 
 	for _, b := range bundles {
 		t := b.Test
+		if t.Panel == models.PlacementPanelManaged {
+			if err := reserveManagedPanel(ctx, tx, b); err != nil {
+				return err
+			}
+		}
 		pace := t.Pace
 		if pace == "" {
 			pace = models.PlacementPaceSpaced
@@ -279,13 +290,13 @@ func (r *placementRepository) CreateTests(ctx context.Context, bundles []Placeme
 			INSERT INTO placement_tests (id, organization_id, sender_account_id, sender_email, created_by, campaign_id,
 				sequence_id, contact_id, monitor_id, subject, body_plain, body_html, open_tracking, link_tracking,
 				compare_group_id, origin, panel, status, error, remote_instance_id, remote_test_id, pace, credits_charged,
-				charged_micro, batch_id, batch_sender_id, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, NOW())
+				charged_micro, batch_id, batch_sender_id, managed_gap_minutes, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, NOW())
 			RETURNING created_at
 		`, t.ID, t.OrganizationID, t.SenderAccountID, t.SenderEmail, t.CreatedBy, t.CampaignID,
 			t.SequenceID, t.ContactID, t.MonitorID, t.Subject, t.BodyPlain, t.BodyHTML, t.OpenTracking, t.LinkTracking,
 			t.CompareGroupID, t.Origin, t.Panel, t.Status, t.Error, t.RemoteInstanceID, t.RemoteTestID, pace, models.PlacementLegacyCredits(t.ChargedMicro),
-			t.ChargedMicro, t.BatchID, t.BatchSenderID).Scan(&t.CreatedAt)
+			t.ChargedMicro, t.BatchID, t.BatchSenderID, t.GapMinutes).Scan(&t.CreatedAt)
 		if err != nil {
 			return err
 		}
@@ -324,6 +335,11 @@ func (r *placementRepository) CreateTests(ctx context.Context, bundles []Placeme
 		}
 		if err := br.Close(); err != nil {
 			return err
+		}
+		if t.Panel == models.PlacementPanelManaged {
+			if err := storeManagedPanel(ctx, tx, b); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit(ctx)
@@ -450,6 +466,7 @@ func (r *placementRepository) CancelTest(ctx context.Context, orgID, id uuid.UUI
 	if _, err := tx.Exec(ctx, `
 		UPDATE placement_results SET folder = 'cancelled', error = 'Cancelled before it was sent'
 		WHERE test_id = $1 AND folder = 'pending' AND sent_at IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM managed_placement_assignments m WHERE m.result_id=placement_results.id AND m.started_at IS NOT NULL)
 	`, id); err != nil {
 		return false, err
 	}
@@ -495,16 +512,19 @@ func (r *placementRepository) FailProbe(ctx context.Context, resultID uuid.UUID,
 }
 
 func (r *placementRepository) SetProbeMessageIDByTask(ctx context.Context, taskID uuid.UUID, messageID string) error {
-	if strings.TrimSpace(messageID) == "" {
-		return nil
-	}
-	_, err := resultDB(ctx, r.db).Exec(ctx, `UPDATE placement_results SET message_id = $2 WHERE task_id = $1`, taskID, messageID)
+	_, err := resultDB(ctx, r.db).Exec(ctx, `UPDATE placement_results pr SET message_id=CASE
+		WHEN EXISTS(SELECT 1 FROM managed_placement_assignments m WHERE m.result_id=pr.id) THEN $2
+		ELSE COALESCE(NULLIF($2,''),pr.message_id) END,
+		sent_at=COALESCE(pr.sent_at,(SELECT m.started_at FROM managed_placement_assignments m WHERE m.result_id=pr.id))
+		WHERE pr.task_id=$1`, taskID, strings.TrimSpace(messageID))
 	return err
 }
 
 func (r *placementRepository) FailProbeByTask(ctx context.Context, taskID uuid.UUID, reason string) error {
 	_, err := resultDB(ctx, r.db).Exec(ctx, `
-		UPDATE placement_results SET folder = 'failed', error = $2, detected_at = NOW()
+		UPDATE placement_results SET folder = 'failed', error = CASE WHEN EXISTS(
+			SELECT 1 FROM placement_tests pt WHERE pt.id=placement_results.test_id AND pt.panel='managed')
+			THEN 'The send failed' ELSE $2 END, detected_at = NOW()
 		WHERE task_id = $1 AND folder = 'pending'
 	`, taskID, truncateRunes(reason, 500))
 	return err
@@ -566,16 +586,13 @@ func (r *placementRepository) RecordLanding(ctx context.Context, resultID uuid.U
 	return err
 }
 
-func (r *placementRepository) RecordProbeObservation(ctx context.Context, accountID uuid.UUID, messageID, folder string, flags []string, at time.Time) error {
-	if strings.Trim(messageID, "<> ") == "" || strings.EqualFold(folder, models.FolderSent) {
-		return nil
-	}
+func queueProbeObservation(batch *pgx.Batch, accountID uuid.UUID, messageID, folder string, flags []string, at time.Time) error {
 	evidence, err := json.Marshal(models.EvidenceFromFlags(flags))
 	if err != nil {
 		return err
 	}
 	observationFlags := models.PlacementObservationFlags(flags)
-	_, err = r.db.Exec(ctx, `
+	batch.Queue(`
 		UPDATE placement_results
 		SET folder=CASE WHEN folder='pending' AND sent_at IS NOT NULL THEN $3 ELSE folder END,
 		    raw_flags=$4, detected_at=COALESCE(detected_at,$5), observed_at=$5,
@@ -583,7 +600,7 @@ func (r *placementRepository) RecordProbeObservation(ctx context.Context, accoun
 		WHERE seed_account_id=$1 AND btrim(message_id,'<> ')=btrim($2,'<> ')
 		  AND folder IN ('pending','missing') AND first_folder IS NULL`,
 		accountID, messageID, models.ClassifyPlacementLanding(folder, flags), truncateRunes(strings.Join(observationFlags, ","), 1000), at, folder, observationFlags, evidence)
-	return err
+	return nil
 }
 
 func (r *placementRepository) RecordLandingObservation(ctx context.Context, resultID uuid.UUID, folder string, flags []string, at time.Time) error {
@@ -603,12 +620,45 @@ func (r *placementRepository) RecordLandingObservation(ctx context.Context, resu
 	return err
 }
 
-func (r *placementRepository) ExpireProbes(ctx context.Context, sentBefore, scheduledBefore, remoteBefore time.Time) error {
+func (r *placementRepository) ExpireProbes(ctx context.Context, sentBefore, scheduledBefore, remoteBefore, managedBefore time.Time) error {
+	// Managed copies share one observation window after the final scheduled or confirmed send.
+	if _, err := r.db.Exec(ctx, `
+		WITH expired AS (
+			SELECT pt.id FROM placement_tests pt JOIN placement_results pr ON pr.test_id=pt.id
+			LEFT JOIN managed_placement_assignments m ON m.result_id=pr.id
+			WHERE pt.panel='managed' AND pt.finished_at IS NULL AND pt.status IN ('running','cancelled')
+			GROUP BY pt.id
+			HAVING MAX(COALESCE(pr.sent_at, m.started_at, pr.scheduled_at)) FILTER (WHERE pr.folder NOT IN ('cancelled','failed')) < $1
+		)
+		UPDATE placement_results pr SET detected_at=NOW(),
+			folder=CASE WHEN pr.sent_at IS NULL THEN 'failed' ELSE 'missing' END,
+			error=CASE WHEN pr.sent_at IS NULL THEN 'The send was not confirmed' ELSE '' END
+		FROM expired WHERE pr.test_id=expired.id AND pr.folder='pending'
+	`, managedBefore); err != nil {
+		return err
+	}
+	// A partial managed sample can never produce a report. Release its queued sends.
+	if _, err := r.db.Exec(ctx, `
+		WITH stopped AS (
+			UPDATE tasks t SET status='cancelled', updated_at=NOW()
+			FROM placement_results pr JOIN placement_tests pt ON pt.id=pr.test_id
+			WHERE pt.panel='managed' AND pt.status='running' AND pr.task_id=t.id
+			  AND t.status='pending' AND t.send_reserved_at IS NULL
+			  AND EXISTS (SELECT 1 FROM placement_results other
+			      WHERE other.test_id=pt.id AND other.folder IN ('failed','cancelled'))
+			RETURNING pr.id
+		)
+		UPDATE placement_results pr SET folder='cancelled', detected_at=NOW(), error='Managed test could not finish'
+		FROM stopped WHERE pr.id=stopped.id AND pr.folder='pending'
+	`); err != nil {
+		return err
+	}
 	// A cloud seed's verdict comes back on the next sync, so it gets half an
 	// hour more before the instance calls it missing itself.
 	if _, err := r.db.Exec(ctx, `
 		UPDATE placement_results SET folder = 'missing', detected_at = NOW()
 		WHERE folder = 'pending' AND sent_at IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM placement_tests pt WHERE pt.id=placement_results.test_id AND pt.panel='managed')
 		  AND sent_at < $1::timestamptz - CASE WHEN remote_seed_id IS NULL THEN interval '0' ELSE interval '30 minutes' END
 	`, sentBefore); err != nil {
 		return err
@@ -625,6 +675,7 @@ func (r *placementRepository) ExpireProbes(ctx context.Context, sentBefore, sche
 	_, err := r.db.Exec(ctx, `
 		UPDATE placement_results SET folder = 'failed', error = 'The send was never dispatched', detected_at = NOW()
 		WHERE folder = 'pending' AND sent_at IS NULL AND scheduled_at IS NOT NULL AND scheduled_at < $1
+		  AND NOT EXISTS (SELECT 1 FROM placement_tests pt WHERE pt.id=placement_results.test_id AND pt.panel='managed')
 	`, scheduledBefore)
 	return err
 }
@@ -634,6 +685,9 @@ func (r *placementRepository) FinishTests(ctx context.Context) ([]PlacementFinis
 		UPDATE placement_tests pt
 		SET status = CASE
 				WHEN pt.status <> 'running' THEN pt.status
+				WHEN pt.panel='managed' AND EXISTS (
+					SELECT 1 FROM placement_results pr WHERE pr.test_id=pt.id AND pr.folder IN ('failed','cancelled')
+				) THEN 'failed'
 				WHEN NOT EXISTS (
 					SELECT 1 FROM placement_results pr
 					WHERE pr.test_id = pt.id AND pr.folder IN ('inbox', 'promotions', 'other', 'spam', 'missing','unknown','archive','custom')
@@ -641,10 +695,13 @@ func (r *placementRepository) FinishTests(ctx context.Context) ([]PlacementFinis
 				ELSE 'completed'
 			END,
 			error = CASE
+				WHEN pt.status='running' AND pt.panel='managed' AND EXISTS (
+					SELECT 1 FROM placement_results pr WHERE pr.test_id=pt.id AND pr.folder IN ('failed','cancelled')
+				) THEN 'The managed test ended without a full set of confirmed sends.'
 				WHEN pt.status = 'running' AND NOT EXISTS (
 					SELECT 1 FROM placement_results pr
 					WHERE pr.test_id = pt.id AND pr.folder IN ('inbox', 'promotions', 'other', 'spam', 'missing','unknown','archive','custom')
-				) THEN 'No copy of the test left the sender'
+				) THEN CASE WHEN pt.panel='managed' THEN 'No managed send was confirmed' ELSE 'No copy of the test left the sender' END
 				ELSE pt.error
 			END,
 			finished_at = NOW()

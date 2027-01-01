@@ -20,6 +20,10 @@ struct AnalyticsCampaignFilterSheet: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var togglePulse = 0
+    @State private var generation = 0
+    @State private var seenCursors: Set<String> = []
+    @State private var partialNote: String?
+    @State private var openedContext: String?
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
 
@@ -61,6 +65,11 @@ struct AnalyticsCampaignFilterSheet: View {
             guard !seeded else { return }
             seeded = true
             picked = initial
+            openedContext = AnalyticsAccess(session: env.session).context
+        }
+        .onChange(of: AnalyticsAccess(session: env.session).context) { _, now in
+            // Picks from one workspace or role are never applied in another.
+            if let openedContext, openedContext != now { dismiss() }
         }
         .task(id: trimmedQuery) {
             // Hold the search until typing pauses.
@@ -121,9 +130,17 @@ struct AnalyticsCampaignFilterSheet: View {
                 if isLoading {
                     ProgressView().frame(maxWidth: .infinity)
                 } else if let errorMessage {
-                    Text(errorMessage)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(campaigns.isEmpty ? errorMessage : "Couldn't load more: \(errorMessage)")
+                            .font(.footnote)
+                            .foregroundStyle(WTheme.negative)
+                        Button("Try again") { Task { await load(reset: campaigns.isEmpty) } }
+                            .font(.footnote.weight(.semibold))
+                    }
+                } else if let partialNote {
+                    Text(partialNote)
                         .font(.footnote)
-                        .foregroundStyle(WTheme.negative)
+                        .foregroundStyle(.secondary)
                 } else if campaigns.isEmpty {
                     Text("No campaigns found.")
                         .font(.footnote)
@@ -176,27 +193,50 @@ struct AnalyticsCampaignFilterSheet: View {
     }
 
     private func load(reset: Bool) async {
-        if !reset, !hasMore || isLoading { return }
+        if !reset, !hasMore || isLoading || nextCursor == nil { return }
         let search = trimmedQuery
+        generation += 1
+        let request = generation
+        let context = AnalyticsAccess(session: env.session).context
         isLoading = true
-        defer { isLoading = false }
         var params: [String: String?] = ["limit": "50"]
         if !search.isEmpty { params["q"] = search }
         if !reset, let nextCursor { params["cursor"] = nextCursor }
         do {
             let page: CampaignListPage = try await env.api.get("campaigns", query: params)
-            guard search == trimmedQuery else { return }
+            // A newer search, page or workspace has taken over; this answer is for the old one.
+            guard request == generation else { return }
+            isLoading = false
+            guard search == trimmedQuery, context == AnalyticsAccess(session: env.session).context else { return }
             let fresh = page.data ?? []
             if reset {
                 campaigns = fresh
+                seenCursors = []
             } else {
                 campaigns.append(contentsOf: fresh.filter { new in !campaigns.contains { $0.id == new.id } })
             }
-            nextCursor = page.pagination?.nextCursor
-            hasMore = page.pagination?.hasMore ?? false
             errorMessage = nil
+            partialNote = nil
+            let next = page.pagination?.nextCursor ?? ""
+            if page.pagination?.hasMore == true {
+                if next.isEmpty || !seenCursors.insert(next).inserted || fresh.isEmpty {
+                    // The server says there is more but gives no way to it; say the list stops here instead of implying it's complete.
+                    nextCursor = nil
+                    hasMore = false
+                    partialNote = "More campaigns exist than could be listed. Search by name to find one."
+                } else {
+                    nextCursor = next
+                    hasMore = true
+                }
+            } else {
+                nextCursor = nil
+                hasMore = false
+            }
         } catch {
-            errorMessage = error.localizedDescription
+            guard request == generation else { return }
+            isLoading = false
+            guard let failure = AnalyticsFailure(error) else { return }
+            errorMessage = failure.message
         }
     }
 }

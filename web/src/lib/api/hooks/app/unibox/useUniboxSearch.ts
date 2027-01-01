@@ -1,23 +1,22 @@
 // Infinite scroll over the inbox search endpoint.
 
 import { useMemo } from "react";
-import { infiniteQueryOptions, useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
-import searchIncoming from "@/lib/api/client/app/unibox/searchIncoming";
+import { infiniteQueryOptions, useInfiniteQuery } from "@tanstack/react-query";
 import type { UniboxSearchParams } from "@/lib/api/models/app/unibox/UniboxSearch";
-
-type Page = Awaited<ReturnType<typeof searchIncoming>>;
+import { searchPage } from "./filings";
+import { PAGE_SIZE, type SearchData, type SearchPage } from "./nextPage";
 
 export const uniboxSearchQuery = (params: UniboxSearchParams, scopeKey: string) =>
     infiniteQueryOptions<
-        Page,
+        SearchPage,
         Error,
-        InfiniteData<Page, string | null>,
+        SearchData,
         ["unibox", "search", UniboxSearchParams, string],
         string | null
     >({
         queryKey: ["unibox", "search", params, scopeKey],
         queryFn: ({ pageParam, signal }) =>
-            searchIncoming({ ...params, cursor: pageParam ?? undefined, limit: 50 }, signal),
+            searchPage({ ...params, cursor: pageParam ?? undefined, limit: PAGE_SIZE }, signal),
         initialPageParam: null,
         getNextPageParam: (last) => (last.pagination.has_more ? last.pagination.next_cursor : undefined),
         staleTime: 30_000,
@@ -32,7 +31,8 @@ export default function useUniboxSearch(params: UniboxSearchParams, scopeKey: st
         ...uniboxSearchQuery(params, scopeKey),
         // Keep filter results during loading only within the same view.
         placeholderData: (previousData, previousQuery) =>
-            previousQuery?.queryKey[3] === scopeKey ? previousData : undefined,
+            previousQuery?.queryKey[3] === scopeKey && previousQuery.queryKey[2].campaignId === params.campaignId
+                ? previousData : undefined,
         enabled,
     });
 

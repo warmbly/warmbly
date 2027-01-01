@@ -71,18 +71,21 @@ type MailboxLoadingIncident struct {
 }
 
 func (r *taskRepository) ListPostStopWarmupDispatches(ctx context.Context, now time.Time) ([]MailboxLoadingIncident, error) {
-	rows, err := r.db.Query(ctx, `WITH stopped AS (
-		SELECT id,organization_id,warmup_stopped_at FROM email_accounts WHERE warmup_stopped_at IS NOT NULL
-		AND (status IN ('inactive','revoked') OR test_mode='off' OR test_mode='diagnostic' AND NOT test_send_enabled AND NOT test_receive_enabled)),
-		linked AS (
-		SELECT ea.id,ea.organization_id,ea.warmup_stopped_at,t.id AS task_id FROM stopped ea JOIN tasks t ON t.email_account_id=ea.id
-		UNION SELECT ea.id,ea.organization_id,ea.warmup_stopped_at,w.task_id FROM stopped ea JOIN warmup_tasks w ON w.target_account_id=ea.id
-		WHERE NOT EXISTS(SELECT 1 FROM warmup_tokens wt WHERE wt.task_id=w.task_id)
-		UNION SELECT ea.id,ea.organization_id,ea.warmup_stopped_at,wt.task_id FROM stopped ea JOIN warmup_tokens wt ON wt.recipient_account_id=ea.id)
+	rows, err := r.db.Query(ctx, `WITH recent AS (
+		SELECT id AS task_id FROM tasks
+		WHERE task_type='warmup' AND send_executor_started_at BETWEEN $1::timestamptz-INTERVAL '1 hour' AND $1
+		UNION
+		SELECT task_id FROM warmup_tasks
+		WHERE dispatch_started_at BETWEEN $1::timestamptz-INTERVAL '1 hour' AND $1)
 		SELECT ea.id,ea.organization_id,COALESCE(t.send_executor_worker,w.dispatch_worker_id),
 		MIN(GREATEST(t.send_executor_started_at,w.dispatch_started_at)),MAX(GREATEST(t.send_executor_started_at,w.dispatch_started_at))
-		FROM linked ea JOIN tasks t ON t.id=ea.task_id JOIN warmup_tasks w ON w.task_id=t.id
-		WHERE t.task_type='warmup'
+		FROM recent r JOIN tasks t ON t.id=r.task_id JOIN warmup_tasks w ON w.task_id=t.id
+		LEFT JOIN warmup_tokens wt ON wt.task_id=t.id
+		CROSS JOIN LATERAL (VALUES (t.email_account_id),
+			(CASE WHEN wt.task_id IS NULL THEN w.target_account_id ELSE wt.recipient_account_id END)) AS participant(id)
+		JOIN email_accounts ea ON ea.id=participant.id
+		WHERE t.task_type='warmup' AND ea.warmup_stopped_at IS NOT NULL
+		AND (ea.status IN ('inactive','revoked') OR ea.test_mode='off' OR ea.test_mode='diagnostic' AND NOT ea.test_send_enabled AND NOT ea.test_receive_enabled)
 		AND GREATEST(t.send_executor_started_at,w.dispatch_started_at)>ea.warmup_stopped_at
 		AND GREATEST(t.send_executor_started_at,w.dispatch_started_at) BETWEEN $1::timestamptz-INTERVAL '1 hour' AND $1
 		GROUP BY ea.id,ea.organization_id,COALESCE(t.send_executor_worker,w.dispatch_worker_id)`, now)

@@ -337,6 +337,9 @@ type WarmupPartnerCandidate struct {
 	Received7d int
 	// Junked7d is how many of those arrivals its own filter put in spam.
 	Junked7d int
+	// StrictFilter marks a domain that junks far more than its provider does
+	// for the same senders, so its verdicts are its own.
+	StrictFilter bool
 	// Delivered7d is the pool's warmup mail handed off to this candidate over
 	// seven days (past the arrival grace), and Arrived7d how much of it the
 	// candidate's own sync verified.
@@ -378,11 +381,12 @@ func (c WarmupPartnerCandidate) Starvation() float64 {
 const warmupFilterMinReceived = 10
 
 // FilterJunkRate is the share of verified warmup mail this candidate's own
-// filter put in spam over seven days (0..1). Only a small host's filter is
-// read: at Google, Microsoft and Yahoo the verdict is the senders' reputation,
-// not a quirk of the recipient. 0 below the sample.
+// filter put in spam over seven days (0..1). Only a small host's filter and a
+// strict domain's are read: anywhere else at Google, Microsoft and Yahoo the
+// verdict is the senders' reputation. 0 below the sample.
 func (c WarmupPartnerCandidate) FilterJunkRate() float64 {
-	if WarmupRecipientGroup(c.MailHost, c.Provider) != WarmupRecipientOther || c.Received7d < warmupFilterMinReceived {
+	ownFilter := c.StrictFilter || WarmupRecipientGroup(c.MailHost, c.Provider) == WarmupRecipientOther
+	if !ownFilter || c.Received7d < warmupFilterMinReceived {
 		return 0
 	}
 	return min(1, float64(c.Junked7d)/float64(c.Received7d))

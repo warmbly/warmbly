@@ -14,8 +14,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import useEmails from "@/lib/api/hooks/app/emails/useEmails";
 import { NoAccess } from "@/components/layout/NoAccess";
-import { usePermission } from "@/hooks/usePermission";
-import { diagnosticSendingAllowed, diagnosticWarmupActive } from "@/lib/diagnosticParticipation";
+import { useAccessRestricted, usePermission } from "@/hooks/usePermission";
+import { usePoolLinkInstances } from "@/lib/api/hooks/app/cloudlink/useCloudLink";
+import { diagnosticSendingAllowed, diagnosticWarmupActive, START_WARMUP_NOTICE } from "@/lib/diagnosticParticipation";
 import useAccountStatuses from "@/lib/api/hooks/app/analytics/useAccountStatuses";
 import useFeatureStatus from "@/lib/api/hooks/app/subscription/useFeatureStatus";
 import { bulkRemoveEmails, bulkSwitchEmails, bulkWarmupEmails, type BulkMailboxResult } from "@/lib/api/client/app/emails/bulkMailboxes";
@@ -27,6 +28,7 @@ import { useConfirm } from "@/hooks/context/confirm";
 import InboxDetails from "@/components/app/emails/InboxDetails";
 import WarmupCoverageNotice from "@/components/app/emails/WarmupCoverageNotice";
 import CloudPoolBanner from "@/components/app/emails/CloudPoolBanner";
+import StartScreen from "@/components/app/emails/StartScreen";
 import CloudPathsPanel from "@/components/app/emails/CloudPathsPanel";
 import useCloudPool from "@/hooks/useCloudPool";
 import useAuthConfig from "@/lib/api/hooks/auth/useAuthConfig";
@@ -213,6 +215,8 @@ export default function AddressesPage() {
     const { connected: cloudConnected, rowFor: cloudRowFor, unavailable: cloudUnavailable } = cloud;
     const authConfig = useAuthConfig();
     const authConfigLoading = authConfig.isLoading;
+    const linkedInstances = usePoolLinkInstances(canView && authConfig.data?.self_hosted === false);
+    const restricted = useAccessRestricted();
     const storeOn = useStoreEnabled(canView).selling;
     const emptyCopy = addMailboxesCopy({ partner: usePartnerManaged(), storeOn, writable: useWorkspaceWritable().writable });
 
@@ -469,6 +473,7 @@ export default function AddressesPage() {
                 (prev) => {
                     const next = new URLSearchParams(prev);
                     next.delete("mailbox_link_session");
+                    next.delete("mailbox_link_account");
                     next.delete("status");
                     return next;
                 },
@@ -481,7 +486,8 @@ export default function AddressesPage() {
             p?.setAddEmail(true);
             return;
         }
-        completeLink.mutate(session, {
+        const account = searchParams.get("mailbox_link_account") ?? undefined;
+        completeLink.mutate({ session_id: session, mailbox_link_account: account }, {
             onSuccess: (conn) => {
                 toast.success(`Linked ${conn.label}`);
                 setAddEmailIntent({ view: "vendor", vendorConnectionId: conn.id, startOnPick: true });
@@ -564,7 +570,13 @@ export default function AddressesPage() {
         [emailsData.emails],
     );
 
+    // Select all stands for every mailbox, so it waits until no page is missing.
+    const listWhole = !emailsData.isLoadingRest && !emailsData.isIncomplete;
+    const selectAllHeld = emailsData.isIncomplete
+        ? "Select all needs every mailbox, and some couldn't be loaded"
+        : "Select all waits until every mailbox is loaded";
     function isSelectedAll(): boolean {
+        if (!listWhole) return false;
         return emailsData.emails
             ? emailsData.emails.length > 0 && selected.length === emailsData.emails.length
             : false;
@@ -641,8 +653,35 @@ export default function AddressesPage() {
         [cloudConnected, cloudRowFor, cloudUnavailable, statusById, cloudInitial, statusChecking, inventoryUnavailable, statusErrored, warmupFor, rowActions, tags, currentStatusIds, lastReportedIssues, cloudRemovalPending, advisor, canWarmup, retiringDomain, openMigration, selectedSet, toggleSelected, openDetail],
     );
 
+    // Nothing connected yet. A workspace that only warms a linked self-hosted instance keeps the page and its status line,
+    // and a member limited to some mailboxes is not the one to connect the first.
+    const listedNone =
+        !query && !tag && !restricted && !emailsData.isPending && !emailsData.isError && !emailsData.isIncomplete && !emailsData.isLoadingRest && emailsData.emails?.length === 0;
+    const deciding = authConfigLoading || linkedInstances.isLoading;
+    const starting = listedNone && (deciding || !linkedInstances.data?.data?.length);
+
     if (!canView) {
         return <NoAccess feature="email accounts" permissionLabel="Manage mailboxes" />;
+    }
+
+    if (starting) {
+        return (
+            <Page>
+                <PageBody>
+                    {!deciding && (
+                        <StartScreen
+                            selfHosted={cloud.selfHosted}
+                            onConnect={(at) => {
+                                setAddEmailIntent({ view: at });
+                                p?.setAddEmail(true);
+                            }}
+                            onInvite={() => setInviteOpen(true)}
+                        />
+                    )}
+                </PageBody>
+                <ConnectLinksDialog open={inviteOpen} onClose={() => setInviteOpen(false)} />
+            </Page>
+        );
     }
 
     return (
@@ -730,7 +769,7 @@ export default function AddressesPage() {
                     <AdvisorSummaryBar surface="emails" noun="mailbox" nounPlural="mailboxes" />
                     <SigninMigrationBanner total={migration.data?.total ?? 0} groups={migration.data?.data} onOpen={() => openMigration()} />
                     <CloudPoolBanner />
-                    {!emailsData.isLoading && <CloudPathsPanel mailboxCount={stats.total} onAdd={() => p?.setAddEmail(true)} />}
+                    {!emailsData.isLoading && <CloudPathsPanel mailboxCount={stats.total} />}
                     {/* Hosted, the pool is thousands of mailboxes: the pool-size advice is self-host only. */}
                     {cloud.selfHosted && (
                         <WarmupCoverageNotice
@@ -764,7 +803,9 @@ export default function AddressesPage() {
                         }
                     />
                 ) : !emailsData.emails || emailsData.emails.length === 0 ? (
-                    cloud.selfHosted || authConfigLoading ? (
+                    query || tag ? (
+                    <EmptyBlock title="No mailbox matches" body="Try another search or tag." />
+                    ) : (
                     <EmptyBlock
                         title="No email accounts yet"
                         body={emptyCopy.body}
@@ -784,7 +825,7 @@ export default function AddressesPage() {
                             </div>
                         }
                     />
-                    ) : null
+                    )
                 ) : (
                     // table-fixed like the Leads list: every column but Mailbox
                     // carries a width, so one long address never widens the table.
@@ -796,6 +837,8 @@ export default function AddressesPage() {
                                     <th className="pl-5 pr-2 py-2 w-11">
                                         <Checkbox
                                             checked={isSelectedAll()}
+                                            disabled={!listWhole}
+                                            title={listWhole ? undefined : selectAllHeld}
                                             onChange={() => {
                                                 if (isSelectedAll()) {
                                                     const listed = new Set(emailsData.emails.map((em) => em.id));
@@ -1155,7 +1198,7 @@ const MailboxRow = React.memo(function MailboxRow({
             }
         };
         if (action === "start" || action === "resume") {
-            confirm.show("Authorize disclosed automated diagnostic sending? Starting from Off also enables receiving tests. This is not organic engagement or a proven reputation benefit; provider policies apply.", execute);
+            confirm.show(START_WARMUP_NOTICE, execute);
         } else void execute();
     };
 

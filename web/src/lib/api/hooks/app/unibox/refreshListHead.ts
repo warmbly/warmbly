@@ -4,16 +4,12 @@
 // page refetches only its first page and splices it in; the query is then marked
 // stale, so the next mount or focus reloads it whole.
 
-import type { InfiniteData, InvalidateQueryFilters, Query, QueryClient } from "@tanstack/react-query";
-import searchIncoming, { type UniboxListRow } from "@/lib/api/client/app/unibox/searchIncoming";
+import type { InvalidateQueryFilters, Query, QueryClient } from "@tanstack/react-query";
+import type { UniboxListRow } from "@/lib/api/client/app/unibox/searchIncoming";
 import type { UniboxSearchParams } from "@/lib/api/models/app/unibox/UniboxSearch";
 import type { Invalidate } from "@/lib/realtime/refreshCoalescer";
-
-type Page = Awaited<ReturnType<typeof searchIncoming>>;
-type SearchData = InfiniteData<Page, string | null>;
-
-// Matches useUniboxSearch's page size, so the spliced head is the page it replaces.
-const HEAD_LIMIT = 50;
+import { searchPage } from "./filings";
+import { PAGE_SIZE, type SearchData, type SearchPage } from "./nextPage";
 
 const rowKey = (row: UniboxListRow) => row.thread_id || row.id;
 
@@ -25,7 +21,7 @@ function olderThan(a: UniboxListRow, b: UniboxListRow): boolean {
 }
 
 /** Replaces a list's first page with a fresh one, keeping the later pages the user scrolled to. */
-export function mergeHead(old: SearchData | undefined, fresh: Page): SearchData | undefined {
+export function mergeHead(old: SearchData | undefined, fresh: SearchPage): SearchData | undefined {
     if (!old || old.pages.length === 0) return old;
     const rows = (fresh.data ?? []).filter((r): r is UniboxListRow => r != null);
     // Everything fits in one page now, so nothing older needs keeping.
@@ -45,11 +41,19 @@ export function mergeHead(old: SearchData | undefined, fresh: Page): SearchData 
     };
 }
 
+// A direct first-page refresh is invisible to QueryClient.isFetching.
+const pendingHeads = new WeakMap<QueryClient, number>();
+
+export function isSearchRefreshing(queryClient: QueryClient): boolean {
+    return pendingHeads.has(queryClient) || queryClient.isFetching({ queryKey: ["unibox", "search"] }) > 0;
+}
+
 async function refreshHead(queryClient: QueryClient, query: Query) {
     const [, , params] = query.queryKey as ["unibox", "search", UniboxSearchParams, string];
     const before = query.state.dataUpdatedAt;
+    pendingHeads.set(queryClient, (pendingHeads.get(queryClient) ?? 0) + 1);
     try {
-        const fresh = await searchIncoming({ ...params, cursor: undefined, limit: HEAD_LIMIT });
+        const fresh = await searchPage({ ...params, cursor: undefined, limit: PAGE_SIZE });
         // Someone edited the list meanwhile (a row filed away); splicing an older read would put it back.
         if (queryClient.getQueryState(query.queryKey)?.dataUpdatedAt !== before) return;
         queryClient.setQueryData<SearchData>(query.queryKey, (old) => mergeHead(old, fresh));
@@ -57,6 +61,10 @@ async function refreshHead(queryClient: QueryClient, query: Query) {
     } catch {
         // A failed head read falls back to the whole refetch it replaced.
         void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true });
+    } finally {
+        const remaining = (pendingHeads.get(queryClient) ?? 1) - 1;
+        if (remaining) pendingHeads.set(queryClient, remaining);
+        else pendingHeads.delete(queryClient);
     }
 }
 

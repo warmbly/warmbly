@@ -126,7 +126,10 @@ func (h *Handler) IdempotencyMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		case idempotency.StateProcessing:
-			errx.Handle(c, errx.New(errx.Conflict, "an identical request is still processing"))
+			pending := errx.New(errx.Conflict, "an identical request is still processing")
+			pending.Reason = "idempotency_in_progress"
+			pending.RetryAfter = 3
+			errx.Handle(c, pending)
 			c.Abort()
 			return
 		case idempotency.StateConflict:

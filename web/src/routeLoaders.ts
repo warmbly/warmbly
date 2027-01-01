@@ -14,9 +14,11 @@ import { scopeSearch } from "./components/app/contacts/filters/helpers";
 import type { ColumnViewName } from "./lib/api/models/app/views/ViewPreferences";
 import type { SearchContactsSortBy } from "./lib/api/models/app/contacts/search-contacts.types";
 import type { UniboxFolder, UniboxSearchParams } from "./lib/api/models/app/unibox/UniboxSearch";
+import { campaignIdsFromRef, campaignScopeParams, NO_CAMPAIGN_PARAMS } from "./lib/unibox/campaignScope";
 import { EMPTY_DEAL_SEARCH } from "./lib/api/models/app/crm/SearchDeals";
 import { EMPTY_TASK_SEARCH } from "./lib/api/models/app/crm/SearchTasks";
 
+import { skillsQuery } from "./lib/api/hooks/app/skills/useSkills";
 import { userQuery } from "./lib/api/hooks/auth/useUser";
 import {
     agenciesQuery,
@@ -64,6 +66,7 @@ import { campaignAnalyticsQuery } from "./lib/api/hooks/app/analytics/useCampaig
 import { campaignDailyStatsQuery } from "./lib/api/hooks/app/analytics/useCampaignDailyStats";
 import { dashboardQuery } from "./lib/api/hooks/app/analytics/useDashboard";
 import { warmupPlacementQuery } from "./lib/api/hooks/app/analytics/useWarmupPlacement";
+import { utcWindow } from "./components/app/placement/placement";
 import { accountsTrendWindow } from "./components/app/emails/accountsTrend";
 import { deliverabilityQuery } from "./lib/api/hooks/app/analytics/useDeliverability";
 import { usageOverviewQuery } from "./lib/api/hooks/app/analytics/useUsageOverview";
@@ -97,6 +100,7 @@ import { apiKeyAnalyticsQuery } from "./lib/api/hooks/app/api-keys/useAPIKeyAnal
 import { automationsQuery } from "./lib/api/hooks/app/automations/useAutomations";
 import { automationQuery } from "./lib/api/hooks/app/automations/useAutomation";
 import { integrationConnectionsQuery } from "./lib/api/hooks/app/integrations/useIntegrationConnections";
+import { graphKitConnectionQuery } from "./lib/api/hooks/app/social/useGraphKitConnection";
 import { integrationCatalogQuery } from "./lib/api/hooks/app/integrations/useIntegrationCatalog";
 import { auditLogsQuery } from "./lib/api/hooks/app/audit/useAuditLogs";
 import { uniboxOverviewQuery } from "./lib/api/hooks/app/unibox/useUniboxOverview";
@@ -189,11 +193,16 @@ export const domainsLoader = pageLoader((qc) => [
     can("MANAGE_EMAILS") && qc.prefetchQuery(storeDomainsQuery),
 ]);
 
-export const socialAccountsLoader = pageLoader((qc) => [
-    can("MANAGE_EMAILS") && qc.prefetchQuery(socialStatusQuery),
-    can("MANAGE_EMAILS") && qc.prefetchQuery(socialAccountsQuery),
-    can("MANAGE_EMAILS") && qc.prefetchQuery(socialChannelsQuery),
-]);
+export const socialAccountsLoader = pageLoader((qc) => {
+    const orgId = useAppStore.getState().currentOrganization?.id;
+    if (!orgId || !can("MANAGE_EMAILS")) return [];
+    return [
+        qc.prefetchQuery(socialStatusQuery),
+        qc.prefetchQuery(socialAccountsQuery),
+        qc.prefetchQuery(socialChannelsQuery),
+        qc.prefetchQuery(graphKitConnectionQuery(orgId)),
+    ];
+});
 
 export const buyLoader = pageLoader((qc) => [can("MANAGE_EMAILS") && qc.prefetchQuery(storeStatusQuery)]);
 
@@ -308,11 +317,13 @@ export const deliverabilityLoader = pageLoader((qc) => [qc.prefetchQuery(deliver
 export const placementLoader = pageLoader((qc, { search }) => {
     const tab = search.tab;
     const campaignId = search.campaign_id ?? null;
-    const onTests = tab !== "seeds" && tab !== "batches";
+    const onTests = tab !== "seeds" && tab !== "batches" && tab !== "insights";
+    const window = utcWindow(30);
     return [
         qc.prefetchQuery(placementOverviewQuery),
         qc.prefetchInfiniteQuery(placementBatchesQuery()),
-        tab !== "seeds" && qc.prefetchQuery(placementCoverageQuery),
+        tab === "insights" && qc.prefetchQuery(warmupPlacementQuery(undefined, window.from, window.to)),
+        (onTests || tab === "batches") && qc.prefetchQuery(placementCoverageQuery),
         onTests && qc.prefetchInfiniteQuery(placementTestsQuery(campaignId)),
         onTests && !!campaignId && qc.prefetchQuery(campaignQuery(campaignId)),
     ];
@@ -362,6 +373,16 @@ export const apiKeysLoader = pageLoader((qc) =>
           ]
         : [],
 );
+
+export const integrationsLoader = pageLoader((qc) => {
+    const orgId = useAppStore.getState().currentOrganization?.id;
+    if (!orgId || !can("USE_INTEGRATIONS")) return [];
+    return [
+        qc.prefetchQuery(integrationCatalogQuery),
+        qc.prefetchQuery(integrationConnectionsQuery),
+        qc.prefetchQuery(graphKitConnectionQuery(orgId)),
+    ];
+});
 
 export const automationsLoader = pageLoader((qc) => [
     qc.prefetchQuery(automationsQuery),
@@ -417,6 +438,12 @@ function uniboxFirstSearch(urlScope: string, ref: string | undefined): [UniboxSe
             return ref ? [{ ...base, accountIds: [ref], automated: false }, `mailbox:${ref}`] : allMail(base);
         case "category":
             return ref ? [{ ...base, categoryIds: [ref] }, `category:${ref}`] : allMail(base);
+        case "campaign": {
+            const ids = campaignIdsFromRef(ref);
+            return ids.length ? [{ ...base, ...campaignScopeParams(ids) }, `campaign:${ids.join(",")}`] : allMail(base);
+        }
+        case "no_campaign":
+            return [{ ...base, ...NO_CAMPAIGN_PARAMS }, "no_campaign"];
         case "today":
         case "week":
         case "scheduled":
@@ -450,6 +477,8 @@ export const membersLoader = pageLoader((qc) => [
     qc.prefetchQuery(pendingInvitationsQuery),
     qc.prefetchQuery(rolesQuery),
 ]);
+
+export const aiSkillsLoader = pageLoader((qc) => [can("MANAGE_SETTINGS") && qc.prefetchQuery(skillsQuery)]);
 
 export const brandingLoader = pageLoader((qc) => [
     can("MANAGE_SETTINGS") && qc.prefetchQuery(workspaceBrandQuery),

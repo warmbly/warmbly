@@ -65,7 +65,7 @@ export function FolderChip({ folder }: { folder: PlacementFolder }) {
     );
 }
 
-// Inbox, tabs, spam and never arrived as shares of every copy in the test, so
+// Inbox, tabs, spam and unobserved as shares of every copy in the test, so
 // the part still waiting shows as the empty track.
 export function PlacementBar({ counts, height = 6, className }: { counts: PlacementCounts; height?: number; className?: string }) {
     const { total, inbox, promotions, other, spam, missing } = counts;
@@ -102,9 +102,8 @@ export function PlacementCaveat({ className }: { className?: string }) {
         <div className={cn("flex gap-2 rounded-md border border-slate-200 bg-slate-50/60 px-3 py-2.5", className)}>
             <InfoIcon className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
             <p className="text-[11.5px] leading-relaxed text-slate-500">
-                Seed results are a signal, not a forecast. One test is noise, so look for the same result across a few.
-                Seed inboxes have no history with your sender and do not sit behind corporate filters, so real
-                recipients can see something different.
+                Look for patterns across several tests. A recipient’s mail history, provider and company filters
+                can all change where a message lands.
             </p>
         </div>
     );
@@ -114,49 +113,57 @@ export function PlacementCaveat({ className }: { className?: string }) {
 // and which providers they cover.
 export function PanelStrip({ overview }: { overview: PlacementOverview }) {
     return (
-        <div
-            className={cn(
-                "grid grid-cols-1 border-b border-slate-200",
-                overview.panels.length >= 3 ? "md:grid-cols-3" : overview.panels.length === 2 ? "md:grid-cols-2" : "",
+        <>
+            {overview.managed_enabled && (
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5 py-3 border-b border-slate-200 bg-sky-50/40">
+                    <span className="text-[12.5px] font-medium text-slate-900">{PANEL_LABEL.managed}</span>
+                    <span className="text-[11.5px] text-slate-600">Four emails per provider, eight for both. One test per workspace every seven days is included.</span>
+                </div>
             )}
-        >
-            {overview.panels.map((p, i) => {
-                const families = p.families ?? [];
-                return (
-                    <div
-                        key={p.panel}
-                        className={cn(
-                            "px-5 py-3 min-w-0",
-                            i < overview.panels.length - 1 && "border-b md:border-b-0 md:border-r border-slate-200",
-                        )}
-                    >
-                        <div className="flex items-center gap-2">
-                            <span className={cn("size-1.5 rounded-full shrink-0", p.available ? "bg-emerald-500" : "bg-slate-300")} />
-                            <span className="text-[12.5px] font-medium text-slate-900 truncate">{PANEL_LABEL[p.panel]}</span>
-                            <span className="ml-auto font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
-                                {p.seeds} seed{p.seeds === 1 ? "" : "s"}
-                            </span>
-                        </div>
-                        <p className="mt-0.5 text-[11px] text-slate-400 leading-relaxed">
-                            {p.available ? PANEL_HINT[p.panel] : p.reason || "Not available on this workspace."}
-                            {p.available && (p.metered ? " Counts toward your monthly tests." : " Not counted toward your monthly tests.")}
-                        </p>
-                        {families.length > 0 && (
-                            <div className="mt-2 flex flex-wrap gap-1">
-                                {families.map((f) => (
-                                    <span
-                                        key={f.family}
-                                        className="inline-flex items-center gap-1 h-5 px-1.5 rounded bg-slate-100 text-[10.5px] text-slate-600"
-                                    >
-                                        {f.label}
-                                        <span className="font-mono text-slate-400 tabular-nums">{f.seeds}</span>
-                                    </span>
-                                ))}
+            <div
+                className={cn(
+                    "grid grid-cols-1 border-b border-slate-200",
+                    overview.panels.length >= 3 ? "md:grid-cols-3" : overview.panels.length === 2 ? "md:grid-cols-2" : "",
+                )}
+            >
+                {overview.panels.map((p, i) => {
+                    const families = p.families ?? [];
+                    return (
+                        <div
+                            key={p.panel}
+                            className={cn(
+                                "px-5 py-3 min-w-0",
+                                i < overview.panels.length - 1 && "border-b md:border-b-0 md:border-r border-slate-200",
+                            )}
+                        >
+                            <div className="flex items-center gap-2">
+                                <span className={cn("size-1.5 rounded-full shrink-0", p.available ? "bg-emerald-500" : "bg-slate-300")} />
+                                <span className="text-[12.5px] font-medium text-slate-900 truncate">{PANEL_LABEL[p.panel]}</span>
+                                <span className="ml-auto font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
+                                    {p.seeds} seed{p.seeds === 1 ? "" : "s"}
+                                </span>
                             </div>
-                        )}
-                    </div>
-                );
-            })}
-        </div>
+                            <p className="mt-0.5 text-[11px] text-slate-400 leading-relaxed">
+                                {p.available ? PANEL_HINT[p.panel] : p.reason || "Not available on this workspace."}
+                                {p.available && (p.metered ? " Counts toward your monthly tests." : " Not counted toward your monthly tests.")}
+                            </p>
+                            {families.length > 0 && (
+                                <div className="mt-2 flex flex-wrap gap-1">
+                                    {families.map((f) => (
+                                        <span
+                                            key={f.family}
+                                            className="inline-flex items-center gap-1 h-5 px-1.5 rounded bg-slate-100 text-[10.5px] text-slate-600"
+                                        >
+                                            {f.label}
+                                            <span className="font-mono text-slate-400 tabular-nums">{f.seeds}</span>
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    );
+                })}
+            </div>
+        </>
     );
 }

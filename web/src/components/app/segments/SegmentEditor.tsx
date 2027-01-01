@@ -12,6 +12,7 @@ import { SelectMenu, type SelectOption } from "@/components/ui/select-menu";
 import { DatePicker } from "@/components/ui/DatePicker";
 import { Segmented } from "@/components/app/campaigns/preferences/components/CampaignPreferenceBoolBox";
 import CategoryPicker from "@/components/app/contacts/CategoryPicker";
+import { isValidCustomKey, normalizeCustomKey } from "@/components/app/contacts/importShared";
 import { CampaignMultiPicker, EnumMultiPicker, SegmentMultiPicker } from "./SegmentPickers";
 import { useConfirm } from "@/hooks/context/confirm";
 import {
@@ -114,7 +115,8 @@ export default function SegmentEditor({
         const conds = debounced.conditions.filter(complete);
         return { id: segment?.id, match: debounced.match, conditions: conds };
     }, [debounced, segment?.id]);
-    const preview = useSegmentPreview(open ? previewInput : null);
+    const previewCurrent = debounced?.conditions === draft.conditions && debounced.match === draft.match;
+    const preview = useSegmentPreview(open && previewCurrent ? previewInput : null);
 
     const busy = create.isPending || update.isPending;
     const requestClose = React.useCallback(() => {
@@ -172,7 +174,16 @@ export default function SegmentEditor({
         setDraft((d) => ({ ...d, conditions: d.conditions.map((c, j) => (j === i ? next : c)) }));
     }
 
-    const specs = fields.data ?? [];
+    // The catalog only suggests fields in use. A valid typed or saved field is still a text condition.
+    const specs = React.useMemo(() => {
+        const available = [...(fields.data ?? [])];
+        for (const { field } of initial.conditions) {
+            if (!field.startsWith("custom.") || available.some((s) => s.field === field)) continue;
+            const label = normalizeCustomKey(field.slice("custom.".length));
+            if (isValidCustomKey(label)) available.push({ field, label, group: "Custom field", kind: "text" });
+        }
+        return available;
+    }, [fields.data, initial.conditions]);
 
     return (
         <AnimatePresence>
@@ -204,15 +215,17 @@ export default function SegmentEditor({
                             </span>
                             <div className="h-4 w-px bg-slate-200" />
                             <span className="text-[12.5px] text-slate-700 inline-flex items-center gap-1.5">
-                                {preview.isFetching ? (
-                                    <Loader2Icon className="w-3 h-3 animate-spin text-slate-400" />
+                                {preview.fetchStatus === "paused" ? (
+                                    "Waiting for connection…"
+                                ) : preview.isPending || preview.isFetching ? (
+                                    <Loader2Icon aria-label="Counting contacts" className="w-3 h-3 animate-spin text-slate-400" />
                                 ) : preview.isError ? (
                                     <span className="text-rose-600">Cannot count</span>
                                 ) : (
                                     <>
                                         Matches{" "}
                                         <span className="font-mono tabular-nums text-slate-900">
-                                            {(preview.data ?? 0).toLocaleString()}
+                                            {preview.data.toLocaleString()}
                                         </span>{" "}
                                         contact{preview.data === 1 ? "" : "s"}
                                     </>

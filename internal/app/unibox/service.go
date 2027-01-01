@@ -20,6 +20,8 @@ type UniboxService interface {
 		orgID uuid.UUID,
 		params *models.MailSearchParams,
 	) (*models.MailSearchResult, *errx.Error)
+	// SearchThreadIDs names every conversation Search would list, for acting on a whole view.
+	SearchThreadIDs(ctx context.Context, orgID uuid.UUID, params *models.MailSearchParams) (*models.ThreadIDResult, *errx.Error)
 	GetByID(
 		ctx context.Context,
 		orgID, id uuid.UUID,
@@ -30,6 +32,11 @@ type UniboxService interface {
 	// ForwardSource is the message a forward carries, read without marking it
 	// seen. NotFound when the id names no message in the organization.
 	ForwardSource(ctx context.Context, orgID, id uuid.UUID) (*models.ForwardedMessage, *errx.Error)
+	// ReplyQuoteSource is ForwardSource plus whether the whole body is stored, for a reply's quote.
+	ReplyQuoteSource(ctx context.Context, orgID, id uuid.UUID) (*models.ForwardedMessage, bool, *errx.Error)
+	ReplyHistory(ctx context.Context, orgID uuid.UUID, source *models.ForwardedMessage) *models.ReplyHistory
+	// CampaignSentCopy is a campaign send's synced Sent copy with its whole body, for a follow-up's quote.
+	CampaignSentCopy(ctx context.Context, orgID, contactID, taskID uuid.UUID) (*models.ForwardedMessage, error)
 	GetByThread(
 		ctx context.Context,
 		orgID, emailID uuid.UUID,
@@ -58,7 +65,7 @@ type UniboxService interface {
 
 	// Overview powers the scope rail + top metric strip in one call.
 	Overview(ctx context.Context, orgID, userID uuid.UUID) (*models.UniboxOverview, *errx.Error)
-	// ForgetOverview makes the next Overview for the organization compute afresh.
+	// ForgetOverview makes the organization's next Overview and unread count compute afresh.
 	ForgetOverview(orgID uuid.UUID)
 	// OverviewForMailboxes and UnseenCountForMailboxes count only the named
 	// mailboxes, for a credential limited to them.
@@ -118,6 +125,8 @@ type uniboxService struct {
 	publisher events.Publisher
 	// overview shares one overview computation per organization between concurrent readers.
 	overview *overviewCache
+	// unseen shares the unread count the same way.
+	unseen *countCache[int64]
 }
 
 // WireProviderRelay attaches the bus the unibox relays read state through.
@@ -145,5 +154,6 @@ func NewService(
 		bodies:           bodies,
 	}
 	s.overview = newOverviewCache(s.computeOverview)
+	s.unseen = newCountCache(s.computeUnseen)
 	return s
 }

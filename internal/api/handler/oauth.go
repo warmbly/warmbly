@@ -356,6 +356,14 @@ func authorizeRequestFrom(get func(string) string) oauth.AuthorizeRequest {
 	}
 }
 
+func consentPermissions(member *models.OrganizationMember, req oauth.AuthorizeRequest) uint64 {
+	permissions := models.APIPermissionsFor(member)
+	if req.ClientID == "wmcid_graphkit_workspace" && (member == nil || member.IsRestricted() || !member.HasPermission(models.PermManageBilling)) {
+		permissions &^= models.APIPermManageSocial | models.APIPermManageStore
+	}
+	return permissions
+}
+
 // OAuthAuthorizeDetails returns the consent info the dashboard renders before
 // asking the user to approve. Read from query params.
 func (h *Handler) OAuthAuthorizeDetails(c *gin.Context) {
@@ -371,7 +379,7 @@ func (h *Handler) OAuthAuthorizeDetails(c *gin.Context) {
 	}
 	req := authorizeRequestFrom(c.Query)
 	req.ClientIP = c.ClientIP()
-	info, err := h.OAuthService.AuthorizeDetails(c.Request.Context(), models.APIPermissionsFor(member), req)
+	info, err := h.OAuthService.AuthorizeDetails(c.Request.Context(), consentPermissions(member, req), req)
 	if err != nil {
 		respondOAuthError(c, err)
 		return
@@ -452,7 +460,7 @@ func (h *Handler) OAuthAuthorize(c *gin.Context) {
 		errx.JSON(c, xerr)
 		return
 	}
-	redirect, err := h.OAuthService.IssueAuthorizationCode(c.Request.Context(), *orgID, userID, models.APIPermissionsFor(member), req)
+	redirect, err := h.OAuthService.IssueAuthorizationCode(c.Request.Context(), *orgID, userID, consentPermissions(member, req), req)
 	if err != nil {
 		respondOAuthError(c, err)
 		return
@@ -728,6 +736,7 @@ func (h *Handler) OAuthServerMetadata(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"issuer": apiURL,
 		"authorization_response_iss_parameter_supported": true,
+		"graphkit_workspace_supported":                   true,
 		"client_id_metadata_document_supported":          true,
 		"authorization_endpoint":                         appURL + "/oauth/authorize",
 		"token_endpoint":                                 apiURL + "/v1/oauth/token",

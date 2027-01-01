@@ -62,6 +62,9 @@ func (e *BrokeredTokenRefused) Error() string {
 	return fmt.Sprintf("brokered token refused (%s): %s", e.Code, e.Message)
 }
 
+// TokenRefused implements the definitive refusal mailauth.NoToken reads.
+func (e *BrokeredTokenRefused) TokenRefused() bool { return true }
+
 func (r *httpBrokeredTokenClient) Token(ctx context.Context, accountID uuid.UUID) (*oauth2.Token, error) {
 	return r.fetch(ctx, accountID, "")
 }

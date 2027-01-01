@@ -24,6 +24,7 @@ import {
     InboxIcon,
     MailCheckIcon,
     MailOpenIcon,
+    MegaphoneIcon,
     MoonIcon,
     MoreHorizontalIcon,
     TagIcon,
@@ -69,6 +70,7 @@ function fromName(s: string): string {
 
 interface ConversationItemProps {
   email: UniboxEmail;
+  campaignName?: string;
   /**
    * The scope the row is being listed in. Archive and Trash offer the way
    * back instead of the way out, and Trash has nowhere further to file to.
@@ -88,7 +90,9 @@ interface ConversationItemProps {
    * A right-click on it then acts on all of them, as a file list does.
    */
   selection?: string[];
-  /** Called once a right-click acted on `selection`. */
+  /** `selection` reaches past the loaded rows, to the whole view. */
+  everything?: boolean;
+  /** Called as a right-click starts acting on `selection`. */
   onSelectionDone?: () => void;
   /**
    * Filing, read state and snooze. Passed in rather than taken from the hook
@@ -99,11 +103,13 @@ interface ConversationItemProps {
 
 export function ConversationItem({
   email,
+  campaignName,
   scope,
   selected = false,
   selecting = false,
   onToggleSelect: toggleSelect,
   selection,
+  everything = false,
   onSelectionDone,
   actions,
 }: ConversationItemProps) {
@@ -261,12 +267,23 @@ export function ConversationItem({
               />
             </span>
           )}
+          {campaignName && (
+            <span
+              className="inline-flex items-center gap-1 min-w-0 max-w-[54%] px-1.5 rounded bg-sky-50 text-sky-800 text-[10.5px] leading-4"
+              title={`Campaign · ${campaignName}`}
+            >
+              <MegaphoneIcon aria-hidden className="size-3 shrink-0" />
+              <span className="sr-only">Campaign </span>
+              <span className="truncate">{campaignName}</span>
+            </span>
+          )}
           {/* The actions take this corner on hover, so the time steps aside
               there. On touch they sit in the width the row reserved and the
               time keeps its place. */}
           <span
             className={cn(
               "text-[11px] tabular-nums shrink-0 ml-auto",
+              campaignName && "md:min-w-[42px] text-right",
               "md:group-hover:invisible md:group-focus-within:invisible",
               unread ? "text-sky-700 font-medium" : "text-slate-400",
             )}
@@ -325,6 +342,7 @@ export function ConversationItem({
           actions={actions}
           menu={menu}
           selection={selection}
+          everything={everything}
           onSelectionDone={onSelectionDone}
         />
       )}
@@ -342,6 +360,7 @@ function RowActions({
   actions,
   menu,
   selection,
+  everything,
   onSelectionDone,
 }: {
   threadId: string;
@@ -350,6 +369,7 @@ function RowActions({
   actions: ConversationActions;
   menu: ReturnType<typeof useAnchoredMenu>;
   selection?: string[];
+  everything: boolean;
   onSelectionDone?: () => void;
 }) {
   const [mode, setMode] = React.useState<"actions" | "snooze" | "labels">("actions");
@@ -370,13 +390,16 @@ function RowActions({
   // Anything that takes the conversation out of the list closes it in the
   // reader too, as the reader's own buttons do. Marking it unread has to as
   // well, or the open reader marks it read again straight away.
-  const run = (fn: () => void | Promise<void>, closesReader = true) => {
+  const start = (closesReader = true) => {
     if (closesReader && openThreadId && targets.includes(openThreadId)) {
       setSelectedThreadId(null);
       setSelectedAccountId(null);
     }
-    const done = Promise.resolve(fn());
-    if (bulk) void done.finally(() => onSelectionDone?.());
+    if (bulk) onSelectionDone?.();
+  };
+  const run = (fn: () => void | Promise<void>, closesReader = true) => {
+    start(closesReader);
+    void fn();
   };
 
   const openInNewTab = () => {
@@ -558,7 +581,7 @@ function RowActions({
                     danger
                     icon={<TrashIcon className="w-3.5 h-3.5" />}
                     disabled={actions.filing}
-                    onSelect={() => run(() => actions.file(targets, "trash"))}
+                    onSelect={() => actions.trashSelection(targets, !!bulk && everything, start)}
                   >
                     Delete
                   </PopoverMenuItem>

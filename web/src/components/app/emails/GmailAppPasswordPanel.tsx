@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast/headless";
 
+import ConnectWarmupDays from "./ConnectWarmupDays";
+import type { ImportBatch } from "./import/useImportSettings";
 import { TextInput } from "@/components/ui/field";
 import type { AppError } from "@/lib/api/client/normalizeError";
 import buildError from "@/lib/helper/buildError";
@@ -47,10 +49,12 @@ function normalizeAppPassword(raw: string): string {
 }
 
 export default function GmailAppPasswordPanel({
+    days,
     onDone,
     onError,
     initialEmail = "",
 }: {
+    days: ImportBatch;
     onDone: () => void;
     /** A refused connect (a full allowance) gets its own dialog upstairs. */
     onError: (e: unknown) => void;
@@ -85,7 +89,7 @@ export default function GmailAppPasswordPanel({
                     >
                         {step === 0 && <TwoStepStep onNext={() => go(1)} />}
                         {step === 1 && <AppPasswordStep onBack={() => go(0)} onNext={() => go(2)} />}
-                        {step === 2 && <ConnectStep onBack={() => go(1)} onDone={onDone} onError={onError} initialEmail={initialEmail} />}
+                        {step === 2 && <ConnectStep days={days} onBack={() => go(1)} onDone={onDone} onError={onError} initialEmail={initialEmail} />}
                     </motion.div>
                 </AnimatePresence>
             </div>
@@ -179,11 +183,13 @@ function AppPasswordStep({ onBack, onNext }: { onBack: () => void; onNext: () =>
 
 function ConnectStep({
     onBack,
+    days,
     onDone,
     onError,
     initialEmail,
 }: {
     onBack: () => void;
+    days: ImportBatch;
     onDone: () => void;
     onError: (e: unknown) => void;
     initialEmail: string;
@@ -209,6 +215,7 @@ function ConnectStep({
         try {
             await toast.promise(
                 addEmail({
+                    warmup_days: days.settings.warmup_days,
                     name: name.trim(),
                     email: address,
                     imap: { username: address, password: cleaned, host: GMAIL_IMAP.host, port: GMAIL_IMAP.port, security: GMAIL_IMAP.security },
@@ -221,6 +228,7 @@ function ConnectStep({
                 },
             );
             capture("mailbox_connected", { provider: "gmail", method: "app_password" });
+            days.remember();
             onDone();
         } catch (e) {
             onError(e);
@@ -277,6 +285,7 @@ function ConnectStep({
                 )}
             </div>
 
+            <ConnectWarmupDays batch={days} busy={submitting} />
             <div className="rounded-md border border-slate-200 overflow-hidden">
                 <div className="px-3 h-8 flex items-center gap-1.5 border-b border-slate-200 bg-slate-50">
                     <KeyRoundIcon className="w-3 h-3 text-slate-500" />

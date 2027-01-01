@@ -11,13 +11,13 @@ Personalization lets you write one email that comes out tailored for every conta
 
 <Step>
 
-In a campaign step's subject or body, type a merge field such as `{{.FirstName}}`.
+In a campaign subject or body, type `{{.` to open the field picker. Choose a merge field such as `{{.FirstName}}`.
 
 </Step>
 
 <Step>
 
-Give fields that may be empty a fallback: `{{.FirstName | default "there"}}`.
+Give fields that may be empty a fallback such as `{{.FirstName | default "there"}}`.
 
 </Step>
 
@@ -28,6 +28,53 @@ Open the Preview to check it renders as expected, with no leftover `{{...}}` tok
 </Step>
 
 </Steps>
+
+## Copy shared with GraphKit
+
+Use Warmbly's Go template syntax for campaign copy in both apps. Start a field with a dot. For a custom field, match the saved name and capitalization, as in `{{.industry}}`. The sender's fields start with `.Sender.`.
+
+```text
+{Hi|Hey} {{.FirstName | default "there"}},
+
+Who handles hiring{{if .Company}} at {{.Company}}{{end}}?
+
+{{.Sender.FirstName}}
+```
+
+If the company is missing, the question becomes "Who handles hiring?" The space before "at" is inside the condition, so the question mark stays in place. The greeting uses either "Hi" or "Hey" with equal probability.
+
+## Optional campaign syntax
+
+You can also use named paths like `{{contact.firstName}}` and `{{sender.firstName}}`. Type `{{contact.` or `{{sender.` for these suggestions. To insert a helper, type `{{` and search for `spin`, `snippet` or `expression`.
+
+During a rolling upgrade, use the standard fields and single-brace choices above until all campaign renderers have been updated. Before a rollback, pause campaigns using extensions that the older release cannot render.
+
+| Use | Example |
+| --- | --- |
+| Contact | `{{contact.fullName}}`, `{{contact.email}}`, `{{contact.phone}}`, `{{contact.timezone}}` |
+| Company | `{{contact.company.name}}` uses Company. `{{contact.company.industry}}` reads the custom field `companyIndustry`. |
+| Custom fields | `{{contact.custom.teamSize}}` reads `teamSize` or the unambiguous alias for `Team Size`. Exact keys win. |
+| Sender | `{{sender.firstName}}`, `{{sender.email}}`, `{{sender.timezone}}` |
+| Identifiers | `{{contact.id}}`, `{{campaign.id}}`, `{{step.id}}` |
+| Formatting | `{{first(contact.fullName)}}`, `{{lower(contact.company.name)}}`, `{{upper(contact.custom.tier)}}`, `{{trim(contact.firstName)}}`, `{{urlencode(contact.company.name)}}` |
+
+For an optional field, put the fallback after a pipe as in `{{contact.firstName|there}}`. To show a whole phrase only when the field is present, use `{{if contact.firstName}}Hi {{contact.firstName}}!{{else}}Hello!{{end}}`.
+
+**Weighted spintax.** `{{spin:[3]Hi|[1]Hey}}` makes Hi three times as likely as Hey. For equal choices, `{{spin:Hi|Hey}}` is another way to write `{Hi|Hey}`. An omitted weight is 1. Each weight is a whole number from 1 to 10,000. Choices stay stable for a given campaign, step, contact and message part. HTML and plain text use the same draws when groups occur in the same order. Use the server preview with the real IDs to check delivery. A local editor preview can show the first option instead. Up to 128 groups per part can each have 2 to 32 options and nest 12 levels deep. Escape a separator inside an option with `\|`.
+
+**Snippets.** Define a piece of copy once in the same subject or body, then insert it wherever you need it. A definition emits nothing. Each part can define 16 named snippets and reference them up to 64 times in total. Use letters, digits and underscores, starting with a letter. Snippets can contain fields and choices. They cannot call another snippet.
+
+```text
+{{snippet:team}}{{.Company | default "your team"}}{{/snippet}}How is hiring at {{use:team}}?
+```
+
+**Expressions.** Use `{{= ... }}` for a Common Expression Language (CEL) formula. This example handles a missing team size and compares a supplied number.
+
+```text
+{{= int(contact.custom.?teamSize.orValue('0')) >= 50 ? 'Who leads recruiting?' : 'Are you hiring?' }}
+```
+
+Use `has(contact.custom.tier)` to check presence, `contact.custom["Team Size"]` for exact keys and `coalesce(contact.custom.?tier.orValue(""), "free")` for a blank or absent value. Other helpers include `truncate(text, length)`, `replace(text, old, new)` and `split(text, separator)`. Return text, a number or a boolean. Each message part accepts up to 32 expressions of 2,048 characters each. Computation is bounded and has no access to the network. All expressions in a part are checked, so handle missing data inside the formula. When an expression fails, the preview reports an error and campaign delivery stops for that render.
 
 ## Good to know
 
@@ -134,6 +181,7 @@ New reply from {{.contact_email}} on campaign {{.campaign_id}} ({{.intent}})
 
 | Trigger | Variables |
 | --- | --- |
+| Conversation archived | `thread_id`, `email_account_id`, `folder` |
 | Reply received | `contact_email`, `contact_id`, `campaign_id`, `intent`, `confidence`, `subject`, `snippet`, and with [inbox tagging](./inbox-tagging.mdx) on: `ai_labels`, `ai_intent`, `ai_intent_confidence`, `ai_kind`, `ai_relevance`, `ai_needs_review` |
 | Contact created | `contact_email`, `contact_id`, `first_name`, `last_name`, `company`, `phone`, `subscribed`, `source`, `source_detail`, `custom_fields` (a map: `{{.custom_fields.industry}}`), `campaign_ids`, `category_ids` |
 | Form submitted | `contact_email`, `contact_id`, `first_name`, `last_name`, `company`, `phone`, `form_id`, `form_name`, `submission_id`, `source_url`, `campaign_id`, `data` (every answer by its key: `{{.data.team_size}}`) |
@@ -268,7 +316,7 @@ hasSuffix .contact_email "@acme.com"
 ## Gotchas
 
 - Standard fields are written `{{.FirstName}}`; `first_name`, `firstName` and `firstname` are accepted in campaign copy, other capitalizations are not.
-- `{a|b}` is spintax (campaigns only); `{{...}}` is a variable, condition, or function.
+- Use `{Hi|Hey}` for equal choices and `{{spin:[3]Hi|[1]Hey}}` for weighted choices.
 - Always close `{{if}}` with `{{end}}`, and quote text values.
 - If a comparison on a custom field behaves oddly, switch `gt`/`lt` to `gtf`/`ltf`, or wrap the value in `num`.
 - A dotted field nobody filled in renders empty rather than erroring. A bare name that is not a built-in field, like `{{frist_name}}`, is refused when the step is saved; write a custom field with the dot, `{{.city}}`.
@@ -280,7 +328,7 @@ hasSuffix .contact_email "@acme.com"
 
 ## Preview and validation
 
-**Campaigns**: the composer's live Preview renders against a sample contact exactly as the real send does (variables, conditionals, functions, then spintax). It flags errors like a broken `{{if}}` and unresolved tokens left after rendering. Saving a step, an A/B variant or a new campaign checks the subject, HTML body and plain-text body, and refuses copy that would not render as written with `invalid_template`, naming the field, the line and the problem.
+**Campaigns**: use the server preview with saved campaign, step and contact IDs for deterministic copy. It flags errors like a broken `{{if}}` and unresolved tokens left after rendering. Saving a step, an A/B variant or a new campaign checks the subject, HTML body and plain-text body, and refuses copy that would not render as written with `invalid_template`, naming the field, the line and the problem.
 
 **Automations**: an advanced expression is validated on save, so a condition that does not parse cannot be saved. The **Reference** button lists every variable and function inline.
 

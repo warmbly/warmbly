@@ -12,6 +12,7 @@ import EmailBody from "@/components/app/unibox/EmailBody";
 import { IssueRow } from "@/components/app/campaigns/ContentScore";
 import { useConfirm } from "@/hooks/context/confirm";
 import useCampaign from "@/lib/api/hooks/app/campaigns/useCampaign";
+import { ManagedReport } from "@/components/app/placement/FirstConversations";
 import { useCancelPlacementTest, usePlacementTest } from "@/lib/api/hooks/app/placement/usePlacement";
 import {
     PANEL_LABEL,
@@ -78,11 +79,14 @@ function Detail({ test }: { test: PlacementTestDetail }) {
     const cancel = useCancelPlacementTest();
     const campaign = useCampaign(test.campaign_id ?? "");
     const running = test.status === "running";
+    const managed = test.panel === "managed";
     const s = test.summary;
 
     const onCancel = () =>
         confirm.show(
-            "Stop this test? Copies not sent yet are cancelled. The ones already sent keep being classified.",
+            managed
+                ? "Stop this managed test? Unsent copies will be cancelled. A partial sample cannot produce a report."
+                : "Stop this test? Copies not sent yet are cancelled. The ones already sent keep being classified.",
             async () => {
                 try {
                     await cancel.mutateAsync(test.id);
@@ -101,7 +105,7 @@ function Detail({ test }: { test: PlacementTestDetail }) {
                 <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <h1 className="min-w-0 max-w-full text-[18px] font-semibold text-slate-900 truncate">{test.subject || "(no subject)"}</h1>
-                        <StatusChip status={test.status} counts={s} />
+                        <StatusChip status={test.status} counts={managed ? undefined : s} />
                         <TrackingBadge test={test} />
                     </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-slate-500">
@@ -155,6 +159,57 @@ function Detail({ test }: { test: PlacementTestDetail }) {
                 )}
             </div>
 
+            {managed ? <ManagedReport test={test} /> : <DedicatedReport test={test} />}
+
+            <div className={cn("border-t border-slate-200", !managed && "grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]")}>
+                {!managed && (
+                    <section className="min-w-0 lg:border-r lg:border-slate-200">
+                        <SectionBar label="Seed inboxes" count={test.results?.length || undefined} />
+                        <SeedResults results={test.results ?? []} masked={test.panel !== "workspace"} />
+                    </section>
+                )}
+
+                {/* Content check + the copy */}
+                <section className="min-w-0">
+                    <SectionBar label="Content check" />
+                    <ContentCheck test={test} />
+                    <SectionBar label="Copy that was tested" />
+                    <div className="px-5 py-3">
+                        <div className="rounded-md border border-slate-200 bg-white">
+                            <div className="border-b border-slate-200/70 px-3 py-2 text-[12.5px]">
+                                <span className="text-slate-400">Subject: </span>
+                                <span className="text-slate-800 break-words">{test.subject || "(no subject)"}</span>
+                            </div>
+                            <div className="min-h-[160px] px-3 py-2.5">
+                                {test.body_html || test.body_plain ? (
+                                    <EmailBody html={test.body_html || null} plain={test.body_plain || null} />
+                                ) : (
+                                    <p className="text-[12px] text-slate-400">The body is not stored for this test.</p>
+                                )}
+                            </div>
+                        </div>
+                        <p className="mt-1.5 text-[11px] text-slate-400 leading-relaxed">
+                            {managed
+                                ? "The reviewed plain text, with tracking off and no contact personalization."
+                                : "The template as written. Each seed got it rendered for the chosen contact, with the signature, opt-out footer and unsubscribe header the real send adds."}
+                        </p>
+                    </div>
+                </section>
+            </div>
+
+            {!managed && <PlacementCaveat className="mx-5 my-5" />}
+        </>
+    );
+}
+
+// Hairlines for a 2x2 grid on phones and one row of four from md up.
+const CELL_BORDER = ["border-r max-md:border-b", "md:border-r max-md:border-b", "border-r", ""];
+
+function DedicatedReport({ test }: { test: PlacementTestDetail }) {
+    const s = test.summary;
+    const running = test.status === "running";
+    return (
+        <>
             {/* Folder breakdown */}
             <Breakdown counts={s} running={running} />
 
@@ -202,48 +257,9 @@ function Detail({ test }: { test: PlacementTestDetail }) {
                     </table>
                 </div>
             )}
-
-            <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] border-t border-slate-200">
-                {/* Per seed */}
-                <section className="min-w-0 lg:border-r lg:border-slate-200">
-                    <SectionBar label="Seed inboxes" count={test.results?.length || undefined} />
-                    <SeedResults results={test.results ?? []} masked={test.panel !== "workspace"} />
-                </section>
-
-                {/* Content check + the copy */}
-                <section className="min-w-0">
-                    <SectionBar label="Content check" />
-                    <ContentCheck test={test} />
-                    <SectionBar label="Copy that was tested" />
-                    <div className="px-5 py-3">
-                        <div className="rounded-md border border-slate-200 bg-white">
-                            <div className="border-b border-slate-200/70 px-3 py-2 text-[12.5px]">
-                                <span className="text-slate-400">Subject: </span>
-                                <span className="text-slate-800">{test.subject || "(no subject)"}</span>
-                            </div>
-                            <div className="min-h-[160px] px-3 py-2.5">
-                                {test.body_html || test.body_plain ? (
-                                    <EmailBody html={test.body_html || null} plain={test.body_plain || null} />
-                                ) : (
-                                    <p className="text-[12px] text-slate-400">The body is not stored for this test.</p>
-                                )}
-                            </div>
-                        </div>
-                        <p className="mt-1.5 text-[11px] text-slate-400 leading-relaxed">
-                            The template as written. Each seed got it rendered for the chosen contact, with the signature,
-                            opt-out footer and unsubscribe header the real send adds.
-                        </p>
-                    </div>
-                </section>
-            </div>
-
-            <PlacementCaveat className="mx-5 my-5" />
         </>
     );
 }
-
-// Hairlines for a 2x2 grid on phones and one row of four from md up.
-const CELL_BORDER = ["border-r max-md:border-b", "md:border-r max-md:border-b", "border-r", ""];
 
 function Breakdown({ counts, running }: { counts: PlacementCounts; running: boolean }) {
     const tabs = counts.promotions + counts.other;

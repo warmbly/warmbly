@@ -9,6 +9,9 @@
 export default interface AuthConfig {
     captcha: boolean;
     password_login: boolean;
+    /** An emailed link or code signs someone in without a password. Absent on
+     *  a backend that predates it, which reads as off. */
+    email_sign_in?: boolean;
     login_code: "always" | "new_device" | "off";
     registration: "true" | "false" | "invite_only";
     email_verification: boolean;

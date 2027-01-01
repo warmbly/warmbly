@@ -170,7 +170,7 @@ func (r *campaignProgressRepository) MarkLeadCCBounced(ctx context.Context, camp
 		return nil, nil
 	}
 	var id uuid.UUID
-	err := r.db.QueryRow(ctx, `
+	err := resultDB(ctx, r.db).QueryRow(ctx, `
 		UPDATE campaign_lead_cc x
 		SET bounced_at = COALESCE(x.bounced_at, NOW())
 		FROM contacts c

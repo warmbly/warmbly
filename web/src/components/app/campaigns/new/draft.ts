@@ -2,6 +2,7 @@
 // the dialog so the steps, the review and the launch plan read one model.
 
 import type { CreateCampaignInput } from "@/lib/api/client/app/campaigns/createCampaign";
+import { senderAllocation, type SenderAllocation } from "@/lib/api/models/app/campaigns/SenderCapacity";
 import { htmlToPlain } from "@/components/app/campaigns/sequences/emailPreview";
 import { rampUpInvalid, rampUpPayload, type RampUp } from "@/components/app/campaigns/rampUp";
 
@@ -30,6 +31,8 @@ export type Draft = {
     timezone: string;
     // Read the window in each lead's own timezone instead of the one above.
     recipientTime: boolean;
+    maxPerCompany: number;
+    excludeContacted: boolean;
     days: number;
     startTime: string;
     endTime: string;
@@ -38,6 +41,7 @@ export type Draft = {
     scheduledAt: string;
     emailTagIds: string[];
     dailyLimit: number;
+    allocation: SenderAllocation;
     rampUp: RampUp;
     stopOnReply: boolean;
     stopOnMeeting: boolean;
@@ -81,6 +85,8 @@ export const initialDraft = (timezone: string): Draft => ({
     emails: [newEmail(0)],
     timezone,
     recipientTime: false,
+    maxPerCompany: 0,
+    excludeContacted: false,
     days: WEEKDAYS_MASK,
     startTime: "08:00",
     endTime: "18:00",
@@ -88,6 +94,7 @@ export const initialDraft = (timezone: string): Draft => ({
     scheduledAt: "",
     emailTagIds: [],
     dailyLimit: 50,
+    allocation: senderAllocation(),
     rampUp: { warmup_graduation: true, ramp_enabled: false, ramp_start: 10, ramp_increment: 5, ramp_ceiling: 50 },
     stopOnReply: true,
     stopOnMeeting: true,
@@ -211,6 +218,8 @@ export function toCreateInput(d: Draft, name: string): CreateCampaignInput {
         name,
         description: d.description.trim(),
         stop_on_reply: d.stopOnReply,
+        max_per_company: d.maxPerCompany,
+        exclude_contacted: d.excludeContacted,
         stop_on_meeting: d.stopOnMeeting,
         timezone: d.timezone,
         timezone_mode: d.recipientTime ? "recipient" : "campaign",
@@ -218,6 +227,7 @@ export function toCreateInput(d: Draft, name: string): CreateCampaignInput {
         start_time: d.startTime,
         end_time: d.endTime,
         daily_limit: d.dailyLimit,
+        ...d.allocation,
         ...rampUpPayload(d.rampUp),
         open_tracking: d.openTracking,
         link_tracking: d.linkTracking,

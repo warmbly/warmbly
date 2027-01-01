@@ -57,7 +57,7 @@ func (h *Handler) ConnectMailboxSMTP(c *gin.Context) {
 	}
 	userID := middleware.GetUserID(c)
 	acc, note, xerr := h.MailboxConnectService.ConnectSMTP(c.Request.Context(), orgID, userID, &models.NewSMTPIMAPAccount{
-		Email: req.Email, Name: req.Name, SMTP: req.SMTP, IMAP: req.IMAP,
+		WarmupDays: req.WarmupDays, Email: req.Email, Name: req.Name, SMTP: req.SMTP, IMAP: req.IMAP,
 	}, req.Warmup)
 	if xerr != nil {
 		errx.Handle(c, xerr)
@@ -90,7 +90,7 @@ func (h *Handler) ConnectMailboxSMTPBulk(c *gin.Context) {
 	}
 	rows := make([]models.NewSMTPIMAPAccount, len(req.Accounts))
 	for i, a := range req.Accounts {
-		rows[i] = models.NewSMTPIMAPAccount{Email: a.Email, Name: a.Name, SMTP: a.SMTP, IMAP: a.IMAP}
+		rows[i] = models.NewSMTPIMAPAccount{WarmupDays: a.WarmupDays, Email: a.Email, Name: a.Name, SMTP: a.SMTP, IMAP: a.IMAP}
 	}
 	result, xerr := h.MailboxConnectService.ConnectSMTPBulk(c.Request.Context(), orgID, middleware.GetUserID(c), rows, req.Warmup)
 	if xerr != nil {

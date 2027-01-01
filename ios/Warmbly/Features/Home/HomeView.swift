@@ -5,6 +5,9 @@ import SwiftUI
 
 enum HomeRoute: Hashable {
     case activity
+    case advisor
+    /// A mailbox row; the typed path can only push routes of this type.
+    case mailbox(EmailAccount)
 }
 
 /// How the top of Home carries the sky photo.
@@ -50,10 +53,26 @@ struct HomeView: View {
     private let style = HomeHeroStyle.current
 
     private var canAnalytics: Bool { env.session.can(.viewAnalytics) }
+    /// The mailbox section: Manage mailboxes reaches the connected count (allowance) and the connect path.
     private var canEmails: Bool { env.session.can(.manageEmails) }
+    /// The mailbox rows are `GET emails`, which needs View campaigns as well.
+    private var canListMailboxes: Bool { canEmails && env.session.can(.viewCampaigns) }
+    /// Analytics figures are on screen: allowed, and not a failed first read shown as zeros.
+    private var showsAnalytics: Bool {
+        canAnalytics && !(store.hasLoaded && store.dashboard == nil && store.analyticsError != nil)
+    }
+    private var homeAccess: HomeAccess {
+        HomeAccess(analytics: canAnalytics, mailboxList: canListMailboxes, manageMailboxes: canEmails, crm: canCRM, advisor: canAdvisor)
+    }
+    /// Account and analytics changes arrive together; one summed key reloads once per burst.
+    private var reloadPulse: Int {
+        env.realtime.pulse(for: .analytics) &+ env.realtime.pulse(for: .emailAccounts)
+    }
     private var canCampaigns: Bool { env.session.can(.viewCampaigns) }
     private var canAssistant: Bool { env.session.can(.useAI) }
     private var canCRM: Bool { env.session.can(.viewContacts) }
+    /// The Advisor and client reports read the whole workspace, so a restricted member reaches neither.
+    private var canAdvisor: Bool { canAnalytics && !env.session.restricted }
 
     /// Counts animate up once data has arrived and the page is on screen.
     private var shown: Bool { appeared && store.hasLoaded }
@@ -108,10 +127,9 @@ struct HomeView: View {
             .navigationDestination(for: HomeRoute.self) { route in
                 switch route {
                 case .activity: AuditLogView()
+                case .advisor: AdvisorView()
+                case let .mailbox(account): MailboxDetailView(account: account)
                 }
-            }
-            .navigationDestination(for: EmailAccount.self) { account in
-                MailboxDetailView(account: account)
             }
             .fullScreenCover(isPresented: $showMailboxes) {
                 MailboxesRootView(onClose: { showMailboxes = false })
@@ -127,8 +145,23 @@ struct HomeView: View {
             }
         }
         .task { await load() }
-        .onChange(of: env.realtime.pulse(for: .analytics)) { Task { await load() } }
-        .onChange(of: env.realtime.pulse(for: .emailAccounts)) { Task { await load() } }
+        .task(id: reloadPulse) {
+            guard store.hasLoaded else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            if Task.isCancelled { return }
+            await load()
+        }
+        // A role change or a workspace switch clears what the member can no longer see before reading again.
+        .onChange(of: homeAccess) { _, access in
+            // A mailbox opened from here needs the list permission it was reached with.
+            if !access.mailboxList { path.removeAll { if case .mailbox = $0 { true } else { false } } }
+            Task { await load() }
+        }
+        .onChange(of: env.session.workspaceOwner) {
+            // Pages opened for the last workspace never stay on screen in the next.
+            path = []
+            Task { await load() }
+        }
         .onAppear { appeared = true }
     }
 
@@ -145,7 +178,7 @@ struct HomeView: View {
     }
 
     private func load() async {
-        await store.load(env.api, analytics: canAnalytics, emails: canEmails, crm: canCRM)
+        await store.load(env.api, access: homeAccess, owner: env.session.workspaceOwner)
     }
 
     // MARK: Hero
@@ -355,7 +388,7 @@ struct HomeView: View {
     /// unread mail), with the two numbers behind it.
     private var headline: some View {
         let week = store.thisWeek
-        let value = canAnalytics ? week.replies : env.badges.uniboxUnread
+        let value = showsAnalytics ? week.replies : env.badges.uniboxUnread
         let delta = DeltaLabel.percent(week.replies, store.lastWeek.replies)
         return HStack(alignment: .bottom, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
@@ -365,16 +398,16 @@ struct HomeView: View {
                     .foregroundStyle(WTheme.ink)
                     .animation(.easeOut(duration: 1.1), value: shown)
                 HStack(spacing: 8) {
-                    Text(canAnalytics ? (value == 1 ? "reply this week" : "replies this week") : "unread in your inbox")
+                    Text(showsAnalytics ? (value == 1 ? "reply this week" : "replies this week") : "unread in your inbox")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(onPhotoSecondary)
-                    if canAnalytics, store.hasLoaded, delta != nil {
+                    if showsAnalytics, store.hasLoaded, delta != nil {
                         DeltaLabel(change: delta)
                     }
                 }
             }
             Spacer(minLength: 0)
-            if canAnalytics {
+            if showsAnalytics {
                 VStack(alignment: .trailing, spacing: 12) {
                     heroStat(Double(week.sent), label: "sent") { WFormat.compact(Int($0.rounded())) }
                     heroStat(week.replyRate ?? 0, label: "reply rate") { String(format: "%.1f%%", $0) }
@@ -407,12 +440,18 @@ struct HomeView: View {
         let bold: (String) -> Text = { Text($0).fontWeight(.semibold) }
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                if store.issueCount > 0 {
-                    HomeInsightPill(symbol: "exclamationmark.triangle.fill", text: Text("\(bold("\(store.issueCount)")) need attention"), tint: WTheme.negative) {
+                // The workspace-wide health summary; unknown health shows no pill rather than none.
+                if canEmails, let issues = store.issueCount, issues > 0 {
+                    HomeInsightPill(symbol: "exclamationmark.triangle.fill", text: Text("\(bold("\(issues)")) need attention"), tint: WTheme.negative) {
                         showMailboxes = true
                     }
                 }
-                if canAnalytics, let replyDelta, abs(replyDelta) >= 1 {
+                if canAdvisor, store.advisorUrgent > 0 {
+                    HomeInsightPill(symbol: "lightbulb.fill", text: Text("\(bold("\(store.advisorUrgent)")) to review"), tint: WTheme.warning) {
+                        path.append(.advisor)
+                    }
+                }
+                if showsAnalytics, let replyDelta, abs(replyDelta) >= 1 {
                     HomeInsightPill(
                         symbol: replyDelta > 0 ? "arrow.up.right" : "arrow.down.right",
                         text: Text("Replies \(replyDelta > 0 ? "up" : "down") \(bold(String(format: "%.0f%%", abs(replyDelta))))"),
@@ -424,8 +463,9 @@ struct HomeView: View {
                         switchTab(.inbox)
                     }
                 }
-                if canEmails, store.warmingCount > 0 {
-                    HomeInsightPill(symbol: "flame.fill", text: Text("\(bold("\(store.warmingCount)")) warming up"), tint: Tone.orange.color) {
+                if canListMailboxes, store.warmingCount > 0 {
+                    // Counted over the first page; "+" says more mailboxes were not read.
+                    HomeInsightPill(symbol: "flame.fill", text: Text("\(bold("\(store.warmingCount)\(store.accountsPartial ? "+" : "")")) warming up"), tint: Tone.orange.color) {
                         showMailboxes = true
                     }
                 }
@@ -528,6 +568,7 @@ struct HomeView: View {
                 starterChips.reveal(shown, 0)
             }
             if store.hasLoaded {
+                loadIssues
                 if wide, hasPerformanceSections {
                     HStack(alignment: .top, spacing: 36) {
                         VStack(alignment: .leading, spacing: 34) { performanceSections }
@@ -545,20 +586,48 @@ struct HomeView: View {
         }
     }
 
+    /// Sections whose read failed, named once with a retry, so a missing figure never reads as zero.
+    @ViewBuilder
+    private var loadIssues: some View {
+        let failed = [
+            canAnalytics && store.analyticsError != nil ? "Analytics" : nil,
+            canEmails && store.mailboxError != nil ? "Mailboxes" : nil,
+            canCRM && store.crmError != nil ? "Tasks and meetings" : nil,
+        ].compactMap { $0 }
+        if !failed.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Image(systemName: "exclamationmark.circle")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(WTheme.warning)
+                Text("\(ListFormatter.localizedString(byJoining: failed)) didn't load. What's shown may be incomplete or out of date.")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(WTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button("Retry") { Task { await load() } }
+                    .font(.system(size: 13.5, weight: .medium))
+                    .buttonStyle(.borderless)
+            }
+            .padding(12)
+            .background(WTheme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(WTheme.hairlineStrong, lineWidth: 1))
+        }
+    }
+
     /// Without these the left column would stand empty, so Home stays one column.
     private var hasPerformanceSections: Bool {
-        canAnalytics || (canEmails && store.warmingCount > 0)
+        showsAnalytics || (canListMailboxes && store.warmingCount > 0)
     }
 
     @ViewBuilder
     private var performanceSections: some View {
-        if canAnalytics {
+        if showsAnalytics {
             kpiGrid.reveal(shown, 1)
         }
-        if canAnalytics, store.hasTrend {
+        if showsAnalytics, store.hasTrend {
             trendSection.reveal(shown, 2)
         }
-        if canEmails, store.warmingCount > 0 {
+        if canListMailboxes, store.warmingCount > 0 {
             warmupSection.reveal(shown, 3)
         }
     }
@@ -600,10 +669,17 @@ struct HomeView: View {
         let points: Bool
         let series: [Double]
         let tint: Color
+        /// False where last week's rate isn't on the same footing, so no change is claimed.
+        var comparable = true
     }
 
     private var kpis: [KPI] {
         let now = store.thisWeek, before = store.lastWeek
+        // Rates use the server's tracked-send figures; last week compares only when every send was tracked.
+        let stats = store.dashboard?.overallStats
+        let openRate = stats?.openRate ?? now.openRate
+        let clickRate = stats?.clickRate ?? now.clickRate
+        let allTracked: (Int?) -> Bool = { tracked in tracked != nil && tracked == stats?.totalEmailsSent }
         let days = store.days
         func rate(_ part: (TrendDay) -> Int) -> [Double] {
             days.map { $0.sent > 0 ? Double(part($0)) / Double($0.sent) * 100 : 0 }
@@ -613,15 +689,15 @@ struct HomeView: View {
             KPI(label: "Sent", value: Double(now.sent), format: { WFormat.compact(Int($0.rounded())) },
                 delta: DeltaLabel.percent(now.sent, before.sent), points: false,
                 series: days.map { Double($0.sent) }, tint: WTheme.accent),
-            KPI(label: "Open rate", value: now.openRate ?? 0, format: pct,
-                delta: DeltaLabel.points(now.openRate, before.openRate), points: true,
-                series: rate(\.opens), tint: WTheme.special),
+            KPI(label: "Open rate", value: openRate ?? 0, format: pct,
+                delta: DeltaLabel.points(openRate, before.openRate), points: true,
+                series: rate(\.opens), tint: WTheme.special, comparable: allTracked(stats?.openTrackedSent)),
             KPI(label: "Reply rate", value: now.replyRate ?? 0, format: pct,
                 delta: DeltaLabel.points(now.replyRate, before.replyRate), points: true,
                 series: rate(\.replies), tint: WTheme.positive),
-            KPI(label: "Click rate", value: now.clickRate ?? 0, format: pct,
-                delta: DeltaLabel.points(now.clickRate, before.clickRate), points: true,
-                series: rate(\.clicks), tint: Tone.orange.color),
+            KPI(label: "Click rate", value: clickRate ?? 0, format: pct,
+                delta: DeltaLabel.points(clickRate, before.clickRate), points: true,
+                series: rate(\.clicks), tint: Tone.orange.color, comparable: allTracked(stats?.clickTrackedSent)),
         ]
     }
 
@@ -656,7 +732,9 @@ struct HomeView: View {
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(WTheme.inkSecondary)
                 Spacer(minLength: 4)
-                DeltaLabel(change: kpi.delta, points: kpi.points)
+                if kpi.comparable {
+                    DeltaLabel(change: kpi.delta, points: kpi.points)
+                }
             }
             CountUpText(value: shown ? kpi.value : 0, format: kpi.format)
                 .font(.system(size: 28, weight: .semibold, design: .rounded))
@@ -677,10 +755,12 @@ struct HomeView: View {
         if let campaigns = stats?.activeCampaigns {
             parts.append(Text("\(Text("\(campaigns)").foregroundStyle(WTheme.ink).fontWeight(.semibold)) active \(campaigns == 1 ? "campaign" : "campaigns")"))
         }
-        if canEmails {
-            let total = store.accountTotal ?? store.accounts.count
+        if canEmails, let total = store.mailboxTotal {
             parts.append(Text("\(Text("\(total)").foregroundStyle(WTheme.ink).fontWeight(.semibold)) \(total == 1 ? "mailbox" : "mailboxes")"))
-            parts.append(Text("\(Text("\(store.warmingCount)").foregroundStyle(WTheme.ink).fontWeight(.semibold)) warming"))
+        }
+        if canListMailboxes, store.mailboxesRead {
+            let warming = "\(store.warmingCount)\(store.accountsPartial ? "+" : "")"
+            parts.append(Text("\(Text(warming).foregroundStyle(WTheme.ink).fontWeight(.semibold)) warming"))
         }
         if let bounce = stats?.bounceRate {
             parts.append(Text("\(Text(String(format: "%.1f%%", bounce)).foregroundStyle(WTheme.ink).fontWeight(.semibold)) bounced"))
@@ -781,86 +861,72 @@ struct HomeView: View {
 
     // MARK: Mailboxes
 
-    private var healthCounts: (healthy: Int, watch: Int, failing: Int) {
-        if let health = store.dashboard?.accountHealth, (health.totalAccounts ?? 0) > 0 {
-            return (health.healthyAccounts ?? 0, health.warningAccounts ?? 0, health.errorAccounts ?? 0)
-        }
-        let all = store.accounts.compactMap { store.statuses[$0.id]?.health?.status }
-        return (all.count { $0 != "warning" && $0 != "error" }, all.count { $0 == "warning" }, all.count { $0 == "error" })
+    private var mailboxHeaderTitle: String {
+        if let total = store.mailboxTotal { return "All \(total)" }
+        if store.accountsPartial { return "All \(store.accounts.count)+" }
+        return "Open"
     }
 
     private var mailboxSection: some View {
-        let counts = healthCounts
-        let total = max(1, counts.healthy + counts.watch + counts.failing)
+        let counts = canAnalytics ? store.healthCounts : nil
+        let total = max(1, (counts?.healthy ?? 0) + (counts?.watch ?? 0) + (counts?.failing ?? 0))
         return VStack(alignment: .leading, spacing: 14) {
-            AirSectionHeader(title: "Mailboxes", actionTitle: "All \(store.accountTotal ?? store.accounts.count)") {
+            AirSectionHeader(title: "Mailboxes", actionTitle: mailboxHeaderTitle) {
                 showMailboxes = true
             }
-            if store.accounts.isEmpty {
-                Button {
-                    showMailboxes = true
-                } label: {
-                    HStack(spacing: 12) {
-                        IconTile(symbol: "plus", tone: .slate)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Connect your first mailbox")
-                                .font(.system(size: 15.5, weight: .medium))
-                                .foregroundStyle(WTheme.ink)
-                            Text("Start warming and sending in minutes.")
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(WTheme.inkSecondary)
-                        }
-                        Spacer()
-                        Image(systemName: "arrow.right")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(WTheme.inkTertiary)
-                    }
-                }
-                .buttonStyle(TapScaleStyle())
+            if store.mailboxTotal == 0 {
+                // Known to be empty: the connect path, with or without View campaigns.
+                connectFirstMailbox
+            } else if !canListMailboxes {
+                mailboxListNote
+            } else if !store.mailboxesRead {
+                // The list didn't load; the banner above says so and retries. No figure is claimed here.
+                Text("Mailbox figures aren't available right now.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(WTheme.inkSecondary)
             } else {
-                GeometryReader { proxy in
-                    let width = proxy.size.width - 8
-                    HStack(spacing: 4) {
-                        ForEach(Array([
-                            (counts.healthy, WTheme.positive),
-                            (counts.watch, WTheme.warning),
-                            (counts.failing, WTheme.negative),
-                        ].enumerated()), id: \.offset) { _, part in
-                            if part.0 > 0 {
-                                Capsule()
-                                    .fill(part.1)
-                                    .frame(width: shown ? max(8, width * CGFloat(part.0) / CGFloat(total)) : 8)
+                if let counts {
+                    GeometryReader { proxy in
+                        let width = proxy.size.width - 8
+                        HStack(spacing: 4) {
+                            ForEach(Array([
+                                (counts.healthy, WTheme.positive),
+                                (counts.watch, WTheme.warning),
+                                (counts.failing, WTheme.negative),
+                            ].enumerated()), id: \.offset) { _, part in
+                                if part.0 > 0 {
+                                    Capsule()
+                                        .fill(part.1)
+                                        .frame(width: shown ? max(8, width * CGFloat(part.0) / CGFloat(total)) : 8)
+                                }
                             }
+                            Spacer(minLength: 0)
                         }
-                        Spacer(minLength: 0)
+                        .animation(.spring(response: 0.9, dampingFraction: 0.9).delay(0.2), value: shown)
                     }
-                    .animation(.spring(response: 0.9, dampingFraction: 0.9).delay(0.2), value: shown)
+                    .frame(height: 8)
                 }
-                .frame(height: 8)
 
                 HStack(spacing: 16) {
-                    healthLegend(counts.healthy, "healthy", WTheme.positive)
-                    if counts.watch > 0 { healthLegend(counts.watch, "watch", WTheme.warning) }
-                    if counts.failing > 0 { healthLegend(counts.failing, "failing", WTheme.negative) }
-                    healthLegend(store.warmingCount, "warming", Tone.orange.color)
+                    if let counts {
+                        healthLegend("\(counts.healthy)", "healthy", WTheme.positive)
+                        if counts.watch > 0 { healthLegend("\(counts.watch)", "watch", WTheme.warning) }
+                        if counts.failing > 0 { healthLegend("\(counts.failing)", "failing", WTheme.negative) }
+                    }
+                    // Warming is read from the first page; "+" marks a floor.
+                    healthLegend("\(store.warmingCount)\(store.accountsPartial ? "+" : "")", "warming", Tone.orange.color)
                 }
 
-                let flagged = store.accountsByUrgency.filter { store.statuses[$0.id]?.health?.hasIssue == true }
+                let flagged = store.flaggedAccounts
                 if flagged.isEmpty {
-                    HStack(spacing: 10) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.system(size: 17))
-                            .foregroundStyle(WTheme.positive)
-                        Text("Every mailbox is healthy.")
-                            .font(.system(size: 15))
-                            .foregroundStyle(WTheme.inkSecondary)
-                    }
-                    .padding(.top, 4)
+                    healthStatusLine
+                } else if let issues = store.issueCount, issues > flagged.count {
+                    moreIssuesLine(issues - min(3, flagged.count))
                 }
                 VStack(spacing: 0) {
                     let rows = Array(flagged.prefix(3))
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, account in
-                        NavigationLink(value: account) {
+                        NavigationLink(value: HomeRoute.mailbox(account)) {
                             homeMailboxRow(account)
                         }
                         .buttonStyle(TapScaleStyle())
@@ -874,7 +940,103 @@ struct HomeView: View {
         }
     }
 
-    private func healthLegend(_ count: Int, _ label: String, _ color: Color) -> some View {
+    /// What the health summary says when no loaded row is flagged. "Healthy" only when it is known.
+    @ViewBuilder
+    private var healthStatusLine: some View {
+        if let issues = store.issueCount {
+            if issues == 0 {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 17))
+                        .foregroundStyle(WTheme.positive)
+                    Text("Every mailbox is healthy.")
+                        .font(.system(size: 15))
+                        .foregroundStyle(WTheme.inkSecondary)
+                }
+                .padding(.top, 4)
+            } else {
+                moreIssuesLine(issues)
+            }
+        } else if canAnalytics {
+            Text("Mailbox health isn't available right now.")
+                .font(.system(size: 14))
+                .foregroundStyle(WTheme.inkSecondary)
+                .padding(.top, 4)
+        }
+    }
+
+    /// Mailboxes needing attention that the short list does not show (past the first page or without health here).
+    private func moreIssuesLine(_ count: Int) -> some View {
+        Button {
+            showMailboxes = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(WTheme.negative)
+                Text("\(count) more \(count == 1 ? "mailbox needs" : "mailboxes need") attention")
+                    .font(.system(size: 15))
+                    .foregroundStyle(WTheme.ink)
+                Spacer()
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(WTheme.inkTertiary)
+            }
+            .padding(.top, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(TapScaleStyle())
+    }
+
+    private var connectFirstMailbox: some View {
+        Button {
+            showMailboxes = true
+        } label: {
+            HStack(spacing: 12) {
+                IconTile(symbol: "plus", tone: .slate)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Connect your first mailbox")
+                        .font(.system(size: 15.5, weight: .medium))
+                        .foregroundStyle(WTheme.ink)
+                    Text("Start warming and sending in minutes.")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(WTheme.inkSecondary)
+                }
+                Spacer()
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(WTheme.inkTertiary)
+            }
+        }
+        .buttonStyle(TapScaleStyle())
+    }
+
+    /// Manage mailboxes without View campaigns: the count and the way in, without the forbidden list read.
+    private var mailboxListNote: some View {
+        Button {
+            showMailboxes = true
+        } label: {
+            HStack(spacing: 12) {
+                IconTile(symbol: "envelope", tone: .slate)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(store.mailboxTotal.map { "\($0) connected" } ?? "Connect and set up mailboxes")
+                        .font(.system(size: 15.5, weight: .medium))
+                        .foregroundStyle(WTheme.ink)
+                    Text("Listing them takes View campaigns in this workspace. Connecting and the allowance don't.")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(WTheme.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(WTheme.inkTertiary)
+            }
+        }
+        .buttonStyle(TapScaleStyle())
+    }
+
+    private func healthLegend(_ count: String, _ label: String, _ color: Color) -> some View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 7, height: 7)
             Text("\(Text("\(count)").foregroundStyle(WTheme.ink).fontWeight(.semibold)) \(label)")
@@ -932,17 +1094,28 @@ struct HomeView: View {
 
     private var warmupSection: some View {
         let warming = store.accounts.filter(\.isWarmingActive)
-        let sentToday = warming.reduce(0) { $0 + (store.statuses[$1.id]?.dailyUsage?.warmupSent ?? 0) }
+        // Both figures cover the first page; "+" marks a floor, and today's sends need every health read.
+        let floor = store.accountsPartial ? "+" : ""
+        let sentToday: Int? = canAnalytics && store.statusesComplete
+            ? warming.reduce(0) { $0 + (store.statuses[$1.id]?.dailyUsage?.warmupSent ?? 0) }
+            : nil
+        let inboxes = Text("\(Text("\(warming.count)\(floor)").foregroundStyle(WTheme.ink).fontWeight(.semibold)) \(warming.count == 1 && floor.isEmpty ? "inbox" : "inboxes") building reputation")
         return VStack(alignment: .leading, spacing: 6) {
             AirSectionHeader(title: "Warming up", actionTitle: "Mailboxes") { showMailboxes = true }
-            Text("\(Text("\(warming.count)").foregroundStyle(WTheme.ink).fontWeight(.semibold)) \(warming.count == 1 ? "inbox" : "inboxes") building reputation  ·  \(Text("\(sentToday)").foregroundStyle(WTheme.ink).fontWeight(.semibold)) warmup emails today")
+            Group {
+                if let sentToday {
+                    Text("\(inboxes)  ·  \(Text("\(sentToday)\(floor)").foregroundStyle(WTheme.ink).fontWeight(.semibold)) warmup emails today")
+                } else {
+                    inboxes
+                }
+            }
                 .font(.system(size: 13.5))
                 .foregroundStyle(WTheme.inkSecondary)
                 .padding(.bottom, 4)
             VStack(spacing: 0) {
                 let rows = Array(warming.prefix(4))
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, account in
-                    NavigationLink(value: account) {
+                    NavigationLink(value: HomeRoute.mailbox(account)) {
                         HomeWarmupRow(account: account, status: store.statuses[account.id], shown: shown, delay: Double(index) * 0.1)
                     }
                     .buttonStyle(TapScaleStyle())

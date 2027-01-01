@@ -130,7 +130,7 @@ export default function SocketProvider({
     // Send raw message
     const sendRaw = useCallback((msg: ChannelMessage) => {
         if (wsRef.current?.readyState !== WebSocket.OPEN) {
-            console.warn('[WS] Not connected - queuing message');
+            console.warn('[WS] Not connected - dropping message');
             return false;
         }
         wsRef.current.send(JSON.stringify(msg));

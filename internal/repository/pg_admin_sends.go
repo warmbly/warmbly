@@ -337,7 +337,10 @@ const sendHoldPredicate = `ea.send_recovery_hold AND (ea.send_recovery_reason IS
 const sendHoldColumns = `
 		SELECT ea.id, ea.email, ea.status::text, ea.provider::text, ea.organization_id, COALESCE(o.name, ''),
 		       COALESCE(ea.send_recovery_reason, 'unknown'), t.id, COALESCE(t.task_type::text, ''), COALESCE(t.status::text, ''),
-		       COALESCE(t.send_recipients, '{}'), COALESCE(t.message_id, ''), t.send_reserved_at,
+		       CASE WHEN t.task_type='placement' AND EXISTS (
+		         SELECT 1 FROM placement_results pr JOIN placement_tests pt ON pt.id=pr.test_id
+		         WHERE pr.task_id=t.id AND pt.panel='managed')
+		         THEN '{}' ELSE COALESCE(t.send_recipients, '{}') END, COALESCE(t.message_id, ''), t.send_reserved_at,
 		       COALESCE(t.send_executor_started_at, w.dispatch_started_at),
 		       COALESCE(t.send_reserved_at, t.completed_at, t.updated_at),
 		       COALESCE(t.send_result_state, ''), t.send_result_applied_at IS NOT NULL,

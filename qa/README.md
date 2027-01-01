@@ -42,9 +42,9 @@ leaves dead air in the video while the model thinks.
 Several agents share this machine, and every stack and browser holds real
 memory. The harness enforces the expensive parts; the rest is on you.
 
-- **one recording at a time, machine-wide.** `pnpm proof` (and `pnpm aria`)
-  take a lock in the system temp directory; a second one waits for the first
-  instead of starting its own Chromium. Never fan recording out to subagents:
+- **one recording at a time, machine-wide.** `pnpm proof`, `pnpm aria` and
+  `pnpm share` take a lock in the system temp directory. This keeps a new run
+  from replacing media during publication. Never fan recording out to subagents:
   they would only queue behind each other while each holds a context
 - **one stack per worktree**, in the smallest mode the flow needs. `lite` is
   enough for anything that only reads or edits records
@@ -156,6 +156,16 @@ set `QA_VIEWER_WORKSPACE` to its name to record the role check and switch back.
 Run `pnpm proof unibox-filters` on the rich seed (`lite`). It uses the seeded
 conversations' order and read states, so record before changing their flags.
 
+Run `pnpm proof unibox-campaign-reply` on `sandbox` once an Agency partnerships
+send and its reply have both synced. It filters All mail, requests one message
+per page and simulates a failed continuation until the reader retries. It
+marks the reply unread after a completed read and again during a delayed read.
+Reopening preserves the unread reply until the next page loads. The walkthrough
+also cancels a reply after closing the conversation, reloads before reaching its
+page and recovers the draft with just the selected quote. It adds earlier history
+and copies a colleague on this reply and the seeded Northwind email. Both sends
+stay in the local sandbox.
+
 Run `pnpm proof unibox-message-size` on `lite` after the filter walkthrough.
 The flow adds synthetic long headers and a wide quoted table to the short
 seeded bounce in the browser response. It leaves the stored body untouched.
@@ -165,12 +175,25 @@ Run `pnpm proof contact-sent-email` on `sandbox` after the worker sends
 The first full sync can follow the send by several minutes. This flow reads
 the actual sandbox message, so a send event alone is too early.
 
+## Inbox bulk selection proof fixtures
+
+Apply `fixtures/unibox-bulk.sql` to this worktree's isolated rich-seed database before every recording, then
+run `QA_UNIBOX_BULK_FIXTURES=1 pnpm proof unibox-bulk`. The fixture fills the Inbox with 1,300 synthetic
+conversations; the flow archives them, holding each archive request for 700 ms so the wait can be seen.
+
 ## Unibox Drafts proof fixtures
 
 Apply `fixtures/unibox-drafts.sql` to this worktree's isolated rich-seed database,
 then run `QA_UNIBOX_DRAFTS_FIXTURES=1 pnpm proof unibox-drafts`. The fixture adds
 one inert pending agent reply and places one synthetic mailbox message in Drafts.
 The walkthrough opens the agent reply for review without sending it.
+Run `QA_UNIBOX_DRAFTS_FIXTURES=1 pnpm proof unibox-replies` with the same fixture for workspace preferences, the unanswered filter and Ctrl+J. This walkthrough saves preferences in the local seed and simulates the model response.
+
+## Unibox campaigns proof fixtures
+
+Apply `fixtures/unibox-campaigns.sql` to this worktree's isolated rich-seed database, clear the stack's private
+Redis, then run `QA_UNIBOX_CAMPAIGNS_FIXTURES=1 pnpm proof unibox-campaigns`. The fixture pauses the seeded draft
+campaign and records the campaign sends the seeded conversations answer, one of them from a deleted campaign.
 
 ## Fleet admin proof fixtures
 
@@ -201,6 +224,21 @@ the flow looks for reads "Set up an agency" only then. Run `QA_BILLING=1 pnpm pr
 
 `flows/plans-popup.flow.ts` records the plan chooser popup, opened from **Settings > Billing**, and the Plans
 tab's cards, on the same stack: `QA_BILLING=1 pnpm proof plans-popup`.
+
+To capture the included social account, start the billing stack with `GRAPHKIT_API_URL=fake`. Use a fresh
+Business workspace as described below, with the tour complete and no social accounts. The flow drops the
+first local response, delays its replay, then resumes the same simulated LinkedIn sign-in. It stops at
+the price for a second account, before payment.
+
+```bash
+QA_BILLING=1 QA_BUSINESS_SOCIAL=1 pnpm proof 'flows/(social|plans-popup).flow.ts' -g 'Business covers one social account|the plan chooser popup'
+```
+
+For `QA_PREMIUM_POOL=1 pnpm proof premium-pool`, use the Stripe-enabled lite stack above. Leave the seeded
+Grow owner on Grow and set the dev workspace to monthly Business in this stack's isolated database.
+Use the `enterprise` option from the root Makefile's `seed-plan` recipe with the database from
+`.artifacts/stack/env.json`. Both offers come from the local API. The flow supplies a sample Stripe
+proration and dismisses the confirmation without submitting a purchase.
 
 ## Admin agency proof fixtures
 
@@ -267,6 +305,18 @@ page. Clear the stack's private Redis afterwards so the cached user is re-read.
 docker exec -i warmbly-postgres-1 psql -U warmbly -d warmbly_qa_<worktree> < fixtures/campaign-estimate.sql
 docker exec wqa-<worktree>-redis redis-cli FLUSHDB
 QA_CAMPAIGN_ESTIMATE_FIXTURES=1 pnpm proof campaign-estimate
+```
+
+## Provider rules proof fixtures
+
+`flows/campaign-provider-rules.flow.ts` is opt-in: apply `fixtures/campaign-provider-rules.sql` to this worktree's
+rich-seed database before every recording. It spreads a seeded campaign's leads over Google, Microsoft and Yahoo
+inboxes and clears the rules the flow saves. Clear the stack's private Redis afterwards.
+
+```bash
+docker exec -i warmbly-postgres-1 psql -U warmbly -d warmbly_qa_<worktree> < fixtures/campaign-provider-rules.sql
+docker exec wqa-<worktree>-redis redis-cli FLUSHDB
+QA_PROVIDER_RULES_FIXTURES=1 pnpm proof campaign-provider-rules
 ```
 
 ## Sign-in methods proof fixtures
@@ -490,15 +540,16 @@ QA_AGENCY_FIXTURES=1 QA_PORTAL_URL=http://portal.localhost:8095 QA_PORTAL_CONNEC
 
 Stop the preview and portal processes afterwards along with the stack.
 
-## Marketing site agency pages
+## Marketing site pages
 
-`flows/site-agencies.flow.ts` records the agency sections of the marketing site (pricing cards, cost per
-client, what every agency plan includes, the agencies page). Run `pnpm dev --host 127.0.0.1 --port <port>` in
-`site/`, keep this worktree's stack up (the harness checks the backend), then:
+Run `pnpm dev --host 127.0.0.1 --port <port>` in `site/`. With `QA_SITE=1`, the harness selects
+only `site-*.flow.ts` and records the local marketing site without starting a dashboard session.
+Use `signedIn: false` for these flows. From `qa/`, run:
 
 ```bash
-QA_WEB_URL=http://127.0.0.1:<port> QA_API_URL=http://localhost:<API> QA_MAILPIT_URL=http://localhost:<MAILPIT> \
-  QA_SITE=1 pnpm proof site-agencies
+QA_WEB_URL=http://127.0.0.1:<port> QA_SITE=1 pnpm proof site-agencies
+QA_WEB_URL=http://127.0.0.1:<port> QA_SITE=1 pnpm proof site-affiliates
+QA_WEB_URL=http://127.0.0.1:<port> QA_SITE=1 pnpm proof site-business-social
 ```
 
 ## Agency client view proof fixtures

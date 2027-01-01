@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // Connect hands a partner key to an instance after the operator approves it at GraphKit, without pasting one.
@@ -84,6 +86,22 @@ func (cc *partnerConnectClient) CreateConnectSession(ctx context.Context, in Par
 func (cc *partnerConnectClient) ExchangeConnectCode(ctx context.Context, sessionID, code, verifier string) (*PartnerConnectToken, error) {
 	var out PartnerConnectToken
 	return ret(&out, cc.post(ctx, "/connect/sessions/"+esc(sessionID)+"/token", map[string]string{"code": code, "code_verifier": verifier}, &out))
+}
+
+// WarmblySocialGrant can only operate on the linked workspace's social accounts.
+type WarmblySocialGrant struct {
+	OrgID        uuid.UUID `json:"organization_id"`
+	ConnectionID uuid.UUID `json:"connection_id"`
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	Name         string    `json:"workspace_name"`
+	AccountToken string    `json:"account_token"`
+}
+
+func (c *Client) ExchangeWarmblySocial(ctx context.Context, org uuid.UUID, origin, code, verifier string) (*WarmblySocialGrant, error) {
+	var out WarmblySocialGrant
+	return ret(&out, (&partnerConnectClient{c: c}).post(ctx, "/connect/warmbly/social", map[string]string{
+		"organization_id": org.String(), "origin": origin, "code": code, "code_verifier": verifier,
+	}, &out))
 }
 
 // CodeChallenge is the S256 challenge for a verifier.

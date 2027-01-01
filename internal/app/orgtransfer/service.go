@@ -122,8 +122,8 @@ type service struct {
 	creds    *encrypt.Encrypter
 	blobs    storage.Store
 	instance InstanceInfo
-	// mailSealing is the key imported mailbox credentials are sealed under.
-	mailSealing mailcred.Mode
+	// mail seals imported mailbox credentials in the configured format.
+	mail *mailcred.Sealer
 }
 
 // NewService builds the transfer service.
@@ -142,17 +142,17 @@ func NewService(
 	instance InstanceInfo,
 ) Service {
 	// Callers validate the setting first: the backend at boot, warmblyctl before building this.
-	mode, err := mailcred.ModeFromEnv()
-	if err != nil || cipherSvc == nil {
-		mode = mailcred.ModeInstance
+	mail, err := mailcred.FromEnv(creds, cipherSvc)
+	if err != nil {
+		mail = &mailcred.Sealer{Instance: creds, Mode: mailcred.ModeInstance}
 	}
 	return &service{
-		repo:        repo,
-		cipher:      cipherSvc,
-		creds:       creds,
-		blobs:       blobs,
-		instance:    instance,
-		mailSealing: mode,
+		repo:     repo,
+		cipher:   cipherSvc,
+		creds:    creds,
+		blobs:    blobs,
+		instance: instance,
+		mail:     mail,
 	}
 }
 

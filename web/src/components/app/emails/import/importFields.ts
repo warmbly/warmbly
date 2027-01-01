@@ -63,6 +63,7 @@ export const FIELD_GROUPS: { group: string; fields: { id: ImportField; label: st
             { id: "warmup_max", label: "Warmup max" },
             { id: "warmup_increase", label: "Warmup daily increase" },
             { id: "warmup_reply_rate", label: "Warmup reply rate" },
+            { id: "warmup_days", label: "Warmup sending days" },
         ],
     },
     { group: "Other", fields: [{ id: "tags", label: "Tags" }] },

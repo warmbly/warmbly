@@ -42,9 +42,12 @@ type ConsentState struct {
 	Verifier     string `json:"verifier,omitempty"`
 	Nonce        string `json:"nonce,omitempty"`
 	ReturnOrigin string `json:"return_origin,omitempty"`
-	// Tenant and ReturnURL belong to a purchased mailbox's tenant consent: who must consent, and where its owner goes back to.
-	Tenant    string `json:"tenant,omitempty"`
-	ReturnURL string `json:"return_url,omitempty"`
+	// Tenant is the only organization that may consent, when one is named. ReturnURL is where a purchased mailbox's
+	// tenant consent goes back to.
+	Tenant string `json:"tenant,omitempty"`
+	// GrantID is the Microsoft grant being approved again, which must still be there at the finish.
+	GrantID   *uuid.UUID `json:"grant_id,omitempty"`
+	ReturnURL string     `json:"return_url,omitempty"`
 	// Owned marks a tenant consent the workspace started for its own tenant, recorded as not purchased.
 	Owned bool `json:"owned,omitempty"`
 }
@@ -66,6 +69,19 @@ func (s *Service) OAuthReturnOrigin(ctx context.Context, state string) string {
 // TXTLookup reads a domain's TXT records, for the DNS proof.
 type TXTLookup interface {
 	LookupTXT(ctx context.Context, name string) ([]string, error)
+}
+
+// statePrefix adds the native marker after a flow's own prefix when the native app started it.
+func statePrefix(ctx context.Context, prefix string) string {
+	if config.NativeReturnFromContext(ctx) {
+		return prefix + config.NativeStateMarker
+	}
+	return prefix
+}
+
+// IsNativeState reports whether an administrator sign-in state carries the native app's marker.
+func IsNativeState(state string) bool {
+	return strings.HasPrefix(state, googleStatePrefix+config.NativeStateMarker) || strings.HasPrefix(state, microsoftStatePrefix+config.NativeStateMarker)
 }
 
 func newState(prefix string) (string, error) {
@@ -215,7 +231,7 @@ func (s *Service) StartGoogle(ctx context.Context, orgID, userID uuid.UUID, doma
 	if !s.googleSigninEnabled() || s.states == nil {
 		return out, nil
 	}
-	state, err := newState(googleStatePrefix)
+	state, err := newState(statePrefix(ctx, googleStatePrefix))
 	if err != nil {
 		return nil, errx.InternalError()
 	}
@@ -299,7 +315,7 @@ func (s *Service) FinishGoogle(ctx context.Context, orgID, userID uuid.UUID, in 
 	if xerr := s.googleRequireAdmin(ctx, admin); xerr != nil {
 		return nil, xerr
 	}
-	g.ID, g.OrganizationID = uuid.New(), orgID
+	g.ID, g.OrganizationID, g.CoversTenant = uuid.New(), orgID, true
 	if err := s.repo.Upsert(ctx, g, userID); err != nil {
 		return nil, errx.InternalError()
 	}
@@ -353,15 +369,16 @@ func (s *Service) MicrosoftSigninURL(ctx context.Context, state string) string {
 }
 
 // StartMicrosoft opens Microsoft's admin consent page, the only v2.0 route
-// that grants application permissions; the callback chains the sign-in.
-func (s *Service) StartMicrosoft(ctx context.Context, orgID, userID uuid.UUID) (string, string, *errx.Error) {
+// that grants application permissions; the callback chains the sign-in. With
+// grantID it approves that grant's organization again and no other.
+func (s *Service) StartMicrosoft(ctx context.Context, orgID, userID uuid.UUID, grantID *uuid.UUID) (string, string, *errx.Error) {
 	if !s.microsoftEnabled() {
 		return "", "", notConfigured("Microsoft 365")
 	}
 	if s.states == nil {
 		return "", "", errx.InternalError()
 	}
-	state, err := newState(microsoftStatePrefix)
+	state, err := newState(statePrefix(ctx, microsoftStatePrefix))
 	if err != nil {
 		return "", "", errx.InternalError()
 	}
@@ -370,6 +387,16 @@ func (s *Service) StartMicrosoft(ctx context.Context, orgID, userID uuid.UUID) (
 		return "", "", errx.InternalError()
 	}
 	st.ReturnOrigin = config.DashboardOriginFromContext(ctx)
+	if grantID != nil {
+		g, xerr := s.get(ctx, orgID, *grantID)
+		if xerr != nil {
+			return "", "", xerr
+		}
+		if g.Provider != models.GrantProviderMicrosoft {
+			return "", "", errx.ErrNotFound
+		}
+		st.Tenant, st.GrantID = g.Tenant, grantID
+	}
 	if err := s.states.Put(ctx, "mailbox_grant_state:"+state, st, stateTTL); err != nil {
 		return "", "", errx.InternalError()
 	}
@@ -396,12 +423,27 @@ func (s *Service) FinishMicrosoft(ctx context.Context, orgID, userID uuid.UUID, 
 	if xerr != nil {
 		return nil, xerr
 	}
+	if st.Tenant != "" && !strings.EqualFold(tenant, st.Tenant) {
+		return nil, errx.NewWithIdentifier(errx.BadRequest, ErrIDNotCovered,
+			"That administrator belongs to another organization. Sign in as an administrator of the one you chose, or use Connect another organization.")
+	}
 	s.forget("m\x00" + tenant)
 	g, xerr := s.verifyMicrosoft(ctx, tenant)
 	if xerr != nil {
 		return nil, xerr
 	}
-	g.ID, g.OrganizationID = uuid.New(), orgID
+	if st.GrantID != nil {
+		g.ID, g.OrganizationID = *st.GrantID, orgID
+		found, err := s.repo.Reapprove(ctx, g)
+		if err != nil {
+			return nil, errx.InternalError()
+		}
+		if !found {
+			return nil, errx.ErrNotFound
+		}
+		return s.get(ctx, orgID, g.ID)
+	}
+	g.ID, g.OrganizationID, g.CoversTenant = uuid.New(), orgID, true
 	if err := s.repo.Upsert(ctx, g, userID); err != nil {
 		return nil, errx.InternalError()
 	}

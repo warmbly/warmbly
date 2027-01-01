@@ -2,6 +2,7 @@ package geo
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -17,8 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/oschwald/geoip2-golang/v2"
 )
 
 // fetchTimeout bounds the whole download. Nothing reads the database until it
@@ -57,7 +56,7 @@ const (
 // makes checking for staleness cheap enough to do on every boot.
 var errNotModified = errors.New("geo: not modified")
 
-// Ensure puts a MaxMind database at path, downloading it from url when nothing
+// Ensure puts a geolocation database at path, downloading it from url when nothing
 // is there yet and refreshing it once it goes stale. It reports whether it
 // wrote a new one.
 //
@@ -112,36 +111,42 @@ func Ensure(ctx context.Context, path, url string) (bool, error) {
 	// ever see a complete database.
 	tmp, err := os.CreateTemp(dir, ".geodb-*")
 	if err != nil {
-		return false, fmt.Errorf("geo: temp file in %s: %w", dir, err)
+		return false, fmt.Errorf("geo: create temp file in %s: %w", dir, err)
 	}
 	defer os.Remove(tmp.Name())
 
-	src, err := decode(body)
+	// A ZIP archive keeps its directory at the end, so it cannot be unpacked
+	// as a stream the way gzip and tar are. It is spooled whole first and the
+	// database inside it is then unpacked in its place.
+	head, rest, err := peek(body, 4)
 	if err != nil {
 		tmp.Close()
 		return false, err
 	}
-	// One byte past the cap, so an oversized stream is detected rather than
-	// silently truncated into a file that then fails to open.
-	written, err := io.Copy(tmp, io.LimitReader(src, maxDatabaseBytes+1))
-	if err != nil {
-		tmp.Close()
-		return false, fmt.Errorf("geo: write %s: %w", tmp.Name(), err)
-	}
-	if written > maxDatabaseBytes {
-		tmp.Close()
-		return false, fmt.Errorf("geo: %s expands past %d bytes, which no database does", redactURL(url), maxDatabaseBytes)
-	}
-	if err := tmp.Close(); err != nil {
-		return false, fmt.Errorf("geo: write %s: %w", tmp.Name(), err)
+	if bytes.HasPrefix(head, []byte("PK\x03\x04")) {
+		if err := spool(tmp, rest, url); err != nil {
+			return false, err
+		}
+		if err := unpackZip(tmp.Name(), url); err != nil {
+			return false, err
+		}
+	} else {
+		src, err := decode(rest)
+		if err != nil {
+			tmp.Close()
+			return false, err
+		}
+		if err := spool(tmp, src, url); err != nil {
+			return false, err
+		}
 	}
 
 	// Opened before it is put in place: a truncated or wrong-format download
 	// otherwise becomes the file that "already exists" on every later boot,
 	// and the fetch would never be retried.
-	db, err := geoip2.Open(tmp.Name())
+	db, err := openDatabase(tmp.Name())
 	if err != nil {
-		return false, fmt.Errorf("geo: %s did not serve a MaxMind database: %w", redactURL(url), err)
+		return false, fmt.Errorf("geo: %s did not serve a geolocation database: %w", redactURL(url), err)
 	}
 	_ = db.Close()
 
@@ -322,7 +327,8 @@ func cause(err error) error {
 // is read from the content, not from the URL, because the same file is served
 // under every naming convention there is: MaxMind's permalink hands back a
 // .tar.gz with the database nested under a dated directory, DB-IP serves a bare
-// .mmdb.gz, and a mirror often serves the .mmdb itself.
+// .mmdb.gz, and a mirror often serves the .mmdb itself. A ZIP archive is the
+// one shape not handled here; see unpackZip.
 func decode(r io.Reader) (io.Reader, error) {
 	head, rest, err := peek(r, 2)
 	if err != nil {
@@ -368,6 +374,79 @@ func firstDatabase(tr *tar.Reader) (io.Reader, error) {
 			return tr, nil
 		}
 	}
+}
+
+// spool writes src to tmp and closes it, refusing anything that expands past
+// maxDatabaseBytes. One byte past the cap is read, so an oversized stream is
+// detected rather than silently truncated into a file that then fails to open.
+func spool(tmp *os.File, src io.Reader, url string) error {
+	written, err := io.Copy(tmp, io.LimitReader(src, maxDatabaseBytes+1))
+	if err != nil {
+		tmp.Close()
+		return fmt.Errorf("geo: write %s: %w", tmp.Name(), err)
+	}
+	if written > maxDatabaseBytes {
+		tmp.Close()
+		return fmt.Errorf("geo: %s expands past %d bytes, which no database does", redactURL(url), maxDatabaseBytes)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("geo: write %s: %w", tmp.Name(), err)
+	}
+	return nil
+}
+
+// unpackZip replaces the ZIP archive spooled at name with the database inside
+// it. IP2Location publishes its LITE databases as ZIP archives holding the
+// .BIN or .MMDB file next to a licence and a readme, so the member is chosen
+// by extension. An MMDB member wins over a BIN one when an archive has both,
+// and AppleDouble sidecars are skipped for the same reason as in a tar.
+func unpackZip(name, url string) error {
+	zr, err := zip.OpenReader(name)
+	if err != nil {
+		return fmt.Errorf("geo: %s served a ZIP archive that could not be read: %w", redactURL(url), err)
+	}
+	defer zr.Close()
+
+	var member *zip.File
+	for _, f := range zr.File {
+		base := path.Base(filepath.ToSlash(f.Name))
+		if f.FileInfo().IsDir() || strings.HasPrefix(base, "._") {
+			continue
+		}
+		ext := strings.ToLower(path.Ext(base))
+		if ext != ".mmdb" && ext != ".bin" {
+			continue
+		}
+		if member == nil || (ext == ".mmdb" && strings.ToLower(path.Ext(member.Name)) != ".mmdb") {
+			member = f
+		}
+	}
+	if member == nil {
+		return fmt.Errorf("geo: archive from %s holds no .mmdb or .bin file", redactURL(url))
+	}
+	if member.UncompressedSize64 > maxDatabaseBytes {
+		return fmt.Errorf("geo: %s expands past %d bytes, which no database does", redactURL(url), maxDatabaseBytes)
+	}
+	rc, err := member.Open()
+	if err != nil {
+		return fmt.Errorf("geo: read archive from %s: %w", redactURL(url), err)
+	}
+	defer rc.Close()
+
+	// Written to a sibling and renamed over the archive, because the archive
+	// is still being read from name while its member is unpacked.
+	out, err := os.CreateTemp(filepath.Dir(name), ".geodb-*")
+	if err != nil {
+		return fmt.Errorf("geo: create temp file in %s: %w", filepath.Dir(name), err)
+	}
+	defer os.Remove(out.Name())
+	if err := spool(out, rc, url); err != nil {
+		return err
+	}
+	if err := os.Rename(out.Name(), name); err != nil {
+		return fmt.Errorf("geo: unpack archive from %s: %w", redactURL(url), err)
+	}
+	return nil
 }
 
 // peek reads n bytes and returns them along with a reader that still yields

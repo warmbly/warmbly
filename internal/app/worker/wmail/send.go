@@ -16,6 +16,7 @@ import (
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/mailauth"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 	"google.golang.org/api/gmail/v1"
 )
@@ -318,6 +319,10 @@ func (w *WMail) sendViaGmail(ctx context.Context, req *SendRequest, bodyHTML str
 	if err != nil {
 		// Convert to MailError using goog.HandleError
 		if mailErr := goog.HandleError(err); mailErr != nil {
+			if missing, refused := mailauth.NoToken(err); missing && mailErr.Type != errx.MailErrorCritical {
+				result.Error = errx.WithSendFailure(mailErr, errx.NoTokenFailure("google", refused, time.Now().UTC()))
+				return result
+			}
 			if mailErr.Failure == nil && mailErr.Type != errx.MailErrorCritical {
 				mailErr = errx.WithSendFailure(mailErr, errx.SendFailure{Provider: "google", Protocol: "http",
 					Stage: "submit", Scope: "mailbox", Disposition: errx.SendAmbiguous, ObservedAt: time.Now().UTC()})

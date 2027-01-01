@@ -49,7 +49,7 @@ const SYNC_FIELDS = [
         label: "Import window (days)",
         min: 1,
         max: 730,
-        help: "How far back the initial import reaches when a mailbox is connected. Newest mail first.",
+        help: "How far back the initial import reaches when a mailbox is connected. Newest mail first. Raising it continues finished imports at each mailbox's next full check, unless the import cap is used up; raise that too. Gmail imports finished on an older version need Restart backfill.",
     },
     {
         key: "backfillMessages",
@@ -57,7 +57,7 @@ const SYNC_FIELDS = [
         label: "Import cap (messages per mailbox)",
         min: 1,
         max: 100000,
-        help: "The most messages the initial import stores for one mailbox, whatever the window holds.",
+        help: "The most messages the initial import stores for one mailbox, whatever the window holds. Raising it continues imports that stopped at the old cap, at each mailbox's next full check.",
     },
     {
         key: "dailyPerMailbox",
@@ -73,7 +73,7 @@ const SYNC_FIELDS = [
         label: "Daily budget (messages per organization)",
         min: 1,
         max: 2000000,
-        help: "New plus imported mail across one organization per UTC day.",
+        help: "New plus imported mail across one organization per UTC day. Imports stop at about 80% of it, which keeps room for new mail.",
     },
     {
         key: "fullCheckMin",
@@ -1472,7 +1472,7 @@ function StorePricingGroup({
             <NumberRow
                 id="store-social-seat"
                 label="Social account price ($ per month)"
-                help="What one connected social account costs each month, on any channel and every plan except the agency plans. A workspace that links its own GraphKit workspace pays GraphKit instead and nothing here."
+                help="Monthly rate per paid account on any channel outside the agency and Enterprise plans. Grow includes 1 account per workspace and Business includes 5; each extra account pays this rate. Linked workspaces pay GraphKit directly."
                 range={`Between $0 and $${SOCIAL_USD_MAX}.`}
                 value={store.socialSeat}
                 onChange={(v) => onChange({ ...store, socialSeat: v })}
@@ -1493,8 +1493,8 @@ function StorePricingGroup({
             />
             <NumberRow
                 id="store-social-agency-pro"
-                label="Social account price on Agency Pro ($ per month)"
-                help="The same price for workspaces on the Agency Pro plan, and the client workspaces of an Agency Pro."
+                label="Social account price on Agency Pro and Enterprise ($ per month)"
+                help="The same price for workspaces on the Agency Pro plan, the client workspaces of an Agency Pro, and Enterprise workspaces."
                 range={`Between $0 and $${SOCIAL_USD_MAX}.`}
                 value={store.socialAgencyPro}
                 onChange={(v) => onChange({ ...store, socialAgencyPro: v })}
@@ -1526,7 +1526,7 @@ function StorePricingGroup({
             <NumberRow
                 id="store-bill-lead"
                 label="Mailbox billing lead (days)"
-                help="A workspace's mailboxes are charged together this many days before its monthly billing day, so a failed payment has time to be fixed before the provider bills the next month."
+                help="Mailboxes are billed together this many days before the workspace billing day. With auto top-up off, billing starts at least 7 days ahead to allow time to fix a failed payment."
                 range={`Between ${STORE_LEAD_MIN} and ${STORE_LEAD_MAX}.`}
                 value={store.billLead}
                 onChange={(v) => onChange({ ...store, billLead: v })}
@@ -1536,7 +1536,7 @@ function StorePricingGroup({
             <NumberRow
                 id="store-min-card"
                 label="Minimum card charge ($)"
-                help="When a store charge needs the card, it is charged at least this, and the rest stays on the workspace balance. Fewer, larger card charges cost less in card fees."
+                help="When the balance falls short, the card pays at least this amount. Mailbox renewals with auto top-up off have a $10 minimum. Extra funds stay on the workspace balance."
                 range={`Between $${STORE_MIN_CARD_FLOOR.toFixed(2)} and $${STORE_USD_MAX}.`}
                 value={store.minCard}
                 onChange={(v) => onChange({ ...store, minCard: v })}

@@ -13,18 +13,45 @@ import (
 
 type OAuthAppStatus string
 
-// The two instance-owned clients keep campaign and mailbox approvals independent.
+// Existing campaign and mailbox grants stay independent of the two-way workspace grant.
 var (
-	GraphKitOAuthApplicationID   = uuid.MustParse("0a4d027d-145d-4f58-9fdc-cfe369c0e379")
-	GraphKitMailboxApplicationID = uuid.MustParse("7e2e17ba-bd6e-4dbd-9b96-2d46d725b802")
+	GraphKitWorkspaceApplicationID = uuid.MustParse("19ff72d9-a1c9-46e1-bd42-d7f5301e1a1e")
+	GraphKitOAuthApplicationID     = uuid.MustParse("0a4d027d-145d-4f58-9fdc-cfe369c0e379")
+	GraphKitMailboxApplicationID   = uuid.MustParse("7e2e17ba-bd6e-4dbd-9b96-2d46d725b802")
 )
 
 const GraphKitOAuthScopes = APIPermReadCampaigns | APIPermWriteCampaigns | APIPermReadContacts |
 	APIPermWriteContacts | APIPermBulkContacts | APIPermWebhooks
 
+const GraphKitWorkspaceScopes = GraphKitOAuthScopes | APIPermReadEmails | APIPermWriteEmails |
+	APIPermReadUnibox | APIPermWriteUnibox | APIPermReadAnalytics | APIPermBulkCampaigns | APIPermSendCampaigns |
+	APIPermReadTemplates | APIPermWriteTemplates | APIPermReadCRM | APIPermWriteCRM | APIPermReadAuditLogs |
+	APIPermIntegrations | APIPermWarmupRouting | APIPermAIAgent | APIPermAIResearch | APIPermManageReports |
+	APIPermImportTools | APIPermReadStore | APIPermManageStore | APIPermReadSocial | APIPermManageSocial | APIPermReadTeam
+
+func GraphKitCallbackApp(id uuid.UUID) bool {
+	return id == GraphKitOAuthApplicationID || id == GraphKitWorkspaceApplicationID
+}
+
+// Launch can be withheld at consent or withdrawn independently.
+func GraphKitScopesMatch(id uuid.UUID, scopes uint64) bool {
+	if id == GraphKitWorkspaceApplicationID {
+		scopes |= APIPermSendCampaigns
+	}
+	return scopes == GraphKitRequiredScopes(id)
+}
+
+// A paired workspace must retain its complete role, including billing, on each use.
+func CanUseGraphKitWorkspace(member *OrganizationMember, scopes uint64) bool {
+	return member != nil && !member.IsRestricted() && member.HasPermission(PermManageBilling) &&
+		GraphKitScopesMatch(GraphKitWorkspaceApplicationID, scopes) && HasAPIPermission(APIPermissionsFor(member), scopes)
+}
+
 // GraphKitRequiredScopes returns zero for other applications.
 func GraphKitRequiredScopes(id uuid.UUID) uint64 {
 	switch id {
+	case GraphKitWorkspaceApplicationID:
+		return GraphKitWorkspaceScopes
 	case GraphKitOAuthApplicationID:
 		return GraphKitOAuthScopes
 	case GraphKitMailboxApplicationID:

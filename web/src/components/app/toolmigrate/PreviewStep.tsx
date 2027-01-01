@@ -1,6 +1,7 @@
 // Step three: what the scan found, and what to bring over.
 
 import React from "react";
+import { MANAGED_RECEIVING_NOTICE } from "@/lib/diagnosticParticipation";
 import { AlertCircleIcon, InfoIcon, Loader2Icon } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Toggle } from "@/components/app/campaigns/preferences/components/CampaignPreferenceBoolBox";
@@ -124,7 +125,7 @@ export default function PreviewStep({
                         {has("mailboxes") && (
                             <OptionRow
                                 title="Start warmup on connected mailboxes"
-                                hint={`Unless ${label} had warmup turned off for that mailbox.`}
+                                hint={`Unless ${label} had warmup turned off for that mailbox. ${choices.warmup ? MANAGED_RECEIVING_NOTICE : ""}`}
                                 value={choices.warmup}
                                 onChange={(v) => onChoices({ ...choices, warmup: v })}
                             />

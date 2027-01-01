@@ -46,7 +46,7 @@ type webhookEndpointPayload struct {
 // ScopeConnectionWebhooks lets a GraphKit connection register, verify and retire only its own callback.
 func (h *Handler) ScopeConnectionWebhooks(c *gin.Context) {
 	app := middleware.GetOAuthApplicationID(c)
-	if app == nil || *app != models.GraphKitOAuthApplicationID {
+	if app == nil || !models.GraphKitCallbackApp(*app) {
 		c.Next()
 		return
 	}
@@ -149,7 +149,7 @@ func (h *Handler) CreateWebhookEndpoint(c *gin.Context) {
 		Enabled:            enabled,
 		OAuthApplicationID: middleware.GetOAuthApplicationID(c),
 	}
-	if in.OAuthApplicationID != nil && *in.OAuthApplicationID == models.GraphKitOAuthApplicationID {
+	if in.OAuthApplicationID != nil && models.GraphKitCallbackApp(*in.OAuthApplicationID) {
 		in.OAuthGrantID = middleware.GetOAuthGrantID(c)
 	}
 	if uid, err := middleware.GetUserUUID(c); err == nil {
@@ -210,7 +210,7 @@ func (h *Handler) DeleteWebhookEndpoint(c *gin.Context) {
 		return
 	}
 	var connectionGrant *uuid.UUID
-	if app := middleware.GetOAuthApplicationID(c); app != nil && *app == models.GraphKitOAuthApplicationID {
+	if app := middleware.GetOAuthApplicationID(c); app != nil && models.GraphKitCallbackApp(*app) {
 		connectionGrant = middleware.GetOAuthGrantID(c)
 	}
 	if err := h.WebhookService.DeleteEndpoint(c.Request.Context(), orgID, endpointID, connectionGrant); err != nil {

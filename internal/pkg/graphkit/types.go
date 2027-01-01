@@ -299,6 +299,9 @@ type RegistrantVerification struct {
 	Status   string     `json:"status"`
 	Email    string     `json:"email"`
 	Deadline *time.Time `json:"deadline"`
+	// Automatic is true when GraphKit confirms the address itself (its own registrant inbox), so
+	// nothing is asked of the customer.
+	Automatic bool `json:"automatic"`
 }
 
 // TransferRequest is another registrar asking for the domain.

@@ -10,7 +10,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useConfirm } from "@/hooks/context/confirm";
 import { useAddDnsRecord, useCheckDnsRecords, useDeleteDnsRecord, usePatchDnsRecord } from "@/lib/api/hooks/app/store/useStore";
 import type { DnsCheckResult, DnsRecord, StoreDomain } from "@/lib/api/models/app/store/Store";
-import { parentOf, recordsByHand } from "@/lib/buy/connection";
+import { parentOf } from "@/lib/buy/connection";
 import { storeErrorMessage } from "@/lib/buy/errors";
 import { cn } from "@/lib/utils";
 import { PressButton } from "./Press";
@@ -42,9 +42,6 @@ interface Draft {
 const blank = (): Draft => ({ type: "TXT", name: "", content: "", ttl: DEFAULT_TTL, priority: 10 });
 
 export default function DnsRecords({ domain: d, loading, canEdit }: { domain: StoreDomain; loading: boolean; canEdit: boolean }) {
-    // A manual connection leaves the zone at the customer's DNS provider, so records change there.
-    const hosted = !recordsByHand(d);
-    const editable = canEdit && hosted;
     const records = d.dns ?? [];
     const check = useCheckDnsRecords();
     const [checked, setChecked] = React.useState<DnsCheckResult | null>(null);
@@ -61,7 +58,7 @@ export default function DnsRecords({ domain: d, loading, canEdit }: { domain: St
                 <PressButton tone="ghost" className="h-6 px-1.5 text-[11.5px]" disabled={check.isPending || records.length === 0} onClick={runCheck}>
                     <RefreshCwIcon className={cn("w-3 h-3", check.isPending && "animate-spin")} /> {check.isPending ? "Checking…" : "Check records"}
                 </PressButton>
-                {editable && !adding && (
+                {canEdit && !adding && (
                     <PressButton tone="secondary" className="h-6 px-2 text-[11.5px]" onClick={() => setAdding(true)}>
                         <PlusIcon className="w-3 h-3" /> Add record
                     </PressButton>
@@ -103,7 +100,7 @@ export default function DnsRecords({ domain: d, loading, canEdit }: { domain: St
                             editing === r.id ? (
                                 <EditRow key={r.id} domainId={d.id} r={r} onDone={() => setEditing(null)} />
                             ) : (
-                                <RecordRow key={r.id} domainId={d.id} r={r} editable={editable} status={status.get(r.id)} onEdit={() => setEditing(r.id)} />
+                                <RecordRow key={r.id} domainId={d.id} r={r} editable={canEdit} status={status.get(r.id)} onEdit={() => setEditing(r.id)} />
                             ),
                         )}
                     </AnimatePresence>
@@ -112,11 +109,7 @@ export default function DnsRecords({ domain: d, loading, canEdit }: { domain: St
 
             <p className="text-[11px] text-slate-400 flex items-start gap-1">
                 <LockIcon className="w-3 h-3 mt-px shrink-0" />
-                {hosted
-                    ? `Locked records keep mail${parentOf(d) ? "" : " and the forward"} working. Warmbly looks after them${parentOf(d) ? `, in the DNS of ${parentOf(d)}` : ""}.`
-                    : parentOf(d)
-                      ? `These records go in the DNS of ${parentOf(d)}, named relative to ${d.name} here. Add or change them there; locked ones are the ones mail needs.`
-                      : "Your DNS provider holds this domain's records. Add or change them there; locked ones are the ones mail needs."}
+                {`Locked records keep mail${parentOf(d) ? "" : " and the forward"} working. Warmbly looks after them${parentOf(d) ? `, in the DNS of ${parentOf(d)}` : ""}.`}
             </p>
         </section>
     );

@@ -8,10 +8,10 @@ import type User from "@/lib/api/models/auth/User";
 export default function useUpdateSendPreferences() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: (undoSendSeconds: number) => updateSendPreferences(undoSendSeconds),
+        mutationFn: updateSendPreferences,
         onSuccess: (res) => {
             qc.setQueryData<User | null>(["auth", "me"], (old) =>
-                old ? { ...old, undo_send_seconds: res.undo_send_seconds } : old,
+                old ? { ...old, ...res } : old,
             );
         },
     });

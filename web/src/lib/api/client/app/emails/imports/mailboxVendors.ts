@@ -70,16 +70,22 @@ export async function getVendorReconnect(id: string): Promise<ListResponse<Vendo
 }
 
 // GraphKit is linked on its own consent page; this returns where to send the browser.
-export async function startGraphKitLink(): Promise<{ url: string; expires_at: string }> {
-    return await Request<{ url: string; expires_at: string }>({ method: "POST", url: "/emails/vendors/graphkit/link", authorization: true });
+export async function startGraphKitLink(account: VendorConnection | undefined): Promise<{ url: string; expires_at: string }> {
+    const path = "/emails/vendors/graphkit/link";
+    const url = account && !account.graphkit_account ? path : `${path}/account`;
+    return await Request<{ url: string; expires_at: string }>({
+        method: "POST",
+        url,
+        params: account?.graphkit_account ? { connection_id: account.id } : undefined,
+        authorization: true,
+    });
 }
 
-// Called with the session GraphKit's page returned with; the linked workspace becomes a vendor account.
-export async function completeGraphKitLink(sessionId: string): Promise<VendorConnection> {
+export async function completeGraphKitLink(input: { session_id: string; mailbox_link_account?: string }): Promise<VendorConnection> {
     return await Request<VendorConnection>({
         method: "POST",
         url: "/emails/vendors/graphkit/link/complete",
-        data: { session_id: sessionId },
+        data: input,
         authorization: true,
         timeout: 60_000,
     });

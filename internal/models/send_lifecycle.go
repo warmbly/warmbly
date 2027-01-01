@@ -44,9 +44,11 @@ func (l SendLifecycle) Valid() bool {
 
 // SendLifecycleState is a mailbox's lifecycle with its history.
 type SendLifecycleState struct {
-	State  SendLifecycle `json:"state"`
-	Since  *time.Time    `json:"since,omitempty"`
-	Reason string        `json:"reason,omitempty"`
+	State         SendLifecycle `json:"state"`
+	Since         *time.Time    `json:"since,omitempty"`
+	Reason        string        `json:"reason,omitempty"`
+	AdvisorCap    *int          `json:"advisor_cap,omitempty"`
+	AdvisorReason string        `json:"advisor_reason,omitempty"`
 }
 
 // RestProbation is how long a rested mailbox must stay healthy before it is

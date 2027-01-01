@@ -20,18 +20,35 @@ func domainLink(id uuid.UUID, connect bool) string {
 	return link
 }
 
-// recordsNotice tells the workspace which records its DNS provider still lacks, or that they are all in place.
-// GraphKit decides when: after the records have been missing a while, a reminder at 24 and 72 hours, and
+// recordsNotice asks the workspace to let Warmbly manage the DNS of a domain whose records are missing, or says
+// they are all in place. GraphKit decides when: after the records have been missing a while, then reminders, and
 // "complete" only after a notice.
-func (s *Service) recordsNotice(ctx context.Context, typ string, row *models.StoreDomain, dr *graphkit.DomainRecords) {
+func (s *Service) recordsNotice(ctx context.Context, typ string, row *models.StoreDomain, dr *graphkit.DomainRecords) error {
 	if row.Source != models.StoreDomainConnected {
-		return
+		return nil
 	}
-	title, body, connect := recordsNoticeText(typ, row.Name, dr)
+	// A subdomain's DNS is its parent's, so that is the domain to change and the page to open.
+	zone, target, cloudflare := row.Name, row.ID, dr.Domain.DNSProvider.CanConnectCloudflare()
+	if p := dr.Domain.ParentDomain; p != nil && *p != "" {
+		zone = *p
+		parent, err := s.Repo.GetDomainByName(ctx, row.OrganizationID, *p)
+		if err != nil {
+			return err
+		}
+		if parent != nil {
+			target = parent.ID
+			if c := domainView(parent).Connection; c != nil && c.DNSProvider != nil {
+				cloudflare = c.DNSProvider.Connect != nil && *c.DNSProvider.Connect == graphkit.ConnectionCloudflare
+			}
+		}
+	}
+	title, body := recordsNoticeText(typ, row.Name, zone, cloudflare, dr)
 	if title == "" {
-		return
+		return nil
 	}
-	s.notifyMailboxes(ctx, row.OrganizationID, models.NotifDomainAuth, title, body, domainLink(row.ID, connect), recordsGroup(typ, row.ID, dr))
+	connect := cloudflare && typ != graphkit.EventDomainRecordsComplete
+	s.notifyMailboxes(ctx, row.OrganizationID, models.NotifDomainAuth, title, body, domainLink(target, connect), recordsGroup(typ, row.ID, dr))
+	return nil
 }
 
 // recordsGroup is one notice's email group: shared by its recipients, never by a later reminder or the
@@ -48,80 +65,38 @@ func recordsGroup(typ string, id uuid.UUID, dr *graphkit.DomainRecords) string {
 	return g
 }
 
-func recordsNoticeText(typ, name string, dr *graphkit.DomainRecords) (title, body string, connect bool) {
+// recordsNoticeText never lists records to type in: Warmbly writes them once it manages the zone's DNS.
+func recordsNoticeText(typ, name, zone string, cloudflare bool, dr *graphkit.DomainRecords) (title, body string) {
 	if typ == graphkit.EventDomainRecordsComplete {
-		return "The records for " + name + " are in place", "Every record " + name + " needs is in its DNS now. Mailboxes on it can be set up.", false
+		return "The records for " + name + " are in place", "Every record " + name + " needs is in its DNS now. Mailboxes on it can be set up."
 	}
-	var missing []graphkit.DNSRecord
+	missing := 0
 	for _, r := range dr.Records {
 		if r.Status == "missing" {
-			missing = append(missing, r)
+			missing++
 		}
 	}
-	if len(missing) == 0 {
-		return "", "", false
+	if missing == 0 {
+		return "", ""
 	}
-	n := fmt.Sprintf("%d DNS record", len(missing))
-	if len(missing) != 1 {
-		n += "s"
-	}
-	p := dr.Domain.DNSProvider
-	if p.CanConnectCloudflare() {
-		// Cloudflare: the workspace connects the account and Warmbly writes the records, so the notice asks
-		// for that and lists nothing to type in. The records stay on the domain's page for anyone who wants them.
+	if cloudflare {
 		title = "Connect Cloudflare to finish setting up " + name
 		if dr.Reminder > 0 {
 			title = "Reminder: connect Cloudflare to finish setting up " + name
 		}
-		return title, "The DNS for " + name + " is in Cloudflare. Connect your Cloudflare account in Warmbly, by signing in with Cloudflare or pasting an API token, " +
-			"and Warmbly adds the " + n + " its mailboxes need. It takes about a minute, and nothing else in your Cloudflare account changes.", true
+		return title, "The DNS for " + zone + " is in Cloudflare. Connect your Cloudflare account in Warmbly, by signing in with Cloudflare or pasting an API token, " +
+			"and Warmbly adds the records mailboxes on " + name + " need. It takes about a minute, and nothing else in your Cloudflare account changes."
 	}
-	title = "Add " + n + " to finish setting up " + name
+	title = "Change the nameservers of " + zone + " to finish setting up " + name
+	if zone == name {
+		title = "Change the nameservers of " + name + " to finish setting it up"
+	}
 	if dr.Reminder > 0 {
-		title = "Reminder: " + name + " still needs " + n
+		title = "Reminder: c" + strings.TrimPrefix(title, "C")
 	}
-	// A subdomain's records are typed into its parent's zone, so they are named as that zone names them.
-	zone, label := name, ""
-	if parent := dr.Domain.ParentDomain; parent != nil && strings.HasSuffix(name, "."+*parent) {
-		zone, label = *parent, strings.TrimSuffix(name, "."+*parent)
-	}
-	var b strings.Builder
-	switch {
-	case label != "":
-		b.WriteString("Add these records for " + name + " in the DNS for " + zone + ":")
-	case p != nil:
-		b.WriteString("Add these records for " + name + " at " + p.Name + ", where its DNS is hosted:")
-	default:
-		b.WriteString("Add these records at the DNS provider for " + name + ":")
-	}
-	b.WriteString("\n")
-	for _, r := range missing {
-		b.WriteString("\n" + r.Type + "  " + zoneRecordName(r.Name, label))
-		if r.Priority != nil {
-			fmt.Fprintf(&b, "  (priority %d)", *r.Priority)
-		}
-		b.WriteString("\n" + r.Content + "\n")
-	}
-	if label != "" {
-		b.WriteString("\nNames are within " + zone + ", so " + label + " means " + name + ".")
-	} else {
-		b.WriteString("\n@ means " + name + " itself.")
-	}
-	if p != nil && p.HelpURL != nil {
-		b.WriteString(" " + p.Name + "'s guide: " + *p.HelpURL)
-	}
-	return title, b.String(), connect
-}
-
-// zoneRecordName is a record name as the parent's zone has it: "@" is the subdomain's label, anything else
-// sits under it. With no label the name is already the zone's.
-func zoneRecordName(name, label string) string {
-	switch {
-	case label == "":
-		return name
-	case name == "" || name == "@":
-		return label
-	default:
-		return name + "." + label
-	}
+	return title, "Mailboxes on " + name + " need Warmbly to manage the DNS of " + zone + ". There are no records to add yourself.\n\n" +
+		"1. Open " + zone + " in Warmbly and choose Change nameservers. The records it serves today are copied over.\n" +
+		"2. Check that the copied records include the ones for your website and current mail.\n" +
+		"3. Where you registered " + zone + ", replace its nameservers with the two Warmbly shows, within 48 hours.\n\n" +
+		"Setup carries on by itself once the change is live."
 }

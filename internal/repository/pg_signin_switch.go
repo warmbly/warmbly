@@ -102,7 +102,7 @@ func (r *vendorConnectionRepository) SigninState(ctx context.Context, orgID, acc
 	query := `
 		SELECT ea.id, ea.email, ea.provider, ea.auth_method, ea.mail_host, ea.status, ` + managedExpr + `,
 		       o.granted_scopes, ea.vendor_mailbox_id,
-		       c.id, COALESCE(c.vendor, ''), COALESCE(c.label, ''), COALESCE(c.status, ''),
+		       c.id, COALESCE(mailbox_vendor_name(c.vendor), ''), COALESCE(c.label, ''), COALESCE(c.status, ''),
 		       ea.signin_switch_state, ea.signin_switch_message, ea.signin_switch_automatic, ea.signin_switch_at
 		FROM email_accounts ea
 		LEFT JOIN email_accounts_oauth o ON o.email_account_id = ea.id

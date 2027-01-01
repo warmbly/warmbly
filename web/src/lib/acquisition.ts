@@ -46,7 +46,6 @@ export function acquisitionSearch(search: string): Record<string, string> {
         const value = clamp(params.get(name));
         if (value) result[name] = value;
     }
-    // Validated, and renamed from dub_id when a partner link points at the dashboard.
     const click = partnerClick(params);
     if (click) result.wb_click = click;
     return result;
@@ -84,17 +83,16 @@ export function readAcquisition(search: string = window.location.search): Acquis
     return acquisition;
 }
 
-// A partner click id is a short nanoid; anything else was not issued for a click.
-const PARTNER_CLICK_ID = /^[A-Za-z0-9_-]{1,64}$/;
-
-// wb_click is what the marketing site carries; dub_id is the link service's own
-// name, seen when a partner link points at the dashboard directly.
 function partnerClick(params: URLSearchParams): string | undefined {
+    // Carry clicks from open pre-cutover links through the registration redirect.
+    let legacy: string | undefined;
     for (const candidate of [params.get("wb_click"), params.get("dub_id")]) {
         const value = candidate?.trim();
-        if (value && PARTNER_CLICK_ID.test(value)) return value;
+        if (!value || value === "clk_" || !/^[A-Za-z0-9_-]{1,64}$/.test(value)) continue;
+        if (value.startsWith("clk_")) return value;
+        legacy ??= value;
     }
-    return undefined;
+    return legacy;
 }
 
 // Omit the field entirely when no acquisition data is available.

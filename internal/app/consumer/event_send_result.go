@@ -79,6 +79,19 @@ func (s *JobsService) applyEmailSent(ctx context.Context, result models.SendEmai
 	}
 	switch task.TaskType {
 	case "email":
+		if s.UniboxRepository != nil {
+			if err := s.UniboxRepository.QueueReplyCleanup(ctx, task.ID, result.SentAt); err != nil {
+				return err
+			}
+			// Try immediately for the open conversation. The backend retries unfinished work.
+			repository.AfterSendResultCommit(ctx, func(ctx context.Context) {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				if err := s.UniboxRepository.ApplyThreadUpdate(ctx, task.ID, s.StreamingPublisher.PublishThreadUpdate); err != nil {
+					log.Warn().Err(err).Str("task_id", task.ID.String()).Msg("conversation update pending after reply")
+				}
+			})
+		}
 		return s.fileSentForward(ctx, task.ID)
 	case "campaign":
 		s.repairCampaignSendStamp(ctx, task)
@@ -93,9 +106,9 @@ func (s *JobsService) applyEmailSent(ctx context.Context, result models.SendEmai
 		}
 	case "placement":
 		// The seed is searched for the Message-ID the provider actually sent.
-		if s.PlacementRepo != nil && result.MessageID != "" {
+		if s.PlacementRepo != nil {
 			if err := s.PlacementRepo.SetProbeMessageIDByTask(ctx, task.ID, result.MessageID); err != nil {
-				log.Warn().Err(err).Str("task_id", task.ID.String()).Msg("could not record a placement probe's message id")
+				return err
 			}
 		}
 	case "warmup":
@@ -120,9 +133,11 @@ func (s *JobsService) fileSentForward(ctx context.Context, taskID uuid.UUID) err
 	if err != nil {
 		return err
 	}
-	for i := range filed {
-		s.publishEmailUpdated(ctx, filed[i].UserID, &filed[i].Message)
-	}
+	repository.AfterSendResultCommit(ctx, func(ctx context.Context) {
+		for i := range filed {
+			s.publishEmailUpdated(ctx, filed[i].UserID, &filed[i].Message)
+		}
+	})
 	return nil
 }
 
@@ -278,11 +293,12 @@ func (s *JobsService) failCampaignSend(ctx context.Context, task *repository.Tas
 	// the campaign's pool picks the lead up on the next tick.
 	domainAuth := code == string(errx.MailErrorCodeDomainAuthRejected)
 	if domainAuth {
-		s.recheckSendingDomainAuth(ctx, task.EmailAccountID)
+		repository.AfterSendResultCommit(ctx, func(ctx context.Context) { s.recheckSendingDomainAuth(ctx, task.EmailAccountID) })
 	}
 
+	certificateHold := errx.MailErrorCode(code).RequiresCertificateConfirmation()
 	// Only permanent recipient refusals are bounce evidence; deferrals may use the same wording.
-	if s.Evidence != nil && ct.ContactID != nil && ct.SequenceID != nil && !copyRefused && !domainAuth &&
+	if s.Evidence != nil && ct.ContactID != nil && ct.SequenceID != nil && !copyRefused && !domainAuth && !certificateHold &&
 		code != string(errx.MailErrorCodeServerUnreachable) && code != models.ServerPacingCode && code != models.SenderPausedCode && emailverify.NamesRecipient(reason) {
 		s.Evidence.RecordEvidence(ctx, *ct.ContactID, models.Step(&campaignID, ct.SequenceID), "bounced_recipient", "send:"+ct.SequenceID.String(), reason)
 	}
@@ -299,7 +315,7 @@ func (s *JobsService) failCampaignSend(ctx context.Context, task *repository.Tas
 
 	attempts, exhausted, rolledBack := 0, false, false
 	if ct.ContactID != nil && ct.SequenceID != nil && s.CampaignProgressRepo != nil {
-		if copyExcluded || domainAuth || code == models.MailboxLoadingCode || code == models.ServerPacingCode || code == models.SenderPausedCode {
+		if copyExcluded || domainAuth || certificateHold || code == models.MailboxLoadingCode || code == models.ServerPacingCode || code == models.SenderPausedCode {
 			attempts, exhausted, rolledBack, err = s.CampaignProgressRepo.WalkBackSend(ctx, campaignID, *ct.ContactID, *ct.SequenceID, reason, false)
 		} else {
 			attempts, exhausted, rolledBack, err = s.CampaignProgressRepo.RecordSendFailure(ctx, campaignID, *ct.ContactID, *ct.SequenceID, reason)
@@ -483,6 +499,8 @@ func (s *JobsService) logCampaignSendFailure(ctx context.Context, campaignID uui
 		msg = fmt.Sprintf("The receiving server refused the message because your sending domain failed its authentication checks, not because of %s. Fix the domain's SPF, DKIM and DMARC records: %s", who, reason)
 	case exhausted:
 		msg = fmt.Sprintf("Gave up on %s after %d failed attempts: %s", who, attempts, reason)
+	case rolledBack && errx.MailErrorCode(code).RequiresCertificateConfirmation():
+		msg = fmt.Sprintf("The email to %s was held before sending. No attempt was counted. %s", who, reason)
 	case rolledBack:
 		msg = fmt.Sprintf("Could not send to %s (attempt %d of %d), will retry: %s", who, attempts, config.CampaignSendMaxAttempts, reason)
 	default:
@@ -532,14 +550,15 @@ func (s *JobsService) logCampaignSendFailure(ctx context.Context, campaignID uui
 		eventType = "email_deferred"
 		meta["level"] = "info"
 		meta["sender_paused"] = true
-		msg = fmt.Sprintf("Sending to %s was delayed because the provider paused this mailbox's sending (a sending limit or a temporary restriction), not because of %s. Nothing was sent and no attempt was counted; the mailbox rests until the provider's limit resets and the step is retried: %s", who, who, reason)
+		msg = fmt.Sprintf("Sending to %s was delayed because the provider is not letting this mailbox send right now (a sending limit, a temporary restriction or refused access), not because of %s. Nothing was sent and no attempt was counted; the mailbox rests and the step is retried: %s", who, who, reason)
 	}
-	_ = s.CampaignLogRepo.CreateLog(ctx, &repository.CampaignLogEntry{
+	entry := &repository.CampaignLogEntry{
 		CampaignID: campaignID,
 		EventType:  eventType,
 		Message:    msg,
 		Metadata:   meta,
-	})
+	}
+	repository.AfterSendResultCommit(ctx, func(ctx context.Context) { _ = s.CampaignLogRepo.CreateLog(ctx, entry) })
 }
 
 // notifyUserSendFailed tells the mailbox owner that a one-off send (compose,

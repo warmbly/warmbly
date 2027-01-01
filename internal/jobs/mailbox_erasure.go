@@ -60,6 +60,7 @@ func (j *MailboxErasureJob) WithOrganizationKeys(orgs cipher.CipherService) *Mai
 
 // openToken returns the plaintext refresh token, or false when no configured key opens it.
 func (j *MailboxErasureJob) openToken(ctx context.Context, e *repository.MailboxErasure) (string, bool) {
+	slot := mailcred.Slot{Mailbox: e.EmailAccountID, Field: mailcred.FieldRefreshToken}
 	if mailcred.IsOrgSealed(e.RefreshToken) {
 		if j.orgs == nil || e.OrganizationID == nil {
 			return e.RefreshToken, false
@@ -67,7 +68,7 @@ func (j *MailboxErasureJob) openToken(ctx context.Context, e *repository.Mailbox
 		c, err := j.orgs.Cipher(ctx, *e.OrganizationID)
 		if err == nil {
 			var plain string
-			if plain, err = mailcred.OpenWith(ctx, c, nil, e.RefreshToken); err == nil {
+			if plain, err = mailcred.OpenWith(ctx, c, nil, slot, e.RefreshToken); err == nil {
 				return plain, true
 			}
 		}
@@ -75,10 +76,8 @@ func (j *MailboxErasureJob) openToken(ctx context.Context, e *repository.Mailbox
 			Msg("mailbox erasure: the organization key did not open the refresh token")
 		return e.RefreshToken, false
 	}
-	if j.enc != nil {
-		if plain, err := j.enc.Decrypt(e.RefreshToken); err == nil {
-			return plain, true
-		}
+	if plain, err := mailcred.OpenWith(ctx, nil, j.enc, slot, e.RefreshToken); err == nil {
+		return plain, true
 	}
 	return e.RefreshToken, false
 }

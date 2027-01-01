@@ -5,6 +5,8 @@ description: "Buy domains and Google Workspace or Microsoft 365 mailboxes inside
 
 Buy new sending domains and Google Workspace or Microsoft 365 mailboxes on them without leaving Warmbly, or put new mailboxes on a domain you already own. Warmbly registers the domain, publishes its mail records, creates the mailboxes and connects them to your workspace with warmup on.
 
+On [iPhone and iPad](./mobile.mdx#manage-domains-and-mailboxes), open **Mailbox setup > Store and cloud** to check orders, update DNS, change forwarding or manage existing mailboxes. Purchasing, renewing, changing auto-renew and cancelling are available on the web only.
+
 ## Buy mailboxes
 
 Buying is one screen: search, your senders and your order across the page, the order summary and **Pay** in a column on the right (on a phone, the summary is a bar at the bottom that opens upward).
@@ -109,7 +111,7 @@ On **Buy new mailboxes**, open **Use a domain I already own** under the search a
 | **Connect Cloudflare** (recommended when the DNS is in Cloudflare) | Connect the Cloudflare account that holds the domain, by signing in with Cloudflare or with an API token | Adds every record the domain needs in your Cloudflare zone and keeps them up to date, including those for mailboxes you add later. The domain is connected at once and nothing else in the zone changes |
 | **Change nameservers** (recommended otherwise) | At your registrar, replace the domain's nameservers with the two Warmbly shows, and turn DNSSEC off if it is on, or the change does not take | Copies the records the domain serves today, so your website and other services keep working, then keeps every mail record right from then on |
 
-The domain's page shows where the connection stands and updates live: waiting for the nameservers or records, connected, or moved away. Warmbly checks on its own, often at first, and **Check now** checks straight away. Members with **Manage mailboxes** get a notification when the domain connects.
+The domain's page shows where the connection stands and updates live: waiting for the nameservers, connected, or moved away. Warmbly checks on its own, often at first, and **Check now** checks straight away. Members with **Manage mailboxes** get a notification when the domain connects.
 
 ### Connecting Cloudflare
 
@@ -121,21 +123,28 @@ The domain's page shows where the connection stands and updates live: waiting fo
 
 The token is stored encrypted and never shown again. Warmbly uses it only to add and update the domain's records. A connected Cloudflare account appears for every domain you connect afterwards, so you only do this once.
 
-### Records added by hand
+### Domains connected before with your own records
 
-Adding the records yourself at another DNS provider is no longer offered for new domains: mailboxes waited on records typed in by hand, sometimes for days. A domain connected that way before keeps working as described here, and can move to Cloudflare or Warmbly's nameservers from its page. If its instructions expired, select **Start again** first.
+Mailboxes need Warmbly to manage the domain's DNS, so there are no records to add yourself. That holds for every order, including one placed while a domain was still connected with records you added at your DNS provider. Such a domain, and any subdomain of it, shows what to do on its page.
 
-When you add the records yourself, the domain's page lists each one with **Found** or **Not found yet**, names your DNS provider and links to its guide for adding a record. If records are still missing a while after you connected the domain, members with **Manage mailboxes** get an email listing exactly which ones to add, with a reminder after a day and again after three days, and another email once they are all in place.
+When its DNS is in Cloudflare, choose **Connect Cloudflare** and [connect the account](#connecting-cloudflare). Warmbly adds the records there, and the nameservers stay as they are.
 
-A domain whose DNS is in Cloudflare is not connected this way: Warmbly adds its records through your Cloudflare account instead. One added by hand before that, or whose DNS moved to Cloudflare later, shows **Connect Cloudflare** first on its page, and its emails ask you to connect the account rather than listing records. The records stay on the page under **Add the records by hand instead**.
+For any other domain:
 
-You can change your mind without starting over. When the domain's DNS is in Cloudflare, **Connect Cloudflare** on the domain lets Warmbly add the records for you. Otherwise, **Change nameservers instead** moves the domain to Warmbly's nameservers, with today's records copied over.
+1. Open the domain, or a subdomain of it, and choose **Change nameservers**. The records it serves today are copied over.
+2. Under **DNS records**, check that the ones for your website and current mail are there, and add any that are missing.
+3. At your registrar, replace the domain's nameservers with the two shown.
 
-The instructions last 48 hours. If the change has not shown up by then, the connection times out, you get a notification, and **Start again** on the domain gives you a fresh set of nameservers or a fresh ownership record. Anything you already changed for the old set has to be changed again.
+A waiting order carries on by itself once the change is live. Until then, members with **Manage mailboxes** get an email asking for the change, with reminders. Records you already added keep working where they are.
 
-Once the domain is connected, add it to your order and set its mailboxes as you would for a new domain. Mailboxes can be bought on it when both of these are true:
+### Once you have started
 
-- **It is connected.** A domain still waiting for its nameservers or records is not ready yet.
+The instructions last 48 hours. If the change has not shown up by then, the connection times out, you get a notification, and **Start again** on the domain gives you a fresh set of nameservers. Anything you already changed for the old set has to be changed again.
+
+Once the domain is connected, add it to your order and set its mailboxes as you would for a new domain. Mailboxes can be bought on it when all of these are true:
+
+- **It is connected.** A domain still waiting for its nameservers is not ready yet.
+- **Warmbly manages its DNS.** That is every domain connected by nameservers or through Cloudflare. One [connected before with your own records](#domains-connected-before-with-your-own-records) has to switch first.
 - **Nothing on it clashes with mail.** A record that conflicts with the mail records the domain needs, such as another provider's MX record, is listed on the domain as in the way. Delete it there when Warmbly holds the domain's DNS; otherwise remove it at your DNS provider. Mailboxes cannot be ordered until every one is gone.
 
 Some mail setups need the mail provider to hold the domain's DNS. When that applies, the summary says so: after the order, set the new nameservers shown on the domain at your registrar.
@@ -157,12 +166,12 @@ A subdomain such as `sales.acme.com` can take mailboxes of its own, so its outre
 - **Nothing to register.** A subdomain costs nothing beyond its mailboxes, and it has no renewal, website forward or transfer of its own.
 - **Its own account.** It gets its own Google Workspace or Microsoft 365 account, separate from any mailboxes on the domain above it. Each subdomain uses one mail provider, chosen on its card.
 - **One level down.** `sales.acme.com` works; `a.sales.acme.com` does not. `www` and `autodiscover` are kept for the website and mail setup.
-- **Under a domain in the order or in your workspace.** The domain above it can be one you are buying in the same order, one you bought here, or one you connected that is active. Removing a domain you are buying from the order removes its subdomains too.
+- **Under a domain in the order or in your workspace.** The domain above it can be one you are buying in the same order, one you bought here, or one you connected that is active and whose DNS Warmbly manages. Removing a domain you are buying from the order removes its subdomains too.
 
 Its records live in the DNS of the domain above it, under the subdomain's name, next to that domain's own records:
 
 - When Warmbly holds that DNS (a domain bought here or connected by nameservers) or writes it through your Cloudflare account, Warmbly adds and keeps the subdomain's records itself.
-- When you add that domain's records by hand, you add the subdomain's too. Its page lists them as named in the DNS of the domain above it (`sales`, `_dmarc.sales`), and Warmbly checks them and emails you what is still missing, as for [records added by hand](#records-added-by-hand).
+- When Warmbly does not manage that DNS, the subdomain's mailboxes wait until it does. The subdomain's page shows the change to make on the domain above it, as for [domains connected before with your own records](#domains-connected-before-with-your-own-records).
 
 A record on the domain above it that would clash with the subdomain's mail is refused, and one already there is listed on the subdomain as in the way. A domain whose mail provider hosts its DNS cannot take subdomains. To remove a subdomain, cancel its mailboxes, then choose **Remove domain** on its page. The domain above it cannot be removed while it has subdomains.
 
@@ -396,13 +405,19 @@ Renewal and payment notices go to members with **Manage billing**, as billing al
 
 The first renewal whose service period starts on or after a mailbox's first anniversary costs **$2 more per month**. This increase applies once. It stays at $2 in later years. If you buy another mailbox later, it gets its own first year at the lower rate. The same rule applies when your workspace pays a few days in advance. The service period determines the price.
 
-A mailbox's first month is paid when you buy it. After that, every mailbox in the workspace is billed together once a month, on the workspace's billing day: the day of the month you bought your first mailbox (the 28th for a first purchase on the 29th, 30th or 31st). Each month's charge is made a few days before the billing day (5 by default) and covers every mailbox whose next month starts before the following billing day, so mailboxes bought on different days still mean one charge a month, as one line such as "Mailboxes · 12 × $3.00 · Dec 2026". A mailbox's next month is always paid before it starts. The **Subscription** card shows the date it is paid through and the date of the next charge.
+You pay for the first month at checkout. After that, Warmbly bills the workspace's mailboxes together once a month, even if you bought them on different days. Your first purchase sets the monthly billing day. A purchase on the 29th, 30th or 31st uses the 28th. Warmbly collects payment in advance. See **Settings** > **Billing** > **Balance** for the next bill with auto top-up off, or open a mailbox's **Subscription** card for its paid-through date and next charge.
 
-The charge comes out of the workspace balance; when the balance falls short, your saved card tops it up, by at least $10, with nobody needing to be there.
+**With auto top-up off**, Warmbly starts collecting payment **7 days before your workspace billing day**. If your billing day is the 16th, collection starts on the 9th. Warmbly uses money you added to the balance first. If that covers the bill, your card stays untouched. Otherwise, Warmbly automatically charges your saved card for the shortfall, with a **$10 minimum**. Your operator can set a longer lead or a higher minimum.
+
+For example, four $3 mailboxes cost $12. With $9 in added funds, your card pays $10 once for the whole group. The bill uses $3 of that payment and the remaining $7 stays on your balance. With no added funds, your card pays $12. This renewal has no 3% top-up fee and leaves auto top-up off.
+
+If there is no saved card and the balance falls short, or the payment fails, Warmbly alerts billing managers and retries daily. Saving a card triggers an immediate retry. If the bill remains unpaid, Warmbly schedules cancellation a day before the earliest unpaid period starts. Update your card promptly to keep the mailboxes running.
+
+**With auto top-up on**, the regular billing schedule applies (5 days before the billing day by default). Your card can still cover a shortfall at renewal. Turning auto top-up on before Warmbly starts processing the bill keeps it on the regular schedule. Once Warmbly reserves an early bill, turning on auto top-up changes neither its date nor its minimum card charge. The amount charged still depends on the added funds available when Warmbly collects payment.
 
 If the provider changes its base price separately, Warmbly tells you before the month at the new price, and that month is charged at it. A mailbox whose price was raised this way keeps its own price when your plan changes.
 
-[Social accounts](./social.mdx#pricing) Warmbly bills, on any channel, are collected in the same monthly charge, on the same billing day, named on the same line, such as "Mailboxes · 12 × $3.00 · Dec 2026 + Social accounts · 2 × $49.00 · Dec 2026". The billing day comes from your first purchased mailbox or first social account, whichever came first.
+Grow includes 1 [LinkedIn account](./social.mdx#pricing) per workspace and Business includes 5, on any social channel. Only paid social accounts count toward the bill and automatic top-ups. They appear on the same monthly charge as your mailboxes, for example "Mailboxes · 12 × $3.00 · Dec 2026 + Social accounts · 2 × $49.00 · Dec 2026". The billing day comes from your first purchased mailbox or first social account, whichever came first. If Warmbly cannot confirm a social account price, it collects the mailbox bill on schedule and bills the affected social accounts separately once their prices are available.
 
 ### Automatic top-ups
 
@@ -410,7 +425,7 @@ On your first mailbox purchase, **Keep my balance topped up** links [automatic r
 
 At exactly $15 in added funds, nothing happens. At $14, a regular top-up adds $10, leaving $24. At $3, it adds the $12 shortfall. Your plan's included AI allowance cannot pay for mailboxes and does not count towards this trigger.
 
-Warmbly checks the same balance during the two days before billing. Paying the mailbox bill leaves any remaining funds in your balance. It won't trigger another top-up for the following month. Warmbly checks again when you spend added funds on something else or approach the next bill.
+With automatic top-ups enabled, Warmbly also checks the balance during the two days before the scheduled charge. Paying the mailbox bill leaves any remaining funds in your balance. It won't trigger another top-up for the following month. Warmbly checks again when you spend added funds on something else or approach the next bill.
 
 Automatic top-ups stay within your monthly limit. If less than the minimum remains, they wait. A renewal can still charge your card directly if the balance cannot pay for it. The 3% processing fee is separate, so a $10 top-up costs $10.30 and adds the full $10 to your balance.
 
@@ -461,7 +476,7 @@ Members with **Manage billing** get one notice when this happens, in the app and
 
 Cancel a mailbox from its **Subscription** card. It keeps working until the end of the month it is in, and is cancelled then. Nothing more is charged for it, and the unused part of that month is not refunded. If the next month was already paid with the monthly charge, or is being charged as you cancel, that month goes back to the balance, once for each time it was paid. Cancelling a mailbox that was set to stop for an unpaid month makes it your own cancellation: saving a card afterwards no longer charges or resumes it.
 
-Until that date, **Resume** undoes the cancellation, billing continues as before and the mailbox keeps working. If its next month was not paid yet and falls before your next monthly charge, resuming charges that month first, and the month counts as paid only once the provider confirms the resume. If the provider refuses, that charge goes back to the balance. A resume while that payment is still going through answers `charge_in_progress`.
+Until that date, choose **Keep it** to undo the cancellation. If the next month is unpaid and starts before your next group bill, Warmbly collects that month separately **when you confirm**. This can happen if the other mailboxes were already billed seven days in advance. Warmbly uses added funds first, then charges your saved card for any shortfall. A minimum card charge may apply. If the payment fails, the cancellation stays in place. Add funds or update the card and try again before the mailbox ends. The month counts as paid once the provider confirms the resume. If the provider refuses, that charge goes back to the balance. If the card payment is still processing, Warmbly holds any part of the price the card won’t cover. A failed payment returns that amount to your balance. When payment clears, Warmbly applies the amount due to the mailbox and retries the resume. Extra funds stay available. A second request while payment is pending answers `charge_in_progress`. Once payment clears, **Keep it** can finish the same request without charging the card again. Check that the cancellation date disappears before the mailbox ends. If the mailbox ends before the provider confirms the resume, it cannot be resumed and any money added stays on the balance.
 
 On that date the mailbox is deleted at its provider, with its mail and sign-in. Warmbly then switches the mailbox off for you: campaign sending, syncing and warmup stop, and it leaves the warmup pool. Members with **Manage billing** get one notice that it was cancelled and switched off. The same happens when a mailbox is cancelled because its month went unpaid, or by support.
 
@@ -560,6 +575,24 @@ You are sent back to the admin panel with the store on. The API key is stored fo
 Until the instance is connected, **Buy new mailboxes** shows with a lock under **Add account**, and the buy page says the instance is not set up for it yet. An instance admin gets the steps and a **Connect GraphKit** button that opens **Setup and health > Integrations** in the admin panel; anyone else can copy a short note asking their operator to connect it. The locked state is shown only on an instance whose `DEPLOYMENT_MODE` is self-hosted (or that falls back to it with `BILLING_PROVIDER=none`); a hosted instance without a connection shows no store at all.
 
 On an instance that does not bill its users, the self-host default, no plan is needed to buy, so the plan rules on this page do not apply. The operator sets the mailbox price and any markup on domains, and decides whether workspaces pay: on an instance that does not bill its users, workspaces are charged nothing and the operator's GraphKit balance pays for every domain and mailbox. See [configuration](../development/configuration.mdx#domain-and-mailbox-store).
+
+</Fold>
+
+<Fold>
+
+## On iPhone and iPad
+
+Open **Workspace tools > Mailbox setup > Store and cloud**. Orders, prices, renewals, auto-renew, cancelling and transfers are read-only in the app.
+
+- **Microsoft 365 approval.** On a domain waiting for approval, choose **Approve as the administrator** to sign in yourself, or **Send the link to the administrator**. The link works once, until the time shown. Returning to the app or closing the sign-in sheet does not mean it was approved. Choose **Check again** to see what Microsoft answered and whether the mailboxes connected. Nothing starts again on its own, and **Get a new link** replaces a link that was used or expired.
+- **Cloudflare.** Under **Cloudflare accounts**, choose **Sign in with Cloudflare** or **Connect with an API token**. This needs permission to manage mailboxes. If the sign-in page ends on your Warmbly dashboard instead of returning to the app, close it with **Cancel**, and the app then checks what changed. Disconnecting an account leaves the records Warmbly already wrote in Cloudflare.
+- **Profile photo.** See [profile photos on iPhone and iPad](./mailboxes.mdx#profile-photos-on-bought-mailboxes).
+
+### Saving a mailbox's sign-in
+
+A member who can manage mailboxes can choose **Show the sign-in** on one bought mailbox. Warmbly keeps no copy on the device, and the sign-in is hidden while another app is in front. When the account has an authenticator key, the app shows the current verification code, calculated on the device from that key. A code the server issued with the sign-in is shown only until it expires.
+
+To keep a copy, choose **Save sign-in file** and confirm. The app then saves `mailbox-sign-in.csv` for this one mailbox to the place you pick in Files. The file is not encrypted. It holds the password and any authenticator key, so anyone who has it can sign in to the mailbox, and for the admin mailbox the whole organization for the domain. Save it only somewhere private and delete it when you are done. Warmbly cannot remove a copy saved in Files or text you copy elsewhere. Copied values clear from the clipboard after a minute.
 
 </Fold>
 

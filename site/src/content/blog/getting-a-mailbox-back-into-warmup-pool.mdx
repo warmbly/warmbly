@@ -3,7 +3,7 @@ title: 'Getting a burned mailbox back: a reputation recovery playbook'
 seoTitle: 'How to Recover a Burned Mailbox: A Reputation Playbook'
 description: 'A recovery ramp for a quarantined or blacklisted mailbox: confirm listings, stop the bleeding, fix the root cause, then re-warm at 5 to 10 a day.'
 pubDate: 2026-06-19
-updatedDate: 2026-11-30
+updatedDate: 2026-12-22
 tags: ['warmup', 'deliverability']
 ---
 import Callout from '../../components/blog/Callout.astro';
@@ -28,7 +28,7 @@ Keep these separate. A bounce problem is a list problem. A complaint problem is 
 
 Once you know it's burned, stop. Every message you send while the mailbox lands in spam adds another negative data point that has to age out before you recover.
 
-Stopping means the mailbox and the infrastructure around it. In Warmbly, email accounts are assigned to specific workers, and each worker runs on one machine with its own IP. Planned worker volume equals the sum of its mailboxes' daily caps, so no single IP becomes a concentration point. If a mailbox is burned, check what else shares its worker and its domain. A shared IP that carried a spam-flagged sender may need the same pause. A burned domain affects every mailbox on it, not only the one that tripped the alarm.
+Stopping means the mailbox and whatever shares its reputation. That is the domain: a burned domain affects every mailbox on it, not only the one that tripped the alarm, so check its neighbors too. The machine that runs your campaigns is not part of it. Mail sent through a Google or Microsoft mailbox leaves from Google's or Microsoft's servers, so recipients never see that machine's IP address. A dedicated IP or a mail server of your own is different: if a spam-flagged sender used it, pause the rest as well.
 
 Pause the campaigns. If complaints or bounces are what burned it, it should come out of any shared warmup pool, which is why Warmbly quarantines at a 0.10% complaint rate or 5% bounces rather than waiting. If the problem is spam placement alone, keep it warming at lower volume: Warmbly throttles a mailbox at 20% placement and keeps it in the pool, because warming is how placement recovers.
 
@@ -73,7 +73,7 @@ A mailbox doesn't go back into rotation because time passed. It requalifies. The
 
 When the checklist passes, re-warm like the mailbox is new, because to the providers it partly is. Start at 5 to 10 emails a day. That's below Warmbly's normal warmup start of 10/day, on purpose, because a recovering mailbox carries negative history a fresh one doesn't.
 
-Run a probation sample first. Send a small, low-risk batch (warmup traffic or a tightly targeted, high-engagement segment) and watch placement before you scale. If placement holds under 10%, ramp gradually, roughly +1 a day, the way our [warmup](/warmup/) ramps toward its 40/day ceiling. If placement climbs back toward the Watch band at 10%, cut volume and add spacing. Warmbly keeps at least 600 seconds (10 minutes) between sends from one mailbox during normal sending, and spacing matters more during recovery.
+Run a probation sample first. Send a small, low-risk batch (warmup traffic or a tightly targeted, high-engagement segment) and watch placement before you scale. If placement holds under 10%, ramp gradually, roughly +1 a day, the way our [warmup](/warmup/) ramps toward its 40/day ceiling. If placement climbs back toward the Watch band at 10%, cut volume and add spacing. Warmbly always spaces out sends from one mailbox, and spacing matters more during recovery. A fixed minimum gap of 600 seconds (10 minutes) or longer is a sensible setting until the mailbox is healthy again.
 
 Keep the signals separate on the way back up. If bounces are clean but complaints creep, that's a targeting fix, not a volume fix. Our post on [quarantining early](/blog/quarantine-early/) covers why one blended health score hides the thing you need to see during a ramp.
 

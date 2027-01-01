@@ -278,7 +278,7 @@ func pendingNote(label, provider, clientID string, scopes []string, requestID st
 // listed is the connection's mailbox list, shared a minute so every domain of an import reads it once.
 func (s *Service) listed(ctx context.Context, c *models.VendorConnection, client mailvendor.Client) ([]mailvendor.Mailbox, error) {
 	if v, ok := s.lists.Load(c.ID); ok {
-		if l := v.(cachedList); time.Since(l.at) < listTTL {
+		if l := v.(cachedList); l.current(c) {
 			return l.boxes, nil
 		}
 	}
@@ -286,13 +286,19 @@ func (s *Service) listed(ctx context.Context, c *models.VendorConnection, client
 	if err != nil {
 		return nil, err
 	}
-	s.lists.Store(c.ID, cachedList{boxes: boxes, at: time.Now()})
+	s.lists.Store(c.ID, cachedList{boxes: boxes, at: time.Now(), updatedAt: c.UpdatedAt})
 	return boxes, nil
 }
 
 type cachedList struct {
-	boxes []mailvendor.Mailbox
-	at    time.Time
+	updatedAt time.Time
+	linkedAt  time.Time
+	boxes     []mailvendor.Mailbox
+	at        time.Time
+}
+
+func (l cachedList) current(c *models.VendorConnection) bool {
+	return time.Since(l.at) < listTTL && (c.Vendor != mailvendor.VendorGraphKit || l.updatedAt.Equal(c.UpdatedAt))
 }
 
 // transient is a vendor failure worth trying again: nothing was decided.

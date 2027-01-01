@@ -6,6 +6,10 @@ import SwiftUI
 enum AnalyticsScope: String, CaseIterable, Identifiable {
     case overview, deliverability, warmup, accounts
 
+    static func available(restricted: Bool) -> [Self] {
+        restricted ? [.overview, .accounts] : allCases
+    }
+
     var id: String { rawValue }
 
     var title: String {
@@ -53,18 +57,31 @@ extension AnalyticsPeriod {
 /// selected section as cards on the grouped page. Owns its NavigationStack;
 /// dismissal goes through `onClose`.
 struct AnalyticsRootView: View {
-    var onClose: () -> Void = {}
+    /// Nil where the browser is a tab of its own (a restricted member's phone tab, the iPad sidebar): no close button is drawn.
+    var onClose: (() -> Void)?
 
     @Environment(AppEnvironment.self) private var env
+    @Environment(\.isSidebarDestination) private var isSidebarDestination
     @State private var store = AnalyticsStore()
-    @State private var scope: AnalyticsScope = .overview
+    @State private var scope: AnalyticsScope
     @State private var sidebarOpen = false
     @State private var sidebarDrag: CGFloat = 0
     @State private var filterOpen = false
     @State private var shown = false
     @State private var wide = false
+    /// The share card being previewed, with the numbers it was opened for.
+    @State private var shareRequest: ShareCardRequest?
+    @State private var shareRefusal: String?
+    /// Pull to refresh on the Deliverability tab bumps this so its Advisor line is read again.
+    @State private var deliverabilityAdvisorRefresh = 0
 
     private static let sidebarWidth: CGFloat = 300
+
+    /// `opening` is the section shown first; one the member can't reach falls back to the overview.
+    init(onClose: (() -> Void)? = nil, opening: AnalyticsScope = .overview) {
+        self.onClose = onClose
+        _scope = State(initialValue: opening)
+    }
 
     var body: some View {
         NavigationStack {
@@ -80,7 +97,8 @@ struct AnalyticsRootView: View {
 
     private var noAccess: some View {
         VStack(spacing: 0) {
-            CoverHeader(title: "Analytics", onClose: onClose)
+            CoverHeader(title: "Analytics", onClose: onClose ?? {})
+                .environment(\.isSidebarDestination, isSidebarDestination || onClose == nil)
             Spacer()
             CoverEmptyState(
                 symbol: "lock.fill",
@@ -112,31 +130,87 @@ struct AnalyticsRootView: View {
         }
         .toolbarVisibility(.hidden, for: .navigationBar)
         .task {
+            keepScopeAvailable()
             #if DEBUG
-            if let raw = ProcessInfo.processInfo.environment["WARMBLY_DEBUG_ANALYTICS"], let debug = AnalyticsScope(rawValue: raw) {
+            if let raw = ProcessInfo.processInfo.environment["WARMBLY_DEBUG_ANALYTICS"], let debug = AnalyticsScope(rawValue: raw),
+               AnalyticsScope.available(restricted: env.session.restricted).contains(debug) {
                 scope = debug
             }
             #endif
-            await store.load(env.api)
+            await reload()
             shown = true
         }
         .onChange(of: env.realtime.pulse(for: .analytics)) {
-            Task { await store.load(env.api) }
+            Task { await reload() }
         }
         .onChange(of: store.period) {
-            Task { await store.load(env.api) }
+            Task { await reloadPeriod() }
         }
         .onChange(of: store.campaignFilter) {
-            Task { await store.reloadDashboard(env.api) }
+            Task { await store.reloadDashboard(env.api, access: access) }
         }
+        .onChange(of: access.context) {
+            // Another sign-in, server, workspace, role or grant set: nothing loaded under the last one may show.
+            store.reset()
+            shareRequest = nil
+            keepScopeAvailable()
+            Task { await reload() }
+        }
+        .onChange(of: env.session.restricted) { keepScopeAvailable() }
         .sheet(isPresented: $filterOpen) {
             AnalyticsCampaignFilterSheet(initial: store.campaignFilter) { picked in
                 store.campaignFilter = picked
             }
         }
+        .sheet(item: $shareRequest) { request in
+            ShareCardSheet(snapshot: request.snapshot, live: overviewShare)
+        }
+        .alert("Can't share yet", isPresented: Binding(get: { shareRefusal != nil }, set: { if !$0 { shareRefusal = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(shareRefusal ?? "")
+        }
         .sensoryFeedback(.selection, trigger: scope)
         .sensoryFeedback(.impact(weight: .light), trigger: sidebarOpen)
     }
+
+    private var access: AnalyticsAccess { AnalyticsAccess(session: env.session) }
+
+    /// The overview as a share card, or why it can't be one right now.
+    private var overviewShare: ShareCardAvailability { AnalyticsShareSources.overview(store: store, access: access) }
+
+    private func openShare() {
+        switch overviewShare {
+        case let .ready(snapshot): shareRequest = ShareCardRequest(snapshot: snapshot)
+        case let .unavailable(reason): shareRefusal = reason
+        }
+    }
+
+    private func reload() async {
+        await store.load(env.api, access: access)
+    }
+
+    /// Pull to refresh: everything on screen, plus the Deliverability tab's Advisor line when that tab is open.
+    private func pulled() async {
+        if scope == .deliverability { deliverabilityAdvisorRefresh += 1 }
+        await reload()
+    }
+
+    /// Mailbox health does not depend on the period, so a period change leaves it alone.
+    private func reloadPeriod() async {
+        let access = access
+        async let dashboard: Void = store.reload(.dashboard, env.api, access: access)
+        async let deliverability: Void = store.reload(.deliverability, env.api, access: access)
+        async let warmup: Void = store.reload(.warmup, env.api, access: access)
+        _ = await (dashboard, deliverability, warmup)
+    }
+
+    private func keepScopeAvailable() {
+        if !AnalyticsScope.available(restricted: env.session.restricted).contains(scope) { scope = .overview }
+    }
+
+    /// The campaign filter lists campaigns with `GET campaigns`, which needs View campaigns.
+    private var canFilterCampaigns: Bool { env.session.can(.viewCampaigns) }
 
     // MARK: Main pane
 
@@ -145,20 +219,33 @@ struct AnalyticsRootView: View {
             CoverHeader(
                 title: scope == .overview ? "Analytics" : scope.title,
                 subtitle: scope == .accounts
-                    ? "\(store.accounts.count) \(store.accounts.count == 1 ? "mailbox" : "mailboxes")"
+                    ? "\(store.accounts.count)\(store.accountsExtent.isComplete ? "" : "+") \(store.accounts.count == 1 ? "mailbox" : "mailboxes")"
                     : "Last \(store.period.label)",
                 onMenu: openSidebar,
-                onClose: onClose
+                onClose: onClose ?? {}
             )
+            .environment(\.isSidebarDestination, isSidebarDestination || onClose == nil)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     controls
                     Group {
                         switch scope {
                         case .overview: overview
-                        case .deliverability: AnalyticsDeliverabilityPage(store: store, shown: shown)
-                        case .warmup: AnalyticsWarmupPage(store: store, shown: shown)
-                        case .accounts: AnalyticsAccountsPage(store: store, shown: shown)
+                        case .deliverability:
+                            AnalyticsDeliverabilityPage(store: store, shown: shown, access: access,
+                                                        advisorRefresh: deliverabilityAdvisorRefresh) {
+                                await store.reload(.deliverability, env.api, access: access)
+                            }
+                        case .warmup:
+                            AnalyticsWarmupPage(store: store, shown: shown) {
+                                await store.reload(.warmup, env.api, access: access)
+                            }
+                        case .accounts:
+                            AnalyticsAccountsPage(store: store, shown: shown) {
+                                await store.reload(.accounts, env.api, access: access)
+                            } loadMore: {
+                                await store.loadMoreAccounts(env.api, access: access)
+                            }
                         }
                     }
                     .id(scope)
@@ -173,7 +260,7 @@ struct AnalyticsRootView: View {
             }
             .scrollIndicators(.hidden)
             .defaultScrollAnchor(SettingsDebug.anchor)
-            .refreshable { await store.load(env.api) }
+            .refreshable { await pulled() }
             .readableMargins(wide && scope == .overview ? 1180 : 900)
         }
         .background(GroupedSurface.page)
@@ -199,11 +286,12 @@ struct AnalyticsRootView: View {
         if wide {
             // One row: the campaign scope leads, the period sits trailing at a fixed width.
             HStack(spacing: 12) {
-                if scope == .overview {
+                if scope == .overview, canFilterCampaigns {
                     filterChip
                 } else {
                     Spacer(minLength: 0)
                 }
+                if scope == .overview { ShareCardButton(action: openShare) }
                 if scope != .accounts {
                     PillSwitcher(
                         options: AnalyticsPeriod.allCases,
@@ -228,7 +316,10 @@ struct AnalyticsRootView: View {
                 )
             }
             if scope == .overview {
-                filterChip
+                HStack(spacing: 8) {
+                    if canFilterCampaigns { filterChip } else { Spacer(minLength: 0) }
+                    ShareCardButton(action: openShare)
+                }
             }
         }
     }
@@ -280,29 +371,64 @@ struct AnalyticsRootView: View {
 
     @ViewBuilder
     private var overview: some View {
+        let slot = store.dashboardSlot
         if store.dashboard != nil {
-            if wide {
-                wideOverview
-            } else {
-                VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 16) {
+                if let failure = slot.failure {
+                    AnalyticsStaleNotice(failure: failure, loadedAt: slot.loadedAt) {
+                        await store.reloadDashboard(env.api, access: access)
+                    }
+                }
+                filterNotice
+                if wide {
+                    wideOverview
+                } else {
                     trendCard.reveal(shown, 0)
                     kpiCard().reveal(shown, 1)
                     funnelCard().reveal(shown, 2)
+                    engagementCard().reveal(shown, 3)
+                    if let capacity = store.dashboard?.capacityToday {
+                        capacityCard(capacity).reveal(shown, 3)
+                    }
                     if !(store.dashboard?.topCampaigns ?? []).isEmpty {
-                        campaignsCard().reveal(shown, 3)
+                        campaignsCard().reveal(shown, 4)
                     }
                     if !(store.dashboard?.recentActivity ?? []).isEmpty {
-                        activityCard().reveal(shown, 4)
+                        activityCard().reveal(shown, 5)
                     }
                 }
             }
-        } else if let error = store.dashboardError {
-            ErrorStateView(title: "Couldn't load analytics", message: error) {
-                await store.load(env.api)
+        } else if let failure = slot.failure {
+            AnalyticsFailureCard(failure: failure, what: "the overview") {
+                await store.reloadDashboard(env.api, access: access)
             }
-            .padding(.top, 40)
+            if !store.campaignFilter.isEmpty, failure.isNoAccess || failure.isNotFound {
+                Button("Show all campaigns") { store.campaignFilter = AnalyticsCampaignFilter() }
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
         } else {
             AnalyticsLoadingCards()
+        }
+    }
+
+    /// Picks the server no longer recognises: named, and removed only when the member says so, so a narrowed view never widens on its own.
+    @ViewBuilder
+    private var filterNotice: some View {
+        let gone = store.unrecognisedFilter
+        if !gone.isEmpty {
+            let count = gone.campaigns.count + gone.folders.count
+            VStack(alignment: .leading, spacing: 10) {
+                Label("\(count) \(count == 1 ? "pick" : "picks") in this filter \(count == 1 ? "is" : "are") no longer available, so \(count == 1 ? "it isn't" : "they aren't") counted.",
+                      systemImage: "questionmark.folder")
+                    .font(.system(size: 14))
+                    .foregroundStyle(WTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Remove from filter") { store.dropUnrecognisedFilter() }
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(minHeight: 44)
+            }
+            .coverCard()
         }
     }
 
@@ -315,6 +441,13 @@ struct AnalyticsRootView: View {
             HStack(alignment: .top, spacing: 16) {
                 kpiCard(fill: true).reveal(shown, 1)
                 funnelCard(fill: true).reveal(shown, 2)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 16) {
+                engagementCard(fill: true).reveal(shown, 3)
+                if let capacity = store.dashboard?.capacityToday {
+                    capacityCard(capacity, fill: true).reveal(shown, 3)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             if hasCampaigns || hasActivity {
@@ -343,8 +476,17 @@ struct AnalyticsRootView: View {
     }
 
     private var trendCard: some View {
-        TrendChart(days: trendDays, shown: shown, caption: "Last \(store.period.label), drag to see a day")
+        TrendChart(days: trendDays, shown: shown, caption: "Last \(store.period.label), drag to see a day", hidden: hiddenTrend)
             .coverCard()
+    }
+
+    /// The overview's series toggles, remembered for this member, workspace and access until sign-out; a toggle reads nothing.
+    private var hiddenTrend: Binding<Set<TrendChart.Metric>> {
+        let owner = AnalyticsDisplayMemory.Owner(access: access, session: env.session)
+        return Binding(
+            get: { AnalyticsDisplayMemory.shared.choices(owner).hiddenTrend },
+            set: { hidden in AnalyticsDisplayMemory.shared.update(owner) { $0.hiddenTrend = hidden } }
+        )
     }
 
     // MARK: KPIs
@@ -358,6 +500,11 @@ struct AnalyticsRootView: View {
         var lowerIsBetter = false
         let series: [Double]
         let tint: Color
+        /// False where the earlier period's rate can't be read on the same footing, so no change is claimed.
+        var comparable = true
+        /// False when there is nothing to take the rate over; `unavailable` says why instead of a 0.
+        var available = true
+        var unavailable = ""
     }
 
     private var current: AnalyticsTotals {
@@ -370,6 +517,12 @@ struct AnalyticsRootView: View {
         )
     }
 
+    /// The earlier period's rates are over every send (the trend has no tracked counts), so they compare only when this period was fully tracked.
+    private func fullyTracked(_ tracked: Int?) -> Bool {
+        guard let tracked else { return false }
+        return tracked == store.dashboard?.overallStats?.totalEmailsSent
+    }
+
     private var kpis: [KPI] {
         let now = current
         let before = store.previous
@@ -379,19 +532,25 @@ struct AnalyticsRootView: View {
         }
         let pct: (Double) -> String = { String(format: "%.1f%%", $0) }
         let stats = store.dashboard?.overallStats
+        let sent = now.sent > 0
+        // A rate over nothing is not 0%: it is unknown, and says so.
+        let openTracked = (stats?.openTrackedSent ?? 0) > 0
+        let clickTracked = (stats?.clickTrackedSent ?? 0) > 0
         return [
             KPI(label: "Sent", value: Double(now.sent), format: { WFormat.compact(Int($0.rounded())) },
                 delta: before.flatMap { DeltaLabel.percent(now.sent, $0.sent) }, points: false,
                 series: days.map { Double($0.sent) }, tint: WTheme.accent),
             KPI(label: "Open rate", value: stats?.openRate ?? 0, format: pct,
                 delta: DeltaLabel.points(stats?.openRate, before?.openRate), points: true,
-                series: rate(\.opens), tint: WTheme.special),
+                series: rate(\.opens), tint: WTheme.special, comparable: fullyTracked(stats?.openTrackedSent),
+                available: openTracked, unavailable: sent ? "Not tracked" : "No sends"),
             KPI(label: "Reply rate", value: stats?.replyRate ?? 0, format: pct,
                 delta: DeltaLabel.points(stats?.replyRate, before?.replyRate), points: true,
-                series: rate(\.replies), tint: WTheme.positive),
+                series: rate(\.replies), tint: WTheme.positive, available: sent, unavailable: "No sends"),
             KPI(label: "Click rate", value: stats?.clickRate ?? 0, format: pct,
                 delta: DeltaLabel.points(stats?.clickRate, before?.clickRate), points: true,
-                series: rate(\.clicks), tint: Tone.orange.color),
+                series: rate(\.clicks), tint: Tone.orange.color, comparable: fullyTracked(stats?.clickTrackedSent),
+                available: clickTracked, unavailable: sent ? "Not tracked" : "No sends"),
         ]
     }
 
@@ -430,16 +589,28 @@ struct AnalyticsRootView: View {
                     .lineLimit(1)
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                CountUpText(value: shown ? kpi.value : 0, format: kpi.format)
-                    .font(.system(size: 28, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(WTheme.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .animation(.easeOut(duration: 1).delay(Double(index) * 0.05), value: shown)
-                    .animation(.easeOut(duration: 0.6), value: kpi.value)
+                if kpi.available {
+                    CountUpText(value: shown ? kpi.value : 0, format: kpi.format)
+                        .font(.system(size: 28, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(WTheme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .animation(.easeOut(duration: 1).delay(Double(index) * 0.05), value: shown)
+                        .animation(.easeOut(duration: 0.6), value: kpi.value)
+                } else {
+                    Text("–")
+                        .font(.system(size: 28, weight: .semibold, design: .rounded))
+                        .foregroundStyle(WTheme.inkTertiary)
+                        .accessibilityLabel(kpi.unavailable)
+                    Text(kpi.unavailable)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(WTheme.inkTertiary)
+                        .lineLimit(1)
+                        .accessibilityHidden(true)
+                }
                 Spacer(minLength: 0)
-                if store.previous != nil {
+                if store.previous != nil, kpi.comparable, kpi.available {
                     DeltaLabel(change: kpi.delta, points: kpi.points, lowerIsBetter: kpi.lowerIsBetter)
                         .lineLimit(1)
                         .fixedSize()
@@ -459,14 +630,136 @@ struct AnalyticsRootView: View {
         let campaigns = stats?.activeCampaigns ?? 0
         let mailboxes = stats?.activeAccounts ?? 0
         let bounce = stats?.bounceRate ?? 0
+        let sent = (stats?.totalEmailsSent ?? 0) > 0
         let bold: (String) -> Text = { Text($0).foregroundStyle(WTheme.ink).fontWeight(.semibold) }
-        let bounceText = Text(String(format: "%.1f%%", bounce))
-            .foregroundStyle(bounce >= 5 ? WTheme.negative : bounce >= 2 ? WTheme.warning : WTheme.ink)
-            .fontWeight(.semibold)
-        return Text("\(bold("\(campaigns)")) active \(campaigns == 1 ? "campaign" : "campaigns")  ·  \(bold("\(mailboxes)")) sending \(mailboxes == 1 ? "mailbox" : "mailboxes")  ·  \(bounceText) bounced")
-            .font(.system(size: 13.5))
+        let bounceText = sent
+            ? Text(AnalyticsFmt.rate(bounce))
+                .foregroundStyle(bounce >= 5 ? WTheme.negative : bounce >= 2 ? WTheme.warning : WTheme.ink)
+                .fontWeight(.semibold)
+            : Text("–").foregroundStyle(WTheme.inkTertiary)
+        // Active mailboxes are the workspace's (or a restricted member's grants), whatever the campaign filter says.
+        let mailboxScope = store.campaignFilter.isEmpty ? "" : env.session.restricted ? " you can see" : " in the workspace"
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("\(bold("\(campaigns)")) active \(campaigns == 1 ? "campaign" : "campaigns")  ·  \(bounceText) bounced")
+            Text("\(bold("\(mailboxes)")) active \(mailboxes == 1 ? "mailbox" : "mailboxes")\(mailboxScope)")
+        }
+        .font(.system(size: 13.5))
+        .foregroundStyle(WTheme.inkSecondary)
+        .lineSpacing(3)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Engagement
+
+    /// People against automated fetchers: machine opens and machine-only clicks are counted apart and left out of the rates.
+    private func engagementCard(fill: Bool = false) -> some View {
+        let stats = store.dashboard?.overallStats
+        let human = stats?.totalOpens ?? 0
+        let machine = stats?.machineOpens ?? 0
+        let clicks = stats?.totalClicks ?? 0
+        let machineClicks = stats?.machineClicks ?? 0
+        let openTracked = stats?.openTrackedSent ?? 0
+        let clickTracked = stats?.clickTrackedSent ?? 0
+        return VStack(alignment: .leading, spacing: 14) {
+            CardTitle("People or machines", caption: "Opens and clicks from automated fetchers are kept out of the rates")
+            engagementRow("Opens", symbol: "envelope.open.fill", people: human, machines: machine,
+                          machineNote: "machine opens (Apple Mail Privacy and image proxies)")
+            engagementRow("Clicks", symbol: "cursorarrow.click", people: clicks, machines: machineClicks,
+                          machineNote: "emails clicked only by link scanners")
+            Text(trackedLine(openTracked: openTracked, clickTracked: clickTracked, sent: stats?.totalEmailsSent ?? 0))
+                .font(.system(size: 12.5))
+                .foregroundStyle(WTheme.inkTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil, alignment: .topLeading)
+        .coverCard()
+    }
+
+    private func trackedLine(openTracked: Int, clickTracked: Int, sent: Int) -> String {
+        guard sent > 0 else { return "Nothing was sent in this period." }
+        return "Open rate is over \(openTracked.formatted()) of \(sent.formatted()) sends that carried an open pixel; click rate over \(clickTracked.formatted()) with tracked links."
+    }
+
+    private func engagementRow(_ title: String, symbol: String, people: Int, machines: Int, machineNote: String) -> some View {
+        let total = people + machines
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(WTheme.special)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+                Text(title).font(.system(size: 15)).foregroundStyle(WTheme.ink)
+                Spacer()
+                Text("\(people.formatted()) people")
+                    .font(.system(size: 14, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(WTheme.ink)
+            }
+            GeometryReader { proxy in
+                HStack(spacing: 2) {
+                    if people > 0 {
+                        Capsule().fill(WTheme.special)
+                            .frame(width: max(4, proxy.size.width * CGFloat(people) / CGFloat(max(1, total))))
+                    }
+                    if machines > 0 {
+                        Capsule().fill(WTheme.hairlineStrong)
+                    }
+                    if total == 0 { Capsule().fill(WTheme.fill) }
+                }
+            }
+            .frame(height: 6)
+            .padding(.leading, 26)
+            Text(machines > 0
+                ? "\(machines.formatted()) \(machineNote)\(total > 0 ? " · \(WFormat.percent(machines, of: total)) of all" : "")"
+                : "No automated \(title.lowercased()) in this period")
+                .font(.system(size: 12.5))
+                .monospacedDigit()
+                .foregroundStyle(WTheme.inkSecondary)
+                .padding(.leading, 26)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title): \(people) from people, \(machines) \(machineNote)")
+    }
+
+    // MARK: Capacity
+
+    /// The workspace's whole day, never narrowed by the campaign filter, so it is labelled as the workspace's.
+    private func capacityCard(_ capacity: AnalyticsSendCapacity, fill: Bool = false) -> some View {
+        let total = capacity.capacity ?? 0
+        let remaining = capacity.remainingToday ?? 0
+        let used = max(0, total - remaining)
+        return VStack(alignment: .leading, spacing: 14) {
+            CardTitle("Workspace sending today", caption: store.campaignFilter.isEmpty
+                ? "Cold sends every mailbox can make today"
+                : "For the whole workspace, not only the filtered campaigns")
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(remaining.formatted())
+                    .font(.system(size: 28, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(WTheme.ink)
+                Text("of \(total.formatted()) left")
+                    .font(.system(size: 14))
+                    .foregroundStyle(WTheme.inkSecondary)
+                    .monospacedDigit()
+            }
+            GrowBar(fraction: total > 0 ? Double(used) / Double(total) : 0, color: WTheme.accent, shown: shown, delay: 0.2, height: 8)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\((capacity.mailboxes ?? 0).formatted()) sending \((capacity.mailboxes ?? 0) == 1 ? "mailbox" : "mailboxes")" +
+                    ((capacity.held ?? 0) > 0 ? " · \((capacity.held ?? 0).formatted()) held today" : ""))
+                if let ceiling = capacity.configuredCeiling, ceiling > total {
+                    Text("Their own caps add up to \(ceiling.formatted()); ramps and holds keep today lower.")
+                }
+            }
+            .font(.system(size: 12.5))
+            .monospacedDigit()
             .foregroundStyle(WTheme.inkSecondary)
-            .lineSpacing(3)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil, alignment: .topLeading)
+        .coverCard()
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: Funnel
@@ -530,7 +823,16 @@ struct AnalyticsRootView: View {
                 .padding(.bottom, 8)
             ForEach(Array(campaigns.enumerated()), id: \.element.id) { index, campaign in
                 if index > 0 { Hairline().padding(.leading, 52) }
-                AnalyticsCampaignRow(campaign: campaign, rank: index + 1, shown: shown)
+                // Opening a campaign reads `GET campaigns/:id`, which needs View campaigns.
+                if access.canViewCampaigns, let id = campaign.campaignID, !id.isEmpty {
+                    NavigationLink { FormLinkedRecord(kind: .campaign, id: id) } label: {
+                        AnalyticsCampaignRow(campaign: campaign, rank: index + 1, shown: shown).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens the campaign")
+                } else {
+                    AnalyticsCampaignRow(campaign: campaign, rank: index + 1, shown: shown)
+                }
             }
         }
         .frame(maxHeight: fill ? .infinity : nil, alignment: .top)
@@ -546,7 +848,22 @@ struct AnalyticsRootView: View {
                 .padding(.bottom, 8)
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 if index > 0 { Hairline().padding(.leading, 52) }
-                AnalyticsActivityRow(item: item)
+                // The recipient when contacts are readable, else the campaign when campaigns are; otherwise not a link.
+                if access.canViewContacts, let id = item.linkedContactID {
+                    NavigationLink { FormLinkedRecord(kind: .contact, id: id) } label: {
+                        AnalyticsActivityRow(item: item).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens the contact")
+                } else if access.canViewCampaigns, let id = item.linkedCampaignID {
+                    NavigationLink { FormLinkedRecord(kind: .campaign, id: id) } label: {
+                        AnalyticsActivityRow(item: item).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens the campaign")
+                } else {
+                    AnalyticsActivityRow(item: item)
+                }
             }
         }
         .frame(maxHeight: fill ? .infinity : nil, alignment: .top)
@@ -617,6 +934,9 @@ struct AnalyticsCampaignRow: View {
     var body: some View {
         let status = CampaignStatusInfo.from(campaign.status)
         let reply = campaign.replyRate ?? 0
+        let sent = (campaign.emailsSent ?? 0) > 0
+        // The open rate is over sends that carried a pixel; with none, there is no rate to show.
+        let opened = campaign.openTrackedSent == 0 ? "opens not tracked" : "\(AnalyticsFmt.rate(campaign.openRate)) opened"
         return HStack(spacing: 12) {
             Text("\(rank)")
                 .font(.system(size: 15, weight: .semibold, design: .rounded))
@@ -633,21 +953,21 @@ struct AnalyticsCampaignRow: View {
                     StatusPill(text: status.label.prefix(1).uppercased() + status.label.dropFirst(), tone: status.tone)
                         .fixedSize()
                 }
-                Text("\(WFormat.compact(campaign.emailsSent ?? 0)) sent  ·  \(AnalyticsFmt.rate(campaign.openRate)) opened")
+                Text("\(WFormat.compact(campaign.emailsSent ?? 0)) sent  ·  \(opened)")
                     .font(.system(size: 13))
                     .monospacedDigit()
                     .foregroundStyle(WTheme.inkSecondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
-            SweepRing(fraction: reply / 100, color: WTheme.positive, shown: shown, lineWidth: 4, delay: 0.3 + Double(rank) * 0.08) {
-                Text("\(Int(reply.rounded()))%")
+            SweepRing(fraction: sent ? min(1, reply / 100) : 0, color: WTheme.positive, shown: shown, lineWidth: 4, delay: 0.3 + Double(rank) * 0.08) {
+                Text(sent ? "\(Int(reply.rounded()))%" : "–")
                     .font(.system(size: 11, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(WTheme.ink)
             }
             .frame(width: 40, height: 40)
-            .accessibilityLabel("\(Int(reply.rounded())) percent replied")
+            .accessibilityLabel(sent ? "\(AnalyticsFmt.rate(reply)) replied" : "No sends in this period")
         }
         .padding(.vertical, 10)
     }

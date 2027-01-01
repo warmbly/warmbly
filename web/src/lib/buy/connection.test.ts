@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DnsRecord, StoreDomain } from "@/lib/api/models/app/store/Store";
-import { fullRecordName, looksLikeDomain, manualRecords, normalizeDomainInput, ownedFromDomain, readyForMailboxes, timeLeft } from "./connection";
+import type { StoreDomain } from "@/lib/api/models/app/store/Store";
+import { looksLikeDomain, normalizeDomainInput, ownedFromDomain, readyForMailboxes, timeLeft } from "./connection";
 
 const domain = (over: Partial<StoreDomain>): StoreDomain =>
     ({
@@ -14,8 +14,6 @@ const domain = (over: Partial<StoreDomain>): StoreDomain =>
         dns_conflicts: [],
         ...over,
     }) as StoreDomain;
-
-const rec = (purpose: string, name = "@"): DnsRecord => ({ id: purpose, type: "TXT", name, content: "x", ttl: 300, priority: null, managed: true, purpose });
 
 describe("domain input", () => {
     it("strips a pasted address down to the domain", () => {
@@ -50,19 +48,6 @@ describe("ownedFromDomain", () => {
     it("fixes provider and admin only once the domain has mailboxes", () => {
         expect(ownedFromDomain(domain({ provider: "google" }))).toEqual({ domain: "acme.com", provider: null, hasAdmin: false });
         expect(ownedFromDomain(domain({ provider: "google", mailbox_count: 2 }))).toEqual({ domain: "acme.com", provider: "google", hasAdmin: true });
-    });
-});
-
-describe("manual records", () => {
-    it("puts the ownership record first", () => {
-        expect(manualRecords([rec("mx"), rec("spf"), rec("ownership", "_warmbly")]).map((r) => r.purpose)).toEqual(["ownership", "mx", "spf"]);
-        expect(manualRecords(undefined)).toEqual([]);
-    });
-
-    it("spells a relative name out in full", () => {
-        expect(fullRecordName("@", "acme.com")).toBe("acme.com");
-        expect(fullRecordName("_dmarc", "acme.com")).toBe("_dmarc.acme.com");
-        expect(fullRecordName("_dmarc.acme.com", "acme.com")).toBe("_dmarc.acme.com");
     });
 });
 

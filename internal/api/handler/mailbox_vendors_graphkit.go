@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
@@ -26,20 +27,74 @@ func (h *Handler) StartGraphKitVendorLink(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
-// CompleteGraphKitVendorLink is POST /emails/vendors/graphkit/link/complete: records the linked workspace as a vendor account.
+func (h *Handler) StartGraphKitVendorAccount(c *gin.Context) {
+	orgID, _, ok := h.vendorsReady(c)
+	if !ok {
+		return
+	}
+	var id uuid.UUID
+	if raw, present := c.GetQuery("connection_id"); present {
+		parsed, err := uuid.Parse(raw)
+		if err != nil || parsed == uuid.Nil {
+			errx.Handle(c, errx.ErrUuid)
+			return
+		}
+		id = parsed
+	}
+	out, xerr := h.VendorConnService.StartGraphKitAccount(c.Request.Context(), orgID, id)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// PrepareGraphKitVendorLink opens a session for one GraphKit workspace without returning a browser token.
+func (h *Handler) PrepareGraphKitVendorLink(c *gin.Context) {
+	orgID, _, ok := h.vendorsReady(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		WorkspaceID uuid.UUID `json:"workspace_id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.WorkspaceID == uuid.Nil {
+		errx.Handle(c, errx.ErrInvalid)
+		return
+	}
+	out, xerr := h.VendorConnService.PrepareGraphKitLink(c.Request.Context(), orgID, req.WorkspaceID)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func (h *Handler) GraphKitVendorLinkProof(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if !h.VendorConnService.GraphKitLinkPrepared(c.Request.Context(), c.Param("digest")) {
+		errx.Handle(c, errx.ErrNotFound)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"prepared": true})
+}
+
+// CompleteGraphKitVendorLink records the linked workspace as a vendor account.
 func (h *Handler) CompleteGraphKitVendorLink(c *gin.Context) {
 	orgID, userID, ok := h.vendorsReady(c)
 	if !ok {
 		return
 	}
 	var req struct {
-		SessionID string `json:"session_id"`
+		SessionID string    `json:"session_id"`
+		AccountID uuid.UUID `json:"mailbox_link_account"`
+		AutoAdd   *bool     `json:"auto_add"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.SessionID) == "" {
 		errx.Handle(c, errx.ErrInvalid)
 		return
 	}
-	conn, xerr := h.VendorConnService.CompleteGraphKitLink(c.Request.Context(), orgID, userID, strings.TrimSpace(req.SessionID))
+	conn, xerr := h.VendorConnService.CompleteGraphKitLink(c.Request.Context(), orgID, userID, req.AccountID, strings.TrimSpace(req.SessionID), req.AutoAdd)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return

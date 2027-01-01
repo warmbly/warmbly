@@ -38,6 +38,7 @@ const (
 	CodeCredentialsUnavailable     = "credentials_unavailable"
 	CodeDNSRecordConflict          = "dns_record_conflict"
 	CodeDNSRecordManaged           = "dns_record_managed"
+	CodeDNSRecordLimit             = "dns_record_limit"
 	CodeRenewalInProgress          = "renewal_in_progress"
 	CodeStateConflict              = "state_conflict"
 	// CodeNotRegisteredHere is a registrar operation on a domain registered elsewhere.
@@ -111,6 +112,18 @@ func (e *Error) UnavailableProvider() string {
 	}
 	_ = json.Unmarshal(e.Details, &d)
 	return d.Provider
+}
+
+// RecordsByHand reports a domain_not_ready refusal of mailboxes on a domain (or under one) whose DNS records the customer adds by hand.
+func (e *Error) RecordsByHand() bool {
+	if e.Code != CodeDomainNotReady || len(e.Details) == 0 {
+		return false
+	}
+	var d struct {
+		Connection string `json:"connection"`
+	}
+	_ = json.Unmarshal(e.Details, &d)
+	return d.Connection == ConnectionManual
 }
 
 // MailboxOrdersPaused reports a refusal because GraphKit paused new mailbox orders of every

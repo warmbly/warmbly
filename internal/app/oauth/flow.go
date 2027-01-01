@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -179,6 +180,9 @@ func (s *Service) IssueAuthorizationCode(ctx context.Context, orgID, userID uuid
 	}
 	scopes, withheld := grantableScopes(app, requested, roleCap, launch)
 	if app.BuiltInGraphKit() && withheld != 0 {
+		if app.ID == models.GraphKitWorkspaceApplicationID {
+			return "", errAccessDenied("Choose a workspace where you can manage the full GraphKit connection, or connect campaigns only.")
+		}
 		if app.ID == models.GraphKitMailboxApplicationID {
 			return "", errAccessDenied("GraphKit needs permission to view and manage mailboxes. Ask a workspace admin to approve mailbox access.")
 		}
@@ -212,8 +216,8 @@ func (s *Service) IssueAuthorizationCode(ctx context.Context, orgID, userID uuid
 	return buildRedirect(req.RedirectURI, code, req.State, req.Issuer), nil
 }
 
-// validateAuthorize enforces response_type=code, a known active client, an exact
-// redirect match, mandatory PKCE (S256), and a scope set within the app's grant.
+// validateAuthorize enforces response_type=code, a known active client, a
+// registered redirect, mandatory PKCE (S256), and a scope set within the app's grant.
 func (s *Service) validateAuthorize(ctx context.Context, req AuthorizeRequest) (*models.OAuthApplication, uint64, error) {
 	if req.ResponseType != "code" {
 		return nil, 0, errInvalidRequest("response_type must be 'code'")
@@ -243,7 +247,7 @@ func (s *Service) validateAuthorize(ctx context.Context, req AuthorizeRequest) (
 	if strings.TrimSpace(req.CodeChallenge) != "" && req.CodeChallengeMethod != "S256" {
 		return nil, 0, errInvalidRequest("code_challenge_method must be 'S256'")
 	}
-	mask, unknown := ParseScopes(req.Scope)
+	mask, unknown := parseClientScopes(req.Scope)
 	if len(unknown) > 0 {
 		return nil, 0, errInvalidScope("unknown scope: " + strings.Join(unknown, " "))
 	}
@@ -258,7 +262,7 @@ func (s *Service) validateAuthorize(ctx context.Context, req AuthorizeRequest) (
 	if mask&^app.Scopes != 0 {
 		return nil, 0, errInvalidScope("requested scope exceeds what this app may request")
 	}
-	if app.BuiltInGraphKit() && mask != models.GraphKitRequiredScopes(app.ID) {
+	if app.BuiltInGraphKit() && !models.GraphKitScopesMatch(app.ID, mask) {
 		return nil, 0, errInvalidScope("GraphKit requires its full set of permissions")
 	}
 	return app, mask, nil
@@ -281,7 +285,7 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, clientSecret, code
 	if ac.ApplicationID != app.ID {
 		return nil, errInvalidGrant("authorization code was issued to a different client")
 	}
-	if app.BuiltInGraphKit() && (ac.Scopes != models.GraphKitRequiredScopes(app.ID) || ac.Scopes != app.Scopes) {
+	if app.BuiltInGraphKit() && (!models.GraphKitScopesMatch(app.ID, ac.Scopes) || ac.Scopes&^app.Scopes != 0) {
 		return nil, errInvalidGrant("GraphKit requires its full set of permissions")
 	}
 	if ac.RedirectURI != redirectURI {
@@ -319,7 +323,10 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, clientSecret, code
 // GraphKit needs the complete grant on both rotation and a retry within the reuse grace.
 func refreshScopes(g *models.OAuthAccessGrant) (uint64, error) {
 	scopes := g.Scopes & models.APIPermissionsFor(g.Holder) & models.AppGrantableScopes
-	if required := models.GraphKitRequiredScopes(g.ApplicationID); required != 0 && (g.Holder.IsRestricted() || g.Scopes != required || scopes != g.Scopes) {
+	if g.ApplicationID == models.GraphKitWorkspaceApplicationID && !models.CanUseGraphKitWorkspace(g.Holder, g.Scopes) {
+		return 0, errInvalidGrant("The member needs permission to manage the paired GraphKit workspace")
+	}
+	if required := models.GraphKitRequiredScopes(g.ApplicationID); required != 0 && (g.Holder.IsRestricted() || !models.GraphKitScopesMatch(g.ApplicationID, g.Scopes) || scopes != g.Scopes) {
 		return 0, errInvalidGrant("GraphKit requires workspace-wide access and its full set of permissions")
 	}
 	if scopes == 0 {
@@ -395,6 +402,11 @@ func (s *Service) RevokeToken(ctx context.Context, clientID, clientSecret, token
 		return err
 	}
 	s.auditRevoked(ctx, revoked, models.OAuthRevokedByClient)
+	if app.ID == models.GraphKitWorkspaceApplicationID && s.graphKitRevoked != nil {
+		for _, grant := range revoked {
+			s.graphKitRevoked(ctx, grant.OrganizationID)
+		}
+	}
 	// The org may have lost its last grant — reconcile removes its app endpoint.
 	s.ReconcileAppEndpoints(ctx, app.ID)
 	return nil
@@ -412,6 +424,9 @@ func (s *Service) ValidateAccessToken(ctx context.Context, token string) (*Acces
 	}
 	if g == nil || g.RevokedAt != nil || g.AccessExpiresAt.Before(time.Now().UTC()) {
 		return nil, fmt.Errorf("invalid or expired access token")
+	}
+	if g.ApplicationID == models.GraphKitWorkspaceApplicationID && !models.CanUseGraphKitWorkspace(g.Holder, g.Scopes) {
+		return nil, fmt.Errorf("inactive GraphKit workspace grant")
 	}
 	// A token never acts beyond what its member's role covers now.
 	return &AccessClaims{
@@ -482,18 +497,33 @@ func (s *Service) authenticateClient(ctx context.Context, clientID, clientSecret
 	return app, nil
 }
 
-// redirectAllowed does an exact-string match against the app's registered URIs.
+// redirectAllowed matches a registered URI exactly, except that a public client's loopback port may vary (RFC 8252 section 7.3).
 func redirectAllowed(app *models.OAuthApplication, uri string) bool {
 	uri = strings.TrimSpace(uri)
 	if uri == "" {
 		return false
 	}
-	for _, r := range app.RedirectURIs {
-		if r == uri {
-			return true
-		}
+	if slices.Contains(app.RedirectURIs, uri) {
+		return true
 	}
-	return false
+	if !app.IsPublic {
+		return false
+	}
+	want, ok := portlessLoopback(uri)
+	return ok && slices.ContainsFunc(app.RedirectURIs, func(r string) bool {
+		got, ok := portlessLoopback(r)
+		return ok && got == want
+	})
+}
+
+// portlessLoopback returns a loopback redirect URI without its port, and false for any other URI.
+func portlessLoopback(uri string) (string, bool) {
+	u, err := url.Parse(uri)
+	if err != nil || !isLoopbackRedirect(u) || u.User != nil || strings.Contains(uri, "#") {
+		return "", false
+	}
+	u.Host = strings.TrimSuffix(u.Host, ":"+u.Port())
+	return u.String(), true
 }
 
 // RFC 9207 lets a client serving several instances bind the code to its issuer.

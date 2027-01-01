@@ -195,6 +195,7 @@ const columns: Column<AdminOrgListItem>[] = [
     {
         id: "status",
         header: "Status",
+        pinned: true,
         cell: (o) =>
             o.deletion_scheduled_for ? (
                 <StatusBadge tone="warning" dot>

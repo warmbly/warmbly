@@ -14,13 +14,15 @@ import (
 
 // ListWarmupReviewCandidates pages existing messages without loading bodies or changing provider mail.
 func (r *uniboxRepository) ListWarmupReviewCandidates(ctx context.Context, afterID uuid.UUID, limit int) ([]models.JobEventNewEmail, error) {
+	// Senders and recipients get an EXISTS each: with an OR inside one, every row's probe read warmup_tokens until a match, all of it for a mailbox outside warmup.
 	rows, err := r.db.Query(ctx, `
 		SELECT u.user_id, u.id, u.email_id, u.message_id, u.thread_id, u.flags, u.from_addr, u.subject,
 		       u.gmail_id, u.uid, u.mailbox, u.folder_path, u.in_reply_to
 		FROM unibox_emails u
 		WHERE u.id > $1 AND (
 		    EXISTS (SELECT 1 FROM cloud_link_mailboxes c WHERE c.email_account_id = u.email_id)
-		    OR EXISTS (SELECT 1 FROM warmup_tokens t WHERE t.sender_account_id = u.email_id OR t.recipient_account_id = u.email_id)
+		    OR EXISTS (SELECT 1 FROM warmup_tokens t WHERE t.sender_account_id = u.email_id)
+		    OR EXISTS (SELECT 1 FROM warmup_tokens t WHERE t.recipient_account_id = u.email_id)
 		    OR EXISTS (SELECT 1 FROM warmup_received w WHERE w.email_account_id = u.email_id)
 		)
 		ORDER BY u.id LIMIT $2`, afterID, limit)

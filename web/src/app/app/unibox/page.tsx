@@ -19,6 +19,7 @@ import { ScheduledList } from "@/components/app/unibox/ScheduledList";
 import { ThreadView } from "@/components/app/unibox/ThreadView";
 import { ScopeRail, scopeKey, type UniboxScope } from "@/components/app/unibox/ScopeRail";
 import { viewById, viewCategoryIds } from "@/lib/unibox/views";
+import { campaignIdsFromRef, campaignScopeParams, normalizeCampaignIds, NO_CAMPAIGN_PARAMS } from "@/lib/unibox/campaignScope";
 import { ScopeSheet } from "@/components/app/unibox/ScopeSheet";
 import useFeatureAccess from "@/hooks/useFeatureAccess";
 import { LockedSurface } from "@/components/layout/LockedSurface";
@@ -37,6 +38,7 @@ import { uniboxListMaxWidth, uniboxThreadReserve } from "@/lib/uniboxLayout";
 import { useResizablePane } from "@/hooks/useResizablePane";
 import { useMediaQuery, LG_QUERY } from "@/hooks/useMediaQuery";
 import useUniboxOverview from "@/lib/api/hooks/app/unibox/useUniboxOverview";
+import useCampaigns from "@/lib/api/hooks/app/campaigns/useCampaigns";
 import { cn } from "@/lib/utils";
 import type { UniboxSearchParams } from "@/lib/api/models/app/unibox/UniboxSearch";
 import { useUniboxRailSync } from "@/hooks/useUniboxRailSync";
@@ -240,6 +242,12 @@ export default function UniboxPage() {
         return urlScopeRef
           ? { kind: "category", categoryId: urlScopeRef }
           : { kind: "all" };
+      case "campaign": {
+        const campaignIds = campaignIdsFromRef(urlScopeRef);
+        return campaignIds.length ? { kind: "campaign", campaignIds } : { kind: "all" };
+      }
+      case "no_campaign":
+        return { kind: "no_campaign" };
       case "view": {
         const v = viewById(urlScopeRef);
         return v ? { kind: "view", view: v.id } : { kind: "all" };
@@ -266,6 +274,9 @@ export default function UniboxPage() {
           return;
         case "category":
           goTo({ scope: "category", ref: s.categoryId, threadId: null });
+          return;
+        case "campaign":
+          goTo({ scope: "campaign", ref: normalizeCampaignIds(s.campaignIds).join(","), threadId: null });
           return;
         case "view":
           goTo({ scope: "view", ref: s.view, threadId: null });
@@ -342,6 +353,12 @@ export default function UniboxPage() {
           // mailbox.
           next.categoryIds = [scope.categoryId];
           break;
+        case "campaign":
+          Object.assign(next, campaignScopeParams(scope.campaignIds));
+          break;
+        case "no_campaign":
+          Object.assign(next, NO_CAMPAIGN_PARAMS);
+          break;
         case "all":
           // All mail is the one view a filed conversation stays in, so
           // Archive means "out of the way", not "gone". Every other scope
@@ -368,8 +385,17 @@ export default function UniboxPage() {
     [scope, viewCategoriesData],
   );
   const scopeBase = React.useMemo(() => paramsForScope("newest"), [paramsForScope]);
+  const canViewCampaigns = usePermission("VIEW_CAMPAIGNS");
+  const showCampaigns = canAccess && access.hasInbox && canViewCampaigns && scope.kind !== "social" && scope.kind !== "scheduled";
+  // The rail lists campaigns in every scope, unlike the list's own filter.
+  const railCampaignsOn = canAccess && access.hasInbox && canViewCampaigns;
+  const { campaigns } = useCampaigns({ query: "", folder: "", enabled: railCampaignsOn });
+  const campaignNames = React.useMemo(
+    () => showCampaigns ? new Map(campaigns.map((c) => [c.id, c.name])) : undefined,
+    [campaigns, showCampaigns],
+  );
   const { params, baseParams, setParams, search, setSearch, keepSearch } =
-    useInboxBrowseState(scopeKey(scope), scopeBase);
+    useInboxBrowseState(scopeKey(scope), scopeBase, canViewCampaigns);
 
   // ── Scope label for header chip ────────────────────────────────
   const overviewData = overview.data;
@@ -407,12 +433,18 @@ export default function UniboxPage() {
         );
         return c ? c.title : "Label";
       }
+      case "campaign":
+        return scope.campaignIds.length === 1
+          ? (campaignNames?.get(scope.campaignIds[0]) ?? "Campaign")
+          : `${scope.campaignIds.length} campaigns`;
+      case "no_campaign":
+        return "Outside campaigns";
       case "view":
         return viewById(scope.view)?.label ?? "View";
       default:
         return "All mail";
     }
-  }, [scope, overviewData]);
+  }, [scope, overviewData, campaignNames]);
 
   if (!canAccess) {
     return <NoAccess feature="the unified inbox" permissionLabel="Use unified inbox" />;
@@ -438,6 +470,7 @@ export default function UniboxPage() {
           scope={scope}
           onChange={setScope}
           social={socialRail}
+          campaigns={railCampaignsOn ? campaigns : undefined}
         />
 
         <div ref={rowRef} className="flex-1 min-h-0 flex">
@@ -447,7 +480,12 @@ export default function UniboxPage() {
             style={{ "--unibox-rail-w": `${renderedRailWidth}px` } as React.CSSProperties}
             className="hidden lg:flex w-[var(--unibox-rail-w)] shrink-0 h-full [&>nav]:border-r-0"
           >
-            <ScopeRail scope={scope} onChange={setScope} social={socialRail} />
+            <ScopeRail
+              scope={scope}
+              onChange={setScope}
+              social={socialRail}
+              campaigns={railCampaignsOn ? campaigns : undefined}
+            />
           </aside>
 
           <div
@@ -487,6 +525,7 @@ export default function UniboxPage() {
                 <ConversationList
                   scopeKey={scopeKey(scope)}
                   scopeLabel={scopeLabel}
+                  campaignNames={campaignNames}
                   params={params}
                   baseParams={baseParams}
                   setParams={setParams}

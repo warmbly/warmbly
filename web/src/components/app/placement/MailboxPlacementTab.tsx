@@ -8,6 +8,7 @@ import { InboxIcon } from "lucide-react";
 import { DitherRing } from "@/components/ui/dither";
 import { Loading } from "@/components/loader";
 import useWarmupPlacement from "@/lib/api/hooks/app/analytics/useWarmupPlacement";
+import { FirstConversations } from "./FirstConversations";
 import type { WarmupHealthInfo } from "@/lib/api/models/app/analytics/AccountStatus";
 import type { PlacementGroup } from "@/lib/api/models/app/analytics/WarmupPlacement";
 import { cn } from "@/lib/utils";
@@ -49,7 +50,8 @@ export default function MailboxPlacementTab({ mailboxId, poolHealth }: { mailbox
     const report = q.data;
 
     const groups = useMemo<PlacementGroup[]>(
-        () => GROUP_ORDER.filter((g) => report?.providers.some((p) => p.group === g && (p.observed_receipts ?? p.delivered) > 0)),
+        () => GROUP_ORDER.filter((g) => report?.providers.some((p) => p.group === g && (p.observed_receipts ?? p.delivered) > 0)
+            || report?.first_conversations?.some((p) => p.group === g)),
         [report],
     );
     const activeGroup: GroupFilter = group !== "all" && !groups.includes(group) ? "all" : group;
@@ -59,7 +61,7 @@ export default function MailboxPlacementTab({ mailboxId, poolHealth }: { mailbox
     );
     const t = useMemo(() => totals(view), [view]);
 
-    if (q.isPending) {
+    if (q.isPending || q.isPlaceholderData) {
         return (
             <div className="py-20 flex items-center justify-center">
                 <Loading className="w-5 h-5 text-sky-500" />
@@ -144,7 +146,7 @@ export default function MailboxPlacementTab({ mailboxId, poolHealth }: { mailbox
             ) : (
                 <>
                     {/* Controls */}
-                    <div className="px-5 py-2.5 flex items-center gap-2">
+                    <div className="px-5 py-2.5 flex flex-wrap items-center gap-2">
                         <span className="shrink-0 text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">History</span>
                         <GroupFilterChips value={activeGroup} onChange={setGroup} groups={groups} className="ml-auto" />
                         <RangeTabs value={range} onChange={setRange} className="shrink-0" />
@@ -188,6 +190,7 @@ export default function MailboxPlacementTab({ mailboxId, poolHealth }: { mailbox
                 </>
             )}
 
+            <FirstConversations data={report.first_conversations} group={everDelivered ? activeGroup : "all"} />
             <div className="px-5 py-4">
                 <Eyebrow>How this is measured</Eyebrow>
                 <ul className="mt-2 space-y-1.5 text-[11.5px] text-slate-500 leading-relaxed">
@@ -197,7 +200,8 @@ export default function MailboxPlacementTab({ mailboxId, poolHealth }: { mailbox
                     <li>Unclassified receipts: {report.summary.unknown == null ? "unavailable on this API version" : `${fmtNum(report.summary.unknown)} unknown, ${fmtNum(report.summary.archived)} archive, ${fmtNum(report.summary.custom)} custom folder`}. Historical classifications are retained, not reconstructed as new first observations.</li>
                     <li>
                         The mailbox's standing is judged at the same three providers. Other mail hosts run their own filters, so what lands in their
-                        spam folders is shown in the breakdown and never counted in the rate or held against this mailbox. Spam at the major providers only slows sending down; it never removes the
+                        spam folders is shown in the breakdown and never counted in the rate or held against this mailbox. A business domain at Google or Microsoft
+                        that junks far more than its provider does elsewhere still counts in the rate, but not toward the standing. Spam at the major providers only slows sending down; it never removes the
                         mailbox from warmup.
                     </li>
                     <li>Days are UTC. This covers warmup mail only, not campaign sends.</li>

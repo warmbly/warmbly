@@ -11,6 +11,9 @@ const (
 	LimitMin = 0
 	LimitMax = 5000
 
+	// PageLimitMax is the largest page a list serves when it has no lower maximum of its own.
+	PageLimitMax = 5000
+
 	CampaignDailyLimitMin = 3
 
 	// AppDirectoryPopularInstalls is how many workspaces must use a community
@@ -106,6 +109,7 @@ const (
 	SyncBurstPer5Min                = 300   // live messages one mailbox may store in any 5 minute window
 	SyncHourlyPerMailbox            = 1_000 // live messages one mailbox may store in any clock hour
 	SyncBackfillPerMinute           = 240   // backfill pacing per mailbox
+	SyncOrgLiveReservePercent       = 20    // share of the organization's daily budget imports leave for new mail
 	SyncFloodPerHour                = 5_000 // new live messages observed in one hour that mark a mailbox as flooding
 	SyncThrottleEscalationDays      = 3     // throttled UTC days out of the last 7 that deactivate a mailbox
 	SyncFullCheckMinMinutesDefault  = 15    // full check interval for a workspace with room left under its plan
@@ -210,6 +214,10 @@ const (
 	// because a campaign whose every lead is refused must still end the pass
 	// rather than walk a million-row list.
 	CampaignPlacementCandidates = 200
+
+	// CampaignPlacementRuleShare bounds how much of that batch one provider
+	// rule's leads may take while they can be waiting for a mailbox: one part in this many.
+	CampaignPlacementRuleShare = 8
 
 	// CampaignRoutedCandidateChunk is how many ordered candidate leads one
 	// FindRoutedPairs pass hydrates and routes at a time. The ordered candidate
@@ -317,6 +325,8 @@ const (
 	// SendBlockedPause re-probes a mailbox the provider restricted, doubling up to SendBlockedPauseMax.
 	SendBlockedPause    = 3 * time.Hour
 	SendBlockedPauseMax = 24 * time.Hour
+	// SendAccessRefusedPause rests a mailbox whose access token was refused; nothing can leave until an administrator or the owner restores access.
+	SendAccessRefusedPause = time.Hour
 	// SendHoldProbe releases a permanent or domain-authentication hold for one more try, doubling up to SendHoldProbeMax.
 	SendHoldProbe    = 3 * time.Hour
 	SendHoldProbeMax = 24 * time.Hour
@@ -680,7 +690,7 @@ const (
 	WarmupTopMinMemberDays  = 30
 	WarmupTopEnterInboxRate = 90.0
 	WarmupTopExitInboxRate  = 85.0
-	// No workspace holds more than this share of the Premium pool, except up to the floor.
+	// Fixed Premium pool allocations have a share cap with a floor. Unlimited admits every qualifying mailbox.
 	WarmupTopMaxSharePercent = 15
 	WarmupTopShareFloor      = 250
 	// A big-three spam landing holds the warmup ramp only as part of a pattern:
@@ -706,7 +716,17 @@ const (
 	// An address that hard-bounced pool warmup as unknown stays out of the
 	// draw this long, unless warmup mail verifiably arrives at it since.
 	WarmupRecipientBounceDays = 7
-	DailyThrottleNewOrgs      = 3 // new workspaces per owner per day
+	// A recipient domain at Google or Microsoft filters on its own terms
+	// when, over seven days, it junks at least this share of the pool's mail and
+	// this many times what the same senders see at the provider's other domains.
+	// The exit lines are lower, so a domain near a line does not flip.
+	WarmupStrictDomainMinDelivered  = 100
+	WarmupStrictDomainMinSenderOrgs = 10
+	WarmupStrictDomainEnterPercent  = 20
+	WarmupStrictDomainEnterRatio    = 3
+	WarmupStrictDomainExitPercent   = 12
+	WarmupStrictDomainExitRatio     = 2
+	DailyThrottleNewOrgs            = 3 // new workspaces per owner per day
 
 	// CLI sign-in handshake (`warmbly auth login`). Shorter-lived than the pool
 	// link handshake because a person is watching the terminal while it runs.

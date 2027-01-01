@@ -40,8 +40,9 @@ type AcquisitionRecorder interface {
 }
 
 // PartnerReferrals records a signup that came through a partner-program link.
-// Satisfied by *partners.Service; wired only when the program is configured.
+// Satisfied by *partners.Signups; wired only when the program is configured.
 type PartnerReferrals interface {
+	SignupClick(raw string) string
 	RecordSignup(ctx context.Context, orgID uuid.UUID, clickID string, customer partners.Customer)
 }
 
@@ -84,6 +85,16 @@ type AuthService interface {
 	WireTwoFA(t TwoFAChallenger)
 	// WireAppAttest accepts native app proofs on the captcha-gated paths (nil = off).
 	WireAppAttest(a *appattest.Service)
+
+	EmailSignInStart(ctx context.Context, data *EmailSignInStart, ipaddr string) (*models.EmailSignInSession, *errx.Error)
+	EmailSignInVerify(ctx context.Context, data *EmailSignInVerify, origin SignupOrigin) (*models.EmailSignInResult, *errx.Error)
+
+	// AgentSignInStart and AgentSignInVerify let an AI agent open an account
+	// with a code its owner reads to it, or wait for a browser approval.
+	AgentSignInStart(ctx context.Context, data *AgentSignInStart) (*models.AgentSignInSession, *errx.Error)
+	AgentSignInVerify(ctx context.Context, data *AgentSignInVerify, origin SignupOrigin) (*models.AgentSignInResult, *errx.Error)
+	// WireAgentHandshakes attaches the approval handshake (nil = agent sign-in off).
+	WireAgentHandshakes(h AgentHandshakes)
 
 	RegistrationStart(ctx context.Context, data *AuthData, origin SignupOrigin) (*models.AuthSession, *errx.Error)
 	RegistrationConfirm(ctx context.Context, data *ConfirmData, session string, origin SignupOrigin) (*models.AuthSession, *errx.Error)
@@ -209,7 +220,10 @@ type authService struct {
 	cache     *cache.Cache
 	captcha   *captcha.Turnstile
 	// appAttest takes the native app's proof in place of Turnstile. Nil turns it off.
-	appAttest      *appattest.Service
+	appAttest *appattest.Service
+	// agentHandshakes mints the key an agent sign-in ends in. Nil turns it off.
+	agentHandshakes AgentHandshakes
+
 	appleIDTokens  IDTokenVerifier
 	googleIDTokens IDTokenVerifier
 	twofa          TwoFAChallenger

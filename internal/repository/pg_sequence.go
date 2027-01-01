@@ -23,7 +23,7 @@ import (
 const emptyBodyHTML = "<div></div>"
 
 type SequenceRepository interface {
-	Create(ctx context.Context, orgID, campaignID string) (*models.Sequence, *errx.Error)
+	Create(ctx context.Context, orgID, campaignID string, initial *models.UpdateSequence, canAppend func([]models.Sequence) bool) (*models.Sequence, *errx.Error)
 	Get(ctx context.Context, orgID, campaignID string) ([]models.Sequence, *errx.Error)
 	Update(ctx context.Context, orgID, campaignID, sequenceID string, data *models.UpdateSequence) (*models.Sequence, *errx.Error)
 	// UpdateLayout merges only x/y for the given steps under a campaign, in one
@@ -152,7 +152,7 @@ func (r *sequenceRepository) Get(ctx context.Context, orgID string, campaignID s
 	return sequences, nil
 }
 
-func (r *sequenceRepository) Create(ctx context.Context, orgID string, campaignID string) (*models.Sequence, *errx.Error) {
+func (r *sequenceRepository) Create(ctx context.Context, orgID, campaignID string, initial *models.UpdateSequence, canAppend func([]models.Sequence) bool) (*models.Sequence, *errx.Error) {
 	tx, err := r.DB.Begin(ctx)
 	if err != nil {
 		db.CaptureError(err, "", nil, "begin")
@@ -163,7 +163,7 @@ func (r *sequenceRepository) Create(ctx context.Context, orgID string, campaignI
 	// FOR UPDATE serialises step creation per campaign, so two concurrent
 	// inserts cannot take the same position.
 	query := `
-		SELECT id
+		SELECT status
 		FROM campaigns WHERE id = $1 AND organization_id = $2
 		FOR UPDATE
 	`
@@ -172,12 +172,12 @@ func (r *sequenceRepository) Create(ctx context.Context, orgID string, campaignI
 		campaignID,
 		orgID,
 	}
-	var locked uuid.UUID
+	var status string
 	err = tx.QueryRow(
 		ctx,
 		query,
 		params...,
-	).Scan(&locked)
+	).Scan(&status)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, errx.ErrNotFound
@@ -186,9 +186,25 @@ func (r *sequenceRepository) Create(ctx context.Context, orgID string, campaignI
 		return nil, errx.InternalError()
 	}
 
-	// Get the next position for this campaign's sequences
-	var nextPos int
-	_ = tx.QueryRow(ctx, `SELECT COALESCE(MAX(position), 0) + 1 FROM sequences WHERE campaign_id = $1`, campaignID).Scan(&nextPos)
+	var previous uuid.UUID
+	nextPos := 1
+	if canAppend != nil {
+		if status == "active" {
+			return nil, errx.New(errx.Conflict, "Pause the campaign before connecting another step.")
+		}
+		steps, xerr := lockSequenceSteps(ctx, tx, orgID, campaignID)
+		if xerr != nil {
+			return nil, xerr
+		}
+		if !canAppend(steps) {
+			return nil, errx.New(errx.Conflict, "This sequence has branches, an explicit stop or disconnected steps. Use link=false and connect the new step in the editor.")
+		}
+		if n := len(steps); n > 0 {
+			previous, nextPos = steps[n-1].ID, steps[n-1].Position+1
+		}
+	} else if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(position), 0) + 1 FROM sequences WHERE campaign_id = $1`, campaignID).Scan(&nextPos); err != nil {
+		return nil, errx.InternalError()
+	}
 
 	// organization_id is inherited from the campaign: a step that lost it is
 	// invisible to every org-scoped read and skips org-scoped send gates.
@@ -222,6 +238,20 @@ func (r *sequenceRepository) Create(ctx context.Context, orgID string, campaignI
 		return nil, errx.InternalError()
 	}
 
+	if initial != nil && *initial != (models.UpdateSequence{}) {
+		updated, xerr := updateSequence(ctx, tx, orgID, campaignID, seq.ID.String(), initial)
+		if xerr != nil {
+			return nil, xerr
+		}
+		seq = *updated
+	}
+	if previous != uuid.Nil {
+		link := models.BranchConditions{Branches: []models.Branch{{BranchID: uuid.NewString(), TargetSequenceID: &seq.ID}}}
+		if _, xerr := updateSequence(ctx, tx, orgID, campaignID, previous.String(), &models.UpdateSequence{Conditions: &link}); xerr != nil {
+			return nil, xerr
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		db.CaptureError(err, "", nil, "commit")
 		return nil, errx.InternalError()
@@ -231,6 +261,12 @@ func (r *sequenceRepository) Create(ctx context.Context, orgID string, campaignI
 }
 
 func (r *sequenceRepository) Update(ctx context.Context, orgID, campaignID, sequenceID string, data *models.UpdateSequence) (*models.Sequence, *errx.Error) {
+	return updateSequence(ctx, r.DB, orgID, campaignID, sequenceID, data)
+}
+
+func updateSequence(ctx context.Context, conn interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, orgID, campaignID, sequenceID string, data *models.UpdateSequence) (*models.Sequence, *errx.Error) {
 	setClauses := []string{}
 	args := []any{orgID, campaignID, sequenceID}
 	argPos := 4
@@ -346,7 +382,7 @@ func (r *sequenceRepository) Update(ctx context.Context, orgID, campaignID, sequ
 		SequenceSelectJoin,
 	)
 
-	row := r.DB.QueryRow(
+	row := conn.QueryRow(
 		ctx,
 		query,
 		args...,
@@ -416,6 +452,28 @@ func (r *sequenceRepository) OrderLocked(ctx context.Context, orgID, campaignID 
 	return locked, nil
 }
 
+// The campaign row is locked first, then its steps in routing order.
+func lockSequenceSteps(ctx context.Context, tx pgx.Tx, orgID, campaignID string) ([]models.Sequence, *errx.Error) {
+	const query = `SELECT id, position, conditions, kind, action, subject, wait_after
+		FROM sequences WHERE organization_id = $1 AND campaign_id = $2
+		ORDER BY position, created_at FOR UPDATE`
+	rows, err := tx.Query(ctx, query, orgID, campaignID)
+	if err != nil {
+		db.CaptureError(err, query, nil, "query")
+		return nil, errx.InternalError()
+	}
+	steps, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (models.Sequence, error) {
+		var st models.Sequence
+		err := row.Scan(&st.ID, &st.Position, &st.Conditions, &st.Kind, &st.Action, &st.Subject, &st.WaitAfter)
+		return st, err
+	})
+	if err != nil {
+		db.CaptureError(err, query, nil, "scan")
+		return nil, errx.InternalError()
+	}
+	return steps, nil
+}
+
 // Reorder runs plan against the steps read under the campaign row lock and writes its result in one transaction.
 func (r *sequenceRepository) Reorder(ctx context.Context, orgID, campaignID string, plan ReorderPlan) (*models.Sequence, *errx.Error) {
 	tx, err := r.DB.Begin(ctx)
@@ -454,39 +512,9 @@ func (r *sequenceRepository) Reorder(ctx context.Context, orgID, campaignID stri
 		return nil, errx.ErrSequenceOrderStarted
 	}
 
-	// Read the steps under the campaign lock. Locking the sequence rows too holds
-	// a concurrent branch edit until this transaction commits, so the conditions
-	// written below are computed from state nothing else changed underneath.
-	lockStepsQuery := `SELECT id FROM sequences WHERE campaign_id = $1 ORDER BY position ASC, created_at ASC FOR UPDATE`
-	if _, err := tx.Exec(ctx, lockStepsQuery, campaignID); err != nil {
-		db.CaptureError(err, lockStepsQuery, []any{campaignID}, "exec")
-		return nil, errx.InternalError()
-	}
-
-	readQuery := fmt.Sprintf(`
-		SELECT %s
-		FROM sequences s
-		WHERE s.campaign_id = $1
-		ORDER BY s.position ASC, s.created_at ASC`, SequenceSelectJoin)
-	rows, err := tx.Query(ctx, readQuery, campaignID)
-	if err != nil {
-		db.CaptureError(err, readQuery, []any{campaignID}, "query")
-		return nil, errx.InternalError()
-	}
-	steps := make([]models.Sequence, 0)
-	for rows.Next() {
-		var seq models.Sequence
-		if err := GetSequence(rows, &seq); err != nil {
-			rows.Close()
-			db.CaptureError(err, "", nil, "scan")
-			return nil, errx.InternalError()
-		}
-		steps = append(steps, seq)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		db.CaptureError(err, readQuery, []any{campaignID}, "rows")
-		return nil, errx.InternalError()
+	steps, xerr := lockSequenceSteps(ctx, tx, orgID, campaignID)
+	if xerr != nil {
+		return nil, xerr
 	}
 
 	updates, xerr := plan(steps)

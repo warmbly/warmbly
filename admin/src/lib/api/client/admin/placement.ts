@@ -4,7 +4,7 @@
 
 import { Request } from "@/lib/api/client";
 
-export type PlacementPanel = "instance" | "workspace" | "cloud";
+export type PlacementPanel = "instance" | "workspace" | "cloud" | "managed";
 export type PlacementOrigin = "manual" | "monitor" | "admin" | "remote" | "batch";
 export type PlacementStatus = "running" | "completed" | "cancelled" | "failed";
 export type PlacementTracking = "campaign" | "on" | "off" | "compare";
@@ -67,6 +67,9 @@ export interface PlacementTestView {
     origin: PlacementOrigin;
     panel: PlacementPanel;
     status: PlacementStatus;
+    managed_incomplete?: boolean;
+    gap_minutes?: number;
+    pace?: "quick" | "spaced";
     error?: string;
     created_at: string;
     finished_at: string | null;

@@ -140,6 +140,7 @@ export function useUpdateAutoReload() {
         },
         onSuccess: (next) => {
             qc.setQueryData(balanceQuery.queryKey, next);
+            void qc.invalidateQueries({ queryKey: ["store", "status"] });
         },
         onSettled: () => {
             void qc.invalidateQueries({ queryKey: ["subscription", "credits", "settings"] });

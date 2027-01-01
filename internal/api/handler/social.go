@@ -356,7 +356,7 @@ func (h *Handler) PatchSocialAccount(c *gin.Context) {
 	c.JSON(http.StatusOK, a)
 }
 
-// SocialAccountAction is POST /v1/social/accounts/:id/{pause,resume,resync}.
+// SocialAccountAction is POST /v1/social/accounts/:id/{pause,resume,resume-invites,resync}.
 func (h *Handler) SocialAccountAction(action string) gin.HandlerFunc {
 	audit := map[string]models.AuditAction{social.ActionPause: models.AuditActionPause, social.ActionResume: models.AuditActionResume,
 		social.ActionResync: models.AuditActionUpdate}[action]
@@ -374,7 +374,9 @@ func (h *Handler) SocialAccountAction(action string) gin.HandlerFunc {
 			socialError(c, err)
 			return
 		}
-		h.auditOrg(c, audit, models.AuditEntitySocialAccount, &a.ID, nil, map[string]string{"name": a.DisplayName, "action": action})
+		if audit != "" {
+			h.auditOrg(c, audit, models.AuditEntitySocialAccount, &a.ID, nil, map[string]string{"name": a.DisplayName, "action": action})
+		}
 		c.JSON(http.StatusOK, a)
 	}
 }
@@ -833,4 +835,31 @@ func (h *Handler) DeleteSocialAudio(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+// GetSocialCapacity is GET /v1/social/accounts/:id/capacity. With campaign_id
+// it compares the sender's live allocation with launching the saved campaign.
+func (h *Handler) GetSocialCapacity(c *gin.Context) {
+	org, _, ok := h.socialCaller(c)
+	if !ok {
+		return
+	}
+	id, ok := storeID(c)
+	if !ok {
+		return
+	}
+	requested, ok := socialQueryID(c, "campaign_id")
+	if !ok {
+		return
+	}
+	var campaign uuid.UUID
+	if requested != nil {
+		campaign = *requested
+	}
+	forecast, err := h.SocialService.Capacity(c.Request.Context(), org, id, campaign)
+	if err != nil {
+		socialError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, forecast)
 }

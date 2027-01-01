@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,9 +12,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/app/emailsend"
+	"github.com/warmbly/warmbly/internal/app/unibox"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
+	"github.com/warmbly/warmbly/internal/pkg/mailquote"
 )
 
 // uniboxReadTimeout bounds an interactive unibox read, connection wait and body load included.
@@ -84,9 +87,90 @@ func parseUniboxWindow(sinceRaw, untilRaw string) (since, before *time.Time, xer
 	return since, before, nil
 }
 
+// parseUniboxCampaigns merges campaign_id and the comma-separated campaign_ids
+// into one distinct list; anything that is not a UUID refuses the request.
+func parseUniboxCampaigns(one, many string) ([]uuid.UUID, *errx.Error) {
+	var ids []uuid.UUID
+	add := func(raw, msg string) *errx.Error {
+		id, err := uuid.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			return invalidUniboxFilter(msg)
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+		return nil
+	}
+	if strings.TrimSpace(one) != "" {
+		if xerr := add(one, "campaign_id must be a UUID."); xerr != nil {
+			return nil, xerr
+		}
+	}
+	if strings.TrimSpace(many) != "" {
+		for _, raw := range strings.Split(many, ",") {
+			if xerr := add(raw, "campaign_ids must be a comma-separated list of UUIDs."); xerr != nil {
+				return nil, xerr
+			}
+		}
+	}
+	return ids, nil
+}
+
 func (h *Handler) GetUniboxIncoming(c *gin.Context) {
+	h.getUniboxIncoming(c, c.Query("waiting_on_me"), c.Query("no_campaign"))
+}
+
+// Clients use this route when they require filtering even during a rolling upgrade.
+func (h *Handler) GetUniboxWaitingOnMe(c *gin.Context) {
+	h.getUniboxIncoming(c, "true", c.Query("no_campaign"))
+}
+
+// GetUniboxOutsideCampaigns requires the no_campaign filter the same way.
+func (h *Handler) GetUniboxOutsideCampaigns(c *gin.Context) {
+	h.getUniboxIncoming(c, c.Query("waiting_on_me"), "true")
+}
+
+// GetUniboxThreadIDs names every conversation the list would show for the same filters.
+// GET /unibox/thread-ids
+func (h *Handler) GetUniboxThreadIDs(c *gin.Context) {
 	defer boundUniboxRead(c)()
 
+	orgID, params, ok := h.uniboxSearchRequest(c, c.Query("waiting_on_me"), c.Query("no_campaign"))
+	if !ok {
+		return
+	}
+	resp, xerr := h.UniboxService.SearchThreadIDs(c.Request.Context(), orgID, params)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+func (h *Handler) getUniboxIncoming(c *gin.Context, waiting, noCampaign string) {
+	defer boundUniboxRead(c)()
+
+	orgID, params, ok := h.uniboxSearchRequest(c, waiting, noCampaign)
+	if !ok {
+		return
+	}
+	resp, xerr := h.UniboxService.Search(c.Request.Context(), orgID, params)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+
+	for i := range resp.Data {
+		if id := resp.Data[i].CampaignID; id != nil && !middleware.CampaignAllowed(c, *id) {
+			resp.Data[i].CampaignID = nil
+		}
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// uniboxSearchRequest reads the list filters, held to the caller's grants. When
+// ok is false the refusal is already written.
+func (h *Handler) uniboxSearchRequest(c *gin.Context, waiting, noCampaign string) (org uuid.UUID, params *models.MailSearchParams, ok bool) {
 	orgID := middleware.GetOrganizationID(c)
 	if orgID == nil {
 		errx.Handle(c, errx.New(errx.BadRequest, "no organization selected"))
@@ -94,19 +178,12 @@ func (h *Handler) GetUniboxIncoming(c *gin.Context) {
 	}
 
 	// Check if organization can use unibox (active free trial or paid subscription)
-	if h.FeatureGateService != nil {
-		orgID := middleware.GetOrganizationID(c)
-		if orgID != nil {
-			canUse, _ := h.FeatureGateService.CanUseUnibox(c.Request.Context(), *orgID)
-			if !canUse {
-				errx.Handle(c, errx.New(errx.Forbidden, "Unibox requires an active trial or paid subscription"))
-				return
-			}
-		}
+	if !h.gateUnibox(c) {
+		return
 	}
 
 	// Build search params from query
-	params := &models.MailSearchParams{
+	params = &models.MailSearchParams{
 		Cursor: c.Query("cursor"),
 	}
 
@@ -197,6 +274,20 @@ func (h *Handler) GetUniboxIncoming(c *gin.Context) {
 		params.AwaitingReply = &v
 	}
 
+	switch waiting {
+	case "true":
+		if (params.Folder != nil && *params.Folder != models.FolderInbox) || params.IncludeArchived != nil ||
+			params.Direction != nil || params.Subject != nil || params.Sender != nil || params.Address != nil || params.AwaitingReply != nil {
+			errx.Handle(c, invalidUniboxFilter("waiting_on_me is for Inbox or mailbox views without a message search."))
+			return
+		}
+		params.WaitingOnMe = true
+	case "", "false":
+	default:
+		errx.Handle(c, invalidUniboxFilter("waiting_on_me must be true or false."))
+		return
+	}
+
 	if c.Query("agent_drafts") == "true" {
 		v := true
 		params.AgentDraft = &v
@@ -209,20 +300,29 @@ func (h *Handler) GetUniboxIncoming(c *gin.Context) {
 	}
 	params.Since, params.Before = since, before
 
-	for _, f := range []struct {
-		name string
-		dst  **uuid.UUID
-	}{{"campaign_id", &params.CampaignID}, {"contact_id", &params.ContactID}} {
-		raw := strings.TrimSpace(c.Query(f.name))
-		if raw == "" {
-			continue
-		}
+	if raw := strings.TrimSpace(c.Query("contact_id")); raw != "" {
 		id, err := uuid.Parse(raw)
 		if err != nil {
-			errx.Handle(c, invalidUniboxFilter(f.name+" must be a UUID."))
+			errx.Handle(c, invalidUniboxFilter("contact_id must be a UUID."))
 			return
 		}
-		*f.dst = &id
+		params.ContactID = &id
+	}
+	if params.CampaignIDs, xerr = parseUniboxCampaigns(c.Query("campaign_id"), c.Query("campaign_ids")); xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	switch noCampaign {
+	case "true":
+		if len(params.CampaignIDs) > 0 {
+			errx.Handle(c, invalidUniboxFilter("no_campaign cannot be combined with campaign_id or campaign_ids."))
+			return
+		}
+		params.NoCampaign = true
+	case "", "false":
+	default:
+		errx.Handle(c, invalidUniboxFilter("no_campaign must be true or false."))
+		return
 	}
 
 	// Parse email account filter. Accepts either:
@@ -297,62 +397,79 @@ func (h *Handler) GetUniboxIncoming(c *gin.Context) {
 		return
 	}
 	params.EmailAccountIDs = scoped
-
-	resp, xerr := h.UniboxService.Search(c.Request.Context(), *orgID, params)
-	if xerr != nil {
-		errx.Handle(c, xerr)
-		return
-	}
-
-	c.JSON(http.StatusOK, resp)
-}
-
-func (h *Handler) GetUniboxEmail(c *gin.Context) {
-	defer boundUniboxRead(c)()
-
-	// Org-scoped: the inbox list is org-wide, so opening a message must be too.
-	// A non-owner member who sees a message in the org-scoped list would
-	// otherwise get "email not found" because the row is keyed to the mailbox
-	// owner's user_id, not theirs.
-	orgID := middleware.GetOrganizationID(c)
-	if orgID == nil {
-		errx.Handle(c, errx.ErrUser)
-		return
-	}
-
-	// Check if organization can use unibox
-	if h.FeatureGateService != nil {
-		canUse, _ := h.FeatureGateService.CanUseUnibox(c.Request.Context(), *orgID)
-		if !canUse {
-			errx.Handle(c, errx.New(errx.Forbidden, "Unibox requires an active trial or paid subscription"))
+	params.AllowedMailboxes = restrictedMailboxes(c)
+	for _, id := range params.CampaignIDs {
+		if !middleware.CampaignAllowed(c, id) {
+			errx.Handle(c, unibox.ErrSearchCampaignNotFound)
 			return
 		}
 	}
 
-	mailID := c.Param("id")
-	mid, err := uuid.Parse(mailID)
+	return *orgID, params, true
+}
+
+func (h *Handler) uniboxMessageAccess(c *gin.Context) (uuid.UUID, uuid.UUID, bool) {
+	orgID := middleware.GetOrganizationID(c)
+	if orgID == nil {
+		errx.Handle(c, errx.ErrUser)
+		return uuid.Nil, uuid.Nil, false
+	}
+	if !h.gateUnibox(c) {
+		return uuid.Nil, uuid.Nil, false
+	}
+	mid, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		errx.Handle(c, errx.ErrUser)
-		return
+		return uuid.Nil, uuid.Nil, false
 	}
-
 	if xerr := h.uniboxMessagesAllowed(c, *orgID, []uuid.UUID{mid}, nil); xerr != nil {
 		errx.Handle(c, xerr)
+		return uuid.Nil, uuid.Nil, false
+	}
+	return *orgID, mid, true
+}
+
+func (h *Handler) GetUniboxEmail(c *gin.Context) {
+	defer boundUniboxRead(c)()
+	orgID, mid, ok := h.uniboxMessageAccess(c)
+	if !ok {
 		return
 	}
 
-	// A restricted member reads the inbox without changing its shared read state.
 	get := h.UniboxService.GetByID
-	if middleware.IsScopeRestricted(c) {
+	if middleware.IsScopeRestricted(c) || c.Query("mark_seen") == "false" {
 		get = h.UniboxService.Peek
 	}
-	resp, xerr := get(c.Request.Context(), *orgID, mid)
+	resp, xerr := get(c.Request.Context(), orgID, mid)
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
 	}
-
 	c.JSON(http.StatusOK, resp)
+}
+
+// A distinct route keeps previews read-only even when an older server handles the request.
+func (h *Handler) GetUniboxReplyHistory(c *gin.Context) {
+	defer boundUniboxRead(c)()
+	orgID, mid, ok := h.uniboxMessageAccess(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	src, complete, xerr := h.UniboxService.ReplyQuoteSource(ctx, orgID, mid)
+	if xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	if xerr := mailboxAllowed(c, src.EmailID); xerr != nil {
+		errx.Handle(c, xerr)
+		return
+	}
+	if !complete {
+		c.JSON(http.StatusOK, models.ReplyHistory{Messages: []models.ReplyHistoryMessage{}, Notice: "unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, h.UniboxService.ReplyHistory(ctx, orgID, src))
 }
 
 func (h *Handler) GetUniboxThread(c *gin.Context) {
@@ -472,8 +589,8 @@ func (h *Handler) SetUniboxThreadLabels(c *gin.Context) {
 	uid, _ := middleware.GetUserUUID(c)
 
 	var req models.UniboxThreadLabels
-	if err := c.ShouldBindJSON(&req); err != nil {
-		errx.Handle(c, errx.InvalidBody(err))
+	if err := errx.DecodeStrictJSON(c.Request.Body, &req, "Only thread_id and category_ids are accepted. Use an empty array to clear the labels."); err != nil {
+		errx.Handle(c, err)
 		return
 	}
 
@@ -556,7 +673,11 @@ func (h *Handler) UniboxMoveFolder(c *gin.Context) {
 		return
 	}
 
+	data.AllowedMailboxes = restrictedMailboxes(c)
 	resp, xerr := h.UniboxService.MoveFolderBulk(c.Request.Context(), *orgID, &data)
+	if xerr == errx.ErrUniboxArchiveScope {
+		xerr = middleware.ErrEmailAccountNotAllowed(c)
+	}
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return
@@ -627,6 +748,11 @@ type UniboxReplyRequest struct {
 	// ForwardMessageID makes the send a forward of that stored message, which
 	// goes out under the body and signature.
 	ForwardMessageID string `json:"forward_message_id"`
+	// QuoteMessageID quotes that stored message under the body and signature,
+	// the way mail clients do. Ignored on a forward.
+	QuoteMessageID string `json:"quote_message_id"`
+	// Ordered parent IDs from the preview, excluding QuoteMessageID.
+	QuoteHistoryIDs []uuid.UUID `json:"quote_history_ids"`
 }
 
 // UniboxReply schedules a reply or forward email from Unibox.
@@ -698,11 +824,55 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 		forward = src
 	}
 
-	// The composer only knows the provider thread id, but a thread id is
-	// meaningless outside the sending mailbox: the recipient's client threads
-	// on In-Reply-To/References. Resolve the parent Message-ID here so a reply
-	// nests for them too, without needing a client change. A forward answers
-	// nobody: it is filed into the forwarded message's conversation instead.
+	var quote *models.ForwardedMessage
+	var history []models.ReplyHistoryMessage
+	if forward == nil && len(req.QuoteHistoryIDs) > 0 && (req.QuoteMessageID == "" || len(req.QuoteHistoryIDs) > unibox.MaxReplyParents) {
+		errx.Handle(c, errx.New(errx.BadRequest, "quote_history_ids requires a quoted message and up to 11 parents"))
+		return
+	}
+	if req.QuoteMessageID != "" && forward == nil {
+		// Quoting discloses the message too, so it is checked like a forward.
+		if xerr := h.hasAccess(c, models.PermAccessUnibox, models.APIPermReadUnibox); xerr != nil {
+			errx.Handle(c, xerr)
+			return
+		}
+		quoteID, err := uuid.Parse(req.QuoteMessageID)
+		if err != nil {
+			errx.Handle(c, errx.New(errx.BadRequest, "quote_message_id must be a message id"))
+			return
+		}
+		src, complete, xerr := h.UniboxService.ReplyQuoteSource(c.Request.Context(), *orgID, quoteID)
+		if xerr != nil {
+			errx.Handle(c, xerr)
+			return
+		}
+		if xerr := mailboxAllowed(c, src.EmailID); xerr != nil {
+			errx.Handle(c, xerr)
+			return
+		}
+		// Only a stored body is quoted; a preview would pose as the whole message.
+		if complete {
+			quote = src
+		}
+		if len(req.QuoteHistoryIDs) > 0 {
+			if complete && src.ThreadID != "" && src.ThreadID == req.ThreadID {
+				history = h.UniboxService.ReplyHistory(c.Request.Context(), *orgID, src).Messages
+			}
+			if !slices.EqualFunc(history, req.QuoteHistoryIDs, func(entry models.ReplyHistoryMessage, id uuid.UUID) bool {
+				return entry.ID == id
+			}) {
+				errx.Handle(c, errx.New(errx.BadRequest, "quoted history changed, reopen the reply to review it"))
+				return
+			}
+		}
+	}
+
+	// Only manual inbox replies recover HTML-only history. Agent approvals pin the original MIME parts.
+	if quote != nil && len(history) == 0 {
+		quote.BodyPlain, _ = mailquote.HistoryText(quote.BodyPlain, quote.BodyHTML)
+	}
+
+	// Clients without an explicit parent still thread on the latest message.
 	inReplyTo := req.InReplyTo
 	if len(inReplyTo) == 0 && req.ThreadID != "" && forward == nil {
 		if parentMessageID, xerr := h.UniboxService.LatestMessageIDInThread(c.Request.Context(), *orgID, req.ThreadID); xerr == nil && mailhdr.ValidMessageID(parentMessageID) {
@@ -711,17 +881,19 @@ func (h *Handler) UniboxReply(c *gin.Context) {
 	}
 
 	sendReq := &emailsend.SendEmailRequest{
-		To:          req.To,
-		CC:          req.CC,
-		BCC:         req.BCC,
-		Subject:     req.Subject,
-		BodyHTML:    req.BodyHTML,
-		BodyPlain:   req.BodyPlain,
-		InReplyTo:   inReplyTo,
-		ThreadID:    req.ThreadID,
-		SendMode:    req.SendMode,
-		ScheduledAt: req.ScheduledAt,
-		Forward:     forward,
+		To:           req.To,
+		CC:           req.CC,
+		BCC:          req.BCC,
+		Subject:      req.Subject,
+		BodyHTML:     req.BodyHTML,
+		BodyPlain:    req.BodyPlain,
+		InReplyTo:    inReplyTo,
+		ThreadID:     req.ThreadID,
+		SendMode:     req.SendMode,
+		ScheduledAt:  req.ScheduledAt,
+		Forward:      forward,
+		Quote:        quote,
+		QuoteHistory: history,
 	}
 	if sendReq.SendMode == "" {
 		sendReq.SendMode = "instant"

@@ -147,7 +147,7 @@ func (w *WMail) onGraphMessageSeen(ctx context.Context, folder, providerID strin
 			return true, nil // gone between the delta item and now
 		}
 		msg = full.ToEmailData(folder)
-		lane = w.laneFor(ctx, msg, false)
+		lane = w.laneFor(ctx, msg)
 		if msgraph.IsRecovery(ctx) && lane != LanePriority {
 			recovery, err := w.graphRecovery(folder)
 			if err != nil {
@@ -275,16 +275,20 @@ func (w *WMail) graphStore(ctx context.Context, msg *models.EmailMessageData) er
 // nextLink.
 func (w *WMail) graphBackfill(ctx context.Context, stats *tickStats) *errx.MailError {
 	st := &w.tracker.state
+	policy := w.gov.Policy()
+	if !w.resumeBackfill(policy) {
+		stats.aborted = true
+		return nil
+	}
 	if st.BackfillStatus == models.SyncBackfillComplete {
 		return nil
 	}
-	policy := w.gov.Policy()
 	w.tracker.startBackfill(time.Now(), policy.BackfillDays)
 	since := *st.BackfillSince
 
 	allDone := true
 	for _, folder := range msgraph.BackfillFolders {
-		if stats.aborted || stats.laneDenied(LaneBackfill) {
+		if stats.aborted || stats.laneDenied(LaneImport) {
 			return nil
 		}
 		cur := w.tracker.folder(folder)
@@ -292,9 +296,9 @@ func (w *WMail) graphBackfill(ctx context.Context, stats *tickStats) *errx.MailE
 			continue
 		}
 		allDone = false
-		for !stats.aborted && !stats.laneDenied(LaneBackfill) {
+		for !stats.aborted && !stats.laneDenied(LaneImport) {
 			if st.BackfillSynced >= policy.BackfillMessages {
-				w.tracker.completeBackfill(time.Now())
+				w.tracker.completeBackfill(time.Now(), policy.BackfillMessages)
 				return nil
 			}
 			msgs, next, err := w.GraphData.Client.ListMessagesSince(ctx, folder, since, cur.Next, graphBackfillPage)
@@ -320,7 +324,7 @@ func (w *WMail) graphBackfill(ctx context.Context, stats *tickStats) *errx.MailE
 			}
 			for _, full := range msgs {
 				if st.BackfillSynced >= policy.BackfillMessages {
-					w.tracker.completeBackfill(time.Now())
+					w.tracker.completeBackfill(time.Now(), policy.BackfillMessages)
 					return nil
 				}
 				known, err := w.EmailMessageMapRepository.Get(ctx, w.UserID, w.ID, full.ID)
@@ -330,7 +334,7 @@ func (w *WMail) graphBackfill(ctx context.Context, stats *tickStats) *errx.MailE
 				if known != nil {
 					continue
 				}
-				if !w.admit(ctx, LaneBackfill, stats) {
+				if !w.admit(ctx, LaneImport, stats) {
 					// Pacing: this page's link is kept; stored ids are skipped
 					// as known when it is re-listed.
 					return nil
@@ -353,7 +357,7 @@ func (w *WMail) graphBackfill(ctx context.Context, stats *tickStats) *errx.MailE
 		}
 	}
 	if allDone {
-		w.tracker.completeBackfill(time.Now())
+		w.tracker.completeBackfill(time.Now(), policy.BackfillMessages)
 	}
 	return nil
 }

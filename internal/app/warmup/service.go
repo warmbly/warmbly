@@ -823,6 +823,7 @@ func evaluateTampering(metrics *models.WarmupHealthMetrics, now time.Time) evalu
 	return evaluationDecision{State: models.WarmupHealthHealthy, Score: metrics.SpamPlacementRate}
 }
 
+// evaluateRateBands keeps the most severe finding of the three rates, the one checked first on a tie.
 func evaluateRateBands(metrics *models.WarmupHealthMetrics, now time.Time) evaluationDecision {
 	decision := evaluationDecision{
 		State: models.WarmupHealthHealthy,
@@ -834,7 +835,7 @@ func evaluateRateBands(metrics *models.WarmupHealthMetrics, now time.Time) evalu
 		switch {
 		case metrics.ComplaintRate >= complaintRateBlockPct:
 			until := now.Add(warmupBlockDuration)
-			return evaluationDecision{
+			decision = evaluationDecision{
 				State:        models.WarmupHealthBlocked,
 				BlockedUntil: &until,
 				Reason:       fmt.Sprintf("complaint rate %.2f%% exceeded block threshold over %d delivered", metrics.ComplaintRate, metrics.DeliveredLast30d),
@@ -842,7 +843,7 @@ func evaluateRateBands(metrics *models.WarmupHealthMetrics, now time.Time) evalu
 			}
 		case metrics.ComplaintRate >= complaintRateQuarantinePct:
 			until := now.Add(warmupQuarantineDuration)
-			return evaluationDecision{
+			decision = evaluationDecision{
 				State:        models.WarmupHealthQuarantined,
 				BlockedUntil: &until,
 				Reason:       fmt.Sprintf("complaint rate %.2f%% exceeded quarantine threshold", metrics.ComplaintRate),
@@ -862,20 +863,20 @@ func evaluateRateBands(metrics *models.WarmupHealthMetrics, now time.Time) evalu
 		switch {
 		case metrics.BounceRate >= bounceRateBlockPct:
 			until := now.Add(warmupBlockDuration)
-			return evaluationDecision{
+			decision = moreSevere(decision, evaluationDecision{
 				State:        models.WarmupHealthBlocked,
 				BlockedUntil: &until,
 				Reason:       fmt.Sprintf("bounce rate %.1f%% exceeded block threshold over %d delivered", metrics.BounceRate, metrics.DeliveredLast30d),
 				Score:        maxFloat(metrics.BounceRate, metrics.SpamPlacementRate),
-			}
+			})
 		case metrics.BounceRate >= bounceRateQuarantinePct:
 			until := now.Add(warmupQuarantineDuration)
-			return evaluationDecision{
+			decision = moreSevere(decision, evaluationDecision{
 				State:        models.WarmupHealthQuarantined,
 				BlockedUntil: &until,
 				Reason:       fmt.Sprintf("bounce rate %.1f%% exceeded quarantine threshold", metrics.BounceRate),
 				Score:        maxFloat(metrics.BounceRate, metrics.SpamPlacementRate),
-			}
+			})
 		}
 	}
 
@@ -887,20 +888,20 @@ func evaluateRateBands(metrics *models.WarmupHealthMetrics, now time.Time) evalu
 		switch {
 		case metrics.WarmupComplaintRate >= warmupComplaintBlockPct:
 			until := now.Add(warmupBlockDuration)
-			return evaluationDecision{
+			decision = moreSevere(decision, evaluationDecision{
 				State:        models.WarmupHealthBlocked,
 				BlockedUntil: &until,
 				Reason:       fmt.Sprintf("warmup user-complaint rate %.2f%% exceeded block threshold", metrics.WarmupComplaintRate),
 				Score:        maxFloat(metrics.WarmupComplaintRate*10, metrics.SpamPlacementRate),
-			}
+			})
 		case metrics.WarmupComplaintRate >= warmupComplaintQuarantinePct:
 			until := now.Add(warmupQuarantineDuration)
-			return evaluationDecision{
+			decision = moreSevere(decision, evaluationDecision{
 				State:        models.WarmupHealthQuarantined,
 				BlockedUntil: &until,
 				Reason:       fmt.Sprintf("warmup user-complaint rate %.2f%% exceeded quarantine threshold", metrics.WarmupComplaintRate),
 				Score:        maxFloat(metrics.WarmupComplaintRate*10, metrics.SpamPlacementRate),
-			}
+			})
 		case metrics.WarmupComplaintRate >= warmupComplaintWatchPct:
 			if decision.State == models.WarmupHealthHealthy {
 				decision = evaluationDecision{
@@ -963,7 +964,7 @@ func placementPrior(p *models.WarmupParticipantHealth) models.WarmupHealthState 
 func placementSummary(m *models.WarmupHealthMetrics) string {
 	out := fmt.Sprintf("%s %s over 7 days (%d delivered).", fmtPct(m.SpamPlacementRate), placementReasonMarker, m.PlacementSample)
 	if m.OtherDelivered > 0 && m.OtherSpamRate > 0 {
-		out += fmt.Sprintf(" Other mail hosts (%s of %d) run their own filters and are not counted.", fmtPct(m.OtherSpamRate), m.OtherDelivered)
+		out += fmt.Sprintf(" Other mail hosts and unusually strict business domains (%s of %d) run their own filters and are not counted.", fmtPct(m.OtherSpamRate), m.OtherDelivered)
 	}
 	return out
 }
@@ -989,6 +990,14 @@ func (s *service) EvaluateAllParticipants(ctx context.Context) (int, int, *errx.
 		log.Warn().Err(err).Msg("warmup: could not purge the expired reputation ledger")
 	} else if purged > 0 {
 		log.Info().Int64("purged", purged).Msg("warmup: reputation ledger rows lapsed")
+	}
+
+	// Before anyone is judged, so this pass already leaves strict domains out.
+	// A failed read keeps the last measurement.
+	if strict, err := s.repo.RefreshStrictDomains(ctx); err != nil {
+		log.Warn().Err(err).Msg("warmup: could not measure strict recipient domains")
+	} else if strict > 0 {
+		log.Info().Int64("domains", strict).Msg("warmup: recipient domains filtering harder than their provider")
 	}
 
 	// The listing carries the rows, stalest evaluation first, so the loop

@@ -205,7 +205,8 @@ func (r *webhookRepository) CreateEndpoint(ctx context.Context, endpoint *models
 		WHERE $12::uuid IS NULL OR EXISTS (
 		    SELECT 1 FROM oauth_access_grants g JOIN oauth_applications a ON a.id = g.application_id
 		    WHERE g.id = $12 AND g.organization_id = $2 AND g.application_id = $8 AND g.user_id = $9
-		    AND a.status = 'issuer_bound' AND a.suspended_at IS NULL AND g.scopes = a.scopes
+		    AND a.status IN ('issuer_bound', 'workspace_bound') AND a.suspended_at IS NULL
+		    AND (g.scopes = a.scopes OR (a.status = 'workspace_bound' AND (g.scopes | $14::bigint) = a.scopes))
 		    AND `+grantIsLiveAs+` FOR SHARE OF g, a
 		)
 		ON CONFLICT (oauth_grant_id) WHERE oauth_grant_id IS NOT NULL
@@ -221,7 +222,7 @@ func (r *webhookRepository) CreateEndpoint(ctx context.Context, endpoint *models
 		endpoint.ID, endpoint.OrganizationID, endpoint.URL, endpoint.Description,
 		sealed, endpoint.EventTypes, endpoint.Enabled,
 		endpoint.OAuthApplicationID, endpoint.CreatedBy, verificationToken,
-		endpoint.CreatedAt, endpoint.OAuthGrantID, callbackHash,
+		endpoint.CreatedAt, endpoint.OAuthGrantID, callbackHash, models.APIPermSendCampaigns,
 	).Scan(&endpoint.ID, &endpoint.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrWebhookEndpointNotFound
@@ -231,17 +232,27 @@ func (r *webhookRepository) CreateEndpoint(ctx context.Context, endpoint *models
 
 // Temporary access holds return false. A retired grant returns no row.
 const connectionGrantAccess = `
-	SELECT ((m.role = 'owner' OR (m.access_scope = 'workspace' AND (m.permissions & @required::smallint) = @required))
+	SELECT ((m.role = 'owner' OR (m.access_scope = 'workspace' AND (m.permissions & needed.mask) = needed.mask))
 	    ` + grantHolderNotBanned + `) AS allowed
 	FROM oauth_access_grants
 	JOIN organization_members m ON m.organization_id = oauth_access_grants.organization_id
 	    AND m.user_id = oauth_access_grants.user_id
+	CROSS JOIN LATERAL (SELECT CASE
+	    WHEN application_id = @app THEN @required::smallint
+	    WHEN scopes & @launch::bigint = 0 THEN @workspaceRequired::smallint
+	    ELSE @workspaceWithSend::smallint END AS mask) needed
 	WHERE oauth_access_grants.id = webhook_endpoints.oauth_grant_id
 	AND oauth_access_grants.organization_id = webhook_endpoints.organization_id
-	AND application_id = @app AND scopes = @scopes AND ` + grantIsLive + grantAppIsUsable
+	AND ((application_id = @app AND scopes = @scopes)
+	    OR (application_id = @workspaceApp AND (scopes | @launch) = @workspaceScopes)) AND ` + grantIsLive + grantAppIsUsable
 
 func connectionGrantArgs(args pgx.NamedArgs) pgx.NamedArgs {
 	args["app"] = models.GraphKitOAuthApplicationID
+	args["workspaceApp"] = models.GraphKitWorkspaceApplicationID
+	args["workspaceScopes"] = models.GraphKitWorkspaceScopes
+	args["workspaceRequired"] = models.RequiredMemberPermissions(models.GraphKitWorkspaceScopes&^models.APIPermSendCampaigns) | models.PermManageBilling
+	args["workspaceWithSend"] = models.RequiredMemberPermissions(models.GraphKitWorkspaceScopes) | models.PermManageBilling
+	args["launch"] = models.APIPermSendCampaigns
 	args["scopes"] = models.GraphKitOAuthScopes
 	args["required"] = models.RequiredMemberPermissions(models.GraphKitOAuthScopes)
 	return args
@@ -311,12 +322,12 @@ func (r *webhookRepository) DeleteEndpoint(ctx context.Context, orgID, endpointI
 		// The transaction-local grant also identifies this delete to the rolling-upgrade guard.
 		query = `WITH owner AS (
 			SELECT set_config('warmbly.webhook_grant', id::text, true)::uuid AS grant_id
-			FROM oauth_access_grants WHERE id = $3 AND organization_id = $2 AND application_id = $4
+			FROM oauth_access_grants WHERE id = $3 AND organization_id = $2 AND application_id IN ($4, $5)
 			AND ` + grantIsLive + grantHolderIsMember + grantHolderNotBanned + grantAppIsUsable + `
 		)
 		DELETE FROM webhook_endpoints WHERE id = $1 AND organization_id = $2
 		AND oauth_grant_id = (SELECT grant_id FROM owner)`
-		args = append(args, *grantID, models.GraphKitOAuthApplicationID)
+		args = append(args, *grantID, models.GraphKitOAuthApplicationID, models.GraphKitWorkspaceApplicationID)
 	}
 	cmd, err := r.db.Exec(ctx, query, args...)
 	if err != nil {
@@ -593,18 +604,19 @@ func (r *webhookRepository) ListDeliveriesByApp(ctx context.Context, appID uuid.
 	return out, hasMore, nil
 }
 
+const matchingWebhookEndpointsSQL = `FROM webhook_endpoints
+		WHERE organization_id = $1
+		  AND enabled
+		  AND verified_at IS NOT NULL
+		  AND (event_types @> ARRAY[$2]::text[] OR (cardinality(event_types) = 0 AND NOT $3))`
+
 func (r *webhookRepository) MatchingEndpoints(ctx context.Context, orgID uuid.UUID, eventType models.WebhookEventType) ([]models.WebhookEndpoint, error) {
 	// Only enabled, verified endpoints receive events. Empty event_types matches
 	// everything EXCEPT firehose events, which require an explicit subscription.
 	isFirehose := models.IsFirehoseEvent(eventType)
 	rows, err := r.db.Query(ctx, `
 		SELECT `+endpointCols+`
-		FROM webhook_endpoints
-		WHERE organization_id = $1
-		  AND enabled
-		  AND verified_at IS NOT NULL
-		  AND (event_types @> ARRAY[$2]::text[] OR (cardinality(event_types) = 0 AND NOT $3))
-	`, orgID, string(eventType), isFirehose)
+		`+matchingWebhookEndpointsSQL, orgID, string(eventType), isFirehose)
 	if err != nil {
 		return nil, err
 	}

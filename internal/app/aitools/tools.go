@@ -40,6 +40,7 @@ import (
 // handler calls one of these exactly as the matching HTTP handler would, so a
 // tool never bypasses business rules, validation, or org scoping.
 type Deps struct {
+	Autonomy *repository.AgentAutonomyRepository
 	// MailboxLock refuses removing a mailbox a partner attached or the workspace still pays for; read at call time.
 	MailboxLock *func(ctx context.Context, orgID, accountID uuid.UUID) *errx.Error
 	Contacts    contact.ContactService
@@ -149,6 +150,9 @@ type ReplyDraftStore interface {
 // Called once at startup; the returned registry is queried per invocation.
 func BuildRegistry(d Deps) *Registry {
 	r := NewRegistry()
+	r.Autonomy = d.Autonomy
+	r.skills = d.Skills
+	r.registerControlTools()
 	d.registerContactTools(r)
 	d.registerBulkContactTools(r)
 	d.registerCRMTools(r)
@@ -164,6 +168,7 @@ func BuildRegistry(d Deps) *Registry {
 	d.registerInboxActionTools(r)
 	d.registerInboxSendTools(r)
 	d.registerMailboxTools(r)
+	d.registerGraphKitTools(r)
 	d.registerAutomationTools(r)
 	d.registerTeamTools(r)
 	d.registerSettingsTools(r)

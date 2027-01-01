@@ -79,6 +79,71 @@ func (s *service) DispatchAny(ctx context.Context, orgID uuid.UUID, eventType mo
 	}
 }
 
+// A claimed action that crossed the execution boundary may already have reached its provider.
+func (s *service) RunArchiveAction(ctx context.Context, job repository.ArchiveJob) error {
+	const event = string(models.WebhookEventThreadArchived)
+	data := job.ArchiveEventData()
+	var outcome repository.ArchiveOutcome
+	var automation *models.Automation
+	var target *repository.DispatchTarget
+	var actionErr error
+	switch {
+	case job.Outcome != nil:
+		outcome = *job.Outcome
+	case job.Started:
+		outcome = repository.ArchiveOutcome{
+			Status: "error", Detail: "Interrupted during execution. Check the destination before retrying because the action may have completed.",
+		}
+	case job.AutomationID != nil:
+		a, err := s.repo.GetAutomation(ctx, job.OrganizationID, *job.AutomationID)
+		if err != nil {
+			return err
+		}
+		if a == nil || !a.Enabled || a.TriggerEvent != event {
+			return job.Skip(ctx)
+		}
+		if started, err := job.Start(ctx, nil); err != nil || !started {
+			return err
+		}
+		automation = a
+		run := &models.AutomationRun{ID: job.ID, AutomationID: a.ID, OrganizationID: job.OrganizationID, TriggerEvent: event, Status: "running"}
+		outcome.Status, outcome.Nodes = s.walkAutomationGraph(ctx, *a, run, data)
+	case job.SubscriptionID != nil:
+		t, err := s.repo.MatchingDispatchTarget(ctx, job.OrganizationID, event, *job.SubscriptionID)
+		if err != nil {
+			return err
+		}
+		if t == nil || !subscriptionMatchesFilter(t.Subscription, data) {
+			return job.Skip(ctx)
+		}
+		if started, err := job.Start(ctx, newDispatchRun(t.Subscription)); err != nil || !started {
+			return err
+		}
+		target = t
+		actionErr = s.execAction(ctx, *t, data)
+		outcome = dispatchOutcome(actionErr)
+	default:
+		return errors.New("archive action has no target")
+	}
+
+	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	finished, err := job.Finish(finish, outcome)
+	if target != nil {
+		s.recordActionHealth(finish, target.Subscription, actionErr)
+	}
+	if err != nil || !finished || job.AutomationID == nil {
+		return err
+	}
+	if automation == nil {
+		automation, _ = s.repo.GetAutomation(finish, job.OrganizationID, *job.AutomationID)
+	}
+	if automation != nil {
+		s.publishRun(finish, *automation, job.ID, event, outcome.Status, data)
+	}
+	return nil
+}
+
 // runAction executes one connection-backed action, logging a sync run and
 // updating connection health. It returns the action error (nil on success or a
 // filtered-out no-op) so callers like the automation executor can record the
@@ -91,26 +156,45 @@ func (s *service) runAction(ctx context.Context, target repository.DispatchTarge
 	if !subscriptionMatchesFilter(sub, data) {
 		return nil
 	}
-	run := &models.IntegrationSyncRun{
+	run := newDispatchRun(sub)
+	_ = s.repo.CreateSyncRun(ctx, run)
+	err := s.execAction(ctx, target, data)
+	outcome := dispatchOutcome(err)
+	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if finishErr := s.repo.FinishSyncRun(finish, run.ID, outcome.Status, outcome.Detail, outcome.Records); finishErr != nil {
+		log.Warn().Err(finishErr).Str("run_id", run.ID.String()).Msg("could not finish integration run")
+	}
+	s.recordActionHealth(finish, sub, err)
+	return err
+}
+
+func newDispatchRun(sub models.IntegrationEventSubscription) *models.IntegrationSyncRun {
+	return &models.IntegrationSyncRun{
 		ConnectionID:   sub.ConnectionID,
 		OrganizationID: sub.OrganizationID,
 		Kind:           "event_dispatch",
 		Detail:         fmt.Sprintf("%s on %s", sub.Action, sub.EventType),
 	}
-	_ = s.repo.CreateSyncRun(ctx, run)
+}
 
-	if err := s.execAction(ctx, target, data); err != nil {
-		_ = s.repo.FinishSyncRun(ctx, run.ID, "error", truncate(err.Error(), 480), 0)
+func dispatchOutcome(err error) repository.ArchiveOutcome {
+	if err != nil {
+		return repository.ArchiveOutcome{Status: "error", Detail: truncate(err.Error(), 480)}
+	}
+	return repository.ArchiveOutcome{Status: "success", Records: 1}
+}
+
+func (s *service) recordActionHealth(ctx context.Context, sub models.IntegrationEventSubscription, err error) {
+	if err != nil {
 		// Don't clobber a reauth_required status the token path already set.
 		if !errors.Is(err, errReauthRequired) {
 			_ = s.repo.SetConnectionStatus(ctx, sub.ConnectionID, models.IntegrationStatusConnected, models.IntegrationHealthDegraded, truncate(err.Error(), 480))
 		}
 		log.Warn().Err(err).Str("action", string(sub.Action)).Str("connection", sub.ConnectionID.String()).Msg("integration action failed")
-		return err
+		return
 	}
-	_ = s.repo.FinishSyncRun(ctx, run.ID, "success", "", 1)
 	_ = s.repo.SetConnectionStatus(ctx, sub.ConnectionID, models.IntegrationStatusConnected, models.IntegrationHealthHealthy, "")
-	return nil
 }
 
 // execAction routes a subscription to its provider implementation, projecting
@@ -301,6 +385,8 @@ func renderEventMessage(sub models.IntegrationEventSubscription, data map[string
 	m := eventMessage{Email: email, Subject: subject}
 
 	switch eventType {
+	case models.WebhookEventThreadArchived:
+		m.Title = "Conversation archived"
 	case models.WebhookEventCampaignReplyReceived:
 		m.Title = "📨 New reply"
 		// The inbox-tagging labels, when present, are what the inbox shows.

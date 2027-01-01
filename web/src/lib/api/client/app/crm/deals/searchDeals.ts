@@ -6,6 +6,7 @@ export default async function searchDeals(
     filters: SearchDeals,
     cursor?: string | null,
     limit = 50,
+    signal?: AbortSignal,
 ): Promise<DealsSearchResult> {
     const qs = new URLSearchParams();
     if (cursor) qs.set("cursor", cursor);
@@ -17,5 +18,6 @@ export default async function searchDeals(
         url: `/crm/deals/search${suffix}`,
         data: filters,
         authorization: true,
+        signal,
     });
 }

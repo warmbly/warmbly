@@ -155,7 +155,9 @@ A thread you wrote to recently wears nothing: there is nothing to do yet, and th
 
 **Threads that said no are never chased.** A reply classified Not interested, Unsubscribe, Wrong person or Not now gets no follow-up label, ever. Nagging someone who declined is rude, and nagging someone who asked to be removed is a compliance problem rather than a missed opportunity. Automated mail is skipped too: there is nobody on the other end to chase.
 
-These labels change as the calendar moves, so they are recomputed hourly and **replaced rather than added**. A thread is never wearing both **Follow up** and **Needs reply**; it wears its state, not its history. A reply clears the follow-up label within the hour.
+A successful reply clears task labels. An hourly check can put **Follow up** or **Gone quiet** back when the next reminder is due. Syncing an old send leaves an already due reminder in place.
+
+When Warmbly records a conversation being archived, it clears task labels and skips reminders even if a Sent copy remains. Archives from before the upgrade have no such record, so a remaining Sent copy can still become due. When a conversation resumes, a new automatic reminder replaces the previous one. Turning off automatic clearing for a label keeps it on reply or archive. It can still be replaced by a later reminder. Choose which labels to clear in [workspace settings](./unibox.mdx#labels).
 
 Every conversation with activity in the last 90 days is checked, however many there are. A large workspace is checked a page at a time: each hourly pass spends a few minutes at most and picks up where the previous one stopped, including after a restart. An older conversation therefore gets its label within one full sweep of the workspace after its day comes, which is one pass for most workspaces and several for a very large one. Each pass first checks every conversation that received mail or had a reply classified since the previous pass, whatever date the message carries, so a reply that synced late still clears its label on the next pass.
 
@@ -250,7 +252,7 @@ Three other features reuse a stored verdict rather than paying for a second judg
 
 - **Campaign reply handling.** The reply classifier that drives `stop_on_reply`, the reply branches and the campaign's reply quality reads the stored kind and intent when one exists, ahead of its keyword phrases, so an interested reply, a pricing question or a request for more information routes as positive and a declined one as negative with the classifier's real confidence. Header-detected autoresponders and a request to stop are decided before it and never asked. A reply the classifier was unsure about counts as unclassified, the campaign's match for **Needs review**, rather than whatever a keyword guessed. The intent a webhook, an automation, a CRM task and the contact's timeline record is the same verdict, and so is the tag on a [Slack](./slack.mdx) inbox card; the workspace keyword lists under reply intent decide only a reply nothing else decided. The intent itself is also stored on the contact's progress, and a sequence can branch on it with the `reply_intent` condition (see [Campaigns](./campaigns.mdx)). Without tagging, the classifier asks TypeSafe one three-way question instead. Without a key, the keyword phrases decide, and the platform LLM reads what they leave open.
 - **Reply automations and webhooks.** The `campaign.reply_received` event carries the verdict as `ai_labels`, `ai_intent`, `ai_intent_confidence`, `ai_kind`, `ai_relevance` and `ai_needs_review`, held to the same confidence floor as the labels, so an automation can notify you about Interested or Meeting replies (see [Automations](./automations.mdx#filtering-replies-on-inbox-tagging)).
-- **The inbox agent.** A reply the verdict shows as closed (Not interested, Unsubscribe, Wrong person, Not now), a one-line acknowledgement, a legal threat or a message that needs a person to read it is not drafted, so nothing is charged for answering it.
+- **The [inbox agent](./inbox-agent.mdx)** can suggest a response even when a message needs human judgement. You still decide what to send. It skips closed conversations, removal requests, legal threats and acknowledgements, including when a message also carries **Needs review**.
 
 </Fold>
 
@@ -370,6 +372,21 @@ If TypeSafe returns a billing error (HTTP 402), paid judgments pause for five mi
 Incoming mail is still saved during the pause. Offline rules and already stored verdicts remain available; unavailable model answers are not invented. After restoring credits, a plain backfill can classify skipped historical mail, and `--recheck-notifications` can check notifications filed without an action answer. Recovery probes happen on demand, not by sending paid synthetic health checks.
 
 A message with no Message-ID is skipped. A database claim prevents two concurrent deliveries of the same Message-ID from making duplicate calls, and an abandoned claim becomes eligible for retry after 15 minutes.
+
+</Fold>
+
+<Fold>
+
+## On iPhone and iPad
+
+Open **Workspace tools > Sending rules > Inbox tagging**. Editing needs permission to manage settings, and nothing applies until you save the rules.
+
+- **Tagging questions.** Add up to 10 questions of up to 300 characters each. A yes or no question files its label on a yes. A choice question has 2 to 8 options, each with a description of up to 200 characters, and files the label of the one option that fits. Each question can also hold the contact, stop them or open a task. **Also ask automated mail** asks it of notifications too, where a match only labels the conversation.
+- **Tagging languages.** Search for a language and add it. English, German, French, Spanish, Italian and Dutch are read without adding them.
+
+Questions and languages always come from the workspace. A campaign's own rules, under its **Advanced settings**, cannot change them. If someone saves newer settings while you edit, the app shows which values changed so you can keep yours or take theirs.
+
+With access to analytics, open **Inbox tools > Tagging review** or **Analytics > Inbox tagging** to see each recent decision. It shows whether the model or the offline rules decided, the kind, intent and their confidence, relevance and priority, the reasons, and the actions it was allowed to take. Actions run only at 70% confidence or more. For an away message, a return date below 40% confidence is not used, and the workspace's fallback hold applies instead. **Input tokens** shows what each call used.
 
 </Fold>
 

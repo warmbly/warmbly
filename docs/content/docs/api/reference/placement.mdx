@@ -1,17 +1,19 @@
 ---
 title: Inbox placement tests
-description: Start placement tests and batches, read where each copy landed, manage the workspace's seed inboxes, and schedule a campaign's placement monitor.
+description: Start managed or dedicated placement tests, read results, manage seed inboxes and schedule campaign monitors.
 ---
 
-An inbox placement test sends a template or a campaign step from one of the workspace's mailboxes to a panel of seed inboxes and reports where each copy landed: the primary inbox, a Gmail tab, spam, or nowhere. The [placement tests guide](../../guides/placement-tests.mdx) explains how copies are rendered, sent and found, and how to read a result.
+An inbox placement test sends real email from one of the workspace's mailboxes. Dedicated panels report the first folder observed for each copy. The hosted [managed network](#managed-tests) reports provider totals once a full sample finishes. The [placement tests guide](../../guides/placement-tests.mdx) explains how copies are rendered, sent and found, and how to read a result.
 
 Every route is scoped to the selected organization (API keys are always bound to one), and every id in a request is checked against it: a sending mailbox, campaign, step or contact from another workspace is a `404`. Errors follow the shared `{error, message, code, request_id}` envelope; the codes these routes add are listed under [placement test refusals](../error-codes.mdx#placement-test-refusals).
 
-Changes are pushed live as a `PLACEMENT_TEST_UPDATED` event on the organization's [realtime](../realtime.mdx) channel when a test starts, on every new verdict, and when it finishes or is cancelled. A batch sends the same event with `batch_id` instead of `test_id` when it starts, skips or defers a mailbox, and finishes.
+A `PLACEMENT_TEST_UPDATED` event on the organization's [realtime](../realtime.mdx) channel announces when a test starts, finishes or is cancelled. Dedicated panels also report individual verdicts as they arrive. A batch sends the same event with `batch_id` instead of `test_id` when it starts, skips or defers a mailbox, and finishes.
 
 ## Get the overview
 
 `GET /placement/overview`
+
+Optionally pass `sender_account_id` (UUID) to check the [managed network](#managed-tests) for a mailbox in this workspace within the key’s allowed mailboxes. The check makes no reservation. The existing `panels` array remains the list for batches and monitors.
 
 Returns the seed panels this workspace can test on, with each panel's seed count and provider mix, and the workspace's monthly allowance.
 
@@ -22,6 +24,7 @@ Auth: **Scope** `READ_ANALYTICS` · **Org permission** `view_analytics`
 ```json
 {
   "data": {
+    "managed_enabled": true,
     "panels": [
       {
         "panel": "instance",
@@ -64,6 +67,10 @@ Auth: **Scope** `READ_ANALYTICS` · **Org permission** `view_analytics`
 
 | Field | Description |
 |-------|-------------|
+| `managed_enabled` | Whether the hosted workspace can check managed availability. An older API may omit this field. |
+| `managed` | Present for an enabled sender check. Uses the same shape as a panel, with `panel` set to `managed`. When unavailable, it gives a reason without revealing the pool inventory. |
+| `managed.families` | Available providers, each with `seeds: 4`. Each listed provider can be selected on its own. |
+| `managed.seeds` | Largest complete test this sender can currently run. `8` means both providers together, `4` means one listed provider at a time even if both are listed, and `0` means none. The value describes the test size, never the number of mailboxes in the pool. |
 | `panels[].panel` | `instance` (the operator's panel), `workspace` (the workspace's own seed inboxes) or `cloud` (Warmbly Cloud's panel). `cloud` is listed on a self-hosted instance, and elsewhere only when it is available |
 | `panels[].available` | Whether a test can run on the panel now. `reason` says why not, in one sentence |
 | `panels[].families` | Seeds per provider family. `family` is a stable id (`gmail`, `google_workspace`, `microsoft365`, `outlook`, `yahoo`, `aol`, `icloud`, `zoho`, `fastmail`, `gmx`, `proton`, `yandex`, `other` and more); `label` is its display name |
@@ -72,8 +79,36 @@ Auth: **Scope** `READ_ANALYTICS` · **Org permission** `view_analytics`
 | `usage.price_per_test_usd` | What a test on the `instance` panel costs in dollars once the free tests are used up. `0` when tests cannot be paid for, and then a workspace past its free tests waits for the next month |
 | `usage.balance_usd` | The workspace's spendable balance in dollars, `null` when the balance is off |
 | `usage.credits_per_test`, `usage.credit_balance` | The same two in legacy credits, kept for clients written before the dollar balance |
-| `seeds_per_test` | The most seeds one test sends to |
-| `spacing_seconds` | The average gap between two copies from one sender |
+| `seeds_per_test` | The default maximum for automatic selection on a dedicated panel |
+| `spacing_seconds` | The average spaced gap between two copies on a dedicated panel |
+
+## Managed tests
+
+One `POST /placement/tests` with `panel: "managed"` sends a reviewed plain-text message from one mailbox to four other customers at each selected provider. Choose Google Workspace or Microsoft 365 for four emails, or both for eight. Omitting `panel` still selects `instance`. [Review eligibility and privacy](../../guides/placement-tests.mdx#managed-network) before sending.
+
+```json
+{
+  "sender_account_id": "a0a1a2a3-0000-0000-0000-000000000003",
+  "panel": "managed",
+  "families": ["google_workspace", "microsoft365"],
+  "subject": "Agenda for Thursday",
+  "body_plain": "Would the first half of Thursday work for a discussion of the agenda?",
+  "tracking": "off",
+  "pace": "spaced",
+  "gap_minutes": 10
+}
+```
+
+- Omit `families` to request both providers. To send four emails, pass a single provider, for example `["microsoft365"]`. An explicit empty list returns a 400. Warmbly requires four first conversations per selected provider and never shrinks the audience to fit available capacity.
+- The default `spaced` pace adds 20 to 60 seconds to each gap of `gap_minutes` (5 to 60 whole minutes, default 10). At the default pace, four emails take about 32 minutes to send and eight take about 75 minutes. For separate sends a few seconds apart, use `pace: "quick"` and omit `gap_minutes`.
+- Use a subject up to 120 characters and plain text up to 1,500 characters. Omit HTML, attachments, links, private information, contact IDs, placeholders and seed IDs. Tracking defaults to `off` and must stay off. Optional `campaign_id` and `sequence_id` identify the source step. Warmbly sends the supplied text without loading a lead or rendering the template.
+- Either size uses one managed test. Each sending workspace gets one every seven days, outside the monthly allowance. A receiving mailbox can take one copy every seven days. The provider may show recipients to the sender. Batches, tracking comparisons and monitors cannot use the managed network. Reuse the same [idempotency key](../endpoints.mdx#inbox-placement-tests) for a retry of the same request.
+
+The response identifies the selected providers in `managed_providers`. While running, all four or eight copies stay pending in `summary` and `families` stays empty. Results appear together once every copy has an observation or 30 minutes have passed since the final send. A complete report contains `summary` and per-provider `families[].counts`. Combine `promotions` and `other` for category tabs. `archive`, `custom` and `unknown` are separate outcomes. `missing` means no receipt was observed by the deadline.
+
+If any copy fails or is cancelled, Warmbly stops remaining queued sends and the test finishes as `failed`. A test the sender cancels stays `cancelled`. In either case `managed_incomplete` is true and the report withholds the counts. Detail always returns `results: []` for managed tests. No recipient address, individual observation or message identifier is returned.
+
+`placement_managed_unavailable` (409) means the sender, capacity, allowance or pool cannot support the chosen audience. `placement_managed_copy` (400) means the message or options do not meet the managed requirements. An invalid gap or a gap supplied with quick sending returns a 400.
 
 ## Start a test
 
@@ -85,6 +120,8 @@ Auth: **Scope** `SEND_CAMPAIGNS` · **Org permission** `send_campaigns`
 
 ### Request body
 
+For `panel: "managed"`, supply the [reviewed subject and plain-text body](#managed-tests) and use only the managed options described above. Campaign rendering, tracking and selecting individual seeds apply to dedicated panels.
+
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `sender_account_id` | uuid | yes | The mailbox that sends every copy. It must be connected and active, cannot be a seed inbox, and must be one an API key with a mailbox allowlist may use |
@@ -95,9 +132,10 @@ Auth: **Scope** `SEND_CAMPAIGNS` · **Org permission** `send_campaigns`
 | `body_html` | string | no | HTML body. A test needs this or `body_plain` |
 | `body_plain` | string | no | Plain-text body |
 | `tracking` | string | no | `campaign` (default: the campaign's own open and click tracking, none for an ad-hoc test), `on`, `off`, or `compare` (one untracked and one tracked test to the same seeds, each seed getting the same rendered copy from both) |
-| `panel` | string | no | `instance` (default), `workspace` or `cloud` |
-| `families` | string[] | no | Only seeds at these provider families, as `panels[].families[].family` lists them. Works on every panel; on `instance` and `cloud` it is the only way to narrow a test, since their addresses are masked. A panel with no seed at those providers is refused with `placement_no_seeds` |
-| `pace` | string | no | `spaced` (default, about 60 seconds between copies) or `quick` (about 8 seconds, so a test sends in minutes) |
+| `panel` | string | no | `instance` (default), `workspace`, `cloud` or [`managed`](#managed-tests) |
+| `families` | string[] | no | For `managed`, choose `google_workspace`, `microsoft365` or both (default). For dedicated panels, use `panels[].families[].family`. This is the only way to narrow an `instance` or `cloud` test. A dedicated panel with no seed at those providers returns `placement_no_seeds` |
+| `pace` | string | no | `spaced` (default, about 60 seconds on dedicated panels or the configured gap on managed tests) or `quick` (about 8 seconds) |
+| `gap_minutes` | integer | no | Only for a spaced managed test. Whole minutes from `5` to `60`, default `10`. Each gap includes an additional 20 to 60 seconds |
 | `max_usd` | number | no | The most you agree to pay for the test, in dollars, when the month's free tests on the `instance` panel are used up. A request whose price is higher, or that omits it, is refused with `placement_quota_exceeded`, whose `message` names the price, and nothing is charged. Ignored while free tests are left |
 | `max_credits` | integer | no | The legacy form of `max_usd` in credits, read only when `max_usd` is absent |
 | `seed_ids` | uuid[] | no | Only with `panel` `workspace`: send to these seed inboxes of the workspace and no others. Each must be a seed inbox of the workspace that is connected and running (`placement_invalid_seeds` otherwise, naming any that are not), and each gets a copy: `seeds_per_test` does not cap a chosen list. When the sender's daily limit cannot pay for all of them the request is refused with `placement_daily_budget` rather than dropping some. One on the sender's domain is skipped as usual. Omit it to let the test pick |
@@ -209,7 +247,10 @@ Each test carries the fields shown under [start a test](#start-a-test); the exam
 
 | Field | Description |
 |-------|-------------|
-| `status` | `running`, `completed`, `cancelled` or `failed`. A test fails when no copy was delivered at all, with the reason in `error` |
+| `status` | `running`, `completed`, `cancelled` or `failed`. A dedicated test fails if no copy was submitted. A managed test fails if any copy fails or is cancelled. See `error` for the reason |
+| `managed_providers` | Provider IDs selected for a managed test, including while it runs |
+| `gap_minutes` | The chosen whole-minute gap for spaced managed tests, before the extra seconds |
+| `managed_incomplete` | `true` for a failed or cancelled managed test. The empty totals carry no placement information |
 | `origin` | `manual` (started by a person or a key), `monitor` (a campaign's placement monitor), `batch` (a [placement batch](#start-a-batch), named by `batch_id`), `admin` (an operator) or `remote` |
 | `batch_id` | The batch that started the test, `null` otherwise |
 | `pace` | `spaced` or `quick` |
@@ -217,7 +258,7 @@ Each test carries the fields shown under [start a test](#start-a-test); the exam
 | `refunded_usd` | What a paid test that delivered no copy got back. Allowance that has reset since the charge is not returned, so this can be less than `charged_usd` |
 | `credits_charged`, `credits_refunded` | The same two in legacy credits, kept for clients written before the dollar balance |
 | `credits_settled_at` | When a paid test's charge was settled after it finished: refunded if it delivered nothing, kept otherwise. `null` for a free test and until then |
-| `summary` | Counts over every copy. `delivered` is `inbox + promotions + other + spam + missing`: every copy that left the sender and got a verdict |
+| `summary` | Overall counts. The historical `delivered` count includes submissions unobserved by the timeout. A running managed test shows all four or eight copies as pending |
 | `summary.*_rate` | Fractions from `0` to `1` of `delivered`, `null` until something is delivered. `tabs_rate` covers `promotions` and `other` |
 | `families` | The same counts per provider family |
 
@@ -225,7 +266,9 @@ Each test carries the fields shown under [start a test](#start-a-test); the exam
 
 `GET /placement/tests/:id`
 
-Returns one test with its copy, every seed's result, the content check of the copy and, for a tracking comparison, the other half.
+[Managed tests](#managed-tests) show aggregate counts only. The per-seed example below describes dedicated panels.
+
+Returns one test with its copy, results, content check and, for a tracking comparison, the other half.
 
 Auth: **Scope** `READ_ANALYTICS` · **Org permission** `view_analytics`
 

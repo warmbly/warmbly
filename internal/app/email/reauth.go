@@ -58,11 +58,18 @@ func (s *emailService) OAuthReauth(ctx context.Context, userID string, orgID *uu
 		return nil, xerr
 	}
 
-	// Only the dashboard renews a mailbox's sign-in.
-	state, err := newState(true)
+	// The dashboard or, on an authorized native start, the app renews a mailbox's sign-in.
+	native := config.NativeReturnFromContext(ctx)
+	if native && returnOrigin != "" {
+		return nil, errx.ErrEmailOnboardReturnOrigin
+	}
+	state, err := newState(!native)
 	if err != nil {
 		errs.CaptureException(err)
 		return nil, errx.InternalError()
+	}
+	if native {
+		state = NativeStatePrefix + state
 	}
 
 	// PKCE, same as the first-connect path: the verifier never leaves the

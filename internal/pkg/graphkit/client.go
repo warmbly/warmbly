@@ -107,6 +107,7 @@ type API interface {
 
 // Client is the HTTP implementation of API.
 type Client struct {
+	blocked bool
 	base    string
 	key     string
 	http    *http.Client
@@ -174,9 +175,14 @@ type request struct {
 	public bool
 }
 
-// do sends one call, retrying 429 and 5xx (honouring Retry-After) and
-// transport failures. Writes are safe to retry because they carry a key.
+// BlockedClient refuses requests when a bound workspace is unavailable.
+func BlockedClient() API { return &Client{blocked: true} }
+
+// do retries transient failures. Writes carry an idempotency key or a retry-safe exchange code.
 func (c *Client) do(ctx context.Context, r request, out any) error {
+	if c.blocked {
+		return &Error{Code: CodeUnauthorized, Status: http.StatusUnauthorized, Message: "Reconnect your GraphKit workspace."}
+	}
 	if r.method != http.MethodGet && r.key == "" && !r.public {
 		return &Error{Code: CodeInvalidRequest, cause: errors.New("a write needs an Idempotency-Key")}
 	}

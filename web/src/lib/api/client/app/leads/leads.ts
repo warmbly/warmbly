@@ -56,16 +56,17 @@ export async function queryLeads(input: {
     sort: LeadSort;
     limit?: number;
     cursor?: string;
-}): Promise<LeadPage> {
-    return await Request<LeadPage>({ method: "POST", url: "/leads/query", data: input, authorization: true });
+}, signal?: AbortSignal): Promise<LeadPage> {
+    return await Request<LeadPage>({ method: "POST", url: "/leads/query", data: input, authorization: true, signal });
 }
 
-export async function getLeadPoints(filter: LeadFilter): Promise<{ data: LeadPoint[]; truncated: boolean }> {
+export async function getLeadPoints(filter: LeadFilter, signal?: AbortSignal): Promise<{ data: LeadPoint[]; truncated: boolean }> {
     return await Request<{ data: LeadPoint[]; truncated: boolean }>({
         method: "POST",
         url: "/leads/points",
         data: { filter },
         authorization: true,
+        signal,
     });
 }
 

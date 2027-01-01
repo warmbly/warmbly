@@ -145,6 +145,9 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		if s.warmupHealth != nil {
 			_ = s.warmupHealth.EnsurePoolMembershipWithRole(ctx, account.ID, poolType, "recipient_only")
 		}
+		if err := s.emailRepo.HoldWarmupRamp(ctx, account.ID); err != nil {
+			return errx.InternalError()
+		}
 		log.Warn().
 			Str("task_id", taskID.String()).
 			Str("email_account_id", account.ID.String()).
@@ -160,6 +163,15 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		}
 		executionStatus = "completed"
 		return nil
+	}
+
+	// The domain passes, so a hold ends here and its days leave the ramp before any volume is read from it.
+	start, err := s.emailRepo.ReleaseWarmupRamp(ctx, account.ID)
+	if err != nil {
+		return errx.InternalError()
+	}
+	if start != nil {
+		account.Warmup = start
 	}
 
 	// A suspended workspace stops warming too: warmup is outbound mail from the
@@ -184,6 +196,11 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		canParticipate, err := s.warmupRepo.IsPoolEligible(ctx, account.ID, poolType, true)
 		if err != nil {
 			return errx.InternalError()
+		}
+		if !canParticipate && s.promoteDemotedSender(ctx, account.ID, poolType) {
+			if canParticipate, err = s.warmupRepo.IsPoolEligible(ctx, account.ID, poolType, true); err != nil {
+				return errx.InternalError()
+			}
 		}
 		if !canParticipate {
 			_ = s.taskRepo.UpdateTaskStatus(ctx, taskID, "skipped_warmup_protected")
@@ -322,9 +339,11 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 	var references []string
 	var threadID string
 	var content warmupContent
+	var candidate *repository.WarmupReplyCandidate
 
 	if shouldReply {
-		candidate, replyErr := lineage.ExactWarmupParent(ctx, taskID)
+		var replyErr error
+		candidate, replyErr = lineage.ExactWarmupParent(ctx, taskID)
 		if replyErr != nil {
 			return errx.InternalError()
 		}
@@ -356,7 +375,12 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 	if err := lintDiagnosticContent(subject, emailBody, shouldReply, *account); err != nil {
 		return s.closeWarmupThread(ctx, taskID, account.ID)
 	}
-	if err := lineage.SaveWarmupLineage(ctx, taskID, repository.WarmupLineage{Subject: subject, References: references, ScenarioVersion: content.scenarioVersion, RenderingVersion: content.renderingVersion, MaxTurns: content.maxTurns}); err != nil {
+	// A reply quotes the history it answers, as a mail client does; replies are text only.
+	var quote string
+	if shouldReply && content.bodyHTML == "" {
+		quote = s.warmupQuote(ctx, lineage, taskID, candidate, *account)
+	}
+	if err := lineage.SaveWarmupLineage(ctx, taskID, repository.WarmupLineage{Subject: subject, References: references, ScenarioVersion: content.scenarioVersion, RenderingVersion: content.renderingVersion, MaxTurns: content.maxTurns, QuotedParent: quote != ""}); err != nil {
 		return errx.InternalError()
 	}
 
@@ -367,6 +391,9 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 			return errx.InternalError()
 		}
 		emailBody, content.bodyHTML = models.AppendWarmupFilterTag(emailBody, content.bodyHTML, tag)
+	}
+	if quote != "" {
+		emailBody = strings.TrimRight(emailBody, " \t\r\n") + "\n\n" + quote
 	}
 
 	// Lineage keeps the thread's subject; what goes out reads as a reply.
@@ -749,8 +776,8 @@ const (
 	// and the boost fades as the pool pays it back, so traffic settles near
 	// parity instead of overshooting.
 	reciprocityBoostK = 3.0
-	// weight *= 1/(1 + k*junk). A small host whose own filter junks what the
-	// pool sends it earns no sender anything, so it is drawn less, never excluded.
+	// weight *= 1/(1 + k*junk). A small host or strict domain whose own filter
+	// junks what the pool sends it earns no sender anything, so it is drawn less, never excluded.
 	recipientFilterPenaltyK = 3.0
 )
 
@@ -767,7 +794,7 @@ type partnerSignals struct {
 	ruleWeight map[uuid.UUID]float64
 	// starvation is how far behind each candidate is on what it sent (0..1).
 	starvation map[uuid.UUID]float64
-	// filterJunk is how much warmup mail a small-host candidate's own filter
+	// filterJunk is how much warmup mail a small-host or strict-domain candidate's own filter
 	// junks (0..1); absent when nothing is known or the host is a major one.
 	filterJunk map[uuid.UUID]float64
 	// arrival is the share of the pool's mail to a candidate that verifiably
@@ -826,7 +853,7 @@ func (sig partnerSignals) hostPenalty(partnerID uuid.UUID) float64 {
 //   - balanced host coverage with inverse-frequency domains within each host
 //   - this sender's recent junk rate at the partner's mail host (feedback)
 //   - how far behind the partner is on what it sent (reciprocity)
-//   - how much a small-host partner's own filter junks (recipient quality)
+//   - how much a small-host or strict-domain partner's own filter junks (recipient quality)
 //   - how much of the pool's mail to the partner arrives (reachability)
 //   - customer-defined routing rule multipliers (preference)
 //
@@ -952,6 +979,15 @@ func (s *tasksService) hasPremiumWarmup(ctx context.Context, orgID uuid.UUID) (b
 	}
 	isPaid, xerr := s.featureGate.HasPremiumWarmup(ctx, orgID)
 	return isPaid, xerr == nil
+}
+
+// promoteDemotedSender gives a recipient_only mailbox its sender role back once its task has passed every gate that demotes it.
+func (s *tasksService) promoteDemotedSender(ctx context.Context, accountID uuid.UUID, poolType string) bool {
+	role, err := s.warmupRepo.ParticipantRole(ctx, accountID)
+	if err != nil || role != "recipient_only" {
+		return false
+	}
+	return s.warmupHealth.EnsurePoolMembershipWithRole(ctx, accountID, poolType, "sender_receiver") == nil
 }
 
 func (s *tasksService) scheduleWarmupRecovery(ctx context.Context, accountID uuid.UUID, poolType string) {

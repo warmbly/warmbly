@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/warmbly/warmbly/internal/config"
 )
 
 // SendFailure contains protocol evidence, never provider response bodies.
@@ -31,6 +33,23 @@ const (
 
 // SendCauseServerPacing marks a failure caused by the server limiting the worker's address, never the mailbox.
 const SendCauseServerPacing = "server_pacing"
+
+const (
+	// SendStageToken is a send that stopped at the access token, before any request left the worker.
+	SendStageToken = "token"
+	// SendCauseAccessRefused marks a token the provider or the control plane refused.
+	SendCauseAccessRefused = "access_refused"
+)
+
+// NoTokenFailure is the evidence of a send that never got an access token; a refused one rests the mailbox for longer than a blip.
+func NoTokenFailure(provider string, refused bool, now time.Time) SendFailure {
+	f := SendFailure{Provider: provider, Protocol: "http", Stage: SendStageToken, Scope: "mailbox", Disposition: SendRetry, ObservedAt: now}
+	if refused {
+		at := now.Add(config.SendAccessRefusedPause)
+		f.Cause, f.RetryAt = SendCauseAccessRefused, &at
+	}
+	return f
+}
 
 func RetryAfterAt(value string, now time.Time) *time.Time {
 	value = strings.TrimSpace(value)

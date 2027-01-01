@@ -25,6 +25,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/kit";
 import { ErrorState } from "@/components/ErrorState";
+import { countLabel } from "@/components/data/countLabel";
 import { exportCsv } from "@/lib/exportCsv";
 import { cn } from "@/lib/utils";
 
@@ -38,7 +39,17 @@ export interface Column<T> {
     csv?: (row: T) => string | number;
     defaultHidden?: boolean;
     className?: string;
+    /** Stays at the table's right edge while the rest scrolls sideways under it. */
+    pinned?: boolean;
 }
+
+// The row's own tints are translucent, so a pinned cell paints the card first and repeats them on top.
+// Its edge is a shadow and a fade: collapsed table borders do not move with a sticky cell.
+const PINNED = cn(
+    "sticky right-0 z-10 bg-card shadow-[inset_1px_0_0_var(--border-strong)]",
+    "before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:content-['']",
+    "after:pointer-events-none after:absolute after:inset-y-0 after:-left-4 after:w-4 after:bg-linear-to-r after:from-transparent after:to-card after:content-['']",
+);
 
 export interface Pager {
     canPrev: boolean;
@@ -157,10 +168,7 @@ export function DataTable<T>({
     const rowH = compact ? "h-8" : "h-10";
     const alignCls = (a?: string) => (a === "right" ? "text-right" : a === "center" ? "text-center" : "text-left");
 
-    const count =
-        pager?.total != null
-            ? `${pager.total.toLocaleString()} ${noun}`
-            : `${rows.length} ${rows.length === 1 ? noun.replace(/s$/, "") : noun}`;
+    const count = countLabel(pager?.total ?? rows.length, noun);
 
     const iconBtn = "grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent";
 
@@ -234,6 +242,7 @@ export function DataTable<T>({
                                                     alignCls(c.align),
                                                     c.sortable && "cursor-pointer select-none hover:text-foreground",
                                                     c.className,
+                                                    c.pinned && PINNED,
                                                 )}
                                                 onClick={() => headerClick(c)}
                                             >
@@ -282,7 +291,7 @@ export function DataTable<T>({
                                             )}
                                         >
                                             {visible.map((c) => (
-                                                <td key={c.id} className={cn("px-3 align-middle first:pl-4 last:pr-4", alignCls(c.align), c.className)}>
+                                                <td key={c.id} className={cn("px-3 align-middle first:pl-4 last:pr-4", alignCls(c.align), c.className, c.pinned && PINNED, c.pinned && (selectedRowId != null && getRowId(row) === selectedRowId ? "before:bg-[var(--admin-accent-weak)]" : "before:transition-colors group-hover:before:bg-accent/50"))}>
                                                     {c.cell(row)}
                                                 </td>
                                             ))}

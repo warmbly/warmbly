@@ -56,7 +56,7 @@ var remoteAdminRoutes = []remoteAdminRoute{
 	{"POST", "/admin/store/mailboxes/:id/refresh", []string{"ManageOrganizations"}, false, ""},
 	{"POST", "/admin/store/mailboxes/:id/connect", []string{"ManageOrganizations"}, false, ""},
 	{"POST", "/admin/store/mailboxes/:id/cancel", []string{"ManageOrganizations"}, false, ""},
-	{"POST", "/admin/store/mailboxes/:id/resume", []string{"ManageOrganizations"}, false, ""},
+	{"POST", "/admin/store/mailboxes/:id/resume", []string{"ManageOrganizations"}, true, ""},
 	{"POST", "/admin/store/domains/:id/refresh", []string{"ManageOrganizations"}, false, ""},
 	{"POST", "/admin/store/domains/:id/renew", []string{"ManageOrganizations"}, false, ""},
 	{"PATCH", "/admin/store/domains/:id", []string{"ManageOrganizations"}, false, ""},

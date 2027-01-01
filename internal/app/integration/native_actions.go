@@ -426,11 +426,11 @@ func (s *service) execNativeAction(ctx context.Context, a models.Automation, n m
 	}
 
 	// label_email tags the conversation the event belongs to; it needs the
-	// thread (carried by reply triggers), not a resolved contact.
+	// thread carried by reply and archive triggers.
 	if n.Action == models.IntegrationActionLabelEmail {
 		threadID := stringFromMap(data, "thread_id")
 		if threadID == "" {
-			return fmt.Errorf("label-email needs a reply thread (use it on a reply trigger)")
+			return fmt.Errorf("label-email needs a conversation from a reply or archive trigger")
 		}
 		catIDs := parseUUIDList(cfg.LabelIDs)
 		if len(catIDs) == 0 {

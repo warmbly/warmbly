@@ -139,7 +139,7 @@ func (r *oauthRepository) openWebhookSecret(ctx context.Context, a *models.OAuth
 const oauthAppCols = `id, organization_id, created_by, name, description, logo_url, website_url,
 	client_id, client_secret_hash, redirect_uris, allowed_webhook_domains,
 	webhook_url, webhook_events, webhook_secret, scopes,
-	CASE WHEN status = 'issuer_bound' THEN 'active' ELSE status END, is_public, dynamically_registered,
+	CASE WHEN status IN ('issuer_bound', 'workspace_bound') THEN 'active' ELSE status END, is_public, dynamically_registered,
 	suspended_at, suspended_reason, created_at, updated_at`
 
 // nullableUUID renders uuid.Nil as SQL NULL, so a dynamically-registered client
@@ -449,7 +449,7 @@ const grantHolderNotBanned = ` AND NOT EXISTS (SELECT 1 FROM users u
 
 // A token works only while its app is enabled by its owner and not suspended.
 const grantAppIsUsable = ` AND EXISTS (SELECT 1 FROM oauth_applications a
-	WHERE a.id = oauth_access_grants.application_id AND a.status IN ('active', 'issuer_bound') AND a.suspended_at IS NULL)`
+	WHERE a.id = oauth_access_grants.application_id AND a.status IN ('active', 'issuer_bound', 'workspace_bound') AND a.suspended_at IS NULL)`
 
 // grantByTokenHash reads a usable grant by one of its token hashes, with its holder's current membership.
 func (r *oauthRepository) grantByTokenHash(ctx context.Context, column, hash string) (*models.OAuthAccessGrant, error) {

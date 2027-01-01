@@ -2,8 +2,8 @@ import type { PropsWithChildren } from "react";
 import { fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "@/stores";
+import usePlanBadge from "@/hooks/usePlanBadge";
 import useFeatureAccess from "@/hooks/useFeatureAccess";
-import { PlanPill } from "./PlanPill";
 import { BalanceMeter } from "./BalanceMeter";
 
 const fixture = vi.hoisted(() => ({
@@ -28,8 +28,8 @@ vi.mock("@/lib/api/hooks/app/subscription/useBalance", () => ({
         isPending: false,
         data: {
             unlimited: false,
-            balance_usd: 5,
-            monthly_usd: 5,
+            balance_usd: 0.4,
+            monthly_usd: 0.4,
             purchased_usd: 0,
             monthly_allowance_usd: 5,
             monthly_used_usd: 0,
@@ -54,14 +54,13 @@ describe("dedicated tester header", () => {
     it("shows Test instead of a customer plan, even after the grant expires", () => {
         fixture.subscription.data.managed = false;
         fixture.subscription.data.plan.name = "Free";
-        render(<PlanPill />);
-        expect(screen.getByRole("link", { name: "Test" })).toHaveAttribute("title", "Dedicated tester workspace");
-        expect(screen.queryByText("Free")).not.toBeInTheDocument();
+        const { result } = renderHook(() => usePlanBadge());
+        expect(result.current).toMatchObject({ label: "Test", title: "Dedicated tester workspace" });
     });
 
     it("labels the bounded allowance as test balance in the header and popover", () => {
         render(<BalanceMeter />);
-        const button = screen.getByRole("button", { name: "$5.00 test balance left" });
+        const button = screen.getByRole("button", { name: "$0.40 test balance left" });
         expect(button).toHaveTextContent("Test balance");
         fireEvent.click(button);
         expect(screen.queryByText("Included this cycle")).not.toBeInTheDocument();
@@ -71,9 +70,9 @@ describe("dedicated tester header", () => {
     it("leaves a customer workspace's plan and balance labels unchanged", () => {
         useAppStore.setState({ currentOrganization: { id: "customer", name: "Customer", category: "standard", role: "owner" } });
         fixture.subscription.data = { managed: false, status: "active", plan: { id: "customer-plan", name: "Starter" } };
-        render(<><PlanPill /><BalanceMeter /></>);
-        expect(screen.getByRole("link", { name: "Starter" })).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "$5.00 balance left" })).toBeInTheDocument();
+        expect(renderHook(() => usePlanBadge()).result.current).toMatchObject({ label: "Starter" });
+        render(<BalanceMeter />);
+        expect(screen.getByRole("button", { name: "$0.40 balance left" })).toBeInTheDocument();
         expect(screen.queryByText("Test")).not.toBeInTheDocument();
     });
 

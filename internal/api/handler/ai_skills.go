@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/warmbly/warmbly/internal/api/middleware"
+	"github.com/warmbly/warmbly/internal/app/skills"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 )
@@ -26,7 +27,11 @@ func (h *Handler) ListSkills(c *gin.Context) {
 		errx.JSON(c, xerr)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": list})
+	result := gin.H{"data": list}
+	if c.Query("include_builtins") == "true" && middleware.GetAuthType(c) == middleware.AuthTypeJWT {
+		result["builtins"] = skills.Builtins()
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 // CreateSkill — POST /ai/skills

@@ -109,7 +109,7 @@ func (r *attachmentRepository) CreateWithinQuota(ctx context.Context, att *model
 	if err := LockStorageQuota(ctx, tx, orgID); err != nil {
 		return false, 0, 0, err
 	}
-	limit, err := limitFn(ctx)
+	limit, err := limitFn(withHeldTx(ctx, tx))
 	if err != nil {
 		return false, 0, 0, err
 	}

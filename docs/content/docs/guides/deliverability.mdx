@@ -68,20 +68,24 @@ Scope everything to `7d`, `30d`, or `90d` with the range tabs. It updates live, 
 | Headline rates | Deliverability score, bounce rate, complaint rate, spam placement, suppressed count |
 | Over time | One metric per day: bounces, complaints, opens, replies, or sent. Use it to find the day something spiked |
 | Window totals | Raw counts behind the rates |
-| Seed inbox placement | Inbox vs spam share across your [placement tests](./placement-tests.mdx) in the window, with the number of copies behind it |
+| Seed inbox placement | Inbox vs spam share across your dedicated [placement tests](./placement-tests.mdx) in the window, with the number of copies behind it |
 | Warmup inbox placement | Where warmup mail landed each day (inbox, Gmail tabs, spam), the inbox rate over time, the split per recipient provider and each mail host inside it, and every mailbox ranked by its seven-day inbox rate |
-| Seed test placement by provider | Where placement test copies landed per provider family (Gmail, Google Workspace, Outlook.com, Microsoft 365, Yahoo Mail and the rest): inbox, Promotions, other Gmail tabs, spam, and copies that never arrived |
+| Seed test placement by provider | Dedicated-panel copies by provider family, including inbox, Promotions, other Gmail tabs, spam and copies unobserved by the timeout |
 | At risk | Mailboxes and campaigns with bounce or complaint activity, worst first |
 
 The **score** is a `0-100` composite starting at `100`: bounce rate subtracts up to `40` points (maxed at `10%`), complaint rate up to `30` (maxed at `0.30%`), spam placement up to `40` (maxed at `40%`). Bounce rate is highlighted at `5%`, complaint rate at `0.1%`.
 
 Use **Customize** to pick which sections show. Your choices and time window persist per browser.
 
+On [iPhone and iPad](./mobile.mdx), open **Analytics** and pick **Deliverability** from the menu, or open **Workspace tools > Analytics > Deliverability**. A link to the Deliverability page opens the same screen. It needs full workspace access and the View analytics permission. Tap **Customize** under the score to show or hide the same six sections, or **Show all cards** to bring them back. The score, the rates, reply intent, suppressions and warnings always show. In the app these choices and the chart's series last until you sign out and stay with the workspace and role you made them in.
+
 <Callout type="info" title="Placement needs a sample">
-Seed placement figures only appear once a placement test has results in the window, and a small sample is a hint rather than a verdict. Warmbly waits for a meaningful sample before acting.
+Seed placement figures appear once a dedicated test has results in the window. Read managed reports on each individual test. Small samples carry more uncertainty. Warmbly waits for a meaningful sample before acting.
 </Callout>
 
 **Inspect seed placement by provider before scaling a campaign.** An aggregate can hide differences between Gmail and Outlook.com. Those differences warrant investigation, but do not establish a cause. Historical fractional rates include copies not observed by the timeout in their denominator; a timeout does not prove refusal, deferral, or non-arrival. Run a test from **Placement tests**, or let a campaign's monitor run one on a schedule; see [inbox placement tests](./placement-tests.mdx) for how copies are sent, found and classified, and how to read one test against several.
+
+**First conversations** isolates the first warmup opener between two mailboxes in the selected UTC window and provider group. Warmbly checks retained warmup and managed test records in both directions, including earlier dates. The table shows the original folder and counts unobserved sends separately. Repeat partners, replies and on-demand tests are excluded. [See how the check works](./placement-tests.mdx#automatic-insights).
 
 **Warmup placement is a controlled observation.** Seed tests and partner mailboxes measure those test recipients, not real-customer inbox probability. Connector acceptance records a submission, not receipt or inbox placement. Click a mailbox in **Warmup inbox placement** to inspect its history.
 
@@ -158,6 +162,8 @@ So DNS discovery can be Passing with DKIM unverified. Missing selector discovery
 
 The readiness explanation lists DNS discovery, receiver authentication, delivery TLS, and eligible bulk-mail one-click unsubscribe separately. Retrieved message headers provide bounded diagnostic claims for visible From, envelope domain, and signing domain/selector when available, with source and observation time. They are unverified claims: actual SPF/DKIM/DMARC verdicts, alignment, and TLS remain **unknown** without a trusted receiving-boundary evaluation. Unknown message evidence does not add a new sending prerequisite for existing mailboxes.
 
+A `TXT` record counts as SPF only when its first term is exactly `v=spf1`, in either letter case, as RFC 7208 defines it. A record that starts `v=spf10` or runs the version into the next term (`v=spf1-all`) is not an SPF record under that rule and reads as no SPF here.
+
 A DMARC record on the parent domain covers its subdomains, so a dedicated sending subdomain like `mail.yourdomain.com` passes on the record published at `yourdomain.com`. Where the parent sets `sp=`, that is the policy shown, because `sp=` is what the parent publishes for its subdomains. SPF works the other way: it never inherits, so every sending subdomain needs its own SPF record.
 
 Only the two records that DNS can answer for decide the state. A DMARC policy of `p=none` is Passing, because Google's bulk sender rules ask for a DMARC record at `p=none` or stronger, and stopping mail from a compliant sender would help nobody.
@@ -202,7 +208,7 @@ If a campaign has already been paused because every one of its mailboxes was gat
 
 A failure notice's own `Status` field decides over any other code its diagnostic quotes, and when a notice reports several recipients, the status, reply and address are read from the same recipient's entry. A notice with no status part (Exim's "SMTP error from remote mail server", Gmail's "The response from the remote server was:") is read from the server reply it quotes, not from its subject.
 
-A bounce that is not about the address still records the bounce and its cause, but does not suppress the address and does not drop the lead from its campaign: the step is offered again later. A bounce nothing places stops that lead in that campaign, since another email there would most likely bounce too, but leaves the address on no list: a wrong suppression is silent and permanent, while a lead that is still good can be added to a campaign again. When the operator has configured TypeSafe (`TYPESAFE_API_KEY`), a bounce in the last row is classified, and its reason text is sent to TypeSafe for this. A verdict at 80% confidence or more is then treated like the matching row above; a less certain verdict, or one that places it nowhere, leaves it unclassified.
+A bounce that is not about the address still records the bounce and its cause and counts in the campaign's bounces and bounce rate (a provider block also counts toward the campaign's [auto-pause](./campaigns.mdx#auto-pause-guardrails), a full mailbox or temporary failure does not), but does not suppress the address and does not drop the lead from its campaign: the step is offered again later. A full mailbox or a provider block refused before the provider accepted the email is a failed send that is offered again, and counts in none of these; a refusal of the address itself is a bounce either way. A bounce nothing places stops that lead in that campaign, since another email there would most likely bounce too, but leaves the address on no list: a wrong suppression is silent and permanent, while a lead that is still good can be added to a campaign again. When the operator has configured TypeSafe (`TYPESAFE_API_KEY`), a bounce in the last row is classified, and its reason text is sent to TypeSafe for this. A verdict at 80% confidence or more is then treated like the matching row above; a less certain verdict, or one that places it nowhere, leaves it unclassified.
 
 The cause of every bounce shows in the contact's activity, with "address kept" on the ones that were not about the address, and on the bounce entries of the suppression list. To record bounces without ever suppressing on them, turn off **Suppress addresses that bounce as invalid** under **Settings > Sending > Bounces**; it is on by default. The list, with anything you add by hand (addresses or whole domains), is under **Contacts > Suppression list**.
 

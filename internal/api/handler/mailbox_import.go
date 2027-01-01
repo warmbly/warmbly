@@ -83,6 +83,10 @@ func (h *Handler) PreviewMailboxImport(c *gin.Context) {
 	c.JSON(http.StatusOK, preview)
 }
 
+func canWriteMailboxSettings(c *gin.Context) bool {
+	return middleware.GetAuthType(c) == middleware.AuthTypeJWT || models.HasAPIPermission(middleware.GetAPIKeyPermissions(c), models.APIPermWriteEmails)
+}
+
 // CreateMailboxImport is POST /emails/imports: store the rows and connect them
 // in the background. Retrying the request creates a second import, whose rows
 // find the first one's mailboxes already connected and update them.
@@ -104,6 +108,7 @@ func (h *Handler) CreateMailboxImport(c *gin.Context) {
 	}
 	imp, xerr := h.MailboxImportService.Create(c.Request.Context(), mailboximport.CreateInput{
 		OrgID: *orgID, UserID: userID, Input: req.input, Mapping: req.mapping, Options: req.options,
+		CanWriteEmails: canWriteMailboxSettings(c),
 	})
 	if xerr != nil {
 		errx.Handle(c, xerr)
@@ -119,13 +124,9 @@ func (h *Handler) ListMailboxImports(c *gin.Context) {
 		errx.Handle(c, errx.ErrNoOrganization)
 		return
 	}
-	limit, xerr := validate.Limit(c.Query("limit"))
+	limit, xerr := validate.Limit(c.Query("limit"), 100)
 	if xerr != nil {
 		errx.Handle(c, xerr)
-		return
-	}
-	if limit > 100 {
-		errx.Handle(c, errx.ErrLimit)
 		return
 	}
 	list, next, xerr := h.MailboxImportService.List(c.Request.Context(), *orgID, c.Query("cursor"), int(limit))
@@ -176,13 +177,9 @@ func (h *Handler) ListMailboxImportRows(c *gin.Context) {
 	if !ok {
 		return
 	}
-	limit, xerr := validate.Limit(c.Query("limit"))
+	limit, xerr := validate.Limit(c.Query("limit"), 200)
 	if xerr != nil {
 		errx.Handle(c, xerr)
-		return
-	}
-	if limit > 200 {
-		errx.Handle(c, errx.ErrLimit)
 		return
 	}
 	var statuses []string
@@ -232,7 +229,7 @@ func (h *Handler) FixMailboxImportRow(c *gin.Context) {
 		errx.Handle(c, errx.ErrInvalid)
 		return
 	}
-	row, xerr := h.MailboxImportService.FixRow(c.Request.Context(), orgID, userID, id, line, fix)
+	row, xerr := h.MailboxImportService.FixRow(c.Request.Context(), orgID, userID, id, line, fix, canWriteMailboxSettings(c))
 	if xerr != nil {
 		errx.Handle(c, xerr)
 		return

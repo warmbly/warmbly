@@ -72,6 +72,15 @@ func (w *WMail) imapRecoveryPending(folders []models.Mailbox) bool {
 	return false
 }
 
+// historyLane is the budget history draws from: the import's, unless the folder
+// is recovering after the import finished.
+func historyLane(recovery *imapFolderRecovery) SyncLane {
+	if recovery != nil && !recovery.Initial {
+		return LaneBackfill
+	}
+	return LaneImport
+}
+
 func (w *WMail) imapImportCount(recovery *imapFolderRecovery) int {
 	if recovery != nil && !recovery.Initial {
 		return recovery.Synced
@@ -118,8 +127,11 @@ func (w *WMail) imapRecoverFolders(ctx context.Context, folders []models.Mailbox
 			continue
 		}
 		recovery.KnownOnly = !imapBackfillEligible(box)
-		if ctx.Err() != nil || stats.aborted || stats.laneDenied(LaneBackfill) {
+		if ctx.Err() != nil || stats.aborted {
 			return nil
+		}
+		if stats.laneDenied(historyLane(recovery)) {
+			continue
 		}
 		if !recovery.Initial && !recovery.KnownOnly && recovery.Synced >= w.gov.Policy().BackfillMessages {
 			w.imapImportCursor(box.Name, cur.UID, true, recovery)
@@ -132,6 +144,11 @@ func (w *WMail) imapRecoverFolders(ctx context.Context, folders []models.Mailbox
 		}
 		if view.UIDValidity != 0 && view.UIDValidity != recovery.Generation {
 			return errx.ErrMailResourceNotFound
+		}
+		// A zero count alone can hide history. Skip replay only when no UID has been assigned.
+		if view.Count == 0 && view.UIDNext == 1 && box.UIDNext == 1 {
+			w.imapImportCursor(box.Name, cur.UID, true, recovery)
+			continue
 		}
 		uids, err := client.SearchSince(recovery.Since)
 		if err != nil {

@@ -58,10 +58,13 @@ type Status struct {
 	StripePublishableKey string `json:"stripe_publishable_key,omitempty"`
 	// MinCardChargeMicros is the least a store charge puts on the card.
 	MinCardChargeMicros int64 `json:"min_card_charge_micros"`
+	// MailboxRenewalWithoutAutoReload applies when the buyer leaves automatic top-ups off.
+	MailboxRenewalWithoutAutoReload *MailboxRenewalTerms `json:"mailbox_renewal_without_auto_reload,omitempty"`
 	// BillingDay is the day of the month mailboxes are billed (1-28); nil before the first mailbox.
 	BillingDay *int `json:"billing_day"`
-	// NextBundle is the next monthly mailbox charge; nil when nothing is due.
-	NextBundle *NextBundle `json:"next_bundle"`
+	// NextBundleUnavailable distinguishes a failed forecast from an empty bill.
+	NextBundle            *NextBundle `json:"next_bundle"`
+	NextBundleUnavailable bool        `json:"next_bundle_unavailable,omitempty"`
 	// DefaultForwardingURL is the website new domains forward to unless the buyer changes it; "" for none.
 	DefaultForwardingURL string `json:"default_forwarding_url"`
 	// Photos is whether mailbox profile photos can be uploaded here.
@@ -74,10 +77,16 @@ const (
 	ReasonPartnerManaged = "partner_managed"
 )
 
+type MailboxRenewalTerms struct {
+	LeadDays            int   `json:"lead_days"`
+	MinCardChargeMicros int64 `json:"min_card_charge_micros"`
+}
+
 // NextBundle is the next mailbox charge: on charge_on, for mailboxes, of amount_micros.
 type NextBundle struct {
-	ChargeOn  time.Time `json:"charge_on"`
-	Mailboxes int       `json:"mailboxes"`
+	ChargeOn          time.Time `json:"charge_on"`
+	Mailboxes         int       `json:"mailboxes"`
+	AutoReloadEnabled bool      `json:"auto_reload_enabled"`
 	// SocialSeats are the social accounts collected in the same charge.
 	SocialSeats  int   `json:"social_seats"`
 	AmountMicros int64 `json:"amount_micros"`

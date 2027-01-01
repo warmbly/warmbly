@@ -26,8 +26,11 @@ type AdvisorMailbox struct {
 	// stricter volume advice than proven ones.
 	AgeDays int
 
-	CampaignLimit int
-	MinWaitTime   int
+	CampaignLimit    int
+	AdvisorCap       *int
+	AdvisorSince     *time.Time
+	AdvisorPlacement models.WarmupPlacementEvidence
+	MinWaitTime      int
 
 	TrackingDomain         string
 	TrackingDomainVerified bool
@@ -81,7 +84,8 @@ type AdvisorMailbox struct {
 	// links and has no verified tracking domain of its own, so the mailbox's host is used.
 	TrackedOnMailboxHost bool
 	// SendLifecycle is active, resting or reserve (held by its owner).
-	SendLifecycle string
+	SendLifecycle  string
+	LifecycleSince *time.Time
 	// The pool's warmup mail handed off to this mailbox over seven days, how
 	// much its sync verified, and how many sender workspaces lost mail to it.
 	WarmupDelivered7d int
@@ -90,6 +94,21 @@ type AdvisorMailbox struct {
 	// WarmupBouncedBy7d is how many sender workspaces' warmup mail to this
 	// address bounced as unknown with nothing arriving since.
 	WarmupBouncedBy7d int
+	// AuthMethod is how the mailbox signs in: oauth, delegated or app_password.
+	AuthMethod string
+	// A Google mailbox's warmup sends over seven days by how they left: the
+	// Gmail API, or smtp.gmail.com with full mail access.
+	WarmupViaAPI7d  int
+	WarmupViaSMTP7d int
+	// GoogleFullAccess is a Google sign-in recorded with full mail access;
+	// false when it lacks it or was made before that was recorded.
+	GoogleFullAccess bool
+	// The health sweep's reading of this mailbox's domain, when its own filter
+	// is out of line with its provider; zero otherwise.
+	StrictDomainGroup        string
+	StrictDomainDelivered    int
+	StrictDomainSpam         int
+	StrictDomainExpectedSpam float64
 }
 
 // WarmupUnreachable reports a mailbox the pool has stopped drawing as a recipient.
@@ -100,7 +119,7 @@ func (m AdvisorMailbox) WarmupUnreachable() bool {
 
 // SendingCold is true when campaigns can actually pick this mailbox right now.
 func (m AdvisorMailbox) SendingCold() bool {
-	return m.InActiveCampaign && m.Status == "active" && (m.SendLifecycle == "" || m.SendLifecycle == string(models.SendLifecycleActive))
+	return (m.AdvisorCap == nil || *m.AdvisorCap > 0) && m.InActiveCampaign && m.Status == "active" && (m.SendLifecycle == "" || m.SendLifecycle == string(models.SendLifecycleActive))
 }
 
 // AdvisorCampaign is one campaign's configuration plus its window performance.
@@ -242,6 +261,8 @@ type AdvisorSnapshot struct {
 
 // AdvisorRepository persists findings and loads the evaluation snapshot.
 type AdvisorRepository interface {
+	SenderHealth(ctx context.Context, orgID uuid.UUID, now time.Time) ([]AdvisorMailbox, error)
+	SetAdvisorLimit(ctx context.Context, change AdvisorLimit) (bool, error)
 	// LoadSnapshot reads one org's full advisor view in a handful of queries.
 	LoadSnapshot(ctx context.Context, orgID uuid.UUID, now time.Time) (*AdvisorSnapshot, error)
 
@@ -384,6 +405,8 @@ func (r *advisorRepository) UpsertFinding(ctx context.Context, f *models.Advisor
 			severity      = EXCLUDED.severity,
 			category      = EXCLUDED.category,
 			surface       = EXCLUDED.surface,
+			-- A finding about a domain links to one of its mailboxes, which can change.
+			entity_id     = EXCLUDED.entity_id,
 			entity_label  = EXCLUDED.entity_label,
 			parent_type   = EXCLUDED.parent_type,
 			parent_id     = EXCLUDED.parent_id,

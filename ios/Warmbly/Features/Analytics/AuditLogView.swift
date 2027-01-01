@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Store
 
@@ -19,40 +20,75 @@ final class AuditLogStore {
 
     var actionFilter: String?
     var entityFilter: String?
+    /// One local calendar day (`YYYY-MM-DD`), sent as its UTC `start_date`/`end_date` bounds.
+    var dayFilter: String?
+    /// One member (`actor_id`).
+    var actorFilter: AuditActorFilter?
+    /// Bumped per load; a slower answer for an older filter never replaces a newer one.
+    private var generation = 0
+    /// A realtime pulse that landed while a load ran; it merges once that load ends instead of restarting it.
+    private var topPending = false
+    private var refreshingTop = false
 
-    var hasFilters: Bool { actionFilter != nil || entityFilter != nil }
+    var hasFilters: Bool { actionFilter != nil || entityFilter != nil || dayFilter != nil || actorFilter != nil }
+
+    /// Every filter the feed is narrowed by; one change reloads once.
+    struct FilterKey: Equatable {
+        var action: String?
+        var entity: String?
+        var day: String?
+        var actorID: String?
+    }
+
+    var filterKey: FilterKey {
+        FilterKey(action: actionFilter, entity: entityFilter, day: dayFilter, actorID: actorFilter?.id)
+    }
 
     private func query(cursor: String?) -> [String: String?] {
-        [
+        // The day is the viewer's local day, sent as its UTC bounds; `date=` would be read as a UTC day.
+        let bounds = dayFilter.flatMap(AuditFmt.localDayBounds)
+        return [
             "limit": "50",
             "cursor": cursor,
             "action": actionFilter,
             "entity_type": entityFilter,
+            "start_date": bounds?.start,
+            "end_date": bounds?.end,
+            "actor_id": actorFilter?.id,
         ]
     }
 
     func load(_ api: APIClient) async {
-        if isLoading { return }
+        generation += 1
+        let request = generation
         isLoading = true
-        defer { isLoading = false }
+        defer { if request == generation { isLoading = false } }
         do {
             let page: AuditLogsPage = try await api.get("audit-logs", query: query(cursor: nil))
+            guard request == generation else { return }
             entries = page.data ?? []
             nextCursor = page.pagination?.nextCursor
             hasMore = page.pagination?.hasMore ?? false
             errorMessage = nil
         } catch {
+            guard request == generation else { return }
             errorMessage = error.localizedDescription
         }
         hasLoaded = true
+        if topPending {
+            topPending = false
+            await refreshTop(api)
+        }
     }
 
     func loadMore(_ api: APIClient) async {
         guard !isLoading, !isLoadingMore, hasMore, let cursor = nextCursor else { return }
         isLoadingMore = true
         defer { isLoadingMore = false }
+        let request = generation
         do {
             let page: AuditLogsPage = try await api.get("audit-logs", query: query(cursor: cursor))
+            guard request == generation else { return }
             let known = Set(entries.map(\.id))
             entries.append(contentsOf: (page.data ?? []).filter { !known.contains($0.id) })
             nextCursor = page.pagination?.nextCursor
@@ -64,12 +100,18 @@ final class AuditLogStore {
 
     /// Realtime pulse: prepend unseen entries without resetting pagination.
     func refreshTop(_ api: APIClient) async {
-        guard hasLoaded, !isLoading else {
-            await load(api)
+        // The first load is still running, or another merge is: it is folded into the one after.
+        guard hasLoaded, !isLoading, !refreshingTop else {
+            topPending = true
             return
         }
+        refreshingTop = true
+        defer { refreshingTop = false }
+        let request = generation
         do {
             let page: AuditLogsPage = try await api.get("audit-logs", query: query(cursor: nil))
+            // Read for a filter or load since replaced: it never lands in the newer feed.
+            guard request == generation else { return }
             let fresh = page.data ?? []
             if entries.isEmpty {
                 entries = fresh
@@ -94,11 +136,37 @@ final class AuditLogStore {
         } catch {
             // Silent; the visible feed is still valid.
         }
+        if topPending, request == generation, !isLoading {
+            topPending = false
+            refreshingTop = false
+            await refreshTop(api)
+        }
     }
 
     func clearFilters() {
         actionFilter = nil
         entityFilter = nil
+        dayFilter = nil
+        actorFilter = nil
+    }
+
+    /// Members seen in the loaded feed, for the member filter; the member list itself needs a team permission.
+    var knownActors: [AuditActorFilter] {
+        var seen = Set<String>()
+        var out: [AuditActorFilter] = []
+        if let actorFilter { seen.insert(actorFilter.id); out.append(actorFilter) }
+        for entry in entries {
+            guard let actor = entry.actor, let id = actor.id, !seen.contains(id) else { continue }
+            seen.insert(id)
+            out.append(AuditActorFilter(id: id, name: Self.actorName(actor)))
+        }
+        return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// A deleted or nameless actor still filters by id; it reads like the feed rows.
+    static func actorName(_ actor: AuditActor) -> String {
+        let name = actor.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "A former member" : name
     }
 
     // MARK: Day grouping
@@ -147,6 +215,21 @@ enum AuditFmt {
             return sameYear.string(from: day)
         }
         return otherYear.string(from: day)
+    }
+
+    /// A local `YYYY-MM-DD` as RFC 3339 UTC bounds (no `+` in the query); `end_date` is inclusive, so the end is the day's last millisecond.
+    static func localDayBounds(_ key: String) -> (start: String, end: String)? {
+        let parser = DateFormatter()
+        parser.calendar = Calendar(identifier: .gregorian)
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = .current
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let day = parser.date(from: key) else { return nil }
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: day)
+        guard let next = calendar.date(byAdding: .day, value: 1, to: start) else { return nil }
+        let style = Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: TimeZone(identifier: "UTC") ?? .gmt)
+        return (start.formatted(style), next.addingTimeInterval(-0.001).formatted(style))
     }
 
     /// "rotate_keys" -> "Rotate keys"
@@ -346,10 +429,7 @@ struct AuditLogView: View {
         .onChange(of: env.realtime.pulse(for: .audit)) {
             Task { await store.refreshTop(env.api) }
         }
-        .onChange(of: store.actionFilter) {
-            Task { await store.load(env.api) }
-        }
-        .onChange(of: store.entityFilter) {
+        .onChange(of: store.filterKey) {
             Task { await store.load(env.api) }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: store.fresh.count) { old, new in new > old }
@@ -640,7 +720,6 @@ struct AuditLogView: View {
                 actionTitle: "Show everything",
                 action: {
                     store.clearFilters()
-                    Task { await store.load(env.api) }
                 }
             )
         } else {
@@ -669,6 +748,21 @@ struct AuditLogView: View {
                     Text(AuditFmt.humanize(entity)).tag(String?.some(entity))
                 }
             }
+            Picker("Day", selection: $store.dayFilter) {
+                Text("Any day").tag(String?.none)
+                ForEach(Self.recentDays, id: \.key) { day in
+                    Text(day.title).tag(String?.some(day.key))
+                }
+            }
+            let actors = store.knownActors
+            if !actors.isEmpty {
+                Picker("Member", selection: $store.actorFilter) {
+                    Text("Everyone").tag(AuditActorFilter?.none)
+                    ForEach(actors, id: \.id) { actor in
+                        Text(actor.name).tag(AuditActorFilter?.some(actor))
+                    }
+                }
+            }
             if store.hasFilters {
                 Button("Clear filters", role: .destructive) {
                     store.clearFilters()
@@ -691,6 +785,17 @@ struct AuditLogView: View {
         .accessibilityLabel("Filter activity")
     }
 
+    /// The last week of local days, newest first; `query` sends each as its UTC bounds.
+    private static var recentDays: [AuditDayOption] {
+        let calendar = Calendar.current
+        let style = Date.ISO8601FormatStyle(timeZone: .current).year().month().day()
+        return (0 ..< 7).compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: .now) else { return nil }
+            let title = offset == 0 ? "Today" : offset == 1 ? "Yesterday" : day.formatted(.dateTime.weekday(.wide).month().day())
+            return AuditDayOption(key: day.formatted(style), title: title)
+        }
+    }
+
     /// Open string enums server-side; this is the subset the web filter offers.
     private static let filterActions = [
         "create", "update", "delete", "start", "stop", "pause", "resume",
@@ -699,10 +804,11 @@ struct AuditLogView: View {
     ]
 
     private static let filterEntities = [
-        "campaign", "contact", "email_account", "step", "template", "api_key",
-        "webhook", "integration", "organization_member", "invitation", "role",
-        "settings", "subscription", "automation", "unibox", "meeting",
-        "tag", "folder", "category", "crm_deal", "crm_task",
+        "campaign", "campaign_lead", "contact", "email_account", "step", "template", "email_image", "api_key",
+        "webhook", "integration", "warmup_routing_rule", "organization", "organization_member", "invitation", "role",
+        "settings", "subscription", "automation", "unibox", "meeting", "user",
+        "tag", "folder", "category", "crm_pipeline", "crm_stage", "crm_deal", "crm_task", "crm_note",
+        "oauth_application", "oauth_authorization",
     ]
 }
 
@@ -902,4 +1008,16 @@ struct AuditDetailRow: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
     }
+}
+
+/// A member picked as the audit feed's actor filter.
+struct AuditActorFilter: Hashable, Sendable {
+    let id: String
+    let name: String
+}
+
+/// One day the audit feed can be narrowed to.
+struct AuditDayOption: Hashable {
+    let key: String
+    let title: String
 }

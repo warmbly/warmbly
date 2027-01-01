@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// Campaigns tab root, matching the unibox browser: a compact search-pill
@@ -15,15 +16,31 @@ struct CampaignsRootView: View {
     @State private var openCampaign: Campaign?
     @State private var layout = SplitMetrics.stacked
     @State private var showCreate = false
-    @State private var pendingDelete: Campaign?
+    /// The delete the member was asked to confirm, with who and where it was asked.
+    @State private var pendingDelete: WorkspaceAsk<Campaign>?
+    /// The pause the member was asked to confirm from a row; starts open the launch review instead.
+    @State private var pendingToggle: WorkspaceAsk<CampaignRowToggle>?
+    /// The start being reviewed from a row, fixed to that campaign, member, workspace and sign-in.
+    @State private var launchRequest: CampaignLaunchRequest?
+    @State private var openingLaunch = false
     @State private var deleteError: String?
     @State private var rowsShown = false
     @FocusState private var searchFocused: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    /// The page's one Advisor read, shared by the summary line and the row flags.
+    @State private var advisor = AdvisorSurfaceFindings()
+    @State private var advisorRevision = 0
+    /// Whether the list is on screen, so the realtime fallback never reads for a hidden tab.
+    @State private var listOnScreen = false
 
     private static let sidebarWidth: CGFloat = 300
 
-    private var canManage: Bool { env.session.can(.manageCampaigns) }
-    private var canSend: Bool { env.session.can(.sendCampaigns) }
+    @State private var selection = CampaignSelection()
+    private var access: CampaignAccess { CampaignAccess(session: env.session) }
+    /// Creating and deleting are outside a restricted member's scope; starting and pausing are not.
+    private var canManage: Bool { access.create }
+    private var canSend: Bool { access.startStop }
+    private var canBulk: Bool { access.bulkStartStop || access.bulkDelete }
 
     private var pulseKey: Int {
         env.realtime.pulse(for: .campaigns) &+ env.realtime.pulse(for: .analytics)
@@ -54,11 +71,19 @@ struct CampaignsRootView: View {
                 .tabBarHidden(sidebarOpen)
                 .navigationDestination(for: Campaign.self) { campaign in
                     CampaignDetailView(campaign: campaign)
+                        .id(campaign.id)
                 }
         } drawer: { topInset, revealed in
             sidebar(topInset: topInset, revealed: revealed)
         } detail: { campaign in
+            // Its store is made once per view, so another campaign gets a fresh one rather than the last one's state.
             CampaignDetailView(campaign: campaign)
+                .id(campaign.id)
+        }
+        .sheet(item: $launchRequest) { request in
+            CampaignLaunchSheet(request: request) { attempt in
+                await store.start(env.api, scope: request.scope, attempt: attempt)
+            }
         }
         .fullScreenCover(isPresented: $showCreate) {
             CampaignCreateFlow(store: store) { campaign in
@@ -73,12 +98,31 @@ struct CampaignsRootView: View {
             ),
             titleVisibility: .visible,
             presenting: pendingDelete
-        ) { campaign in
-            Button("Delete \(campaign.name)", role: .destructive) {
-                Task { await deleteCampaign(campaign) }
+        ) { ask in
+            Button("Delete \(ask.value.name)", role: .destructive) {
+                pendingDelete = nil
+                confirmDelete(ask)
             }
+            Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Leads stay in your contacts. This can't be undone.")
+        }
+        .confirmationDialog(
+            pendingToggle.map { "\($0.value.action.title) \($0.value.campaign.name)?" } ?? "",
+            isPresented: Binding(
+                get: { pendingToggle != nil },
+                set: { if !$0 { pendingToggle = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingToggle
+        ) { ask in
+            Button(ask.value.action.title) {
+                pendingToggle = nil
+                confirmToggle(ask)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Sending stops until you start it again.")
         }
         .alert("Couldn't delete campaign", isPresented: Binding(
             get: { deleteError != nil },
@@ -102,14 +146,43 @@ struct CampaignsRootView: View {
                 try? await Task.sleep(for: .milliseconds(350))
             }
             guard !Task.isCancelled else { return }
-            await store.load(env.api)
+            selection.end()
+            await store.load(env.api, session: env.session)
         }
         .onChange(of: store.scope) {
-            Task { await store.load(env.api) }
+            selection.end()
+            Task { await store.load(env.api, session: env.session) }
         }
         .onChange(of: pulseKey) {
-            Task { await store.load(env.api) }
+            Task { await reloadKeepingSelection() }
         }
+        // Another member, workspace, role or grant: nothing read or chosen before carries over.
+        .onChange(of: env.session.shellIdentity) {
+            selection.end()
+            pendingDelete = nil
+            pendingToggle = nil
+            store.forget()
+            Task { await store.load(env.api, session: env.session) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .workspaceDidChange)) { _ in
+            Task { await reloadKeepingSelection() }
+        }
+        // A folder that was deleted or is no longer visible is not left selected; a rename relabels it.
+        .onChange(of: drawerFolders.map { "\($0.id)|\($0.name ?? "")" }) {
+            guard env.session.user != nil, case let .folder(id, label) = store.scope else { return }
+            if let folder = drawerFolders.first(where: { $0.id == id }) {
+                let name = folder.name ?? "Folder"
+                if name != label { store.scope = .folder(id: id, label: name) }
+            } else {
+                store.scope = .all
+            }
+        }
+        .advisorSurfaceFindings(advisor, surface: .campaigns, revision: advisorRevision)
+        // While the socket is down nothing tells the list it changed, so it is read again slowly (the web's 60 s).
+        .task(id: fallbackKey) { await realtimeFallback() }
+        .modifier(CampaignBulkModifier(selection: selection,
+                                       names: Dictionary(store.campaigns.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
+                                       reload: { await reloadKeepingSelection() }))
         .sensoryFeedback(.impact(weight: .light), trigger: sidebarOpen)
         .sensoryFeedback(.selection, trigger: store.scope)
     }
@@ -120,7 +193,21 @@ struct CampaignsRootView: View {
         VStack(spacing: 0) {
             searchBar
             scopeCaption
+            if access.view {
+                AdvisorSurfaceBar(store: advisor, surface: .campaigns, noun: "campaign", nounPlural: "campaigns") {
+                    advisorRevision += 1
+                }
+            }
             list
+        }
+        .onAppear { listOnScreen = true }
+        .onDisappear { listOnScreen = false }
+        .overlay(alignment: .bottom) {
+            if selection.active {
+                CampaignBulkBar(selection: selection, canStartStop: access.bulkStartStop, canDelete: access.bulkDelete)
+                    .padding(.bottom, 10)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         #if DEBUG
         // Scripted debug runs can open the drawer (WARMBLY_DEBUG_DRAWER=1).
@@ -180,6 +267,21 @@ struct CampaignsRootView: View {
         if store.isSearching, store.hasLoaded {
             SearchResultsLine(count: store.totalCount ?? store.campaigns.count)
         }
+        if store.hasLoaded, let error = store.errorMessage, !store.campaigns.isEmpty {
+            captionLine("Couldn't refresh: \(error) Pull down to try again.", symbol: "exclamationmark.triangle", tone: WTheme.warning)
+        }
+        if store.sortCoversLoadedOnly, !store.campaigns.isEmpty {
+            captionLine("\(store.sort.title) within the \(store.campaigns.count) loaded. Scroll to load more.", symbol: "arrow.up.arrow.down", tone: WTheme.inkTertiary)
+        }
+    }
+
+    private func captionLine(_ text: String, symbol: String, tone: Color) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.system(size: 12.5))
+            .foregroundStyle(tone)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
     }
 
     // MARK: List
@@ -190,7 +292,7 @@ struct CampaignsRootView: View {
             ScrollView { SkeletonRows(rows: 10) }
         } else if let error = store.errorMessage, store.campaigns.isEmpty {
             ErrorStateView(title: "Couldn't load campaigns", message: error) {
-                await store.load(env.api)
+                await store.load(env.api, session: env.session)
             }
         } else if store.campaigns.isEmpty {
             emptyState
@@ -200,7 +302,26 @@ struct CampaignsRootView: View {
                     row(campaign)
                         .reveal(rowsShown, min(index, 8))
                 }
-                if store.hasMore {
+                if store.hasMore, let error = store.moreError {
+                    Button {
+                        Task { await store.loadMore(env.api, session: env.session) }
+                    } label: {
+                        VStack(spacing: 4) {
+                            Label("Couldn't load more. Tap to retry.", systemImage: "arrow.clockwise")
+                                .font(.system(size: 14, weight: .medium))
+                            Text(error)
+                                .font(.system(size: 12))
+                                .foregroundStyle(WTheme.inkTertiary)
+                                .lineLimit(2)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(WTheme.accent)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(WTheme.canvas)
+                } else if store.hasMore {
                     HStack(spacing: 8) {
                         Spacer()
                         ProgressView().controlSize(.small)
@@ -213,7 +334,7 @@ struct CampaignsRootView: View {
                     .listRowSeparator(.hidden)
                     .listRowBackground(WTheme.canvas)
                     .onAppear {
-                        Task { await store.loadMore(env.api) }
+                        Task { await store.loadMore(env.api, session: env.session) }
                     }
                 } else {
                     endMarker
@@ -223,8 +344,14 @@ struct CampaignsRootView: View {
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.immediately)
             .onAppear { rowsShown = true }
-            .refreshable { await store.load(env.api) }
+            .refreshable { await pulled() }
         }
+    }
+
+    /// Pull to refresh: the list and the page's Advisor read, once each.
+    private func pulled() async {
+        advisorRevision += 1
+        await store.load(env.api, session: env.session)
     }
 
     /// End-of-list marker: the exact total for this scope/search.
@@ -259,12 +386,12 @@ struct CampaignsRootView: View {
             case .finished:
                 EmptyStateView(title: "Nothing finished yet", message: "Completed campaigns show up here.", symbol: "checkmark")
             case .folder:
-                EmptyStateView(title: "Folder is empty", message: "File campaigns into this folder on the web dashboard.", symbol: "folder")
+                EmptyStateView(title: "Folder is empty", message: "Choose this folder in a campaign’s settings.", symbol: "folder")
             case .all:
                 if canManage {
                     EmptyStateView(
                         title: "No campaigns yet",
-                        message: "Create a campaign here, then finish steps and senders on the web dashboard.",
+                        message: "Create a campaign, then add steps, senders and leads.",
                         symbol: "paperplane",
                         ctaTitle: "New campaign"
                     ) {
@@ -285,34 +412,49 @@ struct CampaignsRootView: View {
 
     private func row(_ campaign: Campaign) -> some View {
         Button {
-            open(campaign)
+            if selection.active { selection.toggle(campaign.id) } else { open(campaign) }
         } label: {
-            rowLabel(campaign)
+            HStack(spacing: 10) {
+                if selection.active {
+                    Image(systemName: selection.contains(campaign.id) ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 22))
+                        .foregroundStyle(selection.contains(campaign.id) ? WTheme.accent : WTheme.inkTertiary)
+                        .accessibilityHidden(true)
+                }
+                rowLabel(campaign)
+            }
         }
+        .accessibilityAddTraits(selection.contains(campaign.id) ? .isSelected : [])
         .buttonStyle(TapScaleStyle())
         .listRowBackground(isOpen(campaign) ? WTheme.accentSoft : WTheme.canvas)
         .listRowSeparatorTint(WTheme.hairline)
         .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
+        .onAppear { store.rowAppeared(campaign.id, api: env.api) }
+        .onDisappear { store.rowDisappeared(campaign.id) }
         .contextMenu {
+            if canBulk, !selection.active {
+                Button { selection.begin(with: campaign.id) } label: { Label("Select", systemImage: "checkmark.circle") }
+            }
             if canSend, let action = quickAction(campaign) {
                 Button {
-                    Task { await store.toggle(env.api, campaign: campaign, start: action.isStart) }
+                    askToggle(campaign, action)
                 } label: {
                     Label(action.title, systemImage: action.icon)
                 }
+                .disabled(store.busy.contains(campaign.id))
             }
             if canManage {
                 Button(role: .destructive) {
-                    pendingDelete = campaign
+                    askDelete(campaign)
                 } label: {
                     Label("Delete", systemImage: "trash")
                 }
             }
         }
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            if canSend, let action = quickAction(campaign) {
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            if canSend, let action = quickAction(campaign), !store.busy.contains(campaign.id) {
                 Button {
-                    Task { await store.toggle(env.api, campaign: campaign, start: action.isStart) }
+                    askToggle(campaign, action)
                 } label: {
                     Label(action.title, systemImage: action.icon)
                 }
@@ -320,9 +462,9 @@ struct CampaignsRootView: View {
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if canManage {
+            if canManage, !store.busy.contains(campaign.id) {
                 Button(role: .destructive) {
-                    pendingDelete = campaign
+                    askDelete(campaign)
                 } label: {
                     Label("Delete", systemImage: "trash")
                 }
@@ -361,6 +503,7 @@ struct CampaignsRootView: View {
                         .accessibilityLabel("A teammate is here")
                 }
                 Spacer(minLength: 6)
+                AdvisorRowFlag(store: advisor, surface: .campaigns, id: campaign.id)
                 statusCapsule(info)
             }
             // Late-arriving data swaps a line: the old one leaves at once so
@@ -377,18 +520,18 @@ struct CampaignsRootView: View {
             }
             Group {
                 if let stats, stats.sent > 0 {
-                    HStack(spacing: 6) {
-                        Text("\(Text(WFormat.compact(stats.sent)).foregroundStyle(WTheme.ink).fontWeight(.semibold)) sent")
-                        Text("·")
-                        Text("\(Text(rate(stats.opened, of: stats.sent)).foregroundStyle(WTheme.special).fontWeight(.semibold)) opened")
-                        Text("·")
-                        Text("\(Text(rate(stats.replied, of: stats.sent)).foregroundStyle(WTheme.positive).fontWeight(.semibold)) replied")
-                    }
-                    .transition(Self.swap)
+                    resultsLine(stats)
+                        .transition(Self.swap)
                 } else {
+                    // Only what was read is said; an unknown count is left out, never shown as zero.
                     HStack(spacing: 6) {
-                        Text(leads?.total ?? 0 > 0 ? "No sends yet" : "No leads yet")
-                        Text("·")
+                        if let leads, (leads.total ?? 0) == 0 {
+                            Text("No leads yet")
+                            Text("·")
+                        } else if let stats, stats.sent == 0 {
+                            Text("No sends yet")
+                            Text("·")
+                        }
                         Text("\(campaign.dailyLimit ?? 50) a day")
                     }
                     .transition(Self.swap)
@@ -419,9 +562,40 @@ struct CampaignsRootView: View {
         .background(info.tone.color.opacity(0.12), in: Capsule())
     }
 
-    private func rate(_ part: Int, of total: Int) -> String {
-        guard total > 0 else { return "0%" }
-        return "\(Int((Double(part) / Double(total) * 100).rounded()))%"
+    /// "120 sent · 31.0% opened · 4.2% replied"; an open rate with no tracked sends reads "opens not tracked".
+    private func resultsLine(_ stats: CampaignRowStats) -> some View {
+        let sent = Text(WFormat.compact(stats.sent)).foregroundStyle(WTheme.ink).fontWeight(.semibold)
+        let opened: Text = stats.openRate.map { rate in
+            let value = Text(CampaignInsightFormat.rate(rate)).foregroundStyle(WTheme.special).fontWeight(.semibold)
+            return stats.partiallyTracked ? Text("\(value) of tracked opened") : Text("\(value) opened")
+        } ?? Text("opens not tracked")
+        let replied: Text = stats.replyRate.map { rate in
+            Text("\(Text(CampaignInsightFormat.rate(rate)).foregroundStyle(WTheme.positive).fontWeight(.semibold)) replied")
+        } ?? Text("replies unknown")
+        return HStack(spacing: 6) {
+            Text("\(sent) sent")
+            Text("·")
+            opened
+            Text("·")
+            replied
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(resultsSpoken(stats))
+    }
+
+    private func resultsSpoken(_ stats: CampaignRowStats) -> String {
+        var parts = ["\(stats.sent.formatted()) sent"]
+        if let open = stats.openRate {
+            if stats.partiallyTracked, let tracked = stats.openTracked {
+                parts.append("\(CampaignInsightFormat.rate(open)) opened, of \(tracked.formatted()) tracked sends")
+            } else {
+                parts.append("\(CampaignInsightFormat.rate(open)) opened")
+            }
+        } else {
+            parts.append("opens not tracked")
+        }
+        parts.append(stats.replyRate.map { "\(CampaignInsightFormat.rate($0)) replied" } ?? "reply rate unknown")
+        return parts.joined(separator: ", ")
     }
 
     /// "72% done" with a bar in the status tone and the lead count behind it.
@@ -484,13 +658,119 @@ struct CampaignsRootView: View {
         }
     }
 
-    private func deleteCampaign(_ campaign: Campaign) async {
-        do {
-            try await store.delete(env.api, campaign: campaign)
-            path.removeAll { $0.id == campaign.id }
-            if openCampaign?.id == campaign.id { openCampaign = nil }
-        } catch {
-            deleteError = error.localizedDescription
+    // MARK: Row actions
+
+    /// Start opens the launch review for that one campaign; pause stays one quick confirmation.
+    private func askToggle(_ campaign: Campaign, _ action: CampaignToggleAction) {
+        guard canSend, !store.busy.contains(campaign.id) else { return }
+        if action.isStart {
+            guard launchRequest == nil, !openingLaunch else { return }
+            openingLaunch = true
+            Task {
+                defer { openingLaunch = false }
+                guard let request = await CampaignLaunchRequest.make(campaign, api: env.api, session: env.session) else {
+                    store.actionError = WorkspaceAsk<Void>.outdated
+                    return
+                }
+                launchRequest = request
+            }
+            return
+        }
+        pendingToggle = WorkspaceAsk(CampaignRowToggle(campaign: campaign, action: action),
+                                     message: "\(action.title) \(campaign.name)?", session: env.session)
+    }
+
+    private func askDelete(_ campaign: Campaign) {
+        guard canManage, !store.busy.contains(campaign.id) else { return }
+        pendingDelete = WorkspaceAsk(campaign, message: "Delete \(campaign.name)?", session: env.session)
+    }
+
+    /// Runs the pause that was confirmed, for that campaign and only where it was asked; a start never runs from here.
+    private func confirmToggle(_ ask: WorkspaceAsk<CampaignRowToggle>) {
+        guard !ask.value.action.isStart else { return }
+        guard ask.current(env.session), canSend else {
+            store.actionError = WorkspaceAsk<Void>.outdated
+            return
+        }
+        let owner = env.session.workspaceOwner
+        Task { await store.pause(env.api, campaign: ask.value.campaign, owner: owner) }
+    }
+
+    private func confirmDelete(_ ask: WorkspaceAsk<Campaign>) {
+        guard ask.current(env.session), canManage else {
+            deleteError = WorkspaceAsk<Void>.outdated
+            return
+        }
+        let campaign = ask.value
+        let owner = env.session.workspaceOwner
+        Task {
+            do {
+                try await store.delete(env.api, campaign: campaign, owner: owner)
+                closeDeleted(campaign.id)
+            } catch CampaignActionError.notFound(let message) {
+                closeDeleted(campaign.id)
+                deleteError = message
+            } catch is CancellationError {
+            } catch RequestScopeError.signedOut {
+            } catch {
+                // The answer did not come back: it may or may not have been deleted, so the list is read again.
+                deleteError = error.localizedDescription
+                await store.load(env.api, session: env.session)
+            }
         }
     }
+
+    private func closeDeleted(_ id: String) {
+        path.removeAll { $0.id == id }
+        if openCampaign?.id == id { openCampaign = nil }
+        selection.drop([id])
+    }
+
+    // MARK: Realtime fallback
+
+    private struct FallbackKey: Equatable {
+        let wanted: Bool
+        let shell: String
+    }
+
+    /// Wanted only for a foreground, visible list the member may read, while the socket isn't connected.
+    private var fallbackKey: FallbackKey {
+        FallbackKey(wanted: env.realtime.connectionState != .connected && scenePhase == .active && listOnScreen
+                        && access.view && env.session.workspaceOwner != nil,
+                    shell: env.session.shellIdentity)
+    }
+
+    private func realtimeFallback() async {
+        guard fallbackKey.wanted else { return }
+        let started = fallbackKey
+        var failures = 0
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled, fallbackKey == started else { return }
+            // A read already running, or a sheet or confirmation open over the list, covers or skips this tick.
+            guard store.hasLoaded, !store.isLoading, !store.isLoadingMore, !showCreate, launchRequest == nil,
+                  pendingDelete == nil, pendingToggle == nil else { continue }
+            await reloadKeepingSelection()
+            guard !Task.isCancelled else { return }
+            if store.errorMessage == nil {
+                failures = 0
+            } else {
+                failures += 1
+                // Stops after repeated failures; the next reconnect, return to the app or tab starts it again.
+                if failures >= 3 { return }
+            }
+        }
+    }
+
+    /// A refresh on the same list keeps the selection, minus campaigns that left it.
+    private func reloadKeepingSelection() async {
+        await store.load(env.api, session: env.session)
+        if selection.active { selection.keep(Set(store.campaigns.map(\.id))) }
+    }
+}
+
+/// A pause chosen on a list row, kept exactly as it was confirmed.
+struct CampaignRowToggle {
+    let campaign: Campaign
+    let action: CampaignToggleAction
 }

@@ -66,6 +66,9 @@ func stagedCap(p *campaignPass, acct models.Email) (stages [5]int, limitedBy str
 	c := p.campaign
 	stages[0] = acct.CampaignLimit
 	limitedBy = capByMailbox
+	if cap := p.lifecycles[acct.ID].AdvisorCap; cap != nil && *cap > 0 && *cap < stages[0] {
+		stages[0], limitedBy = *cap, "advisor_cold_limit"
+	}
 	cur := stages[0]
 	clamp := func(i int, v int, why string) {
 		if v < cur {
@@ -134,6 +137,7 @@ func (s *schedulerService) planMailbox(ctx context.Context, pass *campaignPass, 
 		r = next
 		return delta
 	}
+	d.byHealthPace = step(stages[0])
 	d.byCampaignLimit = step(stages[1])
 	d.byRamp = step(stages[2])
 	d.byGraduation = step(stages[3])
@@ -189,7 +193,7 @@ func (s *schedulerService) planMailbox(ctx context.Context, pass *campaignPass, 
 	if d.health.known {
 		if m := adjustmentFor(d.health.state).volumeMultiplier; m < 1 {
 			next = int(float64(r) * m)
-			d.byHealthPace = r - next
+			d.byHealthPace += r - next
 			r = next
 		}
 	}
@@ -435,6 +439,17 @@ func (s *schedulerService) PlanCampaignDay(ctx context.Context, campaignID uuid.
 	if err != nil {
 		return nil, err
 	}
+	return s.planDay(ctx, campaign, orgDailyLimit)
+}
+
+// PlanLaunchDay runs the planner as if the draft or paused campaign were active.
+func (s *schedulerService) PlanLaunchDay(ctx context.Context, campaign models.Campaign, orgDailyLimit int) (*models.CampaignSendPlan, error) {
+	campaign.Status = "active"
+	return s.planDay(ctx, &campaign, orgDailyLimit)
+}
+
+func (s *schedulerService) rawPlanDay(ctx context.Context, campaign *models.Campaign, orgDailyLimit int) (*models.CampaignSendPlan, error) {
+	campaignID := campaign.ID
 	now := time.Now()
 	projectRampLevel(campaign, now, s.rampUsage(ctx, campaign))
 	tz := loadLocation(campaign.ClockTimezone())
@@ -459,13 +474,25 @@ func (s *schedulerService) PlanCampaignDay(ctx context.Context, campaignID uuid.
 	if err := s.prefillPool(ctx, pass, accounts); err != nil {
 		return nil, err
 	}
-	sentBySender, err := s.taskRepo.CountCampaignSendsTodayBySender(ctx, campaignID)
-	if err != nil {
-		return nil, err
-	}
 	ids := make([]uuid.UUID, 0, len(accounts))
 	for _, a := range accounts {
 		ids = append(ids, a.ID)
+	}
+	sentBySender := make(map[uuid.UUID]int)
+	if source, ok := s.campaignRepo.(senderPlans); ok && campaign.OrganizationID != nil {
+		usage, err := source.SenderUsage(ctx, *campaign.OrganizationID, ids)
+		if err != nil {
+			return nil, err
+		}
+		for id, u := range usage {
+			sentBySender[id] = u.ByCampaign[campaignID]
+			pass.sentToday[id] = u.Booked
+		}
+	} else {
+		sentBySender, err = s.taskRepo.CountCampaignSendsTodayBySender(ctx, campaignID)
+		if err != nil {
+			return nil, err
+		}
 	}
 	lastSends, err := s.taskRepo.GetLastEmailTimes(ctx, ids)
 	if err != nil {
@@ -624,7 +651,7 @@ func (s *schedulerService) PlanCampaignDay(ctx context.Context, campaignID uuid.
 		DueNow: supply.DueNow, DueLaterToday: supply.DueLaterToday,
 		NewLeadsDueToday: supply.DueNowNewLeads + supply.DueLaterTodayNewLeads,
 		WaitingOnStep:    supply.WaitingOnStep, WaitingOnCondition: supply.WaitingOnCondition, Held: supply.Held,
-		WaitingOnSender:      supply.WaitingOnSender,
+		WaitingOnSender: supply.WaitingOnSender, WaitingOnProviderLimit: supply.WaitingOnProviderLimit,
 		NewLeadsStartedToday: newLeadsToday, MaxNewLeadsPerDay: campaign.MaxNewLeadsPerDay, NextDueAt: supply.NextDueAt,
 	}
 	followUps := supply.DueNow + supply.DueLaterToday - plan.Leads.NewLeadsDueToday
@@ -642,6 +669,16 @@ func (s *schedulerService) PlanCampaignDay(ctx context.Context, campaignID uuid.
 	}
 
 	plan.ExpectedRemaining = remaining
+	if assigned := planSenderDemand(campaign, plan, supply, lastSends, accounts); assigned < remaining {
+		// Eligible leads can still outnumber their matching mailboxes' slots.
+		if n := len(plan.Limits); n > 0 && plan.Limits[n-1].Kind == models.SendLimitLeads {
+			plan.Limits[n-1].Emails += remaining - assigned
+		} else {
+			campaignLimit(models.SendLimitLeads, remaining-assigned)
+		}
+		remaining = assigned
+		plan.ExpectedRemaining = assigned
+	}
 	plan.Projected = plan.SentToday + remaining
 	if remaining == 0 && bottleneck == "" && plan.SentToday > 0 {
 		bottleneck = models.SendBottleneckBudgetSpent

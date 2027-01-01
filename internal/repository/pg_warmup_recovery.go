@@ -77,12 +77,13 @@ func (r *warmupRecoveryRepository) IsKnown(ctx context.Context, accountID uuid.U
 		return false, nil
 	}
 	var known bool
+	// As an array the hashes stay in the primary key's lookup, however long the reply chain is.
 	err := r.db.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM email_accounts ea
 		JOIN warmup_recovery_identifiers wi ON wi.organization_id = ea.organization_id
 		  AND wi.mailbox_hash = sha256(convert_to(lower(btrim(ea.email)), 'UTF8'))
 		WHERE ea.id = $1 AND wi.expires_at > NOW()
-		  AND wi.identifier_hash IN (SELECT sha256(convert_to(identifier, 'UTF8')) FROM unnest($2::text[]) identifier)
+		  AND wi.identifier_hash = ANY(ARRAY(SELECT sha256(convert_to(identifier, 'UTF8')) FROM unnest($2::text[]) identifier))
 	)`, accountID, identifiers).Scan(&known)
 	return known, err
 }

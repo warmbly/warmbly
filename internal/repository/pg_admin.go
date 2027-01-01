@@ -1400,7 +1400,7 @@ func (r *adminRepository) SearchCampaigns(ctx context.Context, search *models.Ad
 		whereClause += " AND EXISTS (SELECT 1 FROM campaign_leads cl WHERE cl.campaign_id = c.id)"
 	}
 	if search.HasBounces {
-		whereClause += " AND EXISTS (SELECT 1 FROM campaign_contact_progress ccp WHERE ccp.campaign_id = c.id AND ccp.bounced_at IS NOT NULL)"
+		whereClause += " AND EXISTS (SELECT 1 FROM campaign_contact_progress ccp WHERE ccp.campaign_id = c.id AND " + progressBounced + ")"
 	}
 
 	addInt := func(frag string, v *int) {
@@ -1481,7 +1481,7 @@ func (r *adminRepository) SearchCampaigns(ctx context.Context, search *models.Ad
 			(SELECT COUNT(*) FROM campaign_contact_progress ccp WHERE ccp.campaign_id = c.id AND ccp.opened_at IS NOT NULL),
 			(SELECT COUNT(*) FROM campaign_contact_progress ccp WHERE ccp.campaign_id = c.id AND ccp.clicked_at IS NOT NULL),
 			(SELECT COUNT(*) FROM campaign_contact_progress ccp WHERE ccp.campaign_id = c.id AND ccp.replied_at IS NOT NULL),
-			(SELECT COUNT(*) FROM campaign_contact_progress ccp WHERE ccp.campaign_id = c.id AND ccp.bounced_at IS NOT NULL)
+			(SELECT COUNT(*) FROM campaign_contact_progress ccp WHERE ccp.campaign_id = c.id AND ` + progressBounced + `)
 		FROM campaigns c
 		JOIN users u ON u.id = c.user_id
 		LEFT JOIN organizations o ON o.id = c.organization_id
@@ -1598,12 +1598,18 @@ func (r *adminRepository) StopCampaign(ctx context.Context, campaignID uuid.UUID
 func (r *adminRepository) CreateAuditLog(ctx context.Context, log *models.AdminAuditLog) error {
 	detailsJSON, _ := json.Marshal(log.Details)
 
+	// A zero admin is the instance acting on its own; admin_user_id references users, so it is stored as NULL.
+	var adminID *uuid.UUID
+	if log.AdminUserID != uuid.Nil {
+		adminID = &log.AdminUserID
+	}
+
 	query := `
 		INSERT INTO admin_audit_logs (id, admin_user_id, action, target_type, target_id, details, ip_address, user_agent, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 	`
 	_, err := r.db.Exec(ctx, query,
-		log.ID, log.AdminUserID, log.Action, log.TargetType, log.TargetID,
+		log.ID, adminID, log.Action, log.TargetType, log.TargetID,
 		detailsJSON, log.IPAddress, log.UserAgent, log.CreatedAt,
 	)
 	return err

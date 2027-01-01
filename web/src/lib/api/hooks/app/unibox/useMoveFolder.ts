@@ -21,8 +21,11 @@ export default function useMoveFolder() {
             moveFolder({ ids, threadIds, folder }),
         // The rows go now; the refetch below confirms it.
         onMutate: async ({ threadIds, folder }) => {
-            if (threadIds?.length) await removeThreadsFromLists(queryClient, threadIds, folder);
+            if (!threadIds?.length) return;
+            return { filing: await removeThreadsFromLists(queryClient, threadIds, folder) };
         },
+        onSuccess: (_data, _input, context) => context?.filing.settle(),
+        onError: (_err, _input, context) => context?.filing.abort(),
         // A move changes which scopes the thread belongs to and every folder's
         // counts, so the whole unibox tree is re-read rather than patched. On
         // error that same re-read is what puts the row back.

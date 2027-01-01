@@ -183,6 +183,7 @@ function Senders({ campaignId, channel }: { campaignId: string; channel: SocialC
     const put = usePutCampaignSocialAccounts(campaignId);
     const canEdit = usePermission("MANAGE_CAMPAIGNS");
     if (accounts.isPending || senders.isPending) return null;
+    if (accounts.isError || senders.isError) return <p role="status" className="text-[11.5px] text-rose-700">{socialErrorMessage(accounts.error ?? senders.error)}</p>;
     const onChannel = (accounts.data?.data ?? []).filter((a) => a.channel === channel && a.status !== "removed");
     const ids = senders.data ?? [];
     if (onChannel.some((a) => ids.includes(a.id))) return null;
@@ -190,7 +191,7 @@ function Senders({ campaignId, channel }: { campaignId: string; channel: SocialC
     if (onChannel.length === 0) {
         return <SocialSetupCard channel={channel} description={`This step needs a ${name} account in the campaign to run from.`} />;
     }
-    const first = onChannel[0];
+    const first = onChannel.find((a) => a.status === "active") ?? onChannel[0];
     return (
         <SocialSetupCard
             channel={channel}
@@ -203,7 +204,7 @@ function Senders({ campaignId, channel }: { campaignId: string; channel: SocialC
                         disabled={put.isPending}
                         onClick={() =>
                             put.mutate([...ids, first.id], {
-                                onSuccess: () => toast.success(`${first.display_name || name} now runs this campaign's ${name} steps.`),
+                                onSuccess: () => toast.success(`Added ${first.display_name || name} to this campaign.`),
                                 onError: (e) => toast.error(socialErrorMessage(e)),
                             })
                         }

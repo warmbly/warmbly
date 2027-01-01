@@ -79,7 +79,7 @@ func (w *WMail) graphRecoveryBaseline(ctx context.Context, folder, link string) 
 	}
 	recovery.PendingLink = link
 	w.setGraphRecovery(folder, recovery)
-	return w.tracker.emit(w.tracker.state)
+	return w.tracker.relay(time.Now())
 }
 
 func (w *WMail) graphRecoveryStart(ctx context.Context, folder string) error {
@@ -97,7 +97,7 @@ func (w *WMail) graphRecoveryStart(ctx context.Context, folder string) error {
 	recovery.Baseline = ""
 	w.setGraphRecovery(folder, recovery)
 	w.tracker.clearFolder("graph:reconcile:" + folder)
-	return w.tracker.emit(w.tracker.state)
+	return w.tracker.relay(time.Now())
 }
 
 func (w *WMail) graphRecoveryCheckpoint(ctx context.Context, folder, link string) error {
@@ -107,7 +107,7 @@ func (w *WMail) graphRecoveryCheckpoint(ctx context.Context, folder, link string
 	}
 	recovery.Baseline = link
 	w.setGraphRecovery(folder, recovery)
-	return w.tracker.emit(w.tracker.state)
+	return w.tracker.relay(time.Now())
 }
 
 func (w *WMail) graphMessageMap(ctx context.Context, providerID string) (*repository.EmailMessageData, error) {

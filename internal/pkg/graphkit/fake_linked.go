@@ -209,6 +209,10 @@ func (f *Fake) CreateMailboxLinkSession(_ context.Context, externalID, returnURL
 	})
 }
 
+func (f *Fake) PrepareMailboxLinkSession(context.Context, string, string, string) (*LinkSession, error) {
+	return nil, fakeErr(http.StatusBadRequest, CodeInvalidRequest, "Linking a specific workspace requires a live GraphKit connection.")
+}
+
 func (f *Fake) GetMailboxLinkSession(_ context.Context, externalID, id string) (*LinkSession, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -195,11 +195,15 @@ func (r *premiumPoolRepository) Apply(ctx context.Context, admit, release []uuid
 		}
 	}
 	if len(admit) > 0 {
-		if _, err := tx.Exec(ctx, `UPDATE email_accounts SET warmup_top_admitted_at = NOW()
-			WHERE id = ANY($1::uuid[]) AND warmup_top_admitted_at IS NULL AND warmup_pool_type = 'premium'`, admit); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE warmup_pool_participants SET pool_id = $2 WHERE email_account_id = ANY($1::uuid[]) AND pool_id = $3`,
+		// Respect a Never preference saved after candidate selection.
+		if _, err := tx.Exec(ctx, `WITH admitted AS (
+			UPDATE email_accounts SET warmup_top_admitted_at = NOW()
+			 WHERE id = ANY($1::uuid[]) AND warmup_top_admitted_at IS NULL
+			   AND warmup_pool_type = 'premium' AND warmup_top_preference <> 'never'
+			 RETURNING id
+		)
+		UPDATE warmup_pool_participants SET pool_id = $2
+		 WHERE email_account_id IN (SELECT id FROM admitted) AND pool_id = $3`,
 			admit, models.WarmupPoolTopID, models.WarmupPoolPremiumID); err != nil {
 			return err
 		}
@@ -250,8 +254,8 @@ func (r *premiumPoolRepository) TierStats(ctx context.Context, since time.Time) 
 		members AS (SELECT t, COUNT(*) AS n FROM tier GROUP BY 1),
 		placed AS (
 			SELECT st.t,
-			       COUNT(*) FILTER (WHERE `+recipientGroupSQL("rec")+` <> 'other') AS major,
-			       COUNT(*) FILTER (WHERE `+recipientGroupSQL("rec")+` <> 'other'
+			       COUNT(*) FILTER (WHERE `+judgedRecipientSQL("rec")+`) AS major,
+			       COUNT(*) FILTER (WHERE `+judgedRecipientSQL("rec")+`
 			                          AND (wr.first_landing = 'spam' OR wr.landed_spam OR sr.id IS NOT NULL)) AS major_spam
 			  FROM warmup_received wr
 			  JOIN email_accounts rec ON rec.id = wr.email_account_id

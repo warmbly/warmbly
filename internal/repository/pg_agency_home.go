@@ -63,12 +63,12 @@ func (r *agencyHomeRepository) ClientMemberships(ctx context.Context, agencyID, 
 }
 
 // agencyCampaignStatsSQL counts sends and outcomes per workspace; a positive reply belongs to the day it arrived.
-const agencyCampaignStatsSQL = `
+var agencyCampaignStatsSQL = `
 	WITH sends AS (
 		SELECT c.organization_id,
 		       COUNT(*) FILTER (WHERE ccp.sent_at >= CURRENT_DATE) AS sent_today,
 		       COUNT(*) FILTER (WHERE ccp.sent_at >= $2) AS sent_7d,
-		       COUNT(*) FILTER (WHERE ccp.sent_at >= $2 AND ccp.bounced_at IS NOT NULL) AS bounced_7d,
+		       COUNT(*) FILTER (WHERE ccp.sent_at >= $2 AND ` + progressPauseBounced + `) AS bounced_7d,
 		       COUNT(*) FILTER (WHERE ccp.replied_at >= $2 AND ccp.reply_class = 'positive') AS positive_7d
 		FROM campaigns c
 		JOIN campaign_contact_progress ccp ON ccp.campaign_id = c.id
@@ -159,7 +159,7 @@ func (r *agencyHomeRepository) MailboxStats(ctx context.Context, orgIDs []uuid.U
 // agencyMailboxesSQL lists mailboxes with the standing agencyMailboxStatsSQL counts, so the list and the totals agree.
 var agencyMailboxesSQL = `
 	SELECT ea.id, ea.organization_id, o.name, ea.email, COALESCE(ea.name, ''), ea.provider::text, ea.status::text,
-	       m.erroring, ea.warmup IS NOT NULL, m.held, COALESCE(vc.vendor, ''), COALESCE(ea.campaign_limit, 0), ea.created_at
+	       m.erroring, ea.warmup IS NOT NULL, m.held, COALESCE(mailbox_vendor_name(vc.vendor), ''), COALESCE(ea.campaign_limit, 0), ea.created_at
 	FROM email_accounts ea
 	JOIN organizations o ON o.id = ea.organization_id
 	LEFT JOIN mailbox_vendor_connections vc ON vc.id = ea.vendor_connection_id

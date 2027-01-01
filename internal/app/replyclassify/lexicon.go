@@ -227,6 +227,17 @@ func matchesOptOut(lowerText string) bool {
 	return gdprObjection.MatchString(lowerText)
 }
 
+// Explicit threats can require personal review even when the workspace has no tagger.
+var legalThreat = regexp.MustCompile(`\b(?:(?:will|going to|intend to|prepared to|'ll) (?:be )?su(?:e|ing)|su(?:e|ing) (?:you|your|the company)|` +
+	`(?:take|taking|pursue|pursuing|initiate|initiating|face) legal action|(?:file|filing|bring|bringing) (?:a )?lawsuit|cease and desist|` +
+	`(?:report|reporting|refer|referring) (?:this|you|your company) to (?:the )?(?:ico|ftc|cnil|regulator|authorities)|` +
+	`(?:porter|deposer) plainte|(?:vais|allons) (?:vous )?poursuivre|(?:saisir|contacter) la cnil|mise en demeure|poursuites judiciaires)\b`)
+
+// IsLegalThreat checks the current reply without classifying the sender as an opt-out.
+func IsLegalThreat(subject, body string) bool {
+	return legalThreat.MatchString(foldOptOut(subject + ". " + StripQuoted(body, optOutLanguages...)))
+}
+
 // MentionsOptOut reports opt-out wording anywhere in a message, quoted history
 // included. It is not a decision: it finds the message an earlier reading of
 // the whole body acted on.

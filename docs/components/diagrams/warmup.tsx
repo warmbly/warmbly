@@ -107,7 +107,7 @@ export function PoolTiers() {
   return (
     <Frame caption="The pools are separate. A mailbox short of partners in its own pool borrows proven mailboxes from the pool below, and they write back.">
       <div className="grid items-stretch gap-3 md:grid-cols-[1fr_auto_1fr_auto_1fr]">
-        <Tier name="Premium pool" t="good" items={['A paid add-on, filled per workspace slots', 'Google and Microsoft mailboxes, 30+ days in a pool', '90% inbox rate at Google, Microsoft and Yahoo']} />
+        <Tier name="Premium pool" t="good" items={['250 slots or unlimited qualifying mailboxes', 'Google and Microsoft mailboxes, 30+ days in a pool', '90% inbox rate at Google, Microsoft and Yahoo']} />
         <Crossing below="Regular" />
         <Tier name="Regular pool" t="info" items={['Every paid plan', 'Paid mailboxes without a Premium pool slot', 'Never mixed silently with free']} />
         <Crossing below="free" />

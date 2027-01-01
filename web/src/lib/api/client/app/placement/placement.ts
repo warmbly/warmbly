@@ -19,10 +19,10 @@ import type {
 } from "@/lib/api/models/app/placement/Placement";
 import Request from "../../Request";
 
-export async function getPlacementOverview(): Promise<PlacementOverview> {
+export async function getPlacementOverview(senderId?: string): Promise<PlacementOverview> {
     const res = await Request<{ data: PlacementOverview }>({
         method: "GET",
-        url: "/placement/overview",
+        url: senderId ? `/placement/overview?sender_account_id=${encodeURIComponent(senderId)}` : "/placement/overview",
         authorization: true,
     });
     return res.data;
@@ -173,6 +173,7 @@ export async function getPlacementBatch(id: string): Promise<PlacementBatchDetai
 export async function listPlacementBatchSenders(
     id: string,
     opts: { cursor: string | null; limit: number; sort?: PlacementBatchSenderSort; status?: PlacementBatchSenderStatus | ""; q?: string },
+    signal?: AbortSignal,
 ): Promise<PlacementBatchSenderList> {
     const params = new URLSearchParams();
     params.set("limit", String(opts.limit));
@@ -184,6 +185,7 @@ export async function listPlacementBatchSenders(
         method: "GET",
         url: `/placement/batches/${id}/senders?${params.toString()}`,
         authorization: true,
+        signal,
     });
 }
 

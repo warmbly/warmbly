@@ -83,14 +83,19 @@ func appWebsite(raw string) (string, error) {
 
 // Service is the OAuth authorization server.
 type Service struct {
-	repo        repository.OAuthRepository
-	admin       repository.OAuthAdminRepository
-	webhookSync AppWebhookSyncer
-	listings    ListingGuard
+	graphKitRevoked func(context.Context, uuid.UUID)
+	repo            repository.OAuthRepository
+	admin           repository.OAuthAdminRepository
+	webhookSync     AppWebhookSyncer
+	listings        ListingGuard
 	// cache backs the per-IP rate limit on the open Dynamic Client Registration
 	// endpoint. Optional: nil disables the limit (fails open).
 	cache *cache.Cache
 	audit GrantAuditor
+}
+
+func (s *Service) WireGraphKitRevocation(fn func(context.Context, uuid.UUID)) {
+	s.graphKitRevoked = fn
 }
 
 // GrantAuditor records a revocation no member asked for in the workspace's activity log. Satisfied by audit.AuditService.
@@ -454,6 +459,9 @@ func (s *Service) RevokeAuthorization(ctx context.Context, orgID, userID, appID 
 	}
 	// The org may have lost its last grant for this app — reconcile its endpoint.
 	s.ReconcileAppEndpoints(ctx, appID)
+	if appID == models.GraphKitWorkspaceApplicationID && s.graphKitRevoked != nil {
+		s.graphKitRevoked(ctx, orgID)
+	}
 	return nil
 }
 

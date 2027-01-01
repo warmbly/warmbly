@@ -134,6 +134,22 @@ func (h *Handler) ListMailboxVendorMailboxes(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if q := c.Request.URL.Query(); q.Has("limit") || q.Has("offset") || q.Has("status") {
+		offset, offsetErr := strconv.Atoi(c.DefaultQuery("offset", "0"))
+		limit, limitErr := strconv.Atoi(c.DefaultQuery("limit", "50"))
+		status := c.Query("status")
+		if offsetErr != nil || limitErr != nil || offset < 0 || limit < 1 || limit > 500 || (status != "" && status != "active") {
+			errx.Handle(c, errx.New(errx.BadRequest, "Use a nonnegative offset, a limit from 1 to 500 and optionally status=active."))
+			return
+		}
+		page, xerr := h.VendorConnService.MailboxPage(c.Request.Context(), orgID, id, offset, limit, status == "active")
+		if xerr != nil {
+			errx.Handle(c, xerr)
+			return
+		}
+		c.JSON(http.StatusOK, page)
+		return
+	}
 	boxes, xerr := h.VendorConnService.Mailboxes(c.Request.Context(), orgID, id)
 	if xerr != nil {
 		errx.Handle(c, xerr)
@@ -184,6 +200,7 @@ func (h *Handler) ImportMailboxVendorMailboxes(c *gin.Context) {
 		errx.Handle(c, errVendorImportCredential)
 		return
 	}
+	req.CanWriteEmails = canWriteMailboxSettings(c)
 	imp, xerr := h.VendorConnService.Import(c.Request.Context(), orgID, userID, id, req)
 	if xerr != nil {
 		errx.Handle(c, xerr)
