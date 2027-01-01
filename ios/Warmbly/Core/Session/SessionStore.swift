@@ -623,6 +623,9 @@ final class SessionStore {
         await resolveOrganization()
     }
 
+    /// The answers every server release accepts.
+    private static let originalReferralSources: Set<String> = ["google", "x", "reddit", "facebook", "other"]
+
     /// Submits the onboarding questionnaire, then continues into the app.
     func completeOnboarding(firstName: String, lastName: String, referralSource: String, role: String?, teamSize: String?) async throws {
         var body: [String: String] = [
@@ -632,7 +635,14 @@ final class SessionStore {
         ]
         if let role { body["role"] = role }
         if let teamSize { body["team_size"] = teamSize }
-        let _: EmptyBody = try await api.patch("auth/me/onboarding", body: body)
+        do {
+            let _: EmptyBody = try await api.patch("auth/me/onboarding", body: body)
+        } catch let APIError.server(status, payload)
+            where status == 400 && payload?.code != "invalid_name" && !Self.originalReferralSources.contains(referralSource) {
+            // A server from before the newer answers refuses them; that must not keep anyone out.
+            body["referral_source"] = "other"
+            let _: EmptyBody = try await api.patch("auth/me/onboarding", body: body)
+        }
         await refreshUser()
         await resolveOrganization()
     }

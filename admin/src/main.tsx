@@ -26,6 +26,7 @@ import { RouteError } from "@/components/layout/RouteError";
 
 import LoginPage from "@/app/auth/LoginPage";
 import DeviceApprovalPage from "@/app/auth/DeviceApprovalPage";
+import AcquisitionPage from "@/app/dashboard/acquisition/AcquisitionPage";
 import OverviewPage from "@/app/dashboard/OverviewPage";
 import WorkersPage from "@/app/dashboard/WorkersPage";
 import WorkerDetailPage from "@/app/dashboard/WorkerDetailPage";
@@ -181,6 +182,7 @@ const router = createBrowserRouter([
                             { path: "partners/:id", element: gated(AdminPerm.ViewOrganizations, <PartnerDetailPage />) },
                             { path: "developer-apps", element: gated(AdminPerm.ViewOrganizations, <DeveloperAppsPage />) },
                             { path: "app-listings", element: <Navigate to="/developer-apps?tab=directory" replace /> },
+                            { path: "acquisition", element: gated(AdminPerm.ViewAnalytics, <AcquisitionPage />) },
                             { path: "discounts", element: gated(AdminPerm.ViewOrganizations, <DiscountsPage />) },
                             { path: "outreach", element: gated(AdminPerm.ViewOrganizations, <OutreachPage />) },
                             { path: "admins", element: gated(AdminPerm.GrantAdminAccess, <AdminsPage />) },

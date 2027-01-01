@@ -280,6 +280,13 @@ and imported. It needs the same fixture (it marks the product tour as seen), the
 are not needed for this flow. Then: `QA_PORTAL_URL=http://localhost:8095 pnpm proof client-connect-vendor`. Stop the
 portal process afterwards along with the stack.
 
+## Admin acquisition proof
+
+`flows/admin-acquisition.flow.ts` records the admin Overview and the Acquisition page. Serve `admin/` against the
+stack's API as described under [fleet admin](#fleet-admin-proof-fixtures), with an account holding `view_analytics`
+and `view_organizations`, set `QA_WEB_URL` to that localhost origin and run
+`QA_ADMIN_ACQUISITION=1 pnpm proof admin-acquisition`. Every signup and customer shown must be synthetic.
+
 ## Member access proof fixtures
 
 `flows/member-access.flow.ts` is opt-in: apply `fixtures/member-access.sql` to

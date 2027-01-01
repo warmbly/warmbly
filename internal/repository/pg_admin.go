@@ -70,7 +70,7 @@ type AdminRepository interface {
 	GetDailyEmailStats(ctx context.Context, startDate, endDate time.Time) ([]models.DailyEmailStats, error)
 	GetHourlyEmailStats(ctx context.Context, date time.Time) ([]models.HourlyEmailStats, error)
 	GetUserGrowthStats(ctx context.Context, startDate, endDate time.Time) ([]models.UserGrowthStats, error)
-	GetAnalyticsTrends(ctx context.Context) (*models.AnalyticsTrends, error)
+	GetAnalyticsTrends(ctx context.Context, days int) (*models.AnalyticsTrends, error)
 
 	// User Rate Limits
 	GetUserRateLimits(ctx context.Context, userID uuid.UUID) (*models.AdminUserRateLimits, error)
@@ -1753,67 +1753,116 @@ func (r *adminRepository) GetPlatformOverview(ctx context.Context) (*models.Plat
 		return nil, err
 	}
 
-	// Total users
-	r.db.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&overview.TotalUsers)
-
-	// Active users (last 30 days)
-	r.db.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE updated_at > NOW() - INTERVAL '30 days'`).Scan(&overview.ActiveUsers)
-
-	// New users today
-	r.db.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE created_at >= CURRENT_DATE`).Scan(&overview.NewUsersToday)
-
-	// New users this week
-	r.db.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE created_at >= CURRENT_DATE - INTERVAL '7 days'`).Scan(&overview.NewUsersThisWeek)
-
-	// Total campaigns
-	r.db.QueryRow(ctx, `SELECT COUNT(*) FROM campaigns`).Scan(&overview.TotalCampaigns)
-
-	// Active campaigns
-	r.db.QueryRow(ctx, `SELECT COUNT(*) FROM campaigns WHERE status = 'active'`).Scan(&overview.ActiveCampaigns)
-
-	// Total workers
-	r.db.QueryRow(ctx, `SELECT COUNT(*) FROM workers`).Scan(&overview.TotalWorkers)
-
-	// Active workers
-	r.db.QueryRow(ctx, `SELECT COUNT(*) FROM fleet_nodes WHERE role = 'worker' AND active`).Scan(&overview.ActiveWorkers)
-
-	// Pending appeals
-	r.db.QueryRow(ctx, `SELECT COUNT(*) FROM warmup_appeals WHERE status = 'pending'`).Scan(&overview.PendingAppeals)
-
-	// Active subscriptions
-	r.db.QueryRow(ctx, `SELECT COUNT(*) FROM subscriptions WHERE status = 'active'`).Scan(&overview.ActiveSubscriptions)
-
-	// Trialing users
-	r.db.QueryRow(ctx, `SELECT COUNT(*) FROM subscriptions WHERE status = 'trialing'`).Scan(&overview.TrialingUsers)
-
+	err = r.db.QueryRow(ctx, `
+		SELECT
+			(SELECT COUNT(*) FROM users),
+			(SELECT COUNT(DISTINCT user_id) FROM sessions
+			 WHERE COALESCE(last_refreshed_at, created_at) > NOW() - INTERVAL '30 days'),
+			(SELECT COUNT(*) FROM users WHERE created_at >= date_trunc('day', NOW(), 'UTC')),
+			(SELECT COUNT(*) FROM users WHERE created_at >= date_trunc('day', NOW(), 'UTC') - INTERVAL '6 days'),
+			(SELECT COUNT(*) FROM campaigns),
+			(SELECT COUNT(*) FROM campaigns WHERE status = 'active'),
+			(SELECT COUNT(*) FROM workers),
+			(SELECT COUNT(*) FROM fleet_nodes WHERE role = 'worker' AND active),
+			(SELECT COUNT(DISTINCT email_account_id) FROM warmup_pool_participants
+			 WHERE health_state IN ('quarantined', 'blocked') OR blocked_at IS NOT NULL),
+			(SELECT COUNT(*) FROM warmup_appeals WHERE status = 'pending'),
+			(SELECT COUNT(*) FROM subscriptions
+			 WHERE stripe_subscription_id IS NOT NULL AND status IN ('active', 'past_due'))
+			+ (SELECT COUNT(*) FROM agencies
+			   WHERE stripe_subscription_id IS NOT NULL AND status IN ('active', 'past_due')),
+			(SELECT COUNT(*) FROM subscriptions
+			 WHERE free_trial_ends_at > NOW() AND stripe_subscription_id IS NULL AND managed_at IS NULL
+			   AND status NOT IN ('canceled', 'incomplete_expired'))
+	`).Scan(
+		&overview.TotalUsers, &overview.ActiveUsers, &overview.NewUsersToday, &overview.NewUsersThisWeek,
+		&overview.TotalCampaigns, &overview.ActiveCampaigns,
+		&overview.TotalWorkers, &overview.ActiveWorkers,
+		&overview.WarmupBlockedCount, &overview.PendingAppeals,
+		&overview.ActiveSubscriptions, &overview.TrialingUsers,
+	)
+	if err != nil {
+		return nil, err
+	}
 	return overview, nil
 }
 
-// GetDailyEmailStats gets daily email statistics
+// GetDailyEmailStats reads the per-mailbox warmup and per-campaign daily
+// counters, one row for every day from startDate to endDate.
 func (r *adminRepository) GetDailyEmailStats(ctx context.Context, startDate, endDate time.Time) ([]models.DailyEmailStats, error) {
-	// This would query actual email statistics tables
-	// Placeholder implementation
-	return []models.DailyEmailStats{}, nil
+	rows, err := r.db.Query(ctx, `
+		SELECT d.day AT TIME ZONE 'UTC', COALESCE(c.sent, 0)::bigint, COALESCE(w.sent, 0)::bigint
+		FROM generate_series($1::date::timestamp, $2::date::timestamp, interval '1 day') AS d(day)
+		LEFT JOIN (
+			SELECT send_date, SUM(emails_sent) AS sent FROM campaign_daily_sends
+			WHERE send_date BETWEEN $1::date AND $2::date GROUP BY send_date
+		) c ON c.send_date = d.day::date
+		LEFT JOIN (
+			SELECT date, SUM(emails_sent) AS sent FROM warmup_statistics
+			WHERE date BETWEEN $1::date AND $2::date GROUP BY date
+		) w ON w.date = d.day::date
+		ORDER BY d.day
+	`, startDate.UTC().Format(time.DateOnly), endDate.UTC().Format(time.DateOnly))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	stats := make([]models.DailyEmailStats, 0)
+	for rows.Next() {
+		var s models.DailyEmailStats
+		if err := rows.Scan(&s.Date, &s.CampaignSent, &s.WarmupSent); err != nil {
+			return nil, err
+		}
+		s.TotalSent = s.CampaignSent + s.WarmupSent
+		stats = append(stats, s)
+	}
+	return stats, rows.Err()
 }
 
-// GetHourlyEmailStats gets hourly email statistics
+// GetHourlyEmailStats sums the worker health samples of one UTC day, every hour
+// so far included. Samples are kept for a week, so an older day reads as zero.
 func (r *adminRepository) GetHourlyEmailStats(ctx context.Context, date time.Time) ([]models.HourlyEmailStats, error) {
-	// This would query actual email statistics tables
-	// Placeholder implementation
-	return []models.HourlyEmailStats{}, nil
+	rows, err := r.db.Query(ctx, `
+		SELECT extract(hour FROM h.at AT TIME ZONE 'UTC')::int,
+		       COALESCE(SUM(s.sends_succeeded), 0)::bigint,
+		       COALESCE(SUM(GREATEST(s.sends_attempted - s.sends_succeeded - s.bounces_hard, 0)), 0)::bigint
+		FROM generate_series($1::timestamptz, LEAST($1::timestamptz + interval '23 hours', NOW()), interval '1 hour') AS h(at)
+		LEFT JOIN worker_health_samples s ON s.observed_at >= h.at AND s.observed_at < h.at + interval '1 hour'
+			AND s.sends_attempted > 0
+		GROUP BY h.at ORDER BY h.at
+	`, date.UTC().Truncate(24*time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	stats := make([]models.HourlyEmailStats, 0, 24)
+	for rows.Next() {
+		var s models.HourlyEmailStats
+		if err := rows.Scan(&s.Hour, &s.TotalSent, &s.TotalFailed); err != nil {
+			return nil, err
+		}
+		stats = append(stats, s)
+	}
+	return stats, rows.Err()
 }
 
-// GetUserGrowthStats gets user growth statistics
+// GetUserGrowthStats counts new accounts for every day from startDate to
+// endDate, both included, with the running total at the end of each.
 func (r *adminRepository) GetUserGrowthStats(ctx context.Context, startDate, endDate time.Time) ([]models.UserGrowthStats, error) {
-	query := `
-		SELECT date_trunc('day', created_at)::date as date, COUNT(*) as new_users
-		FROM users
-		WHERE created_at BETWEEN $1 AND $2
-		GROUP BY date_trunc('day', created_at)
-		ORDER BY date
-	`
-
-	rows, err := r.db.Query(ctx, query, startDate, endDate)
+	rows, err := r.db.Query(ctx, `
+		SELECT d.day AT TIME ZONE 'UTC', COALESCE(u.added, 0)::bigint,
+		       ((SELECT COUNT(*) FROM users WHERE created_at < $1::date::timestamp AT TIME ZONE 'UTC')
+		        + COALESCE(SUM(u.added) OVER (ORDER BY d.day), 0))::bigint
+		FROM generate_series($1::date::timestamp, $2::date::timestamp, interval '1 day') AS d(day)
+		LEFT JOIN (
+			SELECT date_trunc('day', created_at AT TIME ZONE 'UTC') AS day, COUNT(*) AS added
+			FROM users WHERE created_at >= $1::date::timestamp AT TIME ZONE 'UTC'
+			GROUP BY 1
+		) u ON u.day = d.day
+		ORDER BY d.day
+	`, startDate.UTC().Format(time.DateOnly), endDate.UTC().Format(time.DateOnly))
 	if err != nil {
 		return nil, err
 	}
@@ -1822,30 +1871,51 @@ func (r *adminRepository) GetUserGrowthStats(ctx context.Context, startDate, end
 	stats := make([]models.UserGrowthStats, 0)
 	for rows.Next() {
 		var s models.UserGrowthStats
-		err := rows.Scan(&s.Date, &s.NewUsers)
-		if err != nil {
+		if err := rows.Scan(&s.Date, &s.NewUsers, &s.TotalUsers); err != nil {
 			return nil, err
 		}
 		stats = append(stats, s)
 	}
-
-	return stats, nil
+	return stats, rows.Err()
 }
 
-// GetAnalyticsTrends gets trend data
-func (r *adminRepository) GetAnalyticsTrends(ctx context.Context) (*models.AnalyticsTrends, error) {
-	trends := &models.AnalyticsTrends{}
-
-	// Calculate week-over-week growth
-	var usersThisWeek, usersLastWeek int64
-	r.db.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE created_at >= CURRENT_DATE - INTERVAL '7 days'`).Scan(&usersThisWeek)
-	r.db.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE created_at >= CURRENT_DATE - INTERVAL '14 days' AND created_at < CURRENT_DATE - INTERVAL '7 days'`).Scan(&usersLastWeek)
-
-	if usersLastWeek > 0 {
-		trends.UsersGrowthPercent = float64(usersThisWeek-usersLastWeek) / float64(usersLastWeek) * 100
+// GetAnalyticsTrends compares the last days, today left out of the send
+// counters because it is not over, with the same number of days before.
+func (r *adminRepository) GetAnalyticsTrends(ctx context.Context, days int) (*models.AnalyticsTrends, error) {
+	var users, usersBefore, campaigns, campaignsBefore, emails, emailsBefore int64
+	err := r.db.QueryRow(ctx, `
+		WITH w AS (
+			SELECT NOW() - make_interval(days => $1) AS since, NOW() - make_interval(days => 2 * $1) AS before,
+			       (NOW() AT TIME ZONE 'UTC')::date AS today
+		), sends AS (
+			SELECT send_date AS day, emails_sent AS n FROM campaign_daily_sends, w WHERE send_date >= w.today - 2 * $1 AND send_date < w.today
+			UNION ALL
+			SELECT date, emails_sent FROM warmup_statistics, w WHERE date >= w.today - 2 * $1 AND date < w.today
+		)
+		SELECT
+			(SELECT COUNT(*) FROM users, w WHERE created_at >= w.since),
+			(SELECT COUNT(*) FROM users, w WHERE created_at >= w.before AND created_at < w.since),
+			(SELECT COUNT(*) FROM campaigns, w WHERE created_at >= w.since AT TIME ZONE 'UTC'),
+			(SELECT COUNT(*) FROM campaigns, w WHERE created_at >= w.before AT TIME ZONE 'UTC' AND created_at < w.since AT TIME ZONE 'UTC'),
+			(SELECT COALESCE(SUM(n) FILTER (WHERE day >= w.today - $1), 0)::bigint FROM sends, w),
+			(SELECT COALESCE(SUM(n) FILTER (WHERE day < w.today - $1), 0)::bigint FROM sends, w)
+	`, days).Scan(&users, &usersBefore, &campaigns, &campaignsBefore, &emails, &emailsBefore)
+	if err != nil {
+		return nil, err
 	}
-
-	return trends, nil
+	growth := func(now, before int64) *float64 {
+		if before == 0 {
+			return nil
+		}
+		pct := float64(now-before) / float64(before) * 100
+		return &pct
+	}
+	return &models.AnalyticsTrends{
+		Days:                   days,
+		UsersGrowthPercent:     growth(users, usersBefore),
+		EmailsGrowthPercent:    growth(emails, emailsBefore),
+		CampaignsGrowthPercent: growth(campaigns, campaignsBefore),
+	}, nil
 }
 
 // GetUserRateLimits gets a user's API and realtime throughput limits. Mail

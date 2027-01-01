@@ -233,29 +233,22 @@ export interface AdminMailboxSearch {
 export interface DailyEmailStat {
     date: string;
     total_sent: number;
-    total_delivered: number;
-    total_bounced: number;
-    total_opened: number;
-    total_clicked: number;
-    total_replied: number;
+    campaign_sent: number;
+    warmup_sent: number;
 }
 
 export interface HourlyEmailStat {
     hour: number;
     total_sent: number;
+    total_failed: number;
 }
 
-export interface UserGrowthStat {
-    date: string;
-    new_users: number;
-    total_users: number;
-}
-
+// A percentage is absent when there was nothing before to compare with.
 export interface AnalyticsTrends {
-    users_growth_percent: number;
-    emails_growth_percent: number;
-    campaigns_growth_percent: number;
-    revenue_growth_percent: number;
+    days: number;
+    users_growth_percent?: number;
+    emails_growth_percent?: number;
+    campaigns_growth_percent?: number;
 }
 
 // /admin/outreach — platform-mailer composer (send from noreply@warmbly.com

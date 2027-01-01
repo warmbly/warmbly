@@ -21,7 +21,7 @@ import {
     SlidersHorizontal,
     Store,
     Terminal,
-    TicketPercent,
+    TrendingUp,
     UserCog,
     Users,
 } from "lucide-react";
@@ -121,8 +121,9 @@ export const NAV_GROUPS: NavGroup[] = [
             },
             {
                 label: "Growth",
-                icon: TicketPercent,
+                icon: TrendingUp,
                 pages: [
+                    { to: "/acquisition", label: "Acquisition", perm: AdminPerm.ViewAnalytics },
                     { to: "/discounts", label: "Promo codes", perm: AdminPerm.ViewOrganizations },
                     { to: "/outreach", label: "Outreach", perm: AdminPerm.ViewOrganizations },
                 ],
