@@ -94,6 +94,21 @@ type AdvisorMailbox struct {
 	// WarmupBouncedBy7d is how many sender workspaces' warmup mail to this
 	// address bounced as unknown with nothing arriving since.
 	WarmupBouncedBy7d int
+	// AuthMethod is how the mailbox signs in: oauth, delegated or app_password.
+	AuthMethod string
+	// A Google mailbox's warmup sends over seven days by how they left: the
+	// Gmail API, or smtp.gmail.com with full mail access.
+	WarmupViaAPI7d  int
+	WarmupViaSMTP7d int
+	// GoogleFullAccess is a Google sign-in recorded with full mail access;
+	// false when it lacks it or was made before that was recorded.
+	GoogleFullAccess bool
+	// The health sweep's reading of this mailbox's domain, when its own filter
+	// is out of line with its provider; zero otherwise.
+	StrictDomainGroup        string
+	StrictDomainDelivered    int
+	StrictDomainSpam         int
+	StrictDomainExpectedSpam float64
 }
 
 // WarmupUnreachable reports a mailbox the pool has stopped drawing as a recipient.
@@ -390,6 +405,8 @@ func (r *advisorRepository) UpsertFinding(ctx context.Context, f *models.Advisor
 			severity      = EXCLUDED.severity,
 			category      = EXCLUDED.category,
 			surface       = EXCLUDED.surface,
+			-- A finding about a domain links to one of its mailboxes, which can change.
+			entity_id     = EXCLUDED.entity_id,
 			entity_label  = EXCLUDED.entity_label,
 			parent_type   = EXCLUDED.parent_type,
 			parent_id     = EXCLUDED.parent_id,

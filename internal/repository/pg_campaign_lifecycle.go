@@ -212,7 +212,7 @@ func insertCopiedAttachmentsTx(ctx context.Context, tx pgx.Tx, orgID, campaignID
 			db.CaptureError(err, "", nil, "exec")
 			return err
 		}
-		limit, err := storageLimit(ctx)
+		limit, err := storageLimit(withHeldTx(ctx, tx))
 		if err != nil {
 			return err
 		}

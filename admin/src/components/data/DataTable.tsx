@@ -39,7 +39,17 @@ export interface Column<T> {
     csv?: (row: T) => string | number;
     defaultHidden?: boolean;
     className?: string;
+    /** Stays at the table's right edge while the rest scrolls sideways under it. */
+    pinned?: boolean;
 }
+
+// The row's own tints are translucent, so a pinned cell paints the card first and repeats them on top.
+// Its edge is a shadow and a fade: collapsed table borders do not move with a sticky cell.
+const PINNED = cn(
+    "sticky right-0 z-10 bg-card shadow-[inset_1px_0_0_var(--border-strong)]",
+    "before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:content-['']",
+    "after:pointer-events-none after:absolute after:inset-y-0 after:-left-4 after:w-4 after:bg-linear-to-r after:from-transparent after:to-card after:content-['']",
+);
 
 export interface Pager {
     canPrev: boolean;
@@ -232,6 +242,7 @@ export function DataTable<T>({
                                                     alignCls(c.align),
                                                     c.sortable && "cursor-pointer select-none hover:text-foreground",
                                                     c.className,
+                                                    c.pinned && PINNED,
                                                 )}
                                                 onClick={() => headerClick(c)}
                                             >
@@ -280,7 +291,7 @@ export function DataTable<T>({
                                             )}
                                         >
                                             {visible.map((c) => (
-                                                <td key={c.id} className={cn("px-3 align-middle first:pl-4 last:pr-4", alignCls(c.align), c.className)}>
+                                                <td key={c.id} className={cn("px-3 align-middle first:pl-4 last:pr-4", alignCls(c.align), c.className, c.pinned && PINNED, c.pinned && (selectedRowId != null && getRowId(row) === selectedRowId ? "before:bg-[var(--admin-accent-weak)]" : "before:transition-colors group-hover:before:bg-accent/50"))}>
                                                     {c.cell(row)}
                                                 </td>
                                             ))}

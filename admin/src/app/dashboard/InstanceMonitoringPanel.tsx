@@ -37,8 +37,8 @@ function metricTone(metric: MonitoringMetric, stale: boolean): Tone {
     return "info";
 }
 
-function MetricRow({ metric: m, source, mask, now, compact }: {
-    metric: MonitoringMetric; source: MonitoringSource; mask: number | undefined; now: number; compact?: boolean;
+function MetricRow({ metric: m, source, mask, now }: {
+    metric: MonitoringMetric; source: MonitoringSource; mask: number | undefined; now: number;
 }) {
     const stale = metricIsStale(m, source, now);
     const unavailable = m.availability === "unavailable";
@@ -54,7 +54,6 @@ function MetricRow({ metric: m, source, mask, now, compact }: {
                     {isBrokerQueue(m) && <StatusBadge tone="info">Queue measurement, not outage</StatusBadge>}
                 </div>
             </div>
-            {compact && <p className="text-xs text-muted-foreground">{MONITORING_SOURCES[source.id]?.title ?? "Unrecognized source"}</p>}
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] tabular-nums">
                 <span className="font-medium">{measured ? `${m.count!.toLocaleString()} ${m.unit}` : "Not measured"}</span>
                 {!unavailable && m.affected_mailboxes !== null && <span>{m.affected_mailboxes.toLocaleString()} affected mailboxes</span>}
@@ -69,12 +68,12 @@ function MetricRow({ metric: m, source, mask, now, compact }: {
                 {m.latest_evidence_at && <ObservationTime label="Latest evidence" value={m.latest_evidence_at} now={now} />}
                 {m.next_eligible_at && <ObservationTime label="Next eligible" value={m.next_eligible_at} now={now} />}
             </div>
-            {!compact && <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                 {m.evidence_age_seconds !== null && <span>Evidence age reported by snapshot: {m.evidence_age_seconds.toLocaleString()}s</span>}
                 {m.threshold_seconds !== null && <span>Monitoring threshold: {m.threshold_seconds.toLocaleString()}s (not a provider SLA)</span>}
                 {m.window_start && <ObservationTime label="Window start" value={m.window_start} now={now} />}
                 {m.window_end && <ObservationTime label="Window end" value={m.window_end} now={now} />}
-            </div>}
+            </div>
             {path && <Link to={path} className="inline-flex text-xs font-medium text-[var(--admin-accent-strong)] hover:underline">Investigate {m.title}</Link>}
         </li>
     );
@@ -110,7 +109,7 @@ function SourcePanel({ source, mask, now }: { source: MonitoringSource; mask: nu
     );
 }
 
-export function InstanceMonitoringPanel({ compact = false }: { compact?: boolean }) {
+export function InstanceMonitoringPanel() {
     const { data: me } = useMe();
     const query = useInstanceMonitoring();
     const [, setClockTick] = useState(0);
@@ -135,11 +134,10 @@ export function InstanceMonitoringPanel({ compact = false }: { compact?: boolean
     const waiting = !query.isError && refreshAt !== null && refreshAt > now;
     const unsupported = data && data.version !== "1";
     return (
-        <section className={compact ? "mb-8 space-y-3" : "space-y-4"} aria-label="Operational monitoring">
+        <section className="space-y-4" aria-label="Operational monitoring">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="flex items-center gap-2 text-sm font-semibold"><Activity className="size-4" />Operational monitoring</h2>
                 <div className="flex flex-wrap items-center gap-3">
-                    {compact && allowed && <Link to="/health?tab=operations" className="text-xs font-medium text-[var(--admin-accent-strong)] hover:underline">All operational details</Link>}
                     {allowed && <Button size="sm" variant="outline" onClick={() => query.refetch()} disabled={query.isFetching || waiting} title={waiting ? "The backend reuses the snapshot until its refresh time" : undefined}>
                         <RefreshCw className={query.isFetching ? "size-3.5 animate-spin" : "size-3.5"} />{query.isFetching ? "Refreshing..." : "Refresh monitoring"}
                     </Button>}
@@ -161,10 +159,7 @@ export function InstanceMonitoringPanel({ compact = false }: { compact?: boolean
                         {stale.length > 0 && " Stale observations are historical, not proof of a current failure."}
                     </Callout>
                     <p className="text-xs leading-relaxed text-muted-foreground">Counts are per metric and may overlap. Scheduled, retry, budget and daily-limit waits are informational; safety holds are restrictions, not provider outages. Heartbeats, completed tasks and sync ticks do not prove sends or recovery.</p>
-                    {compact ? <>
-                        {attention.length > 0 && <div className="overflow-hidden rounded-lg border border-border bg-card"><ul className="divide-y divide-border">{attention.slice(0, 6).map(({ source, metric }, i) => <MetricRow key={`${source.id}:${metric.id}:${i}`} metric={metric} source={source} mask={mask} now={now} compact />)}</ul></div>}
-                        {attention.length > 6 && <p className="text-xs text-muted-foreground">{attention.length - 6} more signals in operational details.</p>}
-                    </> : <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">{sources.map((source) => <SourcePanel key={source.id} source={source} mask={mask} now={now} />)}</div>}
+                    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">{sources.map((source) => <SourcePanel key={source.id} source={source} mask={mask} now={now} />)}</div>
                 </>}
             </>}
         </section>

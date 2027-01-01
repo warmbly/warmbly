@@ -11610,6 +11610,24 @@
             }
           },
           {
+            "name": "campaign_ids",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated campaign UUIDs. A conversation matches if it belongs to any of them. Adds to `campaign_id` when both are sent. A malformed id returns `400` (`invalid_filter`). A campaign outside the workspace or the caller's grants returns `404`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "no_campaign",
+            "in": "query",
+            "required": false,
+            "description": "`true` returns only conversations that do not come from a campaign: none of their messages is a campaign send or answers one. `true` cannot be combined with `campaign_id` or `campaign_ids` (`400`, `invalid_filter`).",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "contact_id",
             "in": "query",
             "required": false,
@@ -57926,7 +57944,7 @@
             }
           },
           "409": {
-            "description": "domain_not_ready or dns_record_conflict on a connected domain.",
+            "description": "domain_not_ready or dns_record_conflict on a connected domain, or connect_method_unavailable when its DNS records are added by hand.",
             "content": {
               "application/json": {
                 "schema": {
@@ -63190,8 +63208,9 @@
     "/social/accounts/{id}/resume-invites": {
       "post": {
         "operationId": "social_resume_invites",
-        "summary": "Resume LinkedIn invitations",
-        "description": "Resumes new invitations on an active LinkedIn account with an invite pause. Only invitations sent after this action count toward the next acceptance check. Scope MANAGE_SOCIAL, org permission manage_emails.",
+        "summary": "Return a LinkedIn account (deprecated)",
+        "description": "Invitations no longer pause for low acceptance, so this returns the account unchanged. Scope MANAGE_SOCIAL, org permission manage_emails.",
+        "deprecated": true,
         "tags": [
           "social"
         ],
@@ -63246,7 +63265,7 @@
             }
           },
           "402": {
-            "description": "social_unpaid. Pay the outstanding month before resuming invitations.",
+            "description": "social_unpaid. Only the previous release answers this, for an account paused because its month went unpaid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -63276,7 +63295,7 @@
             }
           },
           "409": {
-            "description": "social_state_conflict or account_unavailable. The account must be active with invitations paused.",
+            "description": "account_unavailable: the account was removed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -92272,7 +92291,8 @@
           },
           "invite_pause": {
             "type": "string",
-            "description": "Present while LinkedIn invitations are paused. Includes the accepted count, total, rate and threshold at the time of the pause. Other actions continue on active accounts."
+            "deprecated": true,
+            "description": "No longer returned. Invitations do not pause for low acceptance."
           },
           "display_name": {
             "type": "string"

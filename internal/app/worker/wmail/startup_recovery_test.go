@@ -125,16 +125,18 @@ func TestStartupIMAPFailureEntersBackoffBeforeRedial(t *testing.T) {
 	}
 }
 
-func TestStartupIMAPLockoutStaysLoadedButCredentialsStillFail(t *testing.T) {
+func TestStartupIMAPRefusalStaysLoadedUnlessOnlyTheOwnerCanFixIt(t *testing.T) {
 	for _, tc := range []struct {
+		code goimap.ResponseCode
 		text string
 		want errx.MailErrorCode
 	}{
-		{"LOGIN DENIED -- TOO MANY FAILURES", errx.MailErrorCodeSendingTooFast},
-		{"Invalid credentials", errx.MailErrorCodeInvalidCredentials},
+		{goimap.ResponseCodeAuthenticationFailed, "LOGIN DENIED -- TOO MANY FAILURES", errx.MailErrorCodeSendingTooFast},
+		{goimap.ResponseCodeAuthenticationFailed, "Invalid credentials", errx.MailErrorCodeSendingTooFast},
+		{goimap.ResponseCodeAlert, "Application-specific password required", errx.MailErrorCodeInvalidCredentials},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
-			data, _, logins := startupIMAP(t, &goimap.Error{Type: goimap.StatusResponseTypeNo, Code: goimap.ResponseCodeAuthenticationFailed, Text: tc.text})
+			data, _, logins := startupIMAP(t, &goimap.Error{Type: goimap.StatusResponseTypeNo, Code: tc.code, Text: tc.text})
 			mail, err := NewWMail(data, func(models.JobEventType, string, any) error { return nil }, nil, nil, nil, nil, nil, nil)
 			if tc.want == errx.MailErrorCodeInvalidCredentials {
 				if mail != nil || err == nil || err.Code != tc.want {
@@ -143,14 +145,14 @@ func TestStartupIMAPLockoutStaysLoadedButCredentialsStillFail(t *testing.T) {
 				return
 			}
 			if err != nil || mail == nil || mail.syncStartupError == nil || mail.syncStartupError.Code != tc.want {
-				t.Fatalf("provider lockout discarded the mailbox: %v", err)
+				t.Fatalf("a refusal that may pass discarded the mailbox: %v", err)
 			}
 			t.Cleanup(mail.Discard)
 			if retry := mail.syncOnce(t.Context(), false); retry == nil || retry.Code != tc.want || retry.RetryAfter <= 0 {
-				t.Fatalf("lockout did not survive reconnect: %+v", retry)
+				t.Fatalf("hold did not survive reconnect: %+v", retry)
 			}
 			if logins.Load() != 1 {
-				t.Fatal("startup lockout allowed another login")
+				t.Fatal("held mailbox signed in again")
 			}
 		})
 	}

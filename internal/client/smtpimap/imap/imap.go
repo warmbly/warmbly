@@ -18,13 +18,13 @@ var (
 		"spam", "junk", "junk e-mail", "junk email", "bulk mail",
 		"correo no deseado", "no deseado", // Spanish
 		"courrier indésirable", "indésirables", "pourriel", // French
-		"junk-e-mail", "spamverdacht", // German, Dutch
+		"junk-e-mail", "spamverdacht", "ongewenste e-mail", // German, Dutch
 		"lixo eletrônico", "lixo electrónico", // Portuguese
 		"posta indesiderata",                        // Italian
 		"skräppost", "uønsket e-post", "roskaposti", // Swedish, Norwegian, Finnish
 		"spam-mappe", "levélszemét", // Danish-ish, Hungarian
-		"niechciane", "spam-post", // Polish
-		"nevyžádaná pošta", // Czech
+		"niechciane", "spam-post", "wiadomości-śmieci", // Polish
+		"nevyžádaná pošta", "спам", // Czech, Russian
 	}
 	ImapSent = []string{
 		"sent", "sent mail", "sent items", "sent messages",

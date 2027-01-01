@@ -30,6 +30,8 @@ import { cn } from "@/lib/utils";
 
 interface SelectionBarProps {
     threadIds: string[];
+    /** The selection reaches past the loaded rows, to the whole view. */
+    everything: boolean;
     actions: ConversationActions;
     /** The scope the rows are listed in, which decides the filing direction. */
     scope?: string;
@@ -38,19 +40,19 @@ interface SelectionBarProps {
 
 export function SelectionBar({
     threadIds,
+    everything,
     actions,
     scope,
     onClear,
 }: SelectionBarProps) {
     const count = threadIds.length;
-    // Every action clears the selection: the rows it applied to have left the
-    // list, and a count that outlives its rows is a lie.
-    const run = React.useCallback(
-        (fn: () => void | Promise<void>) => {
-            void Promise.resolve(fn()).finally(onClear);
-        },
-        [onClear],
-    );
+    // Every action clears the selection as it starts: the rows it applied to
+    // leave the list at once, and clearing later would drop whatever was ticked
+    // in the meantime.
+    const run = (fn: () => void | Promise<void>) => {
+        onClear();
+        void fn();
+    };
 
     const filed = scope === "archive" || scope === "trash";
     const snoozedScope = scope === "snoozed";
@@ -155,7 +157,7 @@ export function SelectionBar({
                         label="Delete"
                         danger
                         busy={actions.filing}
-                        onClick={() => run(() => actions.file(threadIds, "trash"))}
+                        onClick={() => actions.trashSelection(threadIds, everything, onClear)}
                     />
                 )}
 

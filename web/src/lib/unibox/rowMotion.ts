@@ -11,6 +11,12 @@ import type { TargetAndTransition, Variants } from "framer-motion";
 
 export type RowExitKind = "archive" | "trash" | "inbox" | "snooze";
 
+/**
+ * More rows than this coming or going at once change in one step. Dozens of
+ * rows sliding and folding together read as a glitch, not as an answer.
+ */
+export const MAX_ANIMATED_ROWS = 4;
+
 interface ExitIntent {
     kind: RowExitKind;
     /** Position among the rows leaving that are on screen, for the stagger. */
@@ -28,7 +34,6 @@ const INTENT_TTL_MS = 2_000;
 const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 const EASE_IN = [0.4, 0, 1, 1] as const;
 const STAGGER_S = 0.022;
-const STAGGER_CAP = 14;
 
 function rowElement(id: string): HTMLElement | null {
     if (typeof document === "undefined") return null;
@@ -41,6 +46,7 @@ function rowElement(id: string): HTMLElement | null {
 
 /** Record why these rows are about to leave. Call before the cache edit. */
 export function markRowExit(threadIds: string[], kind: RowExitKind): void {
+    if (threadIds.length > MAX_ANIMATED_ROWS) return;
     const now = Date.now();
     for (const [id, intent] of intents) {
         if (now - intent.at > INTENT_TTL_MS) intents.delete(id);
@@ -70,10 +76,6 @@ function readIntent(id: string): ExitIntent | undefined {
 
 export interface RowMotionCustom {
     id: string;
-    /** Inserted above rows already shown (a new arrival, an undo). */
-    arrival: boolean;
-    /** Position among the rows entering together, for the stagger. */
-    rank: number;
 }
 
 // The slide each action leaves in: archive right, anything going back or to
@@ -86,33 +88,20 @@ const SLIDE: Record<RowExitKind, TargetAndTransition> = {
 };
 
 function exitDelay(intent: ExitIntent): number {
-    return Math.min(intent.rank, STAGGER_CAP) * STAGGER_S;
+    return intent.rank * STAGGER_S;
 }
 
 /** The row's outer box: grows in on arrival, folds shut on the way out. */
 export const rowShell: Variants = {
-    enter: (c: RowMotionCustom) =>
-        c.arrival ? { opacity: 0, height: 0 } : { opacity: 0, y: 6 },
-    shown: (c: RowMotionCustom) =>
-        c.arrival
-            ? {
-                  opacity: 1,
-                  height: "auto",
-                  transition: {
-                      height: { duration: 0.24, ease: EASE_OUT },
-                      opacity: { duration: 0.2, delay: 0.06 },
-                  },
-              }
-            : {
-                  opacity: 1,
-                  y: 0,
-                  transition: {
-                      // Rows past the first screenful appear as they are.
-                      duration: c.rank > 16 ? 0 : 0.26,
-                      ease: EASE_OUT,
-                      delay: Math.min(c.rank, 12) * 0.018,
-                  },
-              },
+    enter: { opacity: 0, height: 0 },
+    shown: {
+        opacity: 1,
+        height: "auto",
+        transition: {
+            height: { duration: 0.24, ease: EASE_OUT },
+            opacity: { duration: 0.2, delay: 0.06 },
+        },
+    },
     exit: (c: RowMotionCustom) => {
         const intent = readIntent(c.id);
         if (!intent) {

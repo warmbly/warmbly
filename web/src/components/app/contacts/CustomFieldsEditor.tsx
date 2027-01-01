@@ -31,12 +31,9 @@ export default function CustomFieldsEditor({
 
     // A field stays on screen once cleared, so it does not vanish from under the cursor.
     const [held, setHeld] = React.useState<string[]>(() => labelledNames(value));
-    React.useEffect(() => {
-        setHeld((cur) => {
-            const add = labelledNames(value).filter((n) => !cur.includes(n));
-            return add.length > 0 ? [...cur, ...add] : cur;
-        });
-    }, [value]);
+    // While rendering, not in an effect: an update per keystroke trips React's update limit on a held key.
+    const unheld = labelledNames(value).filter((n) => !held.includes(n));
+    if (unheld.length > 0) setHeld([...held, ...unheld]);
 
     const values = new Map(value.filter((r) => !r.draft).map((r) => [r.name, r.value]));
     const shown = new Set([...pinned, ...held, ...values.keys()]);

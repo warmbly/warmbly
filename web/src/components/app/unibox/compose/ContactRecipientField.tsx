@@ -72,7 +72,7 @@ export default function ContactRecipientField({
 }: ContactRecipientFieldProps) {
     const [input, setInput] = React.useState("");
     const [focused, setFocused] = React.useState(false);
-    const [highlight, setHighlight] = React.useState(0);
+    const [highlighted, setHighlighted] = React.useState({ menu: "", row: 0 });
     const [savedCatFilter, setCatFilter] = useBrowseState<CategoryRef | null>(`unibox.recipients.${browseKey}.autocomplete-category`, null, inboxCategorySchema);
     const inputRef = React.useRef<HTMLInputElement>(null);
     const blurTimer = React.useRef<number | null>(null);
@@ -211,9 +211,11 @@ export default function ContactRecipientField({
         setBrowsePicked([]);
     };
 
-    React.useEffect(() => {
-        setHighlight(0);
-    }, [query, catFilter, suggestions.length]);
+    // Reset while rendering, not in an effect: an update per keystroke trips React's update limit on a held key.
+    const menu = JSON.stringify([query, catFilter?.id, suggestions.length]);
+    if (highlighted.menu !== menu) setHighlighted({ menu, row: 0 });
+    const highlight = highlighted.menu === menu ? highlighted.row : 0;
+    const setHighlight = (row: number) => setHighlighted({ menu, row });
 
     const commit = (raw: string) => {
         const trimmed = raw.trim().replace(/,$/, "").trim();
@@ -300,10 +302,10 @@ export default function ContactRecipientField({
                     const rows = matchedCats.length + suggestions.length;
                     if (showMenu && e.key === "ArrowDown") {
                         e.preventDefault();
-                        setHighlight((h) => Math.min(h + 1, rows - 1));
+                        setHighlight(Math.min(highlight + 1, rows - 1));
                     } else if (showMenu && e.key === "ArrowUp") {
                         e.preventDefault();
-                        setHighlight((h) => Math.max(h - 1, 0));
+                        setHighlight(Math.max(highlight - 1, 0));
                     } else if (e.key === "Enter" || e.key === "," || e.key === "Tab") {
                         if (showMenu && e.key === "Enter") {
                             e.preventDefault();

@@ -290,7 +290,7 @@ func (v *SMTPVerifier) Verify(ctx context.Context, email string) Result {
 	// arrives on RCPT looking exactly like a dead mailbox.
 	if !isFQDN(v.cfg.HeloHost) {
 		res.Status = StatusUnknown
-		res.Reason = "smtp probe skipped: set EMAIL_VERIFY_HELO_HOST to a public fully-qualified hostname for this instance"
+		res.Reason = "smtp probe skipped: EMAIL_VERIFY_SMTP_PROBE is off, or EMAIL_VERIFY_HELO_HOST is not a public fully-qualified hostname for this instance"
 		return res
 	}
 	probe := v.probeHosts(ctx, hosts, localpart, domain)

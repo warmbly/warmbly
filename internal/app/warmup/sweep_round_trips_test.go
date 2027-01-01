@@ -26,6 +26,10 @@ func (r *countingRepo) PurgeExpiredReputationLedger(context.Context) (int64, err
 	r.hit("PurgeExpiredReputationLedger")
 	return 0, nil
 }
+func (r *countingRepo) RefreshStrictDomains(context.Context) (int64, error) {
+	r.hit("RefreshStrictDomains")
+	return 0, nil
+}
 func (r *countingRepo) ListParticipantHealth(context.Context) ([]models.WarmupParticipantHealth, error) {
 	r.hit("ListParticipantHealth")
 	return r.rows, nil
@@ -61,7 +65,7 @@ func TestSweepSpendsTwoRoundTripsPerMailbox(t *testing.T) {
 	if evaluated != 5 {
 		t.Fatalf("evaluated %d, want 5", evaluated)
 	}
-	perSweep := map[string]int{"PurgeExpiredReputationLedger": 1, "ListParticipantHealth": 1}
+	perSweep := map[string]int{"PurgeExpiredReputationLedger": 1, "RefreshStrictDomains": 1, "ListParticipantHealth": 1}
 	perMailbox := map[string]int{"HealthMetricCounts": 5, "UpdateParticipantHealth": 5}
 	for name, n := range repo.calls {
 		if perSweep[name] != n && perMailbox[name] != n {

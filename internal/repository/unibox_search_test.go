@@ -103,9 +103,9 @@ func TestUniboxSearchQueryConversationScope(t *testing.T) {
 		preferCampaign    bool
 	}{
 		{"unscoped", models.MailSearchParams{}, false, false, false},
-		{"campaign", models.MailSearchParams{CampaignID: &campaign}, true, false, true},
+		{"campaign", models.MailSearchParams{CampaignIDs: []uuid.UUID{campaign}}, true, false, true},
 		{"contact", models.MailSearchParams{ContactID: &contact}, true, true, false},
-		{"campaign and contact", models.MailSearchParams{CampaignID: &campaign, ContactID: &contact, Subject: &q}, true, false, true},
+		{"campaign and contact", models.MailSearchParams{CampaignIDs: []uuid.UUID{campaign}, ContactID: &contact, Subject: &q}, true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.params.PageSize = 50
@@ -121,7 +121,7 @@ func TestUniboxSearchQueryConversationScope(t *testing.T) {
 			if got := strings.Contains(query, "scope_contact"); got != tc.byAddress {
 				t.Errorf("contact address match present = %v, want %v", got, tc.byAddress)
 			}
-			if got := regexp.MustCompile(`ct.campaign_id = \$[0-9]+ DESC`).MatchString(query); got != tc.preferCampaign {
+			if got := regexp.MustCompile(`ct.campaign_id = ANY\(\$[0-9]+\) DESC`).MatchString(query); got != tc.preferCampaign {
 				t.Errorf("filtered campaign preferred = %v, want %v", got, tc.preferCampaign)
 			}
 			if !strings.Contains(query, "camp.campaign_id") {

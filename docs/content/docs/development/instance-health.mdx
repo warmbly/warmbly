@@ -9,7 +9,7 @@ Warmbly reports configuration findings, service reachability and operational mea
 
 The page lives in the [admin panel](./admin-panel.mdx) on `:5174`, under **Instance > Setup and health**. **Findings** lists configuration findings, **Services** holds per-service reachability probes and the platform mail card, and **Operations** holds read-only operational measurements. It is operator tooling, not a customer dashboard, and every route behind it is gated on a platform admin permission. Tabs support direct links such as `/health?tab=operations`.
 
-Configuration errors and warnings appear on the admin Overview, and the sidebar badge counts those findings. Informational notes do not count toward the badge. If there are no errors or warnings, Findings says **No errors or warnings reported**, not that all checks ran or the instance is healthy. The separate Overview monitoring panel shows operational signals and positive broker queue measurements.
+Configuration errors and warnings appear on the admin Overview, and the sidebar badge counts those findings. Informational notes do not count toward the badge. If there are no errors or warnings, Findings says **No errors or warnings reported**, not that all checks ran or the instance is healthy. Operational measurements appear only on the **Operations** tab, never on Overview.
 
 | Severity | Means |
 |---|---|
@@ -109,13 +109,13 @@ Aggregate sources collected in one database query, including sync and worker hea
 - Contradictory definitive results retain the original applied outcome and accounting, record a payload-free conflict outcome, and hold sending without replay. Automatic conflict evidence is separate from operator/provider confirmation. Duplicate results cannot undo a fresh local confirmation of that conflict. Repair and result processing share the same task and mailbox locks so a concurrent conflict cannot disappear during hold recalculation.
 - Workspace archives preserve recovery audit history but reset its local provenance. Imported or older audit history without explicit local provenance cannot execute an operator-confirmed result or lift a conflict hold. Independent authoritative worker results still reconcile unknown sends automatically; only genuinely unresolved evidence needs fresh local administrator/provider confirmation. Two contradictory definitive outcomes are not resolved by choosing whichever arrived last. An upgrade does not infer that historical confirmations originated locally. Recovery-audit rollback is refused while audit rows remain; roll forward instead of deleting evidence to force a downgrade.
 - Normal customer sending, mailbox connection and authentication flows gain no new confirmation step. Administrators handle exceptional uncertain outcomes through the existing scoped recovery API after checking provider evidence; customers do not need to read logs or supply technical task identifiers. Status toggles, credential repair and duplicate results are not shortcuts around another unresolved send. See [send-safety upgrade ordering](./send-safety.mdx#conflict-audit-upgrade-ordering) before enabling the audit extension on a mixed-version backend fleet.
-- Broker lag, pending, ack-pending and redelivered counts are measurements, not attention signals. A live consumer always trails the head a little, so they appear on **Operations** marked **Measured**, and never on Overview or in the attention total. Kafka committed lag excludes uncommitted processing; JetStream pending and acknowledgement-pending are different measurements. Neither is provider-send throughput. Redelivered is not a lifetime retry rate; absent group members can occur during rebalancing. A consumer that stops shows up in the signals it leaves behind, such as unverified send results and aging reservations.
+- Broker lag, pending, ack-pending and redelivered counts are measurements, not attention signals. A live consumer always trails the head a little, so they appear marked **Measured** and never in the attention total. Informational rows, such as tasks that are due right now, are not in the attention total either. Kafka committed lag excludes uncommitted processing; JetStream pending and acknowledgement-pending are different measurements. Neither is provider-send throughput. Redelivered is not a lifetime retry rate; absent group members can occur during rebalancing. A consumer that stops shows up in the signals it leaves behind, such as unverified send results and aging reservations.
 - Send-safety hold counts cover switched-on mailboxes only, because those are the ones a hold actually stops. An unknown-outcome hold counts once it is ten minutes old, so a send in progress is not reported. Held mailboxes that are switched off are counted separately as information: they send nothing either way and usually wait for their owner to reconnect. Every hold count links to [**Sends > Holds**](./send-safety.mdx#from-the-admin-panel), which lists every hold and offers a resolve action on the ones that can take one.
 - **Unverified send results** counts a send whose outcome is still unknown ten minutes after reservation; a send in progress is not counted. Mailbox send failures leave out failures classified as a recipient rejection. The 24-hour count is **Recovery unverified** only while it is true: it covers switched-on mailboxes with no provider-confirmed send since the failure, so a mailbox that sends again drops out.
 - Counts, affected mailboxes, affected organizations and rows with unknown organization are separate quantities. Metrics and per-worker scopes may overlap. The attention total counts recorded signals, not failed sends or unique customers; do not add metric counts together.
 - Query errors, permission denials, unsupported capability, missing dependencies/schema and timeouts do not produce an all-clear. No sources or no metrics means unknown coverage. Raw provider/connection errors, credentials, payloads and mailbox addresses are not rendered by the monitoring panel.
 
-The Overview and Operations tab share the same frontend query cache, scoped to admin identity and permission mask. Monitoring polls at most once per minute while mounted in a visible tab, does not refetch on focus or retry automatically, and offers a refresh control that respects `refresh_after`. Service probes poll every 15 seconds while their tab is mounted; passed probes establish reachability at that time only. Failed or stale probes remain explicit, including whether a cached probe previously passed or failed, and raw component connection errors are withheld. The existing platform mail card is shown only with `manage_settings`, which its inspection and send-test endpoints require.
+The monitoring query is cached per admin identity and permission mask. Monitoring polls at most once per minute while mounted in a visible tab, does not refetch on focus or retry automatically, and offers a refresh control that respects `refresh_after`. Service probes poll every 15 seconds while their tab is mounted; passed probes establish reachability at that time only. Failed or stale probes remain explicit, including whether a cached probe previously passed or failed, and raw component connection errors are withheld. The existing platform mail card is shown only with `manage_settings`, which its inspection and send-test endpoints require.
 
 This is observation-only tooling. It does not subscribe to brokers, create streams/groups, reconnect mailboxes, move assignments or offsets, reclaim tasks, replay results, clear holds, notify customers or deploy changes. Investigation links open existing admin pages when those pages cover the measured population; actions there retain their existing confirmations and permissions. Aggregate dispatch and send measurements have no direct link because the existing campaign-only detail tabs exclude some counted pending or warmup tasks. Keep the count and its evidence time in view while investigating through authorized backend diagnostics.
 
@@ -307,6 +307,29 @@ More than one machine is read as more than one distinct address among live nodes
 ### codec_registry
 
 `CODEC_PROVIDER` is `avro` and `SCHEMA_REGISTRY_URL` is empty. Avro resolves every event against a registry, so there is nothing to encode against. Set it, or set `CODEC_PROVIDER=json`, which needs no registry. See [event bus](./configuration.mdx#event-bus).
+
+## Sending and sync
+
+Some mailboxes on a large instance are always broken, and some owners never repair them. These checks compare shares instead of counting broken mailboxes, so they report a fault many mailboxes have in common and stay quiet about individual ones. Each names one worker or provider when the trouble is concentrated there.
+
+### mailboxes_stopped_syncing
+
+Mailboxes that were syncing have stopped, so replies to them are not arriving. A mailbox counts as stopped after twice the longest configured full check interval (two hours by default; `warmblyctl status` waits six). Switched-off mailboxes, mailboxes held by [fair use](./configuration.mdx#mailbox-sync) and mailboxes that last synced more than 7 days ago are left out, so an abandoned mailbox drops out by itself.
+
+It reports when at least 10 mailboxes stopped and they are:
+
+- 10% or more of the instance's mailboxes (an error from 50%), or
+- 50% or more of the mailboxes on one worker or at one mail provider.
+
+Mailboxes from a single workspace never trigger it, unless the instance has only one workspace. An instance with 3 or more mailboxes also reports when every one of them stopped.
+
+Check the workers under **Fleet**, then their logs. When one provider is named, look for a change on that provider's side.
+
+### sends_failing
+
+Workers report many failed sends over the last hour. It reports when at least 50 sends failed and they are 20% or more of all finished sends (an error from 50%), or 50% or more of one worker's. Every refusal a mail server gives while the message is handed over counts, including refused recipients; a bounce that arrives later does not, and neither does a send still in progress.
+
+Check **Sends > Failures** for the reason, then the worker's network access and logs.
 
 ## Database
 

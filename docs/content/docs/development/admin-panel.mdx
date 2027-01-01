@@ -37,7 +37,7 @@ The sidebar lists sections. A section with more than one page shows its pages as
 | **Sending** | Campaigns, Sends |
 | **Organizations** | Organizations, Limit requests |
 | **Store** | Store (the [Store](#store) page below), with a page per workspace |
-| **Growth** | Promo codes, Outreach |
+| **Growth** | Acquisition (below), Promo codes, Outreach |
 | **Admins** | Admins, Testers |
 | **Activity** | Audit log, Live events, Jobs |
 
@@ -49,13 +49,31 @@ The panel is dark by default. The account menu at the bottom of the sidebar (you
 
 ## Overview
 
-The landing page. Instance-wide counters and their trends, acquisition by channel, and a strip of open instance problems at the top, which is the same list as the Findings tab of [Setup and health](./instance-health.mdx).
+The landing page. A strip of open instance problems comes first, the same list as the Findings tab of [Setup and health](./instance-health.mdx). Then **Customers**: paying customers and their monthly recurring revenue, new customers and signups against the period before, trials running, and the sources signups came from, each linking to [Acquisition](#acquisition). Then **Sending and platform**: emails, campaigns, active users and workers, campaign and warmup sends per day, and today's sends by hour in UTC. The 7, 30 or 90 day switch in the header sets the period for every chart and comparison except today by hour.
 
-**Operational monitoring** adds recorded failure evidence, unverified recovery, safety restrictions, missing telemetry and measured backlogs. Positive Kafka lag or JetStream pending/ack-pending/redelivered counts stay visible separately, even when their backend condition is unknown. These are observations, not proof of an outage or provider delivery. Counts are per metric and can overlap; the attention count is a count of signals, not customers or failed messages.
+The strip stays hidden while there is nothing to fix. On a large instance some mailboxes are always broken, and some owners never repair theirs, so single mailboxes do not appear here: the strip reports [sending and sync](./instance-health.mdx#sending-and-sync) only when many mailboxes fail at once. Per-metric measurements are on the **Operations** tab of Setup and health; see [operational monitoring](./instance-health.mdx#operational-monitoring).
 
-The strip displays coverage gaps, stale sources and unknown/no-recent-evidence sources, rather than hiding a failed request behind an empty panel. **All operational details** opens Setup and health's Operations tab. The snapshot and each investigation link require their own admin permission; hidden sections cannot be recovered by changing tabs. See [monitoring permissions and evidence](./instance-health.mdx#operational-monitoring).
+## Acquisition
 
-Relative ages use your browser's current clock when a snapshot arrives, with periodic updates between requests. A genuinely future-dated observation still has unknown age; it is not fresh evidence of sending or recovery.
+Under **Growth**. Where signups and paying customers come from, and how far the people from each source get. Pick a period (up to all time), then pick a source or channel in the table to narrow the whole page to it.
+
+- **Where they came from** reads the same sources two ways. **Signups** shows everyone who opened a workspace in the period, and how many connected a mailbox, sent a campaign and pay today. **Paying customers** shows everyone who pays now, by revenue.
+- **From signup to paying** follows the workspaces opened in the period. **New customers** counts workspaces that started paying in the period, whenever they signed up, so the two figures differ.
+- **What brought them in** breaks the signups down by landing page, `utm_campaign`, onboarding answers and plan.
+- The list at the end names the latest signups or customers. It needs `view_organizations`.
+
+Each workspace gets one source, from the first of these that applies:
+
+1. the partner, agency, platform or customer whose link or account opened it
+2. the `utm_source` and `utm_medium` on the link, where a paid medium such as `cpc` counts as paid ads
+3. the site that linked to Warmbly
+4. a workspace the owner already had or belonged to, for an extra workspace
+5. the owner's answer to "How did you find us?" at onboarding
+6. otherwise **Direct or unknown**
+
+Monthly recurring revenue is an estimate from plan list prices. Yearly plans count as a twelfth, and discounts and add-ons are left out. Tester workspaces and partner test workspaces are not counted.
+
+The date a workspace first paid is recorded from the release that added this page. Customers who started earlier keep a date only where billing history proves one. The rest count as paying, and a note under the **New customers** chart says how many are missing from it.
 
 ## Operations
 
@@ -239,7 +257,8 @@ A change to an admin's permissions reaches an open feed within 30 seconds. Remov
 
 | Page | Bit |
 |---|---|
-| Overview, Live events | none beyond signing in as an admin; [Live events](#live-events) shows what the role covers |
+| Overview, Live events | none beyond signing in as an admin; the Overview figures need `view_analytics`, and [Live events](#live-events) shows what the role covers |
+| Acquisition | `view_analytics` (the list of workspaces needs `view_organizations`) |
 | Workers, Fleet | `view_workers` |
 | Mailboxes, Sync, Users, Testers | `view_users` |
 | Warmup, Warmup content, Seed panel | `view_warmup_pool` (changing seeds or running a test needs `manage_warmup_bans`) |

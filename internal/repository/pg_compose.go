@@ -71,7 +71,7 @@ func (r *composeRepository) AddressHistoryByAccount(ctx context.Context, orgID u
 			  AND EXISTS (
 					SELECT 1 FROM unnest(ue.from_addr || ue.to_addr) AS f(addr)
 					WHERE f.addr ILIKE '%' || $2 || '%'
-			  )
+			  )` + participantPrefilterSQL("ue", address, 2) + `
 			GROUP BY ue.email_id
 
 			UNION ALL

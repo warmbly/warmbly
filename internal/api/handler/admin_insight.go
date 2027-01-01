@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 )
@@ -29,17 +30,21 @@ func queryInt(c *gin.Context, key string, def, min, max int) int {
 	return v
 }
 
-// AdminGetAcquisition is GET /admin/analytics/acquisition?days=30.
+// AdminGetAcquisition is GET /admin/analytics/acquisition?days=30&source=google.
 func (h *Handler) AdminGetAcquisition(c *gin.Context) {
 	if h.AdminInsightRepo == nil {
 		errx.JSON(c, errx.New(errx.NotImplemented, adminInsightUnavailable))
 		return
 	}
-	days := queryInt(c, "days", 30, 1, 365)
-	out, err := h.AdminInsightRepo.Acquisition(c.Request.Context(), days)
+	days := queryInt(c, "days", 30, 1, 3650)
+	out, err := h.AdminInsightRepo.Acquisition(c.Request.Context(), days, c.Query("source"))
 	if err != nil {
 		errx.JSON(c, errx.New(errx.Internal, "failed to load acquisition"))
 		return
+	}
+	// Workspace names need their own permission.
+	if !middleware.GetAdminPermissions(c).HasPermission(models.AdminPermViewOrganizations) {
+		out.RecentSignups, out.RecentCustomers = nil, nil
 	}
 	c.JSON(http.StatusOK, out)
 }

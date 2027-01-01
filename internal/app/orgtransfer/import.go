@@ -1168,6 +1168,12 @@ func (s *service) restoreBlobs(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, 
 			failed++
 			continue
 		}
+		// A deleted workspace may still owe this object's deletion, which would take the restored copy.
+		if err := repository.WithdrawWorkspaceObjectErasure(ctx, tx, destKey); err != nil {
+			_ = rc.Close()
+			failed++
+			continue
+		}
 		// A key under a public prefix has to be written public-read again, or
 		// the avatars, form assets and email-body images that reference it by
 		// URL resolve to a 403 on an S3 backend after the move.

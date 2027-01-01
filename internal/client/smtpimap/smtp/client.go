@@ -22,6 +22,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/client/mailtls"
 	"github.com/warmbly/warmbly/internal/client/netbind"
+	"github.com/warmbly/warmbly/internal/client/smtpimap/signin"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
@@ -98,6 +99,11 @@ type Client struct {
 	AuthType    models.AuthType
 	Credentials *models.Service
 	Oauth2      *models.Oauth2Service
+
+	// RecheckRefusedSignIn holds the first refusal of a stored password for one
+	// more sign-in before it is believed.
+	RecheckRefusedSignIn bool
+	signIn               signin.Recheck
 
 	// plaintext skips the STARTTLS requirement. Only the tests set it, to
 	// talk to an in-process server; no product path reaches it, because SMTP
@@ -378,6 +384,9 @@ func (c *Client) sendRaw(ctx context.Context, from string, to []string, data []b
 	if resolved == models.MailSecurityNone && !models.CleartextMailAllowed(host) {
 		return errx.ErrMailInsecureRemoteHost
 	}
+	if retryAt, held := c.signIn.Pending(time.Now()); held {
+		return signInRecheckFailure(nil, time.Now(), retryAt)
+	}
 	if pace := paceFor(host, c.BindIP); pace != nil {
 		if held := pace.wait(ctx, time.Now()); held != nil {
 			return held
@@ -492,8 +501,15 @@ func (c *Client) sendRaw(ctx context.Context, from string, to []string, data []b
 				if !permanentReply(err) {
 					return sendFailure(errx.ErrMailServerUnreachable, err, "auth", "mailbox")
 				}
+				if c.RecheckRefusedSignIn && replyCode(err) == statusBadCredentials {
+					now := time.Now()
+					if retryAt, held := c.signIn.Refused(now); held {
+						return signInRecheckFailure(err, now, retryAt)
+					}
+				}
 				return sendFailure(errx.ErrMailInvalidCredentials, err, "auth", "mailbox")
 			}
+			c.signIn.Accepted()
 		}
 	case models.AuthOAuth2:
 		tk, err := c.Oauth2.Token.Token()

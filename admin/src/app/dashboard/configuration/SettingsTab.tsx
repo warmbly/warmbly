@@ -49,7 +49,7 @@ const SYNC_FIELDS = [
         label: "Import window (days)",
         min: 1,
         max: 730,
-        help: "How far back the initial import reaches when a mailbox is connected. Newest mail first.",
+        help: "How far back the initial import reaches when a mailbox is connected. Newest mail first. Raising it continues finished imports at each mailbox's next full check, unless the import cap is used up; raise that too. Gmail imports finished on an older version need Restart backfill.",
     },
     {
         key: "backfillMessages",
@@ -57,7 +57,7 @@ const SYNC_FIELDS = [
         label: "Import cap (messages per mailbox)",
         min: 1,
         max: 100000,
-        help: "The most messages the initial import stores for one mailbox, whatever the window holds.",
+        help: "The most messages the initial import stores for one mailbox, whatever the window holds. Raising it continues imports that stopped at the old cap, at each mailbox's next full check.",
     },
     {
         key: "dailyPerMailbox",
@@ -73,7 +73,7 @@ const SYNC_FIELDS = [
         label: "Daily budget (messages per organization)",
         min: 1,
         max: 2000000,
-        help: "New plus imported mail across one organization per UTC day.",
+        help: "New plus imported mail across one organization per UTC day. Imports stop at about 80% of it, which keeps room for new mail.",
     },
     {
         key: "fullCheckMin",

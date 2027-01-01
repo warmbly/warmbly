@@ -125,6 +125,10 @@ type EmailRepository interface {
 	// warmup off entirely. The timestamp math runs in SQL so the transition
 	// is atomic and idempotent.
 	SetWarmupLifecycle(ctx context.Context, orgID, emailAccountID, action string) (*models.Email, *errx.Error)
+	// HoldWarmupRamp records when a domain-authentication hold stopped a mailbox's warmup; a hold already recorded keeps its start.
+	HoldWarmupRamp(ctx context.Context, emailAccountID uuid.UUID) error
+	// ReleaseWarmupRamp ends a recorded hold by moving the ramp's start forward by its length, and returns the new start, nil when there was none.
+	ReleaseWarmupRamp(ctx context.Context, emailAccountID uuid.UUID) (*time.Time, error)
 	UpdateTrackingDomain(ctx context.Context, orgID, emailAccountID, domain string, verified bool, verifiedAt *time.Time) *errx.Error
 	UpdateTrackDirectMail(ctx context.Context, orgID, emailAccountID string, enabled bool) *errx.Error
 	// GetSyncSkipFolders is the folders this mailbox's sync leaves alone.
@@ -269,6 +273,8 @@ type emailRepository struct {
 
 type EmailTransportSnapshot interface {
 	WithTransportSnapshot(context.Context, func(EmailRepository) error) error
+	// CredentialsUseOrganizationKey reports whether opening the mailbox's stored credentials needs its organization's key.
+	CredentialsUseOrganizationKey(ctx context.Context, emailAccountID uuid.UUID) (bool, error)
 }
 
 func (r *emailRepository) WithTransportSnapshot(ctx context.Context, read func(EmailRepository) error) error {
@@ -282,6 +288,12 @@ func (r *emailRepository) WithTransportSnapshot(ctx context.Context, read func(E
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func (r *emailRepository) CredentialsUseOrganizationKey(ctx context.Context, emailAccountID uuid.UUID) (bool, error) {
+	var uses bool
+	err := r.DB.QueryRow(ctx, credentialsUseOrgKeySQL, emailAccountID).Scan(&uses)
+	return uses, err
 }
 
 func (r *emailRepository) transportQueryRow(ctx context.Context, query string, args ...any) pgx.Row {
@@ -1685,7 +1697,7 @@ func (r *emailRepository) Update(ctx context.Context, orgID, emailAccountID stri
 			}
 		}
 		if *udata.Warmup {
-			setClauses = append(setClauses, `warmup = CASE WHEN warmup IS NULL THEN now() WHEN warmup_paused_at IS NOT NULL THEN warmup+(now()-warmup_paused_at) ELSE warmup END`, "warmup_paused_at = NULL")
+			setClauses = append(setClauses, `warmup = CASE WHEN warmup IS NULL THEN now() WHEN warmup_paused_at IS NOT NULL THEN warmup+(now()-warmup_paused_at) ELSE warmup END`, "warmup_held_at = "+warmupHeldAcrossPauseSQL, "warmup_paused_at = NULL")
 		} else {
 			setClauses = append(setClauses, `warmup_paused_at = CASE WHEN warmup IS NOT NULL THEN COALESCE(warmup_paused_at,now()) ELSE NULL END`)
 		}
@@ -2449,6 +2461,27 @@ func (r *emailRepository) deleteOnce(ctx context.Context, orgID, emailAccountID 
 	return nil, false
 }
 
+// warmupHeldAcrossPauseSQL moves a hold's start past a pause the same resume takes out of the ramp, so each day is taken out once.
+const warmupHeldAcrossPauseSQL = `CASE WHEN warmup IS NULL THEN NULL WHEN warmup_paused_at IS NOT NULL THEN warmup_held_at + (now() - GREATEST(warmup_paused_at, warmup_held_at)) ELSE warmup_held_at END`
+
+func (r *emailRepository) HoldWarmupRamp(ctx context.Context, emailAccountID uuid.UUID) error {
+	_, err := r.DB.Exec(ctx, `UPDATE email_accounts SET warmup_held_at = now()
+		WHERE id = $1 AND warmup_held_at IS NULL AND warmup IS NOT NULL AND warmup_paused_at IS NULL`, emailAccountID)
+	return err
+}
+
+func (r *emailRepository) ReleaseWarmupRamp(ctx context.Context, emailAccountID uuid.UUID) (*time.Time, error) {
+	var start *time.Time
+	err := r.DB.QueryRow(ctx, `UPDATE email_accounts
+		SET warmup = warmup + GREATEST(now() - GREATEST(warmup, warmup_held_at), interval '0'), warmup_held_at = NULL
+		WHERE id = $1 AND warmup_held_at IS NOT NULL AND warmup_paused_at IS NULL
+		RETURNING warmup`, emailAccountID).Scan(&start)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return start, err
+}
+
 // GetByID retrieves an email account by ID without requiring userID (for internal service use)
 // SetWarmupLifecycle applies a warmup lifecycle transition. The CASE math
 // keeps every transition atomic and idempotent:
@@ -2468,6 +2501,7 @@ func (r *emailRepository) SetWarmupLifecycle(ctx context.Context, orgID, emailAc
 				WHEN warmup_paused_at IS NOT NULL THEN warmup + (now() - warmup_paused_at)
 				ELSE warmup
 			END,
+			warmup_held_at = ` + warmupHeldAcrossPauseSQL + `,
 			warmup_paused_at = NULL, warmup_stopped_at = NULL,
 			test_receive_enabled = CASE WHEN test_mode IS NULL OR test_mode IN ('off','legacy') THEN true ELSE test_receive_enabled END,
 			test_mode = 'diagnostic', test_send_enabled = true`

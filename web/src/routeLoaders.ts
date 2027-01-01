@@ -14,6 +14,7 @@ import { scopeSearch } from "./components/app/contacts/filters/helpers";
 import type { ColumnViewName } from "./lib/api/models/app/views/ViewPreferences";
 import type { SearchContactsSortBy } from "./lib/api/models/app/contacts/search-contacts.types";
 import type { UniboxFolder, UniboxSearchParams } from "./lib/api/models/app/unibox/UniboxSearch";
+import { campaignIdsFromRef, campaignScopeParams, NO_CAMPAIGN_PARAMS } from "./lib/unibox/campaignScope";
 import { EMPTY_DEAL_SEARCH } from "./lib/api/models/app/crm/SearchDeals";
 import { EMPTY_TASK_SEARCH } from "./lib/api/models/app/crm/SearchTasks";
 
@@ -437,6 +438,12 @@ function uniboxFirstSearch(urlScope: string, ref: string | undefined): [UniboxSe
             return ref ? [{ ...base, accountIds: [ref], automated: false }, `mailbox:${ref}`] : allMail(base);
         case "category":
             return ref ? [{ ...base, categoryIds: [ref] }, `category:${ref}`] : allMail(base);
+        case "campaign": {
+            const ids = campaignIdsFromRef(ref);
+            return ids.length ? [{ ...base, ...campaignScopeParams(ids) }, `campaign:${ids.join(",")}`] : allMail(base);
+        }
+        case "no_campaign":
+            return [{ ...base, ...NO_CAMPAIGN_PARAMS }, "no_campaign"];
         case "today":
         case "week":
         case "scheduled":

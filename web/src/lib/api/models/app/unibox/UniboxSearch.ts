@@ -43,6 +43,10 @@ export interface UniboxSearchParams {
   tagId?: string;
   /** Conversations linked to a send from this campaign. */
   campaignId?: string;
+  /** Conversations linked to a send from any of these campaigns. */
+  campaignIds?: string[];
+  /** Conversations linked to no campaign send at all. */
+  noCampaign?: boolean;
   unseen?: boolean; // true = unread, false = read, omitted = both
   /**
    * Snoozed scope. true = only snoozed threads; undefined = exclude

@@ -9,6 +9,7 @@ import (
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
+	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/displayname"
 )
 
@@ -18,14 +19,6 @@ type completeOnboardingRequest struct {
 	ReferralSource string `json:"referral_source"`
 	Role           string `json:"role"`
 	TeamSize       string `json:"team_size"`
-}
-
-var validReferralSources = map[string]bool{
-	"reddit":   true,
-	"x":        true,
-	"facebook": true,
-	"google":   true,
-	"other":    true,
 }
 
 // Persona + team-size answers from the onboarding questionnaire. Both optional:
@@ -61,7 +54,7 @@ func (h *Handler) CompleteOnboarding(c *gin.Context) {
 	}
 	req.FirstName, req.LastName = first, last
 
-	if !validReferralSources[req.ReferralSource] {
+	if !models.ValidSignupAnswer(req.ReferralSource) {
 		errx.Handle(c, errx.New(errx.BadRequest, "Invalid referral source."))
 		return
 	}

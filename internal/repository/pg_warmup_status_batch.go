@@ -133,7 +133,7 @@ var rampHoldsSQL = `
 			WHERE wr.sender_account_id = p.account_id
 			  AND wr.created_at > p.created_at - make_interval(hours => $3::int) AND wr.created_at <= p.created_at
 			  AND wr.message_id <> ''
-			  AND ` + recipientGroupSQL("rec") + ` <> 'other'
+			  AND ` + rampRecipientSQL("rec", "wr.created_at") + `
 			  AND ` + trustedReporterSQL("wr.email_account_id") + `
 			  AND (wr.first_landing IN ('inbox','tabs','spam') OR wr.landed_spam)
 		) d
@@ -187,18 +187,20 @@ type poolPlacementHours map[int64][2]int
 
 var poolPlacementSQL = `
 		WITH rec AS (
-			SELECT rec.id FROM email_accounts rec
+			SELECT rec.id, rec.email, rec.provider, rec.mail_host FROM email_accounts rec
 			WHERE ` + recipientGroupSQL("rec") + ` <> 'other' AND ` + trustedReporterSQL("rec.id") + `
 		), d AS (
 			SELECT date_trunc('hour', wr.created_at) AS h, COUNT(*) AS n
 			FROM warmup_received wr JOIN rec ON rec.id = wr.email_account_id
 			WHERE wr.created_at >= now() - make_interval(days => $1::int) AND wr.message_id <> ''
 			  AND (wr.first_landing IN ('inbox','tabs','spam') OR wr.landed_spam)
+			  AND ` + rampRecipientSQL("rec", "wr.created_at") + `
 			GROUP BY 1
 		), s AS (
 			SELECT date_trunc('hour', sr.created_at) AS h, COUNT(*) AS n
 			FROM warmup_spam_reports sr JOIN rec ON rec.id = sr.reporter_account_id
 			WHERE sr.created_at >= now() - make_interval(days => $1::int) AND sr.report_type = 'spam_placement'
+			  AND ` + rampRecipientSQL("rec", reportArrivalSQL) + `
 			GROUP BY 1
 		)
 		SELECT h, COALESCE(d.n, 0), COALESCE(s.n, 0) FROM d FULL JOIN s USING (h)`

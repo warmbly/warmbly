@@ -329,7 +329,6 @@ export function useSocialAccountAction() {
         onSuccess: (a, { action }) => {
             if (a && typeof a === "object" && "id" in a) patchAccountInCache(qc, a.id, () => a);
             if (action === "resync") toast.success("Refreshing this account.");
-            if (action === "resume-invites") toast.success("LinkedIn invites resumed.");
         },
         onSettled: () => {
             void qc.invalidateQueries({ queryKey: [...SOCIAL_KEY, "accounts"] });

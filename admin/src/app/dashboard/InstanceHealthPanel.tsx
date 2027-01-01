@@ -147,10 +147,10 @@ export function InstanceProblemsPanel() {
     const actionable = checks.filter((c) => c.severity === "error" || c.severity === "warning");
 
     if (!canRead) return null;
-    if (healthQ.isError || (healthQ.data && actionable.length === 0)) return (
-        <Callout className="mb-4" tone={healthQ.isError ? "warning" : "info"} title={healthQ.isError ? "Configuration findings unavailable" : "No configuration errors or warnings reported"}>
-            {healthQ.isError ? "Could not refresh findings. This is not an all-clear." : "Absent findings do not establish check coverage or operational health."}
-            {healthQ.isError && healthQ.data && ` Previous response listed ${actionable.length} errors or warnings; it is not a fresh verdict.`}
+    if (healthQ.isError) return (
+        <Callout className="mb-4" tone="warning" title="Instance problems unavailable">
+            Could not refresh the checks. This is not an all-clear.
+            {healthQ.data && ` Previous response listed ${actionable.length} errors or warnings; it is not a fresh verdict.`}
             {" "}<Link to="/health" className="font-medium hover:underline">Setup and health</Link>
         </Callout>
     );
