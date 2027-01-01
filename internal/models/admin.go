@@ -389,7 +389,7 @@ type AdminAuditLogSearch struct {
 // PlatformOverview represents high-level platform statistics
 type PlatformOverview struct {
 	TotalUsers       int64 `json:"total_users"`
-	ActiveUsers      int64 `json:"active_users"` // Active in last 30 days
+	ActiveUsers      int64 `json:"active_users"` // Signed in or kept a session alive in the last 30 days
 	NewUsersToday    int64 `json:"new_users_today"`
 	NewUsersThisWeek int64 `json:"new_users_this_week"`
 
@@ -402,11 +402,14 @@ type PlatformOverview struct {
 	TotalWorkers  int64 `json:"total_workers"`
 	ActiveWorkers int64 `json:"active_workers"`
 
+	// Mailboxes quarantined or blocked from a warmup pool now.
 	WarmupBlockedCount int64 `json:"warmup_blocked_count"`
 	PendingAppeals     int64 `json:"pending_appeals"`
 
+	// Workspaces and agencies with a live Stripe subscription.
 	ActiveSubscriptions int64 `json:"active_subscriptions"`
-	TrialingUsers       int64 `json:"trialing_users"`
+	// Workspaces inside a free trial.
+	TrialingUsers int64 `json:"trialing_users"`
 }
 
 // AdminMailboxRow is one row in the platform-wide mailbox admin list.
@@ -514,36 +517,36 @@ type AdminMailboxSearch struct {
 	SortDesc bool   `form:"sort_desc"`
 }
 
-// DailyEmailStats represents daily email statistics for graphs
+// DailyEmailStats is one UTC day of sending. Direct replies from the unified
+// inbox are not in the daily counters, so TotalSent is campaign plus warmup.
 type DailyEmailStats struct {
-	Date           time.Time `json:"date"`
-	TotalSent      int64     `json:"total_sent"`
-	TotalDelivered int64     `json:"total_delivered"`
-	TotalBounced   int64     `json:"total_bounced"`
-	TotalOpened    int64     `json:"total_opened"`
-	TotalClicked   int64     `json:"total_clicked"`
-	TotalReplied   int64     `json:"total_replied"`
+	Date         time.Time `json:"date"`
+	TotalSent    int64     `json:"total_sent"`
+	CampaignSent int64     `json:"campaign_sent"`
+	WarmupSent   int64     `json:"warmup_sent"`
 }
 
-// HourlyEmailStats represents hourly email statistics
+// HourlyEmailStats is one UTC hour of sends the workers reported as accepted.
 type HourlyEmailStats struct {
-	Hour      int   `json:"hour"`
-	TotalSent int64 `json:"total_sent"`
+	Hour        int   `json:"hour"`
+	TotalSent   int64 `json:"total_sent"`
+	TotalFailed int64 `json:"total_failed"`
 }
 
-// UserGrowthStats represents user growth statistics
+// UserGrowthStats is one UTC day of new accounts and the running total.
 type UserGrowthStats struct {
 	Date       time.Time `json:"date"`
 	NewUsers   int64     `json:"new_users"`
 	TotalUsers int64     `json:"total_users"`
 }
 
-// AnalyticsTrends represents trend data for analytics
+// AnalyticsTrends compares the last days with the same number of days before.
+// A percentage is absent when there was nothing before to compare with.
 type AnalyticsTrends struct {
-	UsersGrowthPercent     float64 `json:"users_growth_percent"`
-	EmailsGrowthPercent    float64 `json:"emails_growth_percent"`
-	CampaignsGrowthPercent float64 `json:"campaigns_growth_percent"`
-	RevenueGrowthPercent   float64 `json:"revenue_growth_percent"`
+	Days                   int      `json:"days"`
+	UsersGrowthPercent     *float64 `json:"users_growth_percent,omitempty"`
+	EmailsGrowthPercent    *float64 `json:"emails_growth_percent,omitempty"`
+	CampaignsGrowthPercent *float64 `json:"campaigns_growth_percent,omitempty"`
 }
 
 // AdminInfo represents an admin user for listing

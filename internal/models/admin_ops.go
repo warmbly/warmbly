@@ -407,8 +407,68 @@ type AdminAcquisitionReferrer struct {
 	Signups int    `json:"signups"`
 }
 
-// AdminAcquisition is signups by channel over a window, with how many of them
-// went on to a paid subscription and how many trials are about to end.
+// AdminAcquisitionSource is one place signups or customers came from. Signups
+// and the steps after it follow the workspaces opened in the window; the
+// customer fields follow the ones that started paying in it.
+type AdminAcquisitionSource struct {
+	Key     string        `json:"key"`
+	Label   string        `json:"label"`
+	Channel SignupChannel `json:"channel"`
+
+	Signups int `json:"signups"`
+	// Answered is how many signups are placed by the onboarding answer alone.
+	Answered  int `json:"answered"`
+	Connected int `json:"connected"`
+	Sent      int `json:"sent"`
+	Converted int `json:"converted"`
+
+	NewCustomers int   `json:"new_customers"`
+	NewMRRCents  int64 `json:"new_mrr_cents"`
+	// Customers and MRRCents are everyone paying now, whenever they joined.
+	Customers int   `json:"customers"`
+	MRRCents  int64 `json:"mrr_cents"`
+}
+
+// AdminAcquisitionRow is signups and conversions for one value of a breakdown.
+type AdminAcquisitionRow struct {
+	Value     string `json:"value"`
+	Signups   int    `json:"signups"`
+	Converted int    `json:"converted"`
+}
+
+// AdminAcquisitionPlan is the customers paying now on one plan.
+type AdminAcquisitionPlan struct {
+	Plan      string `json:"plan"`
+	Customers int    `json:"customers"`
+	MRRCents  int64  `json:"mrr_cents"`
+}
+
+// AdminAcquisitionPoint is one bucket of the signup and customer series.
+type AdminAcquisitionPoint struct {
+	Date         string `json:"date"`
+	Signups      int    `json:"signups"`
+	NewCustomers int    `json:"new_customers"`
+}
+
+// AdminAcquisitionWorkspace is one workspace behind the figures.
+type AdminAcquisitionWorkspace struct {
+	ID          uuid.UUID      `json:"id"`
+	Name        string         `json:"name"`
+	SourceKey   string         `json:"source_key"`
+	SourceLabel string         `json:"source_label"`
+	Channel     SignupChannel  `json:"channel"`
+	Evidence    SignupEvidence `json:"evidence"`
+	Campaign    string         `json:"campaign"`
+	LandingPath string         `json:"landing_path"`
+	Plan        string         `json:"plan"`
+	MRRCents    int64          `json:"mrr_cents"`
+	Paying      bool           `json:"paying"`
+	CreatedAt   time.Time      `json:"created_at"`
+	FirstPaidAt *time.Time     `json:"first_paid_at"`
+}
+
+// AdminAcquisition is where signups and paying customers came from over a
+// window, and what they went on to do.
 type AdminAcquisition struct {
 	Days             int                        `json:"days"`
 	Signups          int                        `json:"signups"`
@@ -417,4 +477,42 @@ type AdminAcquisition struct {
 	TrialsExpiring7d int                        `json:"trials_expiring_7d"`
 	Channels         []AdminAcquisitionChannel  `json:"channels"`
 	Referrers        []AdminAcquisitionReferrer `json:"referrers"`
+
+	// Source echoes the source or channel the figures are narrowed to.
+	Source string `json:"source"`
+	// Known is how many signups resolve to a source.
+	Known     int `json:"known"`
+	Connected int `json:"connected"`
+	Sent      int `json:"sent"`
+
+	NewCustomers int   `json:"new_customers"`
+	NewMRRCents  int64 `json:"new_mrr_cents"`
+	Canceled     int   `json:"canceled"`
+	Customers    int   `json:"customers"`
+	MRRCents     int64 `json:"mrr_cents"`
+	// UndatedCustomers pay now but started before the date was recorded.
+	UndatedCustomers int `json:"undated_customers"`
+	TrialsRunning    int `json:"trials_running"`
+	// MedianDaysToPay is absent until a customer in the window has both dates.
+	MedianDaysToPay *float64 `json:"median_days_to_pay"`
+
+	// The previous window of the same length; absent when it predates the instance.
+	PreviousSignups      *int `json:"previous_signups"`
+	PreviousNewCustomers *int `json:"previous_new_customers"`
+
+	Bucket string                  `json:"bucket"` // day, week or month
+	Series []AdminAcquisitionPoint `json:"series"`
+
+	// Sources always lists every source, whatever the filter.
+	Sources      []AdminAcquisitionSource `json:"sources"`
+	Campaigns    []AdminAcquisitionRow    `json:"campaigns"`
+	LandingPages []AdminAcquisitionRow    `json:"landing_pages"`
+	Answers      []AdminAcquisitionRow    `json:"answers"`
+	Roles        []AdminAcquisitionRow    `json:"roles"`
+	TeamSizes    []AdminAcquisitionRow    `json:"team_sizes"`
+	Plans        []AdminAcquisitionPlan   `json:"plans"`
+
+	// Absent for an admin who may not view organizations.
+	RecentSignups   []AdminAcquisitionWorkspace `json:"recent_signups,omitempty"`
+	RecentCustomers []AdminAcquisitionWorkspace `json:"recent_customers,omitempty"`
 }

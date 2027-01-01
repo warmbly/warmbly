@@ -58,7 +58,7 @@ type AdminService interface {
 
 	// Analytics
 	GetPlatformOverview(ctx context.Context) (*models.PlatformOverview, *errx.Error)
-	GetAnalyticsTrends(ctx context.Context) (*models.AnalyticsTrends, *errx.Error)
+	GetAnalyticsTrends(ctx context.Context, days int) (*models.AnalyticsTrends, *errx.Error)
 	GetDailyEmailStats(ctx context.Context, startDate, endDate time.Time) ([]models.DailyEmailStats, *errx.Error)
 	GetHourlyEmailStats(ctx context.Context, date time.Time) ([]models.HourlyEmailStats, *errx.Error)
 	GetUserGrowthStats(ctx context.Context, startDate, endDate time.Time) ([]models.UserGrowthStats, *errx.Error)
@@ -598,8 +598,8 @@ func (s *adminService) GetPlatformOverview(ctx context.Context) (*models.Platfor
 	return overview, nil
 }
 
-func (s *adminService) GetAnalyticsTrends(ctx context.Context) (*models.AnalyticsTrends, *errx.Error) {
-	trends, err := s.repo.GetAnalyticsTrends(ctx)
+func (s *adminService) GetAnalyticsTrends(ctx context.Context, days int) (*models.AnalyticsTrends, *errx.Error) {
+	trends, err := s.repo.GetAnalyticsTrends(ctx, days)
 	if err != nil {
 		errs.CaptureException(err)
 		return nil, errx.New(errx.Internal, "failed to get analytics trends")

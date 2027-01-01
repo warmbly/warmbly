@@ -43,7 +43,7 @@ const schema = z.object({
     team_size: z.enum(["just_me", "2-10", "11-50", "51-200", "200+"], {
         error: "Pick a team size",
     }),
-    referral_source: z.enum(["reddit", "x", "facebook", "google", "other"], {
+    referral_source: z.enum(["google", "chatgpt", "ai", "linkedin", "youtube", "x", "reddit", "facebook", "github", "article", "friend", "other"], {
         error: "Let us know how you found us",
     }),
 });
@@ -81,10 +81,17 @@ const TEAM_SIZES = [
 ] as const;
 
 const REFERRALS = [
-    { value: "reddit", label: "Reddit" },
-    { value: "x", label: "X" },
-    { value: "facebook", label: "Facebook" },
     { value: "google", label: "Google" },
+    { value: "chatgpt", label: "ChatGPT" },
+    { value: "ai", label: "Another AI assistant" },
+    { value: "friend", label: "Friend or colleague" },
+    { value: "linkedin", label: "LinkedIn" },
+    { value: "youtube", label: "YouTube" },
+    { value: "x", label: "X" },
+    { value: "reddit", label: "Reddit" },
+    { value: "facebook", label: "Facebook" },
+    { value: "github", label: "GitHub" },
+    { value: "article", label: "Blog or article" },
     { value: "other", label: "Other" },
 ] as const;
 

@@ -3033,10 +3033,12 @@ func main() {
 	}
 
 	monitoringRepo := repository.NewMonitoringRepository(instanceChecksDB)
+	var syncStaleAfter func(context.Context) time.Duration
 	if instanceSettings != nil {
-		monitoringRepo.WireSyncStaleAfter(func(ctx context.Context) time.Duration {
+		syncStaleAfter = func(ctx context.Context) time.Duration {
 			return 2 * time.Duration(instanceSettings.SyncBudget(ctx).FullCheckMaxMinutes) * time.Minute
-		})
+		}
+		monitoringRepo.WireSyncStaleAfter(syncStaleAfter)
 	}
 	monitoringSources := append(monitoringRepo.Sources(), monitoringRepo.BrokerSources(monitoringBus)...)
 	monitoringSources = append(monitoringSources, monitoring.UnobservedSources()...)
@@ -3066,6 +3068,8 @@ func main() {
 		DB:        instanceChecksDB,
 		Cache:     authCache,
 		Updates:   updatesService,
+
+		SyncStaleAfter: syncStaleAfter,
 	}
 	if storeService != nil {
 		checkDeps.Store = storeService

@@ -20,9 +20,9 @@ type AdminInsightRepository interface {
 	// ListTransfers lists export and import jobs across every workspace,
 	// newest first, capped at limit.
 	ListTransfers(ctx context.Context, limit int) ([]models.AdminTransferJob, error)
-	// Acquisition groups signups from the last days by channel and reports
-	// how many converted to a paid subscription.
-	Acquisition(ctx context.Context, days int) (*models.AdminAcquisition, error)
+	// Acquisition reports where signups and paying customers of the last days
+	// came from. source narrows it to one source key, or to "channel:<name>".
+	Acquisition(ctx context.Context, days int, source string) (*models.AdminAcquisition, error)
 }
 
 type adminInsightRepository struct {
@@ -147,103 +147,4 @@ func (r *adminInsightRepository) ListTransfers(ctx context.Context, limit int) (
 		out = append(out, row)
 	}
 	return out, rows.Err()
-}
-
-func (r *adminInsightRepository) Acquisition(ctx context.Context, days int) (*models.AdminAcquisition, error) {
-	if days <= 0 {
-		days = 30
-	}
-	// Paid means a live Stripe subscription; trialing rows carry no Stripe id.
-	const cohort = `
-		WITH cohort AS (
-			SELECT o.id,
-			       COALESCE(a.utm_source, '') AS source,
-			       COALESCE(a.utm_medium, '') AS medium,
-			       COALESCE(a.referrer_host, '') AS referrer,
-			       EXISTS (
-			           SELECT 1 FROM subscriptions s
-			           WHERE s.organization_id = o.id
-			             AND s.status IN ('active', 'past_due')
-			             AND s.stripe_subscription_id IS NOT NULL
-			       ) AS converted
-			FROM organizations o
-			LEFT JOIN organization_acquisition a ON a.organization_id = o.id
-			WHERE o.created_at >= now() - ($1::int * interval '1 day')
-		)
-	`
-	out := &models.AdminAcquisition{
-		Days:      days,
-		Channels:  []models.AdminAcquisitionChannel{},
-		Referrers: []models.AdminAcquisitionReferrer{},
-	}
-
-	const totals = cohort + `
-		SELECT COUNT(*)::int, COUNT(*) FILTER (WHERE source <> '' OR medium <> '')::int, COUNT(*) FILTER (WHERE converted)::int
-		FROM cohort
-	`
-	if err := r.db.QueryRow(ctx, totals, days).Scan(&out.Signups, &out.WithChannel, &out.Converted); err != nil {
-		return nil, fmt.Errorf("admin insight: acquisition totals: %w", err)
-	}
-
-	// Same predicate the trial expiration job uses, looking forward instead.
-	const trials = `
-		SELECT COUNT(*)::int FROM subscriptions
-		WHERE free_trial_ends_at IS NOT NULL
-		  AND free_trial_ends_at BETWEEN now() AND now() + interval '7 days'
-		  AND stripe_subscription_id IS NULL
-		  AND status NOT IN ('canceled', 'incomplete_expired')
-	`
-	if err := r.db.QueryRow(ctx, trials).Scan(&out.TrialsExpiring7d); err != nil {
-		return nil, fmt.Errorf("admin insight: acquisition trials: %w", err)
-	}
-
-	const channels = cohort + `
-		SELECT source, medium, COUNT(*)::int, COUNT(*) FILTER (WHERE converted)::int
-		FROM cohort
-		WHERE NOT (source = '' AND medium = '')
-		GROUP BY source, medium
-		ORDER BY COUNT(*) DESC, source, medium
-	`
-	rows, err := r.db.Query(ctx, channels, days)
-	if err != nil {
-		return nil, fmt.Errorf("admin insight: acquisition channels: %w", err)
-	}
-	for rows.Next() {
-		var ch models.AdminAcquisitionChannel
-		if err := rows.Scan(&ch.Source, &ch.Medium, &ch.Signups, &ch.Converted); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("admin insight: acquisition channels scan: %w", err)
-		}
-		out.Channels = append(out.Channels, ch)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("admin insight: acquisition channels: %w", err)
-	}
-
-	const referrers = cohort + `
-		SELECT referrer, COUNT(*)::int
-		FROM cohort
-		WHERE referrer <> ''
-		GROUP BY referrer
-		ORDER BY COUNT(*) DESC, referrer
-		LIMIT 10
-	`
-	rows, err = r.db.Query(ctx, referrers, days)
-	if err != nil {
-		return nil, fmt.Errorf("admin insight: acquisition referrers: %w", err)
-	}
-	for rows.Next() {
-		var ref models.AdminAcquisitionReferrer
-		if err := rows.Scan(&ref.Host, &ref.Signups); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("admin insight: acquisition referrers scan: %w", err)
-		}
-		out.Referrers = append(out.Referrers, ref)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("admin insight: acquisition referrers: %w", err)
-	}
-	return out, nil
 }
