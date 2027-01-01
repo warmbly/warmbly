@@ -21,7 +21,7 @@ Search and page through the organization's campaigns. **Scope** `READ_CAMPAIGNS`
 | `folder` | query | string | Restrict to a single folder id. Optional. |
 | `status` | query | string | Status bucket filter: `draft`, `active`, `paused` (matches every paused variant), or `completed`. Any other value returns `400`. Optional. |
 | `cursor` | query | string | Opaque cursor from the previous page's `pagination.next_cursor`. Optional. |
-| `limit` | query | integer | Page size, `1` to `5000`. Defaults to `50`. Out-of-range or invalid values return `400`. |
+| `limit` | query | integer | Page size, `1` to `5000`. Defaults to `50` when omitted or empty. Out-of-range or invalid values return `400`. |
 
 ### Response
 
