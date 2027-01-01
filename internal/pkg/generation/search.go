@@ -843,6 +843,9 @@ func (c *serpapiClient) Search(ctx context.Context, query string, limit int) ([]
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil || json.Unmarshal(raw, &parsed) != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, errors.New("search: decode SerpApi response")
 	}
 	if msg := strings.TrimSpace(parsed.Error); msg != "" {

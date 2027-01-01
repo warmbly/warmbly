@@ -3,6 +3,7 @@ package generation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -387,6 +388,34 @@ func TestSerpApiRedactsTransportErrors(t *testing.T) {
 	if strings.Contains(err.Error(), "test-key") || strings.Contains(err.Error(), srv.URL) {
 		t.Fatal("transport error includes the request URL or key")
 	}
+}
+
+func TestSerpApiKeepsCancellationWhileReading(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"organic_results":[`))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	c := trustSerpApiTestServer(NewSearchClient("serpapi", srv.URL, "test-key"), srv)
+	hc := c.(*serpapiClient).http
+	hc.Transport = cancelAfterHeaders{hc.Transport, cancel}
+	if _, err := c.Search(ctx, "acme", 3); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+type cancelAfterHeaders struct {
+	http.RoundTripper
+	cancel context.CancelFunc
+}
+
+func (t cancelAfterHeaders) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(r)
+	t.cancel()
+	return resp, err
 }
 
 func TestSerpApiRefusesPlaintextEndpoints(t *testing.T) {
