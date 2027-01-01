@@ -197,7 +197,7 @@ func (s *tasksService) LeadEmails(ctx context.Context, orgID uuid.UUID, campaign
 
 	unsubURL := PreviewUnsubscribeLink
 	if s.unsubLinks != nil && s.unsubLinks.Enabled() {
-		unsubURL = s.unsubLinks.TicketURL("", unsublink.ExampleTicket)
+		unsubURL = s.unsubLinks.TicketURL(resolveOptOutOrigin(account, campaign), unsublink.ExampleTicket)
 	}
 	optOut := s.resolveOptOut(ctx, orgID, campaign)
 	extra := templateContext(account, unsubURL)
