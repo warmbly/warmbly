@@ -3438,8 +3438,12 @@ func analyticsHostFrom(appURL string) string {
 
 // EHLO/HELO: the explicit setting first, else the host of APP_URL. Returns ""
 // when neither is set, which makes the verifier skip the SMTP probe rather than
-// greet remote servers with a name they will reject.
+// greet remote servers with a name they will reject. A probe the operator
+// turned off (config.EmailVerifySMTPProbe) takes the same path.
 func emailVerifyHeloHost() string {
+	if !config.EmailVerifySMTPProbe() {
+		return ""
+	}
 	if h := strings.TrimSpace(os.Getenv("EMAIL_VERIFY_HELO_HOST")); h != "" {
 		return h
 	}

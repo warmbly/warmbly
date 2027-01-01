@@ -427,8 +427,11 @@ The backend refuses to start without `EMAIL_ADDRESS` and `EMAIL_NAME`. The consu
 
 Before a campaign sends to an address, the backend can check it: syntax, then `MX`, then an `SMTP` `RCPT` probe against the recipient's mail server. An address that comes back `invalid` is skipped rather than sent to, which turns a would-be hard bounce into a silent drop. The probe runs from the backend, never from a worker, because workers are your sending IPs.
 
+The probe is on by default. New contacts are checked within a minute of being added, so the backend's address opens a port 25 connection to each contact's mail server before any campaign sends. Some receivers treat that as address harvesting, many hosts block outbound port 25, and the `HELO` name should resolve back to the backend's address, so consider whether that address is one you want doing this. `EMAIL_VERIFY_SMTP_PROBE=false` turns the probe off. Syntax, `MX` and disposable-domain checks still run, and a workspace that connected its own verification service, or the instance-wide MillionVerifier key below, is still checked through it. Every other address becomes `unknown`, which still sends, so expect more bounces. That includes addresses the probe refused earlier, from their next scheduled re-check.
+
 | Variable | What it does | Default | Restart needed |
 |---|---|---|---|
+| `EMAIL_VERIFY_SMTP_PROBE` | `false` turns off the `SMTP` `RCPT` probe, which connects from the backend to each contact's mail server on port 25 | `true` | yes |
 | `EMAIL_VERIFY_HELO_HOST` | The hostname the probe announces in `EHLO`/`HELO`. Must be a public, fully-qualified name that belongs to this instance | the host of `APP_URL` | yes |
 | `EMAIL_VERIFY_MAIL_FROM` | The envelope sender the probe uses in `MAIL FROM` | `verify@` plus the `HELO` host | yes |
 | `EMAIL_VERIFY_MILLIONVERIFIER_API_KEY` | An instance-wide [MillionVerifier](https://www.millionverifier.com/) key. Every workspace that has not connected its own key is checked through this one, spending its credits, instead of the built-in probe | unset | yes |
