@@ -41,7 +41,7 @@ Email is complicated: every mail server behaves differently, and a small change 
 
 - Change this behavior only when you are very sure it is right and can show why: the code path you read, the real server replies, the before and after you compared. A plausible argument, a review comment, or an issue written from reading the code is not enough.
 - If you are not sure, change nothing. Say what you do not know and ask the maintainer.
-- Never remove, weaken or turn off by default something that protects sender reputation or deliverability (address checks, limits, pacing, suppression, bounce handling) to solve a different problem. Keep it on; document it or add an off switch instead.
+- Never remove, weaken or turn off by default something that protects sender reputation or deliverability (address checks, limits, pacing, suppression, bounce handling) to solve a different problem. Keep it on and document it. An off switch is only for an optional check such as address verification; suppression after an unsubscribe, complaint or bounce never gets one.
 - Work out what changes for existing customers and for self-hosts that upgrade. A new default reaches them too, and an upgrade must never quietly make their sending worse.
 - Before recommending or merging such a change, tell the maintainer in plain words what gets worse, not only what gets better.
 
