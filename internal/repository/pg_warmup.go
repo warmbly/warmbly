@@ -848,7 +848,7 @@ func (r *warmupRepository) UpdateParticipantHealth(ctx context.Context, accountI
 	// at write time, is what keeps an admin unblock that lands mid-sweep from
 	// being overwritten by the block the sweep read a moment earlier.
 	//
-	// A hold that has run out re-enters through probation: a reading milder than
+	// A hold that has run out re-enters through probation: a reading no worse than
 	// throttled becomes a throttle of config.WarmupReentryProbationDays, and that
 	// throttle is held for its term too, because the held mailbox sent nothing
 	// and its fresh reading is an empty sample. Anything more severe applies.
@@ -870,7 +870,7 @@ func (r *warmupRepository) UpdateParticipantHealth(ctx context.Context, accountI
 			SELECT cur.*,
 			       COALESCE(blocked_until > now(), false)
 			           AND ((cur_rank >= 4 AND new_rank < cur_rank) OR (probation AND new_rank <= 3)) AS held,
-			       COALESCE(blocked_until <= now(), false) AND cur_rank >= 4 AND new_rank < 3 AS reentry
+			       COALESCE(blocked_until <= now(), false) AND cur_rank >= 4 AND new_rank <= 3 AS reentry
 			  FROM cur
 		),
 		eff AS (
