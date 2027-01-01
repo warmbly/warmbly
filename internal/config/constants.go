@@ -327,6 +327,8 @@ const (
 	SendBlockedPauseMax = 24 * time.Hour
 	// SendAccessRefusedPause rests a mailbox whose access token was refused; nothing can leave until an administrator or the owner restores access.
 	SendAccessRefusedPause = time.Hour
+	// SignInRecheckAfter is the wait before a refused password is tried once more; only a second refusal switches the mailbox off.
+	SignInRecheckAfter = 15 * time.Minute
 	// SendHoldProbe releases a permanent or domain-authentication hold for one more try, doubling up to SendHoldProbeMax.
 	SendHoldProbe    = 3 * time.Hour
 	SendHoldProbeMax = 24 * time.Hour

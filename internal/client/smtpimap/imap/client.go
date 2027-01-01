@@ -21,6 +21,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/warmbly/warmbly/internal/client/mailtls"
 	"github.com/warmbly/warmbly/internal/client/netbind"
+	"github.com/warmbly/warmbly/internal/client/smtpimap/signin"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
@@ -94,6 +95,12 @@ type Client struct {
 	lifetimeStop func() bool
 	closed       atomic.Bool
 	loginRetryAt atomic.Int64
+
+	// RecheckRefusedSignIn holds the first refusal of a stored password for one
+	// more sign-in. Off where the password was just typed, which has to be told
+	// at once.
+	RecheckRefusedSignIn bool
+	signIn               signin.Recheck
 
 	// IdleTimeout bounds how long a command waits for the server to say
 	// anything before the session is declared dead. Zero means
@@ -433,8 +440,16 @@ func (c *Client) logout() {
 // loopback-proved unencrypted mode.
 func (c *Client) plainAuth() *errx.MailError {
 	if err := c.client.Login(c.Credentials.Username, c.Credentials.Password).Wait(); err != nil {
-		return c.loginError(err)
+		mailErr := c.loginError(err)
+		if c.RecheckRefusedSignIn && passwordRefused(err, mailErr) {
+			now := time.Now()
+			if retryAt, held := c.signIn.Refused(now); held {
+				return signInRecheckError(retryAt.Sub(now))
+			}
+		}
+		return mailErr
 	}
+	c.signIn.Accepted()
 
 	return nil
 }

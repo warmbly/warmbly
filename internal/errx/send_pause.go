@@ -59,7 +59,7 @@ func (k SendPause) SparesLead(f *SendFailure) bool {
 	case SendPauseRateLimited:
 		return f == nil || f.Protocol != "smtp"
 	case SendPauseRetry:
-		return f != nil && f.Stage == SendStageToken
+		return f != nil && (f.Stage == SendStageToken || f.Stage == SendStageAuth && f.Cause == SendCauseAccessRefused)
 	}
 	return false
 }

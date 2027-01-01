@@ -350,6 +350,8 @@ func NewWMail(
 				Email:       data.Email,
 				AuthType:    models.AuthPlain,
 				Credentials: data.SmtpImap.Credentials.IMAP,
+
+				RecheckRefusedSignIn: true,
 			}
 			mail.SmtpImapData.ImapClient = conn
 			mail.push.imapCred = data.SmtpImap.Credentials.IMAP
@@ -373,6 +375,8 @@ func NewWMail(
 			Email:       data.Email,
 			AuthType:    models.AuthPlain,
 			Credentials: data.SmtpImap.Credentials.SMTP,
+
+			RecheckRefusedSignIn: true,
 		}
 	default:
 		return nil, errx.MError(

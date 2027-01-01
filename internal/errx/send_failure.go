@@ -37,7 +37,9 @@ const SendCauseServerPacing = "server_pacing"
 const (
 	// SendStageToken is a send that stopped at the access token, before any request left the worker.
 	SendStageToken = "token"
-	// SendCauseAccessRefused marks a token the provider or the control plane refused.
+	// SendStageAuth is a send that stopped at the SMTP sign-in, before a sender or recipient was offered.
+	SendStageAuth = "auth"
+	// SendCauseAccessRefused marks a token the provider or the control plane refused, or a password the server refused once.
 	SendCauseAccessRefused = "access_refused"
 )
 
