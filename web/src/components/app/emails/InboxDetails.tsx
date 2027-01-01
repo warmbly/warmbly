@@ -1664,7 +1664,7 @@ function WarmupTab({ form, update, status, mailbox, canWarmup = true, warmup }: 
                     ) : (
                         wh.reason && <p className="mt-1.5 text-[11.5px] text-slate-500 leading-relaxed">{wh.reason}</p>
                     )}
-                    {wh.blocked_until && (
+                    {wh.blocked_until && (wh.state === "quarantined" || wh.state === "blocked") && (
                         <p className="mt-1 text-[11px] text-rose-600">Paused from the pool until {new Date(wh.blocked_until).toLocaleDateString()}.</p>
                     )}
                     {wh.source === "cloud" && wh.state !== "healthy" && !whUnavailable && (
