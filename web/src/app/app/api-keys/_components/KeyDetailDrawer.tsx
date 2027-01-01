@@ -6,7 +6,7 @@
 //   - usage graph (24h request volume, status-code split)
 //   - top endpoints
 //   - recent request log
-//   - actions (revoke, delete once revoked, edit name/description)
+//   - actions (revoke, delete once revoked, edit)
 //
 // Slides in from the right; closes on backdrop click or Escape.
 
@@ -15,7 +15,6 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
     ActivityIcon,
     AlertCircleIcon,
-    CheckIcon,
     ChevronRightIcon,
     ClockIcon,
     GaugeIcon,
@@ -36,7 +35,7 @@ import useAPIKeyUsageLogs from "@/lib/api/hooks/app/api-keys/useAPIKeyUsageLogs"
 import useAPIPermissions from "@/lib/api/hooks/app/api-keys/useAPIPermissions";
 import useRevokeAPIKey from "@/lib/api/hooks/app/api-keys/useRevokeAPIKey";
 import useDeleteAPIKey from "@/lib/api/hooks/app/api-keys/useDeleteAPIKey";
-import useUpdateAPIKey from "@/lib/api/hooks/app/api-keys/useUpdateAPIKey";
+import EditKeyForm from "./EditKeyForm";
 import { StackedBars } from "./Sparkline";
 import { useConfirm } from "@/hooks/context/confirm";
 import type { AppError } from "@/lib/api/client/normalizeError";
@@ -50,13 +49,34 @@ export default function KeyDetailDrawer({
     apiKey: APIKey | null;
     onClose: () => void;
 }) {
+    const confirm = useConfirm();
+    const [editing, setEditing] = React.useState(false);
+    const [dirty, setDirty] = React.useState(false);
+    const open = !!apiKey;
+
     React.useEffect(() => {
+        setEditing(false);
+        setDirty(false);
+    }, [apiKey?.id]);
+
+    const leave = React.useCallback(
+        (act: () => void) => {
+            if (editing && dirty) confirm.show("Discard your changes to this key?", act);
+            else act();
+        },
+        [confirm, dirty, editing],
+    );
+    const requestClose = React.useCallback(() => leave(onClose), [leave, onClose]);
+
+    React.useEffect(() => {
+        if (!open) return;
         function onKey(e: KeyboardEvent) {
-            if (e.key === "Escape") onClose();
+            if (e.key !== "Escape" || document.querySelector('[data-floating], [role="alertdialog"]')) return;
+            requestClose();
         }
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
-    }, [onClose]);
+    }, [open, requestClose]);
 
     return (
         <AnimatePresence>
@@ -68,7 +88,7 @@ export default function KeyDetailDrawer({
                         exit={{ opacity: 0 }}
                         transition={{ duration: 0.15 }}
                         className="fixed inset-0 z-40 bg-black/30"
-                        onClick={onClose}
+                        onClick={requestClose}
                     />
                     <motion.aside
                         initial={{ x: "100%" }}
@@ -77,7 +97,18 @@ export default function KeyDetailDrawer({
                         transition={{ type: "tween", ease: "easeOut", duration: 0.2 }}
                         className="fixed right-0 top-0 bottom-0 z-50 w-[640px] max-w-full bg-white border-l border-slate-200 shadow-[-20px_0_40px_-12px_rgba(15,23,42,0.16)] flex flex-col"
                     >
-                        <Inner apiKey={apiKey} onClose={onClose} />
+                        <Header apiKey={apiKey} onClose={requestClose} />
+                        {editing && keyCanAuthenticate(apiKey) ? (
+                            <EditKeyForm
+                                key={apiKey.id}
+                                apiKey={apiKey}
+                                onDone={() => setEditing(false)}
+                                onCancel={() => leave(() => setEditing(false))}
+                                onDirtyChange={setDirty}
+                            />
+                        ) : (
+                            <Inner apiKey={apiKey} onClose={onClose} onEdit={() => setEditing(true)} />
+                        )}
                     </motion.aside>
                 </>
             )}
@@ -85,43 +116,36 @@ export default function KeyDetailDrawer({
     );
 }
 
-function Inner({ apiKey, onClose }: { apiKey: APIKey; onClose: () => void }) {
+function Header({ apiKey, onClose }: { apiKey: APIKey; onClose: () => void }) {
+    return (
+        <div className="h-12 px-5 border-b border-slate-200 flex items-center gap-2 shrink-0">
+            <span className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">
+                API key
+            </span>
+            <div className="h-4 w-px bg-slate-200" />
+            <span className="font-mono text-[11.5px] text-slate-900 truncate">
+                {apiKey.key_prefix}…{apiKey.key_suffix}
+            </span>
+            <StatusBadge status={keyStatus(apiKey)} />
+            <button
+                type="button"
+                onClick={onClose}
+                className="ml-auto w-7 h-7 rounded-md hover:bg-slate-100 inline-flex items-center justify-center text-slate-500 hover:text-slate-900"
+                aria-label="Close"
+            >
+                <XIcon className="w-3.5 h-3.5" />
+            </button>
+        </div>
+    );
+}
+
+function Inner({ apiKey, onClose, onEdit }: { apiKey: APIKey; onClose: () => void; onEdit: () => void }) {
     const analytics = useAPIKeyAnalytics(apiKey.id);
     const logs = useAPIKeyUsageLogs(apiKey.id, { limit: 50 });
     const perms = useAPIPermissions();
     const revoke = useRevokeAPIKey();
     const remove = useDeleteAPIKey();
-    const update = useUpdateAPIKey();
     const confirm = useConfirm();
-
-    const [editing, setEditing] = React.useState(false);
-    const [name, setName] = React.useState(apiKey.name);
-    const [description, setDescription] = React.useState(apiKey.description ?? "");
-
-    React.useEffect(() => {
-        setName(apiKey.name);
-        setDescription(apiKey.description ?? "");
-    }, [apiKey.id, apiKey.name, apiKey.description]);
-
-    function saveEdit() {
-        if (!name.trim()) {
-            toast.error("Name is required");
-            return;
-        }
-        update.mutate(
-            {
-                id: apiKey.id,
-                data: { name: name.trim(), description: description.trim() || undefined },
-            },
-            {
-                onSuccess: () => {
-                    setEditing(false);
-                    toast.success("Saved");
-                },
-                onError: () => toast.error("Failed to save"),
-            },
-        );
-    }
 
     function confirmRevoke() {
         confirm.show(
@@ -162,88 +186,32 @@ function Inner({ apiKey, onClose }: { apiKey: APIKey; onClose: () => void }) {
 
     return (
         <>
-            {/* Header */}
-            <div className="h-12 px-5 border-b border-slate-200 flex items-center gap-2 shrink-0">
-                <span className="text-[10px] uppercase tracking-[0.14em] text-slate-400 font-medium">
-                    API key
-                </span>
-                <div className="h-4 w-px bg-slate-200" />
-                <span className="font-mono text-[11.5px] text-slate-900 truncate">
-                    {apiKey.key_prefix}…{apiKey.key_suffix}
-                </span>
-                <StatusBadge status={keyStatus(apiKey)} />
-                <button
-                    type="button"
-                    onClick={onClose}
-                    className="ml-auto w-7 h-7 rounded-md hover:bg-slate-100 inline-flex items-center justify-center text-slate-500 hover:text-slate-900"
-                    aria-label="Close"
-                >
-                    <XIcon className="w-3.5 h-3.5" />
-                </button>
-            </div>
-
             {/* Body (scrollable) */}
             <div className="flex-1 overflow-y-auto">
                 {/* Identification */}
                 <section className="px-5 py-4 border-b border-slate-200/60">
-                    {editing ? (
-                        <div className="space-y-2">
-                            <input
-                                autoFocus
-                                value={name}
-                                onChange={(e) => setName(e.target.value)}
-                                className="w-full h-8 px-2.5 rounded-md border border-slate-200 focus:border-sky-400 focus:ring-1 focus:ring-sky-200 outline-none text-[12.5px]"
-                            />
-                            <textarea
-                                value={description}
-                                onChange={(e) => setDescription(e.target.value)}
-                                rows={2}
-                                placeholder="Description"
-                                className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 focus:border-sky-400 focus:ring-1 focus:ring-sky-200 outline-none text-[12px] resize-none"
-                            />
-                            <div className="flex items-center gap-1.5">
+                    <div>
+                        <div className="flex items-center gap-2">
+                            <h2 className="text-[15px] font-medium text-slate-900 truncate">{apiKey.name}</h2>
+                            {keyCanAuthenticate(apiKey) && (
                                 <button
                                     type="button"
-                                    onClick={saveEdit}
-                                    disabled={update.isPending}
-                                    className="h-7 px-3 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[12px] inline-flex items-center gap-1.5 disabled:opacity-60"
+                                    onClick={onEdit}
+                                    className="text-[11px] text-sky-700 hover:text-sky-900 underline-offset-2 hover:underline"
                                 >
-                                    {update.isPending ? <Loader2Icon className="w-3 h-3 animate-spin" /> : <CheckIcon className="w-3 h-3" />}
-                                    Save
+                                    Edit
                                 </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setEditing(false)}
-                                    className="h-7 px-3 rounded-md border border-slate-200 text-[12px] text-slate-700 hover:border-slate-300"
-                                >
-                                    Cancel
-                                </button>
-                            </div>
-                        </div>
-                    ) : (
-                        <div>
-                            <div className="flex items-center gap-2">
-                                <h2 className="text-[15px] font-medium text-slate-900 truncate">{apiKey.name}</h2>
-                                {keyCanAuthenticate(apiKey) && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setEditing(true)}
-                                        className="text-[11px] text-sky-700 hover:text-sky-900 underline-offset-2 hover:underline"
-                                    >
-                                        Edit
-                                    </button>
-                                )}
-                            </div>
-                            {apiKey.description && (
-                                <p className="text-[12px] text-slate-500 mt-0.5 leading-relaxed">{apiKey.description}</p>
                             )}
-                            <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3 text-[10.5px]">
-                                <MiniField label="Created" value={fmtRelative(apiKey.created_at)} />
-                                <MiniField label="Last used" value={apiKey.last_used_at ? fmtRelative(apiKey.last_used_at) : "never"} />
-                                <MiniField label="Last IP" value={apiKey.last_request_ip || "—"} mono />
-                            </div>
                         </div>
-                    )}
+                        {apiKey.description && (
+                            <p className="text-[12px] text-slate-500 mt-0.5 leading-relaxed">{apiKey.description}</p>
+                        )}
+                        <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3 text-[10.5px]">
+                            <MiniField label="Created" value={fmtRelative(apiKey.created_at)} />
+                            <MiniField label="Last used" value={apiKey.last_used_at ? fmtRelative(apiKey.last_used_at) : "never"} />
+                            <MiniField label="Last IP" value={apiKey.last_request_ip || "—"} mono />
+                        </div>
+                    </div>
                 </section>
 
                 {/* Quick stats */}
