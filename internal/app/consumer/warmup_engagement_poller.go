@@ -7,12 +7,37 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/jobrun"
 	"github.com/warmbly/warmbly/internal/models"
 )
+
+const (
+	// rescueRetryDelay is when a spam rescue that could not be sent is first tried again.
+	rescueRetryDelay = time.Minute
+	// rescueRetryWindow bounds how long a rescue waits for its mailbox to have a worker.
+	rescueRetryWindow = 24 * time.Hour
+)
+
+// retryRescueLater keeps a spam rescue the worker never got, so a mailbox between workers or a bus failure does not
+// leave the message in spam.
+func (s *JobsService) retryRescueLater(ctx context.Context, action models.WarmupEmailAction, internalID uuid.UUID) {
+	if s.WarmupEngagementRepo == nil {
+		return
+	}
+	action.Actions = []string{models.WarmupActionRescueFromSpam}
+	action.InternalID = internalID.String()
+	payload, err := json.Marshal(action)
+	if err == nil {
+		err = s.WarmupEngagementRepo.EnqueuePendingEngagement(ctx, action.EmailID, payload, time.Now().Add(rescueRetryDelay))
+	}
+	if err != nil {
+		log.Warn().Err(err).Str("email_id", action.EmailID.String()).Msg("Failed to keep a warmup spam rescue for retry")
+	}
+}
 
 // StartWarmupEngagementPoller drains due delayed-engagement rows and publishes
 // them to the worker. This is the durable replacement for the worker's old
@@ -54,7 +79,11 @@ func (s *JobsService) drainDueEngagements(ctx context.Context) error {
 			failures = append(failures, xerr)
 			continue
 		}
+		rescue := hasAction(action.Actions, models.WarmupActionRescueFromSpam)
 		workerID, routable := s.warmupActionWorker(cctx, account)
+		if rescue && xerr == nil && account.Status == "active" && !routable && time.Since(p.CreatedAt) < rescueRetryWindow {
+			continue // The row comes due again when its lease ends, by when the mailbox may have a worker.
+		}
 		if xerr != nil || !routable || account.Status != "active" {
 			// Mailbox gone, unassigned or inactive: drop (best-effort low-stakes engagement).
 			failures = append(failures, s.WarmupEngagementRepo.CompletePendingEngagement(cctx, p.ID))
@@ -67,6 +96,11 @@ func (s *JobsService) drainDueEngagements(ctx context.Context) error {
 		}
 
 		action.DelaySeconds = 0 // dwell already elapsed; run immediately
+		if rescue {
+			// Where the owner wants warmup now, and the move is ours, as on the arrival's own leg.
+			action.Placement, action.TargetFolder = account.WarmupFiling()
+			s.markSelfMove(cctx, action.EmailID, action.RFCMessageID)
+		}
 		// A failed publish keeps the row, which comes due again when its lease ends.
 		if err := s.Publisher.PublishWarmupAction(cctx, workerID, &action); err != nil {
 			failures = append(failures, fmt.Errorf("warmup engagement poller: publish %s: %w", p.ID, err))

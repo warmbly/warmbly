@@ -110,9 +110,20 @@ func (c *Client) MarkAsRead(ctx context.Context, messageID string) error {
 // ended up in front of the customer, and it undid the foldering that had just
 // run. toInbox is the "leave warmup in the inbox" placement; otherwise the
 // message lands under labelName (or nowhere, for archive).
-func (c *Client) RescueFromSpam(ctx context.Context, messageID, labelName string, toInbox bool) error {
+//
+// Only a message still in Spam is touched, so a rescue that runs late never
+// brings back one its owner has since deleted or filed. Reports whether it moved.
+func (c *Client) RescueFromSpam(ctx context.Context, messageID, labelName string, toInbox bool) (bool, error) {
 	if c.srv == nil {
-		return fmt.Errorf("gmail service not initialized")
+		return false, fmt.Errorf("gmail service not initialized")
+	}
+	// A message Gmail no longer has is left to the change below, whose 404 says so.
+	labels, found, err := c.MessageLabels(ctx, messageID)
+	if err != nil {
+		return false, fmt.Errorf("failed to read labels before a spam rescue: %w", err)
+	}
+	if found && !slices.Contains(labels, Spam) {
+		return false, nil
 	}
 
 	var add []string
@@ -121,15 +132,15 @@ func (c *Client) RescueFromSpam(ctx context.Context, messageID, labelName string
 	} else if labelName != "" {
 		labelID, err := c.getOrCreateLabel(ctx, labelName)
 		if err != nil {
-			return fmt.Errorf("failed to get/create label %q: %w", labelName, err)
+			return false, fmt.Errorf("failed to get/create label %q: %w", labelName, err)
 		}
 		add = []string{labelID}
 	}
 
 	if err := c.modifyLabels(ctx, messageID, add, []string{Spam}); err != nil {
-		return fmt.Errorf("failed to remove from spam: %w", err)
+		return false, fmt.Errorf("failed to remove from spam: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 // AddStar stars a message by adding the STARRED system label. Distinct from

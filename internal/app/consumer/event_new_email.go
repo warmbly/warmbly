@@ -684,6 +684,9 @@ func (s *JobsService) performWarmupActions(ctx context.Context, e *models.JobEve
 		log.Warn().
 			Str("email_id", e.Message.EmailID.String()).
 			Msg("Warmup actions skipped: recipient mailbox has no assigned worker")
+		if hasAction(immediate, models.WarmupActionRescueFromSpam) {
+			s.retryRescueLater(ctx, base, e.Message.ID)
+		}
 		return false
 	}
 
@@ -708,6 +711,9 @@ func (s *JobsService) performWarmupActions(ctx context.Context, e *models.JobEve
 		// Only a rescue the bus accepted counts as requested in the placement history.
 		if err := s.Publisher.PublishWarmupAction(ctx, workerID, &act); err != nil {
 			log.Warn().Err(err).Str("email_id", e.Message.EmailID.String()).Msg("Failed to publish warmup actions")
+			if rescue {
+				s.retryRescueLater(ctx, base, e.Message.ID)
+			}
 		} else {
 			rescueQueued = rescue
 		}

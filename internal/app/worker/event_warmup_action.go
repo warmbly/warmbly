@@ -337,9 +337,12 @@ func (w *WorkerService) runGoogleWarmupActions(ctx context.Context, mail *wmail.
 			}
 		case models.WarmupActionRescueFromSpam:
 			toInbox := placement == models.WarmupPlacementInbox
-			if err := mail.GoogleData.Client.RescueFromSpam(ctx, gmailID, label, toInbox); err != nil {
+			moved, err := mail.GoogleData.Client.RescueFromSpam(ctx, gmailID, label, toInbox)
+			if err != nil {
 				log.Error().Err(err).Str("gmail_id", gmailID).Msg("Failed to rescue from spam (Gmail)")
 				setRescue(rescue, rescueFailure(err))
+			} else if !moved {
+				setRescue(rescue, models.WarmupRescueAlreadyOut)
 			} else {
 				setRescue(rescue, models.WarmupRescueMoved)
 			}
