@@ -21,7 +21,7 @@ var rolePrefixes = map[string]bool{
 	"admin": true, "hello": true, "help": true, "office": true, "team": true,
 	"billing": true, "careers": true, "jobs": true, "marketing": true,
 	"noreply": true, "no-reply": true, "webmaster": true,
-	"enquiries": true, "enquiry": true,
+	"enquiries": true, "enquiry": true, "postmaster": true, "abuse": true,
 }
 
 // Summary is what one import's addresses look like.

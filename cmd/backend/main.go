@@ -816,6 +816,13 @@ func main() {
 
 		// New repositories for subscription & worker management
 		subscriptionRepository := repository.NewSubscriptionRepository(primaryDB.Pool)
+		// Behind a transaction pooler the Premium pool lock waits on Stripe from a direct session, never on a pooled connection.
+		if locks, err := primaryDB.SessionLocks(); err != nil {
+			errs.CaptureFatal(err)
+			log.Fatal(err)
+		} else if locks != nil {
+			subscriptionRepository.(repository.SessionLocker).UseSessionLocks(locks)
+		}
 		planRepository := repository.NewPlanRepository(primaryDB.Pool)
 
 		// Admin + discount management. Constructed before the Stripe service:
@@ -2029,7 +2036,7 @@ func main() {
 		// leaves Layer 3 disabled (the ambiguous middle resolves to "unknown").
 		if aiProvider != nil {
 			replyclassify.SetModelClassifier(func(ctx context.Context, system, user string) (string, error) {
-				res, err := aiProvider.Complete(ctx, generation.CompletionRequest{System: system, Prompt: user, MaxTokens: 16, Temperature: generation.Deterministic()})
+				res, err := aiProvider.Complete(ctx, generation.CompletionRequest{System: system, Prompt: user, MaxTokens: replyclassify.ModelMaxTokens, Temperature: generation.Deterministic()})
 				if err != nil {
 					return "", err
 				}
@@ -2698,6 +2705,13 @@ func main() {
 			credEncrypter,
 		).WithOrganizationKeys(cipherService).Start(ctx, 1*time.Minute)
 
+		// Finish deleting a workspace: remove the campaign attachments and
+		// email images it left in the blob store, recorded by the delete.
+		go jobs.NewWorkspaceObjectErasureJob(
+			repository.NewWorkspaceObjectErasureRepository(primaryDB),
+			s3,
+		).Start(ctx, 1*time.Minute)
+
 		// Workspace archives: export a whole organization to a portable file
 		// and import one back, so a workspace can move between instances.
 		// It needs both key domains — the instance credential key for mailbox
@@ -3019,10 +3033,12 @@ func main() {
 	}
 
 	monitoringRepo := repository.NewMonitoringRepository(instanceChecksDB)
+	var syncStaleAfter func(context.Context) time.Duration
 	if instanceSettings != nil {
-		monitoringRepo.WireSyncStaleAfter(func(ctx context.Context) time.Duration {
+		syncStaleAfter = func(ctx context.Context) time.Duration {
 			return 2 * time.Duration(instanceSettings.SyncBudget(ctx).FullCheckMaxMinutes) * time.Minute
-		})
+		}
+		monitoringRepo.WireSyncStaleAfter(syncStaleAfter)
 	}
 	monitoringSources := append(monitoringRepo.Sources(), monitoringRepo.BrokerSources(monitoringBus)...)
 	monitoringSources = append(monitoringSources, monitoring.UnobservedSources()...)
@@ -3052,6 +3068,8 @@ func main() {
 		DB:        instanceChecksDB,
 		Cache:     authCache,
 		Updates:   updatesService,
+
+		SyncStaleAfter: syncStaleAfter,
 	}
 	if storeService != nil {
 		checkDeps.Store = storeService
@@ -3424,8 +3442,12 @@ func analyticsHostFrom(appURL string) string {
 
 // EHLO/HELO: the explicit setting first, else the host of APP_URL. Returns ""
 // when neither is set, which makes the verifier skip the SMTP probe rather than
-// greet remote servers with a name they will reject.
+// greet remote servers with a name they will reject. A probe the operator
+// turned off (config.EmailVerifySMTPProbe) takes the same path.
 func emailVerifyHeloHost() string {
+	if !config.EmailVerifySMTPProbe() {
+		return ""
+	}
 	if h := strings.TrimSpace(os.Getenv("EMAIL_VERIFY_HELO_HOST")); h != "" {
 		return h
 	}

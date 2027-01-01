@@ -122,7 +122,7 @@ The shortcuts modal only lists what the screen you are on can actually do, so th
 
 ## Folders
 
-The rail is two short groups and then your mailboxes. The first group is where you work: **All mail**, **Inbox**, **Unread**, **Awaiting reply**, **Agent drafts**, **Snoozed**. The second holds the rest of the mail folders, plus **Scheduled** alongside them, so direction is visually clear instead of one combined list:
+The rail is two short groups and then your mailboxes. The first group is where you work: **All mail**, **Inbox**, **Outside campaigns**, **Unread**, **Awaiting reply**, **Agent drafts**, **Snoozed**. The second holds the rest of the mail folders, plus **Scheduled** alongside them, so direction is visually clear instead of one combined list:
 
 | Folder | Group | Shows |
 | --- | --- | --- |
@@ -154,6 +154,7 @@ The initial import that runs when a mailbox is first connected covers Inbox, Sen
 | View | Shows |
 | --- | --- |
 | All mail | Every conversation across every mailbox, archived ones included (except Spam and Trash) |
+| Outside campaigns | Inbox conversations that did not come from any campaign (see [One campaign, or none](#one-campaign-or-none)) |
 | Unread | At least one unread message |
 | Awaiting reply | You wrote last and they have not answered |
 | Agent drafts | Conversations where the [inbox agent](./inbox-agent.mdx) has a reply waiting for review |
@@ -175,9 +176,21 @@ A view is a filter over its labels, so a conversation appears in it as soon as a
 
 **Automated** is different: it is where machine mail lives instead of the inbox. When automatic tagging judges that nobody wrote a conversation, it leaves **Inbox**, Unread, every mailbox and tag view, and the unread badge, and shows only under Automated (and in All mail). A message the classifier was not sure about stays in the inbox. A reply from a person brings the conversation straight back, before it is even classified. Automated mail that needs your action, such as a failed payment for a mailbox's subscription or a suspended account, never goes to Automated: it stays in the inbox labelled **Action required**, and the **Action required** view lists it with its unread count (see [Mail that needs your action](./inbox-tagging.mdx#mail-that-needs-your-action)).
 
-Below the views, the rail lists each mailbox with its unread count, plus your **Labels** and **Tags**. Long lists collapse to the first few with a `Show all` toggle and an inline filter. For a slice of time (today, the last week), use the date range in the filters rather than a view; the list's title shows which view you are in, with how many conversations are loaded.
+Below the views, the rail lists your **Campaigns**, each mailbox with its unread count, plus your **Labels** and **Tags**. Long lists collapse to the first few with a `Show all` toggle and an inline filter. For a slice of time (today, the last week), use the date range in the filters rather than a view; the list's title shows which view you are in, with how many conversations are loaded.
 
 Counts come from the server in one request, so they always match the rows. The current view and open conversation live in the URL (`/app/unibox/unread`), so refreshing, bookmarking, and sharing all land in the same place.
+
+### One campaign, or none
+
+The **Campaigns** section of the rail lists every campaign that has been launched, active ones first. It needs the **View campaigns** permission and shows only the campaigns you can open.
+
+- Click a campaign to see the inbox for that campaign alone.
+- Tick the box next to more campaigns to read several together. Untick one to take it out; unticking the last one returns you to Inbox. On a phone, the same list is in the view picker, which stays open while you tick.
+- The selection is part of the address, so a bookmark or a shared link opens the same campaigns.
+
+**Outside campaigns**, under **Inbox**, is the other half: inbox conversations where no message is a campaign send or answers one, such as a colleague's email or a customer writing in on their own. A conversation stays out of it even when its campaign has since been deleted. Automated mail is left out of both, as it is from Inbox.
+
+Warmbly matches a conversation to a campaign by the emails it sent. Someone who answers a campaign by starting a new email, instead of replying, appears under **Outside campaigns**.
 
 Search (press `/`) covers the sender and recipients, the subject, and the text of the messages themselves, so a name, an address, or a phrase from the middle of an email all find the conversation. A half-typed word matches as a prefix, so results narrow as you type rather than appearing only once a word is finished. Quoted phrases match exactly, `OR` widens, and a `-word` excludes.
 
@@ -187,7 +200,7 @@ It searches the scope you are in. When that finds nothing, the empty state offer
 
 Open **Filters** next to the title to narrow the list by read state, date, sender, campaign, labels, mailboxes or a mailbox tag. **Unread** includes a conversation if any matching message is unread. **Read** shows conversations where every matching message has been read. A view that already fixes one of these, such as Unread or a single mailbox, hides that control.
 
-With **View campaigns**, a campaign name appears beside the sender when Warmbly can match the conversation to a campaign send. Open **Filters → Campaign**, search by name and choose one campaign to see its conversations in this view. You can combine it with search and other filters. Remove the campaign chip or choose **All campaigns** to clear just that filter. If a conversation belongs to several campaigns, the row shows the latest match or the campaign you selected.
+With **View campaigns**, a campaign name appears beside the sender when Warmbly can match the conversation to a campaign send. To read a whole campaign, use the **Campaigns** section of the rail. To narrow another view, open **Filters → Campaign**, search by name and choose one campaign to see its conversations in this view. You can combine it with search and other filters. Remove the campaign chip or choose **All campaigns** to clear just that filter. If a conversation belongs to several campaigns, the row shows the latest match or the campaign you selected.
 
 Choose **Today**, **7d**, **30d** or **Custom**. In a custom range, pick **From**, **Until** or both. The range includes both days in your local time zone. Once you set one end, the calendar disables dates that would put the end before the start.
 
@@ -311,9 +324,11 @@ Archiving from a row files the whole conversation, not the message the row is sh
 
 Each row has a tick box in its left gutter, in place of the unread dot. Hover a row to see it, or press **Select** in the list header, which shows every box at once and adds an **All** box that takes everything currently loaded. The **×** next to **All** leaves select mode and drops anything ticked, which is the way out on a phone; `Escape` does the same on a keyboard. `x` ticks the row you are on from the keyboard, and holding `Shift` while ticking takes the whole run between that row and the last one you ticked.
 
-With anything ticked, a bar appears along the bottom of the screen with the count and the actions that apply to all of them: **Mark read**, **Mark unread**, **Snooze**, **Archive** (or **Move to inbox**) and **Delete**. Each one is a single request, so filing a screenful is as quick as filing one. **Clear** drops the selection, and so does `Escape`; changing view drops it too, since the rows it applied to are no longer the rows on screen.
+The list loads as you scroll, so **All** covers only the conversations loaded so far. When every loaded row is ticked, a strip under the header says how many that is and offers the rest, for example **Select all 1,300 in Inbox**. Taking it selects every conversation in the current view, with your filters applied, including those you have not scrolled to. One selection holds up to 10,000 conversations; in a larger view the strip offers the first 10,000. Mail that arrives afterwards is not added to the selection.
 
-Right-clicking one of the ticked rows (or long-pressing it on a phone) opens a menu for the whole selection, with the same actions as the bar, and it drops the selection once the action is done. Right-clicking a row you have not ticked acts on that row alone and leaves the selection as it was.
+With anything ticked, a bar appears along the bottom of the screen with the count and the actions that apply to all of them: **Mark read**, **Mark unread**, **Snooze**, **Archive** (or **Move to inbox**) and **Delete**. Large selections are sent in batches of 500, and when one empties the view, the list says what is being filed until the last batch is done. If a batch fails, the conversations already filed stay filed and a message says how far it got. **Delete** asks first when you have selected the whole view. **Clear** drops the selection, and so does `Escape`; changing view drops it too, since the rows it applied to are no longer the rows on screen.
+
+Right-clicking one of the ticked rows (or long-pressing it on a phone) opens a menu for the whole selection, with the same actions as the bar, and it drops the selection as the action starts. Right-clicking a row you have not ticked acts on that row alone and leaves the selection as it was.
 
 ### Filing in the mailbox too
 

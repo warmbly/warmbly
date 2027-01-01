@@ -136,6 +136,9 @@ type WarmupRepository interface {
 	// with no live pool row once the retention window has lapsed, and reports
 	// how many.
 	PurgeExpiredReputationLedger(ctx context.Context) (int64, error)
+	// RefreshStrictDomains re-measures which recipient domains filter far
+	// harder than their provider, whose verdicts are not held against senders.
+	RefreshStrictDomains(ctx context.Context) (int64, error)
 	// MoveExistingToPool moves an existing member, keeping its role; a mailbox in no pool stays out.
 	MoveExistingToPool(ctx context.Context, poolID, accountID uuid.UUID) (bool, error)
 	// LeaveAllPools removes the mailbox from warmup. Removal is never pool-scoped: the caller
@@ -1669,8 +1672,8 @@ type WarmupReceiptProcessor interface {
 
 var ErrWarmupReceiptBusy = errors.New("warmup receipt is already being processed")
 
-// WarmupSessionLocker moves receipt locks onto direct sessions when the pool is a transaction pooler.
-type WarmupSessionLocker interface {
+// SessionLocker moves a repository's long-held locks onto direct sessions when the pool is a transaction pooler.
+type SessionLocker interface {
 	UseSessionLocks(*pgxpool.Pool)
 }
 
@@ -2103,26 +2106,33 @@ const WarmupRetirePerMailbox = 50
 // and flag events are keyed on. It starts from the mailboxes, so receipts
 // held by a mailbox that cannot act are never walked.
 func (r *warmupRepository) ListWarmupMailToRetire(ctx context.Context, defaultDays, limit int, skip []uuid.UUID) ([]WarmupMailToRetire, error) {
+	// The page is cut before the map lookup, which would otherwise run for every candidate.
 	query := `
-		SELECT ea.user_id, ea.id, ea.worker_id, wr.internal_id, wr.message_id,
-		       COALESCE(m.message_id, ''), ea.warmup_placement, ea.warmup_folder
-		FROM email_accounts ea
-		CROSS JOIN LATERAL (
-			SELECT r.internal_id, r.message_id, r.created_at FROM warmup_received r
-			WHERE r.email_account_id = ea.id AND r.retired_at IS NULL
-			  AND r.created_at < NOW() - make_interval(days => COALESCE(ea.warmup_retention_days, $1))
-			ORDER BY r.created_at
-			LIMIT LEAST($2, ` + strconv.Itoa(WarmupRetirePerMailbox) + `)
-		) wr
+		WITH due AS MATERIALIZED (
+			SELECT ea.user_id, ea.id, ea.worker_id, wr.internal_id, wr.message_id,
+			       ea.warmup_placement, ea.warmup_folder, wr.created_at
+			FROM email_accounts ea
+			CROSS JOIN LATERAL (
+				SELECT r.internal_id, r.message_id, r.created_at FROM warmup_received r
+				WHERE r.email_account_id = ea.id AND r.retired_at IS NULL
+				  AND r.created_at < NOW() - make_interval(days => COALESCE(ea.warmup_retention_days, $1))
+				ORDER BY r.created_at
+				LIMIT LEAST($2, ` + strconv.Itoa(WarmupRetirePerMailbox) + `)
+			) wr
+			WHERE ea.status = 'active' AND NOT (ea.id = ANY($3::uuid[]))
+			  AND ` + actionRoutableSQL("ea") + `
+			ORDER BY wr.created_at
+			LIMIT $2
+		)
+		SELECT due.user_id, due.id, due.worker_id, due.internal_id, due.message_id,
+		       COALESCE(m.message_id, ''), due.warmup_placement, due.warmup_folder
+		FROM due
 		LEFT JOIN LATERAL (
 			SELECT em.message_id FROM email_message_map em
-			WHERE em.email_id = ea.id AND em.id = wr.internal_id
+			WHERE em.email_id = due.id AND em.id = due.internal_id
 			LIMIT 1
 		) m ON true
-		WHERE ea.status = 'active' AND NOT (ea.id = ANY($3::uuid[]))
-		  AND ` + actionRoutableSQL("ea") + `
-		ORDER BY wr.created_at
-		LIMIT $2`
+		ORDER BY due.created_at`
 	return r.scanMailToRetire(ctx, query, defaultDays, limit, skip, false)
 }
 
@@ -2135,26 +2145,29 @@ func (r *warmupRepository) ListWarmupMailToRetire(ctx context.Context, defaultDa
 // Like the received side it starts from the mailboxes that can act.
 func (r *warmupRepository) ListWarmupSentCopiesToRetire(ctx context.Context, defaultDays, limit int, skip []uuid.UUID) ([]WarmupMailToRetire, error) {
 	query := `
-		SELECT ea.user_id, ea.id, ea.worker_id, wt.token, wt.sent_message_id,
-		       COALESCE(m.message_id, ''), ea.warmup_placement, ea.warmup_folder
-		FROM email_accounts ea
-		CROSS JOIN LATERAL (
-			SELECT t.token, t.sent_message_id, t.created_at FROM warmup_tokens t
-			WHERE t.sender_account_id = ea.id AND t.sent_message_id <> '' AND t.sent_retired_at IS NULL
-			  AND t.created_at < NOW() - make_interval(days => COALESCE(ea.warmup_retention_days, $1))
-			ORDER BY t.created_at
-			LIMIT LEAST($2, ` + strconv.Itoa(WarmupRetirePerMailbox) + `)
-		) wt
-		LEFT JOIN LATERAL (
-			SELECT em.message_id FROM email_message_map em
-			WHERE em.email_id = ea.id AND em.message_id = wt.sent_message_id
-			LIMIT 1
-		) m ON true
-		WHERE ea.status = 'active' AND NOT (ea.id = ANY($3::uuid[]))
-		  AND ` + actionRoutableSQL("ea") + `
-		  AND ea.provider <> 'smtp_imap'
-		ORDER BY wt.created_at
-		LIMIT $2`
+		WITH due AS MATERIALIZED (
+			SELECT ea.user_id, ea.id, ea.worker_id, wt.token, wt.sent_message_id,
+			       ea.warmup_placement, ea.warmup_folder, wt.created_at
+			FROM email_accounts ea
+			CROSS JOIN LATERAL (
+				SELECT t.token, t.sent_message_id, t.created_at FROM warmup_tokens t
+				WHERE t.sender_account_id = ea.id AND t.sent_message_id <> '' AND t.sent_retired_at IS NULL
+				  AND t.created_at < NOW() - make_interval(days => COALESCE(ea.warmup_retention_days, $1))
+				ORDER BY t.created_at
+				LIMIT LEAST($2, ` + strconv.Itoa(WarmupRetirePerMailbox) + `)
+			) wt
+			WHERE ea.status = 'active' AND NOT (ea.id = ANY($3::uuid[]))
+			  AND ` + actionRoutableSQL("ea") + `
+			  AND ea.provider <> 'smtp_imap'
+			ORDER BY wt.created_at
+			LIMIT $2
+		)
+		SELECT due.user_id, due.id, due.worker_id, due.token, due.sent_message_id,
+		       COALESCE(m.message_id, ''), due.warmup_placement, due.warmup_folder
+		FROM due
+		LEFT JOIN email_message_map m
+		  ON m.user_id = due.user_id AND m.email_id = due.id AND m.message_id = due.sent_message_id
+		ORDER BY due.created_at`
 	return r.scanMailToRetire(ctx, query, defaultDays, limit, skip, true)
 }
 
@@ -2162,7 +2175,15 @@ func (r *warmupRepository) scanMailToRetire(ctx context.Context, query string, d
 	if skip == nil {
 		skip = []uuid.UUID{}
 	}
-	rows, err := resultDB(ctx, r.db).Query(ctx, query, defaultDays, limit, skip)
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := boundStatement(ctx, tx); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, query, defaultDays, limit, skip)
 	if err != nil {
 		return nil, err
 	}

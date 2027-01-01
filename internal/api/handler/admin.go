@@ -672,9 +672,9 @@ func (h *Handler) AdminGetPlatformOverview(c *gin.Context) {
 	c.JSON(http.StatusOK, overview)
 }
 
-// AdminGetAnalyticsTrends gets analytics trend data
+// AdminGetAnalyticsTrends is GET /admin/analytics/trends?days=7.
 func (h *Handler) AdminGetAnalyticsTrends(c *gin.Context) {
-	trends, xerr := h.AdminService.GetAnalyticsTrends(c.Request.Context())
+	trends, xerr := h.AdminService.GetAnalyticsTrends(c.Request.Context(), queryInt(c, "days", 7, 1, 365))
 	if xerr != nil {
 		errx.JSON(c, xerr)
 		return

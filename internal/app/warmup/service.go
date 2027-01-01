@@ -964,7 +964,7 @@ func placementPrior(p *models.WarmupParticipantHealth) models.WarmupHealthState 
 func placementSummary(m *models.WarmupHealthMetrics) string {
 	out := fmt.Sprintf("%s %s over 7 days (%d delivered).", fmtPct(m.SpamPlacementRate), placementReasonMarker, m.PlacementSample)
 	if m.OtherDelivered > 0 && m.OtherSpamRate > 0 {
-		out += fmt.Sprintf(" Other mail hosts (%s of %d) run their own filters and are not counted.", fmtPct(m.OtherSpamRate), m.OtherDelivered)
+		out += fmt.Sprintf(" Other mail hosts and unusually strict business domains (%s of %d) run their own filters and are not counted.", fmtPct(m.OtherSpamRate), m.OtherDelivered)
 	}
 	return out
 }
@@ -990,6 +990,14 @@ func (s *service) EvaluateAllParticipants(ctx context.Context) (int, int, *errx.
 		log.Warn().Err(err).Msg("warmup: could not purge the expired reputation ledger")
 	} else if purged > 0 {
 		log.Info().Int64("purged", purged).Msg("warmup: reputation ledger rows lapsed")
+	}
+
+	// Before anyone is judged, so this pass already leaves strict domains out.
+	// A failed read keeps the last measurement.
+	if strict, err := s.repo.RefreshStrictDomains(ctx); err != nil {
+		log.Warn().Err(err).Msg("warmup: could not measure strict recipient domains")
+	} else if strict > 0 {
+		log.Info().Int64("domains", strict).Msg("warmup: recipient domains filtering harder than their provider")
 	}
 
 	// The listing carries the rows, stalest evaluation first, so the loop

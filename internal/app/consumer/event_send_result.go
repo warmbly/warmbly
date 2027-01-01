@@ -133,9 +133,11 @@ func (s *JobsService) fileSentForward(ctx context.Context, taskID uuid.UUID) err
 	if err != nil {
 		return err
 	}
-	for i := range filed {
-		s.publishEmailUpdated(ctx, filed[i].UserID, &filed[i].Message)
-	}
+	repository.AfterSendResultCommit(ctx, func(ctx context.Context) {
+		for i := range filed {
+			s.publishEmailUpdated(ctx, filed[i].UserID, &filed[i].Message)
+		}
+	})
 	return nil
 }
 
@@ -291,7 +293,7 @@ func (s *JobsService) failCampaignSend(ctx context.Context, task *repository.Tas
 	// the campaign's pool picks the lead up on the next tick.
 	domainAuth := code == string(errx.MailErrorCodeDomainAuthRejected)
 	if domainAuth {
-		s.recheckSendingDomainAuth(ctx, task.EmailAccountID)
+		repository.AfterSendResultCommit(ctx, func(ctx context.Context) { s.recheckSendingDomainAuth(ctx, task.EmailAccountID) })
 	}
 
 	certificateHold := errx.MailErrorCode(code).RequiresCertificateConfirmation()
@@ -548,14 +550,15 @@ func (s *JobsService) logCampaignSendFailure(ctx context.Context, campaignID uui
 		eventType = "email_deferred"
 		meta["level"] = "info"
 		meta["sender_paused"] = true
-		msg = fmt.Sprintf("Sending to %s was delayed because the provider paused this mailbox's sending (a sending limit or a temporary restriction), not because of %s. Nothing was sent and no attempt was counted; the mailbox rests until the provider's limit resets and the step is retried: %s", who, who, reason)
+		msg = fmt.Sprintf("Sending to %s was delayed because the provider is not letting this mailbox send right now (a sending limit, a temporary restriction or refused access), not because of %s. Nothing was sent and no attempt was counted; the mailbox rests and the step is retried: %s", who, who, reason)
 	}
-	_ = s.CampaignLogRepo.CreateLog(ctx, &repository.CampaignLogEntry{
+	entry := &repository.CampaignLogEntry{
 		CampaignID: campaignID,
 		EventType:  eventType,
 		Message:    msg,
 		Metadata:   meta,
-	})
+	}
+	repository.AfterSendResultCommit(ctx, func(ctx context.Context) { _ = s.CampaignLogRepo.CreateLog(ctx, entry) })
 }
 
 // notifyUserSendFailed tells the mailbox owner that a one-off send (compose,

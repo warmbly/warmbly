@@ -28,7 +28,7 @@ const RATINGS: { v: number | null; label: string }[] = [
     { v: 4.5, label: "4.5+" },
 ];
 
-export default function FilterPanel({ value, onChange, facets }: { value: Refine; onChange: (r: Refine) => void; facets?: LeadFacets }) {
+export default function FilterPanel({ value, onChange, facets, hasMap }: { value: Refine; onChange: (r: Refine) => void; facets?: LeadFacets; hasMap: boolean }) {
     const set = <K extends keyof Refine>(k: K, v: Refine[K]) => onChange({ ...value, [k]: v });
     const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
     const count = refineCount(value);
@@ -109,7 +109,7 @@ export default function FilterPanel({ value, onChange, facets }: { value: Refine
                 </Group>
             )}
             <div className="space-y-2">
-                <Switch label="Only what's in the map view" value={value.inView} onChange={(v) => set("inView", v)} />
+                {hasMap && <Switch label="Only what's in the map view" value={value.inView} onChange={(v) => set("inView", v)} />}
                 <Switch label="Hide leads already in contacts" value={value.hideContacts} onChange={(v) => set("hideContacts", v)} />
                 <Switch label="Hide chains and franchises" value={value.excludeChains} onChange={(v) => set("excludeChains", v)} />
                 <Switch

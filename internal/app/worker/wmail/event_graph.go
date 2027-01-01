@@ -2,6 +2,7 @@ package wmail
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/warmbly/warmbly/internal/models"
@@ -74,7 +75,7 @@ func (w *WMail) emitGraphFlagsChange(internalMessage *repository.EmailMessageDat
 // truth for the cursor).
 func (w *WMail) onGraphDelta(_ context.Context, folder, deltaLink string) error {
 	if w.graphRecovering(folder) {
-		if err := w.tracker.emit(w.tracker.state); err != nil {
+		if err := w.tracker.relay(time.Now()); err != nil {
 			return err
 		}
 	}

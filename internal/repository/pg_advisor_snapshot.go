@@ -102,8 +102,19 @@ func (r *advisorRepository) SenderHealth(ctx context.Context, orgID uuid.UUID, n
 			COALESCE(camp.active, false), COALESCE(camp.tracked, false),
 			ea.send_lifecycle, ea.send_lifecycle_since, ea.advisor_cold_cap, ea.advisor_cold_since,
 			COALESCE(fresh.major, 0), COALESCE(fresh.major_spam, 0),
-			inb.delivered, inb.arrived, inb.lost_by, bnc.orgs
+			inb.delivered, inb.arrived, inb.lost_by, bnc.orgs,
+			ea.auth_method, COALESCE(via.api, 0), COALESCE(via.smtp, 0),
+			EXISTS (SELECT 1 FROM email_accounts_oauth gs WHERE gs.email_account_id = ea.id AND '` + models.GoogleFullMailScope + `' = ANY(gs.granted_scopes)),
+			COALESCE(wsd.recipient_group, ''), COALESCE(wsd.delivered, 0), COALESCE(wsd.spam, 0), COALESCE(wsd.expected_spam, 0)
 		FROM email_accounts ea
+		LEFT JOIN warmup_strict_domains wsd ON wsd.ended_at IS NULL AND wsd.domain = lower(split_part(ea.email, '@', 2))
+		LEFT JOIN LATERAL (
+			-- Google writes its own Message-ID on an API send and keeps ours on an SMTP one.
+			SELECT COUNT(*) FILTER (WHERE wt.sent_message_id ILIKE '%@mail.gmail.com>') AS api,
+			       COUNT(*) FILTER (WHERE wt.sent_message_id NOT ILIKE '%@mail.gmail.com>') AS smtp
+			FROM warmup_tokens wt
+			WHERE wt.sender_account_id = ea.id AND wt.created_at > NOW() - INTERVAL '7 days' AND wt.sent_message_id <> ''
+		) via ON ea.provider = 'gmail'
 		LEFT JOIN cloud_link_mailboxes enr ON enr.email_account_id = ea.id
 		LEFT JOIN LATERAL (
 			SELECT
@@ -226,6 +237,8 @@ func (r *advisorRepository) SenderHealth(ctx context.Context, orgID uuid.UUID, n
 			&m.SendLifecycle, &m.LifecycleSince, &m.AdvisorCap, &m.AdvisorSince,
 			&m.AdvisorPlacement.MajorDelivered, &m.AdvisorPlacement.MajorSpam,
 			&m.WarmupDelivered7d, &m.WarmupArrived7d, &m.WarmupLostBy7d, &m.WarmupBouncedBy7d,
+			&m.AuthMethod, &m.WarmupViaAPI7d, &m.WarmupViaSMTP7d, &m.GoogleFullAccess,
+			&m.StrictDomainGroup, &m.StrictDomainDelivered, &m.StrictDomainSpam, &m.StrictDomainExpectedSpam,
 		); err != nil {
 			return nil, err
 		}
@@ -404,7 +417,7 @@ func (r *advisorRepository) loadSteps(ctx context.Context, orgID uuid.UUID) ([]A
 const freeMailDomainsSQL = `'gmail.com','yahoo.com','hotmail.com','outlook.com','aol.com','icloud.com','gmx.com','proton.me','protonmail.com','mail.com','yandex.com','live.com','msn.com'`
 
 // rolePrefixes are the shared-inbox local parts.
-const rolePrefixesSQL = `'info','sales','support','contact','admin','hello','help','office','team','billing','careers','jobs','marketing','noreply','no-reply','webmaster','enquiries','enquiry'`
+const rolePrefixesSQL = `'info','sales','support','contact','admin','hello','help','office','team','billing','careers','jobs','marketing','noreply','no-reply','webmaster','enquiries','enquiry','postmaster','abuse'`
 
 func (r *advisorRepository) loadListStats(ctx context.Context, orgID uuid.UUID) (map[uuid.UUID]AdvisorListStats, error) {
 	query := `

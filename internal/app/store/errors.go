@@ -280,6 +280,9 @@ func (s *Service) upstream(ctx context.Context, op string, err error) *errx.Erro
 	case graphkit.CodeLocalPartInvalid:
 		return id(errx.BadRequest, CodeAddressInvalid, "One of these addresses can't be used. Use letters, digits, dots, dashes or underscores.")
 	case graphkit.CodeDomainNotReady:
+		if ge.RecordsByHand() {
+			return id(errx.Conflict, CodeConnectMethodUnavailable, "New mailboxes need Warmbly to manage the domain's DNS. Change the domain's nameservers, or connect the Cloudflare account that holds its DNS, then order again.")
+		}
 		return id(errx.Conflict, CodeDomainNotReady, "This domain is still being set up. Try again once it's active.")
 	case graphkit.CodeRenewalNotDue:
 		return id(errx.Unprocessable, CodeRenewalNotDue, "This domain can't be renewed yet.")

@@ -36,10 +36,16 @@ export default function useMarkSeen() {
             if (folder || (!threadIds?.length && !ids?.length)) return;
             const idSet = new Set(ids ?? []);
             const affected = loadedThread ? [loadedThread.id] : threadIds ?? [];
+            // Rows with no thread id of their own are keyed by message id, the
+            // same fallback the list and the server collapse on.
+            const threadSet = new Set(affected);
             // Which message turns unread is the server's call; onSuccess re-reads.
-            for (const threadId of seen ? affected : []) {
+            if (seen) {
                 queryClient.setQueriesData<InfiniteData<UniboxThread>>(
-                    { queryKey: ["unibox", "thread", threadId] },
+                    {
+                        queryKey: ["unibox", "thread"],
+                        predicate: (query) => threadSet.has(String(query.queryKey[2])),
+                    },
                     (old) => !old?.pages ? old : ({
                         ...old,
                         pages: old.pages.map((page) => ({
@@ -67,9 +73,6 @@ export default function useMarkSeen() {
                     predicate: (query) => query.state.data !== undefined,
                 });
             }
-            // Rows with no thread id of their own are keyed by message id, the
-            // same fallback the list and the server collapse on.
-            const threadSet = new Set(affected);
             const matches = (row: UniboxListRow) =>
                 idSet.has(row.id) || (threadSet.has(row.thread_id || row.id) && (!loadedThread || row.seen));
 

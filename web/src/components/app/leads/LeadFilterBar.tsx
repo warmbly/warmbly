@@ -30,12 +30,14 @@ export default function LeadFilterBar({
     value,
     onChange,
     facets,
+    hasMap,
 }: {
     text: string;
     onText: (v: string) => void;
     value: Refine;
     onChange: (r: Refine) => void;
     facets?: LeadFacets;
+    hasMap: boolean;
 }) {
     // A chip is hidden only while its toggle shows it; a 3+ rating still gets one.
     const quickKeys = new Set(QUICK.filter((q) => q.on(value)).map((q) => q.key));
@@ -176,7 +178,7 @@ export default function LeadFilterBar({
                     </button>
                 </PopoverMenuTrigger>
                 <PopoverMenuContent role="dialog" aria-label="Filters" minWidth={340} className="w-[340px] p-3.5">
-                    <FilterPanel value={value} onChange={onChange} facets={facets} />
+                    <FilterPanel value={value} onChange={onChange} facets={facets} hasMap={hasMap} />
                 </PopoverMenuContent>
             </PopoverMenu>
         </div>

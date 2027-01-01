@@ -46,9 +46,16 @@ struct OnboardingFlowView: View {
 
     private static let referralOptions: [(value: String, label: String, icon: String)] = [
         ("google", "Google search", "magnifyingglass"),
+        ("chatgpt", "ChatGPT", "sparkle.magnifyingglass"),
+        ("ai", "Another AI", "sparkles.rectangle.stack"),
+        ("friend", "A friend", "person.wave.2"),
+        ("linkedin", "LinkedIn", "briefcase"),
+        ("youtube", "YouTube", "play.rectangle"),
         ("x", "X (Twitter)", "at"),
         ("reddit", "Reddit", "bubble.left.and.bubble.right"),
         ("facebook", "Facebook", "person.2"),
+        ("github", "GitHub", "chevron.left.forwardslash.chevron.right"),
+        ("article", "Blog or article", "doc.text"),
         ("other", "Somewhere else", "sparkles"),
     ]
 
@@ -283,7 +290,7 @@ struct OnboardingFlowView: View {
     private var referralPage: some View {
         VStack(alignment: .leading, spacing: 0) {
             pageTitle("How did you hear about us?", "One tap. It helps us know where to show up.")
-            optionGrid(Self.referralOptions, selection: $referralSource)
+            optionGrid(Self.referralOptions, selection: $referralSource, compact: true)
         }
     }
 
@@ -311,11 +318,15 @@ struct OnboardingFlowView: View {
     }
 
     /// Two-column icon tiles with a springy check badge; tapping again
-    /// deselects.
-    private func optionGrid(_ options: [(value: String, label: String, icon: String)], selection: Binding<String?>) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+    /// deselects. `compact` puts the icon beside the label, for long lists.
+    private func optionGrid(
+        _ options: [(value: String, label: String, icon: String)],
+        selection: Binding<String?>,
+        compact: Bool = false
+    ) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: compact ? 10 : 12) {
             ForEach(options, id: \.value) { option in
-                optionTile(option, selected: selection.wrappedValue == option.value) {
+                optionTile(option, selected: selection.wrappedValue == option.value, compact: compact) {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) {
                         selection.wrappedValue = selection.wrappedValue == option.value ? nil : option.value
                     }
@@ -327,14 +338,16 @@ struct OnboardingFlowView: View {
     private func optionTile(
         _ option: (value: String, label: String, icon: String),
         selected: Bool,
+        compact: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 10) {
+        let layout = compact ? AnyLayout(HStackLayout(spacing: 9)) : AnyLayout(VStackLayout(spacing: 10))
+        return Button(action: action) {
+            layout {
                 Image(systemName: option.icon)
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(.system(size: compact ? 13 : 19, weight: .semibold))
                     .foregroundStyle(selected ? .white : WTheme.accent)
-                    .frame(width: 42, height: 42)
+                    .frame(width: compact ? 30 : 42, height: compact ? 30 : 42)
                     .background(
                         selected ? AnyShapeStyle(WTheme.accent) : AnyShapeStyle(WTheme.accent.opacity(0.12)),
                         in: Circle()
@@ -345,8 +358,9 @@ struct OnboardingFlowView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 104)
+            .padding(.horizontal, compact ? 11 : 0)
+            .frame(maxWidth: .infinity, alignment: compact ? .leading : .center)
+            .frame(height: compact ? 52 : 104)
             .background(
                 selected ? AnyShapeStyle(WTheme.accent.opacity(0.08)) : AnyShapeStyle(Color(.secondarySystemBackground)),
                 in: RoundedRectangle(cornerRadius: 17)
@@ -358,9 +372,9 @@ struct OnboardingFlowView: View {
             .overlay(alignment: .topTrailing) {
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 19))
+                        .font(.system(size: compact ? 15 : 19))
                         .foregroundStyle(.white, WTheme.accent)
-                        .padding(7)
+                        .padding(compact ? 4 : 7)
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
                 }
             }

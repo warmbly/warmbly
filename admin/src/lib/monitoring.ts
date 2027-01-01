@@ -54,20 +54,14 @@ export function permittedSource(source: MonitoringSource, mask: number | undefin
     return { ...source, availability: "unavailable", coverage: "unavailable", reason: required === undefined ? "unsupported" : "permission_denied", observed_at: null, measured_scopes: null, expected_scopes: null, metrics: [] };
 }
 
-const ATTENTION = new Set<MonitoringCondition>(["recent_failure", "persistent_failure", "recovery_unverified", "safety_hold", "backlog", "stale_telemetry"]);
-
-// A live consumer always trails the head a little, so a broker queue count is a measurement, never an attention signal.
+// Info rows are normal operation, and a live consumer always trails the head a little, so neither is an attention signal.
 export function needsMonitoringAttention(metric: MonitoringMetric): boolean {
     return metric.availability !== "unavailable" && typeof metric.count === "number" && metric.count > 0 && !isBrokerQueue(metric) &&
-        (ATTENTION.has(metric.condition) || metric.severity === "warning" || metric.severity === "error");
+        (metric.severity === "warning" || metric.severity === "error");
 }
 
 export function isBrokerQueue(metric: MonitoringMetric): boolean {
     return ["committed_lag", "pending", "ack_pending", "redelivered"].includes(metric.id);
-}
-
-export function monitoringAttentionCount(sources: MonitoringSource[]): number {
-    return sources.reduce((count, source) => count + source.metrics.filter(needsMonitoringAttention).length, 0);
 }
 
 export function investigationPath(path: string | undefined, mask: number | undefined): string | null {

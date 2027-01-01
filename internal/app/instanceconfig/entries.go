@@ -24,6 +24,7 @@ const (
 	docsGeoIP       = "/development/configuration/#geoip"
 	docsWorkers     = "/development/configuration/#workers"
 	docsMailboxSync = "/development/configuration/#mailbox-sync"
+	docsVerify      = "/development/configuration/#pre-send-verification"
 	docsCaptcha     = "/development/configuration/#captcha"
 	docsSSO         = "/development/accounts-and-access/#single-sign-on"
 	docsFirstOwner  = "/development/accounts-and-access/#first-owner"
@@ -175,7 +176,7 @@ var table = []Entry{
 	},
 	{
 		Key: "SEARCH_PROVIDER", Group: GroupDeployment, RuntimeChangeable: ChangeBootOnly,
-		Effect:     "Web search for the assistant, research and the lead finder: serper, searxng, ddgs, jina, brave, tavily, keenable or firecrawl, comma-separated to fall back in order. Empty runs without it.",
+		Effect:     "Web search for the assistant, research and the lead finder: serper, searxng, ddgs, jina, brave, tavily, keenable, firecrawl, tinyfish, upapi or searchapi, comma-separated to fall back in order. Empty runs without it.",
 		DocsAnchor: docsAI,
 		Resolve:    envValue("SEARCH_PROVIDER"),
 	},
@@ -1039,6 +1040,12 @@ var table = []Entry{
 		Effect:     "true lets mailbox server detection ask Thunderbird's ISPDB about unknown domains, which sends it the domain name. Off by default on a self-host.",
 		DocsAnchor: docsWorkers,
 		Resolve:    func(*Runtime) string { return yesNo(config.MailhostISPDB()) },
+	},
+	{
+		Key: "EMAIL_VERIFY_SMTP_PROBE", Group: GroupMail, RuntimeChangeable: ChangeBootOnly,
+		Effect:     "Lets pre-send verification connect to each contact's mail server on port 25, from the backend's address, and ask whether the address exists, so campaigns skip dead ones. On by default; false turns it off, and addresses it would have checked stay unverified and still send.",
+		DocsAnchor: docsVerify,
+		Resolve:    func(*Runtime) string { return yesNo(config.EmailVerifySMTPProbe()) },
 	},
 	{
 		Key: "MAILVENDOR_SANDBOX_URL", Group: GroupWorkers, RuntimeChangeable: ChangeBootOnly,

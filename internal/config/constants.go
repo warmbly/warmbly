@@ -109,6 +109,7 @@ const (
 	SyncBurstPer5Min                = 300   // live messages one mailbox may store in any 5 minute window
 	SyncHourlyPerMailbox            = 1_000 // live messages one mailbox may store in any clock hour
 	SyncBackfillPerMinute           = 240   // backfill pacing per mailbox
+	SyncOrgLiveReservePercent       = 20    // share of the organization's daily budget imports leave for new mail
 	SyncFloodPerHour                = 5_000 // new live messages observed in one hour that mark a mailbox as flooding
 	SyncThrottleEscalationDays      = 3     // throttled UTC days out of the last 7 that deactivate a mailbox
 	SyncFullCheckMinMinutesDefault  = 15    // full check interval for a workspace with room left under its plan
@@ -324,6 +325,10 @@ const (
 	// SendBlockedPause re-probes a mailbox the provider restricted, doubling up to SendBlockedPauseMax.
 	SendBlockedPause    = 3 * time.Hour
 	SendBlockedPauseMax = 24 * time.Hour
+	// SendAccessRefusedPause rests a mailbox whose access token was refused; nothing can leave until an administrator or the owner restores access.
+	SendAccessRefusedPause = time.Hour
+	// SignInRecheckAfter is the wait before a refused password is tried once more; only a second refusal switches the mailbox off.
+	SignInRecheckAfter = 15 * time.Minute
 	// SendHoldProbe releases a permanent or domain-authentication hold for one more try, doubling up to SendHoldProbeMax.
 	SendHoldProbe    = 3 * time.Hour
 	SendHoldProbeMax = 24 * time.Hour
@@ -713,7 +718,17 @@ const (
 	// An address that hard-bounced pool warmup as unknown stays out of the
 	// draw this long, unless warmup mail verifiably arrives at it since.
 	WarmupRecipientBounceDays = 7
-	DailyThrottleNewOrgs      = 3 // new workspaces per owner per day
+	// A recipient domain at Google or Microsoft filters on its own terms
+	// when, over seven days, it junks at least this share of the pool's mail and
+	// this many times what the same senders see at the provider's other domains.
+	// The exit lines are lower, so a domain near a line does not flip.
+	WarmupStrictDomainMinDelivered  = 100
+	WarmupStrictDomainMinSenderOrgs = 10
+	WarmupStrictDomainEnterPercent  = 20
+	WarmupStrictDomainEnterRatio    = 3
+	WarmupStrictDomainExitPercent   = 12
+	WarmupStrictDomainExitRatio     = 2
+	DailyThrottleNewOrgs            = 3 // new workspaces per owner per day
 
 	// CLI sign-in handshake (`warmbly auth login`). Shorter-lived than the pool
 	// link handshake because a person is watching the terminal while it runs.

@@ -132,8 +132,7 @@ func (s *Service) apply(ctx context.Context, ev graphkit.Event) error {
 		if err != nil || row == nil {
 			return err
 		}
-		s.recordsNotice(ctx, ev.Type, row, &dr)
-		return nil
+		return s.recordsNotice(ctx, ev.Type, row, &dr)
 	case strings.HasPrefix(ev.Type, "domain."):
 		var d graphkit.Domain
 		if err := json.Unmarshal(ev.Data, &d); err != nil {

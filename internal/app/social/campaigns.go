@@ -490,35 +490,23 @@ func (s *Service) pickAccount(ctx context.Context, req models.SocialStepRequest,
 		if !sendable(a) {
 			return nil, "waiting for " + a.DisplayName + ", the " + label + " account this contact is with, to be connected again", nil
 		}
-		if req.Step.Action == graphkit.ActionInvite && a.Channel == models.SocialLinkedIn && accountSnapshot(a).InvitePause != nil {
-			return nil, "waiting for LinkedIn invites to resume on " + a.DisplayName, nil
-		}
 		return a, "", nil
 	}
 	live := make([]*models.SocialAccount, 0, len(accounts))
 	remaining := make(map[uuid.UUID]int, len(accounts))
-	invitesPaused := false
 	for i := range accounts {
 		a := &accounts[i]
 		if !sendable(a) {
 			continue
 		}
-		snap := accountSnapshot(a)
-		if req.Step.Action == graphkit.ActionInvite && a.Channel == models.SocialLinkedIn && snap.InvitePause != nil {
-			invitesPaused = true
-			continue
-		}
 		live = append(live, a)
-		for _, u := range snap.Usage {
+		for _, u := range accountSnapshot(a).Usage {
 			if u.Action == req.Step.Action {
 				remaining[a.ID] = u.DailyLimit - u.Today
 			}
 		}
 	}
 	if len(live) == 0 {
-		if invitesPaused {
-			return nil, "waiting for LinkedIn invites to resume on a campaign account", nil
-		}
 		return nil, "waiting for one of the campaign's " + label + " accounts to be connected again", nil
 	}
 	open, err := s.Repo.OpenActionsToday(ctx, req.OrganizationID, ids, s.now().Truncate(24*time.Hour))

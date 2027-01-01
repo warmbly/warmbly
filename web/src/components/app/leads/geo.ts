@@ -89,5 +89,5 @@ export function describeArea(area: LeadArea): string {
     }
     const km = areaKm2(area.bounds);
     const size = km >= 10 ? `${Math.round(km)} km²` : `${km.toFixed(1)} km²`;
-    return area.kind === "polygon" ? `Drawn area, ${size}` : `Map view, ${size}`;
+    return area.kind === "polygon" ? `Drawn area, ${size}` : `Rectangle, ${size}`;
 }

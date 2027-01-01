@@ -198,6 +198,8 @@ const (
 	MailCleartextAuthMessage = "This mail server only offers sign-in over an unencrypted connection, and Warmbly never sends a mailbox password unencrypted. Use the server's SSL/TLS port (usually 465) or a port that offers STARTTLS (usually 587)."
 	// MailServerThrottlingMessage replaces the generic connection text when the server limited this worker's address.
 	MailServerThrottlingMessage = "The mail server temporarily refused new connections or sign-ins from Warmbly's sending address, which providers do when many mailboxes they host connect from the same address. Warmbly now spaces its connections to this server and retries on its own; nothing needs to change on the mailbox."
+	// MailSignInRecheckMessage is a refused password Warmbly has not believed yet.
+	MailSignInRecheckMessage = "The mail server refused this mailbox's sign-in. Mail servers sometimes do that for a few minutes while the password is right, so Warmbly signs in once more in about 15 minutes before switching the mailbox off."
 	// MailServerPacedMessage is a send held back without contacting a server that is limiting Warmbly's address.
 	MailServerPacedMessage = "Not sent yet: this mailbox's mail server is limiting connections from Warmbly's sending address, so Warmbly is holding the send briefly instead of adding to them. It is retried automatically."
 	// MailWrongServerHint opens the message for a provider saying the account lives on another of its servers.

@@ -3,7 +3,7 @@ import useEmails from "@/lib/api/hooks/app/emails/useEmails";
 
 /** The active mailboxes a campaign sends from (ResolveCampaignSenderPool): picked and tagged ones, else every mailbox unless it picks by hand. */
 export default function useCampaignPool(emailTags: string[] | undefined, explicitAccounts: string[], strategy: string | undefined) {
-    const { emails, isLoading, isSuccess, hasNextPage } = useEmails({ query: "", tag: "" });
+    const { emails, isPending, isSuccess, hasNextPage, isIncomplete, isLoadingError, fetchNextPage, refetch } = useEmails({ query: "", tag: "" });
     const pool = React.useMemo(() => {
         const explicit = new Set(explicitAccounts);
         const tags = new Set(emailTags);
@@ -12,5 +12,9 @@ export default function useCampaignPool(emailTags: string[] | undefined, explici
             : strategy === "explicit" ? [] : emails;
         return picked.filter((e) => e.status === "active");
     }, [emails, emailTags, explicitAccounts, strategy]);
-    return { pool, emails, isLoading, complete: isSuccess && !hasNextPage };
+    // A failed page, the first included, leaves the pool short until it is asked for again.
+    const retry = isIncomplete || isLoadingError ? () => void (isLoadingError ? refetch() : fetchNextPage()) : undefined;
+    // Pages are still missing; a failed refresh of a whole list is not that.
+    const loading = isPending || hasNextPage;
+    return { pool, emails, loading, complete: isSuccess && !hasNextPage, retry };
 }

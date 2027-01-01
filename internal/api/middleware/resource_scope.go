@@ -66,6 +66,8 @@ var scopeAwareRoutes = map[string]bool{
 	"GET /v1/emails/:id":                     true,
 	"GET /v1/unibox":                         true,
 	"GET /v1/unibox/waiting-on-me":           true,
+	"GET /v1/unibox/outside-campaigns":       true,
+	"GET /v1/unibox/thread-ids":              true,
 	"GET /v1/unibox/count":                   true,
 	"GET /v1/unibox/overview":                true,
 	"GET /v1/unibox/thread":                  true,

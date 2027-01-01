@@ -405,10 +405,12 @@ type MailSearchParams struct {
 	Since *time.Time
 	// Before is the exclusive upper bound on internal_date.
 	Before *time.Time
-	// CampaignID narrows to conversations traced to one of the campaign's sends.
-	CampaignID *uuid.UUID
+	// CampaignIDs narrows to conversations traced to a send of any of these campaigns.
+	CampaignIDs []uuid.UUID
+	// NoCampaign narrows to conversations traced to no campaign send at all.
+	NoCampaign bool
 	// ContactID narrows to conversations traced to a campaign send to the
-	// contact, or, without CampaignID, exchanged with the contact's address.
+	// contact, or, without CampaignIDs, exchanged with the contact's address.
 	ContactID *uuid.UUID
 	// EmailAccountIDs restricts results to messages received by one of
 	// these mailboxes. Empty = no account filter.
@@ -453,6 +455,12 @@ type MailSearchParams struct {
 	IncludeArchived *bool
 	PageSize        int
 	Cursor          string
+}
+
+// ThreadIDResult is every conversation a search matches, by the key the bulk endpoints take in thread_ids.
+type ThreadIDResult struct {
+	Data       []string    `json:"data"`
+	Pagination CPagination `json:"pagination"`
 }
 
 type MarkSeen struct {

@@ -20,11 +20,11 @@ export const TONE: Record<Tone, string> = {
 export const TONE_TEXT: Record<Tone, string> = {
     neutral: "text-muted-foreground",
     accent: "text-[var(--admin-accent-strong)]",
-    success: "text-emerald-600 dark:text-emerald-400",
-    warning: "text-amber-600 dark:text-amber-400",
-    orange: "text-orange-600 dark:text-orange-400",
-    danger: "text-red-600 dark:text-red-400",
-    info: "text-sky-600 dark:text-sky-400",
+    success: "text-emerald-700 dark:text-emerald-400",
+    warning: "text-amber-700 dark:text-amber-400",
+    orange: "text-orange-700 dark:text-orange-400",
+    danger: "text-red-700 dark:text-red-400",
+    info: "text-sky-700 dark:text-sky-400",
     strong: "text-foreground",
 };
 

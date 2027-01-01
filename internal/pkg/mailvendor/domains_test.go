@@ -348,7 +348,7 @@ func TestZapmailDomains(t *testing.T) {
 	srv := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v2/workspaces":
-			writeJSON(w, 200, `{"status":200,"data":[{"id":"ws-123","name":"Main"}]}`)
+			writeJSON(w, 200, `{"status":200,"data":{"currentPage":1,"nextPage":2,"totalPages":1,"currentWorkspace":{"id":"ws-123","name":"Main"},"workspaces":[]}}`)
 		case "/v2/domains":
 			if r.Header.Get("x-service-provider") == "MICROSOFT" {
 				writeJSON(w, 200, `{"status":200,"message":"ok","data":{"totalSearchedCount":1,"currentPage":1,"nextPage":null,"totalPages":1,"domains":[{"id":"ms-d","domain":"contoso.co","status":"ACTIVE","forwardTo":null}]}}`)

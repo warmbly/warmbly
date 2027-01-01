@@ -2,6 +2,16 @@
 // (errx.ErrSeenMax, SnoozeMaxThreads), so a large selection goes in batches.
 export const UNIBOX_BULK_MAX = 500;
 
+/** A batched action that stopped partway: the first `done` items did go through. */
+export class PartialBulkError extends Error {
+    readonly done: number;
+    constructor(done: number, cause: unknown) {
+        super((cause as { message?: string } | null)?.message ?? "The action stopped partway", { cause });
+        this.name = "PartialBulkError";
+        this.done = done;
+    }
+}
+
 /** Runs `send` once per slice, in order; the first failure stops the rest. */
 export async function inChunks<T>(
     items: T[],
@@ -9,7 +19,11 @@ export async function inChunks<T>(
     send: (chunk: T[]) => Promise<unknown>,
 ): Promise<void> {
     for (let i = 0; i < items.length; i += size) {
-        await send(items.slice(i, i + size));
+        try {
+            await send(items.slice(i, i + size));
+        } catch (err) {
+            throw i > 0 ? new PartialBulkError(i, err) : err;
+        }
     }
 }
 

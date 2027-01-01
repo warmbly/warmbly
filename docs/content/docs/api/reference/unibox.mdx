@@ -13,7 +13,7 @@ The list, thread, message, overview, unread-count and conversation-label reads a
 
 `GET /unibox`
 
-Use `GET /unibox/waiting-on-me` for the same list with `waiting_on_me=true` enforced. This path lets clients detect older servers that do not support the filter.
+Use `GET /unibox/waiting-on-me` for the same list with `waiting_on_me=true` enforced. `GET /unibox/outside-campaigns` does the same for `no_campaign=true`. These paths let clients detect older servers that do not support the filter.
 
 Returns the inbox list, collapsed to one row per thread (the newest message), with filtering and cursor pagination. Auth: **Scope** `READ_UNIBOX` · **Org permission** `access_unibox`.
 
@@ -25,6 +25,8 @@ Returns the inbox list, collapsed to one row per thread (the newest message), wi
 | `address` | query | string | Conversations with this address in either direction: messages from it or sent to it (substring of the `From` or `To` entries). |
 | `direction` | query | string | `sent` returns only messages from one of your mailboxes, `received` only the rest. Omit for both. |
 | `campaign_id` | query | string | Campaign UUID. Matches the campaign's sent copies, replies naming them in `In-Reply-To` and messages threaded with either. A malformed id returns `400`. A campaign outside your workspace or campaign grants returns `404`. |
+| `campaign_ids` | query | string | Comma-separated campaign UUIDs. A conversation matches if it belongs to any of them. Adds to `campaign_id` when both are sent. The same `400` and `404` rules apply to every id. |
+| `no_campaign` | query | boolean | `true` returns only conversations that do not come from a campaign: none of their messages is a campaign send or answers one, in any of the workspace's campaigns, including deleted ones and ones you cannot open. `true` cannot be combined with `campaign_id` or `campaign_ids`. |
 | `contact_id` | query | string | Contact UUID. Returns the conversations tied to a campaign send to this contact, plus any mail from or to the contact's email address. Combined with `campaign_id`, only that campaign's conversations with the contact are returned, without the address match. A malformed id returns `400`; a contact outside your workspace returns `404`. |
 | `folder` | query | string | One of `inbox`, `sent`, `drafts`, `archive`, `spam`, `trash`. Omit for every folder except `spam` and `trash` (junk never bleeds into the combined view). An unknown value returns `400`. |
 | `subject` | query | string | Filter by subject (substring). |
@@ -43,11 +45,11 @@ Returns the inbox list, collapsed to one row per thread (the newest message), wi
 | `uncategorized` | query | boolean | `true` returns only threads carrying no conversation labels. |
 | `automated` | query | boolean | `true` returns only conversations no person wrote in: security alerts, notifications, bounces and auto-replies, as judged by [automatic inbox tagging](../../guides/inbox-tagging.mdx). `false` leaves them out, which is how the dashboard's Inbox reads. Omit for both. A conversation counts as automated only while every message in it that is not yours was judged automated, so a reply brings it back. |
 
-The response is a `data` plus `pagination` envelope. Each row summarises the whole thread behind it (`message_count`, `has_unread`) plus the conversation's labels. When one of the thread's messages is a campaign send or names one, the row carries that campaign's `campaign_id` (the latest such message wins; with a `campaign_id` filter, that campaign). Rows with no campaign send or a campaign outside the caller’s grants omit the field.
+The response is a `data` plus `pagination` envelope. Each row summarises the whole thread behind it (`message_count`, `has_unread`) plus the conversation's labels. When one of the thread's messages is a campaign send or names one, the row carries that campaign's `campaign_id` (the latest such message wins; with a `campaign_id` or `campaign_ids` filter, the latest match among those). Rows with no campaign send or a campaign outside the caller’s grants omit the field.
 
-`since` and `until` take a `YYYY-MM-DD` date or an RFC 3339 timestamp, and dates are read in UTC. A window that ends before it starts matches nothing. Invalid dates, unsupported `sort` or `read_state` values and malformed `campaign_id` or `contact_id` UUIDs return `400` with code `invalid_filter`.
+`since` and `until` take a `YYYY-MM-DD` date or an RFC 3339 timestamp, and dates are read in UTC. A window that ends before it starts matches nothing. Invalid dates, unsupported `sort`, `read_state` or `no_campaign` values, malformed `campaign_id`, `campaign_ids` or `contact_id` UUIDs, and `no_campaign=true` together with a campaign return `400` with code `invalid_filter`.
 
-A conversation counts toward `campaign_id` and `contact_id` through the campaign sends recorded for them. A send whose contact has since been deleted is no longer linked to any campaign conversation.
+A conversation counts toward `campaign_id`, `campaign_ids` and `contact_id` through the campaign sends recorded for them. A send whose contact has since been deleted is no longer linked to any campaign conversation.
 
 ### Response
 
@@ -75,6 +77,31 @@ A conversation counts toward `campaign_id` and `contact_id` through the campaign
   "pagination": {
     "next_cursor": "eyJpZCI6Ii4uLiJ9",
     "has_more": true
+  }
+}
+```
+
+## List matching conversation IDs
+
+`GET /unibox/thread-ids`
+
+Returns the `thread_id` of every conversation the list would show for the same filters, in the same order, without the rows themselves. Use it to act on a whole view: pass the ids to `PATCH /unibox/folder` or `PATCH /unibox/seen` in batches of up to 500. Auth: **Scope** `READ_UNIBOX` · **Org permission** `access_unibox`.
+
+It takes every filter of [List incoming mail](#list-incoming-mail), with the same validation. Paging differs only in size:
+
+| Parameter | In | Type | Description |
+| --- | --- | --- | --- |
+| `cursor` | query | string | Opaque pagination cursor from a previous response. |
+| `limit` | query | integer | IDs per page. The default and the maximum are both 10,000; a value outside the range uses the default. |
+
+### Response
+
+```json
+{
+  "data": ["thread-af83b21", "thread-c91d004"],
+  "pagination": {
+    "next_cursor": null,
+    "has_more": false
   }
 }
 ```

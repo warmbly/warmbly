@@ -8,6 +8,7 @@
 //   Mail: All mail / Inbox / Unread / Awaiting reply / Agent drafts / Snoozed
 //         Drafts / Sent / Scheduled / Archive / Spam / Trash
 //   Views                        (premade, over the automatic labels)
+//   Campaigns                    (collapsible, ticked to combine several)
 //   Mailboxes / Labels / Tags   (collapsible, searchable past 8 items)
 //
 // Every section folds and can be moved; Mail and Views rows can be hidden and
@@ -63,10 +64,12 @@ import {
   Trash2Icon,
   ClockIcon,
   FlameIcon,
+  MegaphoneIcon,
   MessageSquareReplyIcon,
   BotIcon,
   BanIcon,
   TriangleAlertIcon,
+  UnplugIcon,
   XIcon,
   MessagesSquareIcon,
 } from "lucide-react";
@@ -94,6 +97,7 @@ import {
 } from "@/components/ui/popover-menu";
 import type { UniboxFolder } from "@/lib/api/models/app/unibox/UniboxSearch";
 import { isAutomaticTag, tagMeaning } from "@/lib/unibox/tagMeanings";
+import { normalizeCampaignIds } from "@/lib/unibox/campaignScope";
 import { UNIBOX_VIEWS, viewCategories, type UniboxViewId } from "@/lib/unibox/views";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { shortcutLabel } from "@/components/ui/shortcut-tooltip";
@@ -113,6 +117,8 @@ export type UniboxScope =
   | { kind: "mailbox"; mailboxId: string }
   | { kind: "tag"; tagId: string }
   | { kind: "category"; categoryId: string }
+  | { kind: "campaign"; campaignIds: string[] }
+  | { kind: "no_campaign" }
   | { kind: "view"; view: UniboxViewId };
 
 export function scopeKey(s: UniboxScope): string {
@@ -125,6 +131,8 @@ export function scopeKey(s: UniboxScope): string {
       return `tag:${s.tagId}`;
     case "category":
       return `category:${s.categoryId}`;
+    case "campaign":
+      return `campaign:${normalizeCampaignIds(s.campaignIds).join(",")}`;
     case "view":
       return `view:${s.view}`;
     default:
@@ -162,7 +170,7 @@ const EXPANDED_PAGE = 100;
 // Past this many rows they appear without the per-row fold animation.
 const ANIMATED_ROWS_MAX = 40;
 
-const SECTION_IDS = ["favorites", "mail", "views", "mailboxes", "labels", "tags"];
+const SECTION_IDS = ["favorites", "mail", "views", "campaigns", "mailboxes", "labels", "tags"];
 
 // The sidebar's fold easing, so both navigators move alike.
 const EASE = [0.2, 0, 0, 1] as const;
@@ -190,13 +198,24 @@ function moveNextTo(order: string[], key: string, neighbour: string, delta: -1 |
   return out;
 }
 
+export interface RailCampaign {
+  id: string;
+  name: string;
+  status: string;
+}
+
 interface ScopeRailProps {
   browseKey?: string;
   scope: UniboxScope;
-  onChange: (s: UniboxScope) => void;
+  // keepOpen: one of several picks in a row, so a sheet around the rail stays.
+  onChange: (s: UniboxScope, opts?: { keepOpen?: boolean }) => void;
   // The Social scope, offered when the workspace has a social account.
   social?: { unread: number };
+  // The workspace's campaigns, for a viewer allowed to see them.
+  campaigns?: RailCampaign[];
 }
+
+const NO_KEYS: ReadonlySet<string> = new Set<string>();
 
 // What a section needs to fold its siblings and move itself among them.
 interface SectionControls {
@@ -231,7 +250,7 @@ function undoToast(id: string, message: string, onUndo: () => void) {
   );
 }
 
-export function ScopeRail({ scope, onChange, browseKey = "desktop", social }: ScopeRailProps) {
+export function ScopeRail({ scope, onChange, browseKey = "desktop", social, campaigns }: ScopeRailProps) {
   const overview = useUniboxOverview();
   const data = overview.data;
   const markSeen = useMarkSeen();
@@ -277,8 +296,8 @@ export function ScopeRail({ scope, onChange, browseKey = "desktop", social }: Sc
     label: string,
     icon: React.ReactNode,
     count: number | undefined,
-    { accent = false }: { accent?: boolean } = {},
-  ): RailRow => ({ key: scopeKey(target), label, icon, count, accent, onOpen: () => onChange(target) });
+    { accent = false, tooltip }: { accent?: boolean; tooltip?: string } = {},
+  ): RailRow => ({ key: scopeKey(target), label, icon, count, accent, tooltip, onOpen: () => onChange(target) });
 
   const folderRow = (folder: UniboxFolder, label: string, icon: React.ReactNode): RailRow => {
     const counts = folderCounts.get(folder);
@@ -297,9 +316,22 @@ export function ScopeRail({ scope, onChange, browseKey = "desktop", social }: Sc
     };
   };
 
+  // A draft has sent nothing, so there is no conversation to filter by it.
+  const railCampaigns = React.useMemo(() => {
+    const sent = (campaigns ?? []).filter((c) => c.status !== "draft");
+    return [...sent.filter((c) => c.status === "active"), ...sent.filter((c) => c.status !== "active")];
+  }, [campaigns]);
+
   const mailRows: RailRow[] = [
     scopeRow({ kind: "all" }, "All mail", <LayersIcon className={ICON} />, data?.total),
     folderRow("inbox", "Inbox", <InboxIcon className={ICON} />),
+    ...(railCampaigns.length > 0 || scope.kind === "no_campaign"
+      ? [
+          scopeRow({ kind: "no_campaign" }, "Outside campaigns", <UnplugIcon className={ICON} />, undefined, {
+            tooltip: "Inbox mail that is not part of any campaign's conversations.",
+          }),
+        ]
+      : []),
     scopeRow({ kind: "unread" }, "Unread", <MailIcon className={ICON} />, data?.unread, {
       accent: !!data?.unread,
     }),
@@ -370,6 +402,23 @@ export function ScopeRail({ scope, onChange, browseKey = "desktop", social }: Sc
     onOpen: () => onChange({ kind: "mailbox", mailboxId: m.id }),
   })), [mailboxes, onChange]);
 
+  const campaignRows = React.useMemo<RailRow[]>(() => railCampaigns.map((c) => ({
+    key: `campaign:${c.id}`,
+    label: c.name,
+    icon: <MegaphoneIcon className={ICON} />,
+    noun: "campaign",
+    onOpen: () => onChange({ kind: "campaign", campaignIds: [c.id] }),
+  })), [railCampaigns, onChange]);
+  const pickedCampaigns = scope.kind === "campaign" ? scope.campaignIds : [];
+  const pickedCampaignKeys = pickedCampaigns.length > 0 ? new Set(pickedCampaigns.map((id) => `campaign:${id}`)) : NO_KEYS;
+  const toggleCampaign = (key: string) => {
+    const id = key.slice("campaign:".length);
+    const next = pickedCampaigns.includes(id) ? pickedCampaigns.filter((x) => x !== id) : [...pickedCampaigns, id];
+    onChange(next.length > 0 ? { kind: "campaign", campaignIds: next } : { kind: "folder", folder: "inbox" }, {
+      keepOpen: true,
+    });
+  };
+
   const labelRows = React.useMemo<RailRow[]>(() => (categories ?? []).map((c) => ({
     key: `category:${c.id}`,
     label: c.title,
@@ -393,7 +442,7 @@ export function ScopeRail({ scope, onChange, browseKey = "desktop", social }: Sc
 
   // Favorites resolve against every other section, so a row always carries its live count.
   const everyRow = new Map(
-    [...mailRows, ...viewRows, ...mailboxRows, ...labelRows, ...tagRows].map((r) => [r.key, r]),
+    [...mailRows, ...viewRows, ...campaignRows, ...mailboxRows, ...labelRows, ...tagRows].map((r) => [r.key, r]),
   );
   // A favorite added while editing (a keyboard star elsewhere) joins the draft at the end.
   const favoriteList = favoritesDraft
@@ -432,6 +481,7 @@ export function ScopeRail({ scope, onChange, browseKey = "desktop", social }: Sc
       })),
     [],
   );
+  const homeCampaignRows = React.useMemo(() => home(campaignRows), [home, campaignRows]);
   const homeMailboxRows = React.useMemo(() => home(mailboxRows), [home, mailboxRows]);
   const homeLabelRows = React.useMemo(() => home(labelRows), [home, labelRows]);
   const homeTagRows = React.useMemo(() => home(tagRows), [home, tagRows]);
@@ -508,6 +558,7 @@ export function ScopeRail({ scope, onChange, browseKey = "desktop", social }: Sc
   const present = applyRailOrder(SECTION_IDS, sectionOrder).filter((id) => {
     if (id === "favorites") return favoriteRows.length > 0 || favoritesDraft !== null;
     if (id === "views") return !!data?.categories?.some((c) => isAutomaticTag(c.title));
+    if (id === "campaigns") return campaignRows.length > 0;
     if (id === "labels") return !!data?.categories?.length;
     if (id === "tags") return !!data?.tags?.length;
     return true;
@@ -638,6 +689,32 @@ export function ScopeRail({ scope, onChange, browseKey = "desktop", social }: Sc
             onHide={hideWithUndo}
           />
         );
+      case "campaigns":
+        return (
+          <CollapsibleSection
+            browseKey={browseKey}
+            id="campaigns"
+            label="Campaigns"
+            controls={controls("campaigns")}
+            rows={homeCampaignRows}
+            activeKey={homeActive}
+            picked={pickedCampaignKeys}
+            onPick={(row) => toggleCampaign(row.key)}
+            rowMenu={(row) => (
+              <>
+                <PopoverMenuItem
+                  icon={<CheckSquare checked={pickedCampaignKeys.has(row.key)} tone="sky" />}
+                  onSelect={() => toggleCampaign(row.key)}
+                >
+                  {pickedCampaignKeys.has(row.key) ? "Remove from selection" : "Add to selection"}
+                </PopoverMenuItem>
+                {favoriteItem(row)}
+              </>
+            )}
+            emptyText="No campaigns yet."
+            searchPlaceholder="Filter campaigns"
+          />
+        );
       case "mailboxes":
         return (
           <CollapsibleSection
@@ -748,7 +825,7 @@ interface RailRow {
   icon: React.ReactNode;
   count?: number;
   accent?: boolean;
-  noun?: "folder" | "view" | "mailbox" | "label" | "tag" | "favorite";
+  noun?: "folder" | "view" | "campaign" | "mailbox" | "label" | "tag" | "favorite";
   tooltip?: string;
   search?: string;
   onOpen: () => void;
@@ -1419,6 +1496,8 @@ function CollapsibleSection({
   controls,
   rows: items,
   activeKey,
+  picked = NO_KEYS,
+  onPick,
   rowMenu,
   emptyText,
   searchPlaceholder,
@@ -1429,6 +1508,9 @@ function CollapsibleSection({
   controls: SectionControls;
   rows: RailRow[];
   activeKey: string;
+  // With onPick, each row carries a checkbox and these are the ticked ones.
+  picked?: ReadonlySet<string>;
+  onPick?: (row: RailRow) => void;
   rowMenu: (row: RailRow) => React.ReactNode;
   emptyText: string;
   searchPlaceholder: string;
@@ -1453,11 +1535,12 @@ function CollapsibleSection({
 
   const showSearch = items.length > COLLAPSE_THRESHOLD || !!search;
   const showCollapse = filtered.length > COLLAPSE_THRESHOLD;
-  const visible =
-    showCollapse && !expanded ? filtered.slice(0, COLLAPSED_VISIBLE) : filtered.slice(0, limit);
+  const cut = showCollapse && !expanded ? COLLAPSED_VISIBLE : limit;
+  // A ticked row past the cut still shows, so what narrows the list is never out of sight.
+  const visible = filtered.filter((it, i) => i < cut || picked.has(it.key));
   const hidden = filtered.length - visible.length;
   // Folded, only the row you are on stays, even one "Show all" would have tucked away.
-  const rows = sectionOpen ? visible : items.filter((it) => it.key === activeKey);
+  const rows = sectionOpen ? visible : items.filter((it) => it.key === activeKey || picked.has(it.key));
   const animateRows = rows.length <= ANIMATED_ROWS_MAX;
   const dot = !sectionOpen && items.some((it) => it.key !== activeKey && it.accent);
   const message = !sectionOpen
@@ -1467,6 +1550,15 @@ function CollapsibleSection({
       : filtered.length === 0
         ? "No matches."
         : null;
+
+  const menuRow = (it: RailRow) => (
+    <MenuRow
+      row={it}
+      active={it.key === activeKey}
+      pick={onPick && { on: picked.has(it.key), toggle: () => onPick(it) }}
+      menu={rowMenu(it)}
+    />
+  );
 
   return (
     <div className="pb-2">
@@ -1530,14 +1622,14 @@ function CollapsibleSection({
             <AnimatePresence initial={false}>
               {rows.map((it) => (
                 <motion.div key={it.key} {...FOLD} transition={transition}>
-                  <MenuRow row={it} active={it.key === activeKey} menu={rowMenu(it)} />
+                  {menuRow(it)}
                 </motion.div>
               ))}
             </AnimatePresence>
           ) : (
             rows.map((it) => (
               <div key={it.key}>
-                <MenuRow row={it} active={it.key === activeKey} menu={rowMenu(it)} />
+                {menuRow(it)}
               </div>
             ))
           )}
@@ -1649,12 +1741,15 @@ function Count({ value, accent, active }: { value: number; accent?: boolean; act
 function MenuRow({
   row,
   active,
+  pick,
   onMove,
   onRename,
   menu,
 }: {
   row: RailRow;
   active: boolean;
+  // A checkbox in the icon's place: ticking combines rows, the row itself opens just that one.
+  pick?: { on: boolean; toggle: () => void };
   onMove?: (delta: -1 | 1) => void;
   onRename?: () => void;
   menu: React.ReactNode;
@@ -1689,14 +1784,18 @@ function MenuRow({
           "relative isolate pr-7 md:pr-2",
           active ? ROW_ACTIVE : ROW_IDLE,
           rowMenu.open && !active && "bg-slate-50",
+          pick && "pl-[33px]",
+          pick?.on && !active && "text-slate-900",
         )}
         title={row.tooltip ? undefined : row.original ? `${row.label} (${row.original})` : row.label}
       >
         {active && <ActiveMark />}
-        <span className={cn("shrink-0 transition-colors", active ? "text-slate-800" : "text-slate-400 group-hover/folder:text-slate-600")}>
-          {row.icon}
-        </span>
-        <span className={cn("truncate min-w-0 flex-1 text-[12.5px]", active && "font-medium")}>{row.label}</span>
+        {!pick && (
+          <span className={cn("shrink-0 transition-colors", active ? "text-slate-800" : "text-slate-400 group-hover/folder:text-slate-600")}>
+            {row.icon}
+          </span>
+        )}
+        <span className={cn("truncate min-w-0 flex-1 text-[12.5px]", (active || pick?.on) && "font-medium")}>{row.label}</span>
         {row.count !== undefined && row.count !== null && (
           <span
             className={cn(
@@ -1708,6 +1807,19 @@ function MenuRow({
           </span>
         )}
       </button>
+      {pick && (
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={pick.on}
+          aria-label={`Include ${row.label}`}
+          title={pick.on ? "Remove from selection" : "Combine with other campaigns"}
+          onClick={pick.toggle}
+          className="absolute left-0 top-0 h-7 w-[31px] rounded-md inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-200"
+        >
+          <CheckSquare checked={pick.on} tone="sky" />
+        </button>
+      )}
       <PopoverMenu align="end" {...rowMenu.menuProps}>
         <PopoverMenuTrigger asChild>
           <button

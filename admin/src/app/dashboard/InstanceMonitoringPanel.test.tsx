@@ -33,8 +33,8 @@ function source(overrides: Partial<MonitoringSource> = {}): MonitoringSource {
 function snapshot(sources: MonitoringSource[] = [source()]): MonitoringSnapshot {
     return { version: "1", checked_at: at, refresh_after: at, coverage: "complete", sources };
 }
-function render(compact = false) {
-    const html = renderToStaticMarkup(<MemoryRouter><InstanceMonitoringPanel compact={compact} /></MemoryRouter>);
+function render() {
+    const html = renderToStaticMarkup(<MemoryRouter><InstanceMonitoringPanel /></MemoryRouter>);
     return new DOMParser().parseFromString(html, "text/html");
 }
 
@@ -157,7 +157,7 @@ describe("operational monitoring evidence", () => {
     it("denies metrics and drill-downs when permission bits are absent or unknown", () => {
         for (const mask of [undefined, 0]) {
             state.mask = mask;
-            const document = render(true);
+            const document = render();
             expect(document.body.textContent).toContain("Monitoring permission required");
             expect(document.body.textContent).not.toContain("Stored failure report");
             expect(document.querySelector("a")).toBeNull();
@@ -185,10 +185,8 @@ describe("operational monitoring evidence", () => {
 
     it.each(["committed_lag", "pending", "ack_pending", "redelivered"])("shows positive broker %s as a measurement, not an attention signal", (id) => {
         state.query.data = snapshot([source({ id: "backend_event_broker", metrics: [metric({ id, title: `Broker ${id}`, condition: "unknown", severity: "info", count: 45 })] })]);
-        const overview = render(true).body.textContent;
-        expect(overview).toContain("0 recorded attention signals");
-        expect(overview).not.toContain(`Broker ${id}`);
         const details = render().body.textContent;
+        expect(details).toContain("0 recorded attention signals");
         expect(details).toContain("45 reports");
         expect(details).toContain("Measured");
         expect(details).toContain("Queue measurement, not outage");
@@ -209,7 +207,7 @@ describe("operational monitoring evidence", () => {
 
     it("shows safety holds as restrictions and counts unknown warning observations without outage claims", () => {
         state.query.data = snapshot([source({ metrics: [metric({ condition: "safety_hold" }), metric({ id: "missing", condition: "unknown", severity: "warning" })] })]);
-        const text = render(true).body.textContent;
+        const text = render().body.textContent;
         expect(text).toContain("2 recorded attention signals");
         expect(text).toContain("Safety hold");
         expect(text).toContain("Unknown");

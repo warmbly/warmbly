@@ -254,8 +254,8 @@ func (r *premiumPoolRepository) TierStats(ctx context.Context, since time.Time) 
 		members AS (SELECT t, COUNT(*) AS n FROM tier GROUP BY 1),
 		placed AS (
 			SELECT st.t,
-			       COUNT(*) FILTER (WHERE `+recipientGroupSQL("rec")+` <> 'other') AS major,
-			       COUNT(*) FILTER (WHERE `+recipientGroupSQL("rec")+` <> 'other'
+			       COUNT(*) FILTER (WHERE `+judgedRecipientSQL("rec")+`) AS major,
+			       COUNT(*) FILTER (WHERE `+judgedRecipientSQL("rec")+`
 			                          AND (wr.first_landing = 'spam' OR wr.landed_spam OR sr.id IS NOT NULL)) AS major_spam
 			  FROM warmup_received wr
 			  JOIN email_accounts rec ON rec.id = wr.email_account_id

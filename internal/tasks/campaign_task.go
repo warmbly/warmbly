@@ -600,6 +600,16 @@ func (s *tasksService) HandleCampaignTask(task *proto.ProcessTask) (result *errx
 	// This allows the tracking consumer to find the correct contact/sequence when
 	// processing open/click events from the tracking pixel service
 	if err := s.taskRepo.UpdateCampaignTaskTracking(ctx, taskID, contact.ID, sequence.ID); err != nil {
+		if repository.IsForeignKeyViolation(err) {
+			// The contact or step was deleted during this pass; nothing is reserved, so the next one picks again.
+			terr := s.createCampaignTask(ctx, campaign.ID, account.ID, scheduler.ClaimRetrySlot())
+			if terr == nil {
+				s.taskRepo.UpdateTaskStatus(ctx, taskID, "completed")
+				executionStatus = "completed"
+				return nil
+			}
+			err = fmt.Errorf("schedule the next pass after a contact or step was deleted: %w", terr)
+		}
 		errs.CaptureException(err)
 		s.retryCampaignTickLater(ctx, taskRecord)
 		executionStatus = "failed"
