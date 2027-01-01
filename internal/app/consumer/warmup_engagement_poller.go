@@ -18,7 +18,7 @@ import (
 const (
 	// rescueRetryDelay is when a spam rescue that could not be sent is first tried again.
 	rescueRetryDelay = time.Minute
-	// rescueRetryWindow bounds how long a rescue waits for its mailbox to have a worker.
+	// rescueRetryWindow bounds how long a rescue is tried.
 	rescueRetryWindow = 24 * time.Hour
 )
 
@@ -80,8 +80,12 @@ func (s *JobsService) drainDueEngagements(ctx context.Context) error {
 			continue
 		}
 		rescue := hasAction(action.Actions, models.WarmupActionRescueFromSpam)
+		if rescue && time.Since(p.CreatedAt) > rescueRetryWindow {
+			failures = append(failures, s.WarmupEngagementRepo.CompletePendingEngagement(cctx, p.ID))
+			continue
+		}
 		workerID, routable := s.warmupActionWorker(cctx, account)
-		if rescue && xerr == nil && account.Status == "active" && !routable && time.Since(p.CreatedAt) < rescueRetryWindow {
+		if rescue && xerr == nil && account.Status == "active" && !routable {
 			continue // The row comes due again when its lease ends, by when the mailbox may have a worker.
 		}
 		if xerr != nil || !routable || account.Status != "active" {
