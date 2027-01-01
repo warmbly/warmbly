@@ -73,7 +73,7 @@ func (s *tasksService) PreviewEmail(ctx context.Context, orgID uuid.UUID, in Ema
 		// preview is a read path, rendered on every keystroke, and has no
 		// business writing a ticket per render.
 		if s.unsubLinks != nil && s.unsubLinks.Enabled() {
-			unsubURL = s.unsubLinks.TicketURL("", unsublink.ExampleTicket)
+			unsubURL = s.unsubLinks.TicketURL(resolveOptOutOrigin(in.Account, in.Campaign), unsublink.ExampleTicket)
 		}
 		settings := s.resolveOptOut(ctx, orgID, in.Campaign)
 		optOut = &settings

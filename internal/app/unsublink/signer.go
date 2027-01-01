@@ -11,6 +11,8 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 
@@ -123,7 +125,8 @@ func (s *Signer) TicketURL(origin, token string) string {
 }
 
 // urlFor puts a token on an origin, falling back to the API origin for a
-// workspace with no verified tracking domain of its own.
+// workspace with no verified tracking domain of its own. No recipient can open
+// a loopback address, so none is returned on one.
 func (s *Signer) urlFor(origin, token string) string {
 	if !s.Enabled() || token == "" {
 		return ""
@@ -132,7 +135,25 @@ func (s *Signer) urlFor(origin, token string) string {
 	if base == "" {
 		base = s.baseURL
 	}
+	if isLoopback(base) {
+		return ""
+	}
 	return base + Path + token
+}
+
+// isLoopback reports whether an origin only answers on the machine it names.
+func isLoopback(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	ip = ip.Unmap()
+	return err == nil && (ip.IsLoopback() || ip.IsUnspecified())
 }
 
 // Verify checks the token's signature and expiry and returns its claims.
