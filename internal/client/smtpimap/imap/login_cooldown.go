@@ -1,6 +1,7 @@
 package imap
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +57,21 @@ func loginCooldownError(delay time.Duration) *errx.MailError {
 	return err
 }
 
+// signInRecheckError is transient, so the mailbox stays on and the sync loop waits for the recheck.
+func signInRecheckError(delay time.Duration) *errx.MailError {
+	err := errx.MError(errx.MailErrorWarning, errx.MailErrorCodeSendingTooFast, errx.MailSignInRecheckMessage, errx.MailErrorResolveMethodRetry)
+	err.RetryAfter = delay
+	return err
+}
+
+// passwordRefused is a refusal a server can also give a valid password: AUTHENTICATIONFAILED, or no code at all.
+// An [ALERT], EXPIRED or wrong-server reply names something only the owner can fix.
+func passwordRefused(err error, mailErr *errx.MailError) bool {
+	var reply *goimap.Error
+	return mailErr.Code == errx.MailErrorCodeInvalidCredentials && errors.As(err, &reply) &&
+		(reply.Code == "" || reply.Code == goimap.ResponseCodeAuthenticationFailed)
+}
+
 func (c *Client) loginThrottle(err *goimap.Error) *errx.MailError {
 	if err.Type != goimap.StatusResponseTypeNo && err.Type != goimap.StatusResponseTypeBye {
 		return nil
@@ -99,6 +115,9 @@ func (c *Client) loginCooldown(now time.Time) *errx.MailError {
 	}
 	if until.After(now) {
 		return loginCooldownError(until.Sub(now))
+	}
+	if retryAt, held := c.signIn.Pending(now); held {
+		return signInRecheckError(retryAt.Sub(now))
 	}
 	return nil
 }

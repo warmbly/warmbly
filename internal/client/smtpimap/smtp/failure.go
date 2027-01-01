@@ -46,6 +46,18 @@ func sendFailure(base *errx.MailError, native error, stage, scope string) *errx.
 	return result
 }
 
+// statusBadCredentials is RFC 4954's refused user name or password.
+const statusBadCredentials = 535
+
+// signInRecheckFailure rests the mailbox until its refused password is tried once more. Nothing was offered to the
+// server, so the send costs the lead nothing. native is nil for a send held without contacting the server.
+func signInRecheckFailure(native error, now, retryAt time.Time) *errx.MailError {
+	return errx.WithSendFailure(
+		errx.MError(errx.MailErrorWarning, errx.MailErrorCodeServerUnreachable, errx.MailSignInRecheckMessage, errx.MailErrorResolveMethodRetry),
+		errx.SendFailure{Provider: "smtp", Protocol: "smtp", Status: replyCode(native), Stage: errx.SendStageAuth, Cause: errx.SendCauseAccessRefused,
+			Scope: "mailbox", Disposition: errx.SendRetry, ObservedAt: now.UTC(), RetryAt: &retryAt})
+}
+
 // replyTextLimit bounds the quoted reply in runes; it is external input.
 const replyTextLimit = 300
 
