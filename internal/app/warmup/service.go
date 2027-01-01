@@ -667,7 +667,7 @@ func (s *service) evaluateAndPersist(ctx context.Context, participant *models.Wa
 	if priorState != "" {
 		// The write may have decided another standing than the reading, so its reason is the one to tell.
 		reason := decision.Reason
-		if health.HealthState != decision.State && health.LastHealthReason != nil {
+		if health.LastHealthReason != nil {
 			reason = *health.LastHealthReason
 		}
 		s.dispatchHealthEvent(ctx, accountID, priorState, health.HealthState, reason)

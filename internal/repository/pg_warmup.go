@@ -864,6 +864,7 @@ func (r *warmupRepository) UpdateParticipantHealth(ctx context.Context, accountI
 			       COALESCE(health_state = 'throttled' AND last_health_reason = $6::text, false) AS probation
 			  FROM warmup_pool_participants
 			 WHERE email_account_id = $5::uuid
+			   FOR UPDATE -- the decision reads the row this write changes, whatever committed in between
 		),
 		verdict AS (
 			SELECT cur.*,
