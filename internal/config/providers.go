@@ -164,18 +164,14 @@ func MailhostISPDB() bool {
 
 // EmailVerifySMTPProbe reports whether pre-send verification may open an SMTP
 // connection to a contact's mail server and ask RCPT TO about the address. On
-// by default for the hosted product and off for a self-host, whose backend
-// address is often a home, office or shared VPS one that its operator never
-// meant to talk SMTP to every prospect's server; EMAIL_VERIFY_SMTP_PROBE
-// overrides.
+// everywhere, because it keeps mail off dead addresses; only an explicit
+// EMAIL_VERIFY_SMTP_PROBE=false turns it off.
 func EmailVerifySMTPProbe() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("EMAIL_VERIFY_SMTP_PROBE"))) {
-	case "true", "1", "yes", "on":
-		return true
 	case "false", "0", "no", "off":
 		return false
 	}
-	return !SelfHosted()
+	return true
 }
 
 // DevEnv reports whether APP_ENV names a development instance; unset is dev.

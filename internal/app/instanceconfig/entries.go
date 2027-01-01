@@ -1043,7 +1043,7 @@ var table = []Entry{
 	},
 	{
 		Key: "EMAIL_VERIFY_SMTP_PROBE", Group: GroupMail, RuntimeChangeable: ChangeBootOnly,
-		Effect:     "true lets pre-send verification connect to each contact's mail server on port 25 and ask about the address, from the backend's address. Off by default on a self-host; addresses it would have checked stay unverified and still send.",
+		Effect:     "Lets pre-send verification connect to each contact's mail server on port 25, from the backend's address, and ask whether the address exists, so campaigns skip dead ones. On by default; false turns it off, and addresses it would have checked stay unverified and still send.",
 		DocsAnchor: docsVerify,
 		Resolve:    func(*Runtime) string { return yesNo(config.EmailVerifySMTPProbe()) },
 	},
