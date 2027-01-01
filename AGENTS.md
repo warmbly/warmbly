@@ -1130,7 +1130,7 @@ Relevant code:
 - `internal/api/routes.go`
 - `internal/api/handler/admin.go`
 - `internal/app/admin/service.go`
-- `internal/infrastructure/db/migrations/000016_admin_system.up.sql`
+- `internal/infrastructure/db/migrations/000001_baseline.up.sql`
 
 ### Practical interpretation
 
