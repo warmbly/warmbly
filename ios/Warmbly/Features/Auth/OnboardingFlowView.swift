@@ -262,9 +262,18 @@ struct OnboardingFlowView: View {
                     }
                 }
                 if ownedWorkspace != nil {
-                    nameField("Workspace name", text: $workspaceName, contentType: .organizationName, field: .workspace) {
-                        Task { await advance() }
+                    VStack(alignment: .leading, spacing: 7) {
+                        // Usually prefilled, so the placeholder alone would not say what it is.
+                        Text("Workspace name")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(WTheme.inkSecondary)
+                            .accessibilityHidden(true)
+                        nameField("Acme Inc.", text: $workspaceName, contentType: .organizationName, field: .workspace) {
+                            Task { await advance() }
+                        }
+                        .accessibilityLabel("Workspace name")
                     }
+                    .padding(.top, 2)
                 }
             }
         }

@@ -1742,6 +1742,8 @@ private struct UniboxMessageRow: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(WTheme.accent)
                     Text("Draft with AI")
+                        .lineLimit(1)
+                        .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
                 }
                 .frame(minHeight: 44)
             }

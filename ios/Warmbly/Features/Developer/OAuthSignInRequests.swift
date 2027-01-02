@@ -124,7 +124,8 @@ struct CLIAuthorizeView: View {
             } else if let blocker {
                 Section { Label(blocker, systemImage: "lock").foregroundStyle(WTheme.inkSecondary) }
             } else {
-                codeSection
+                // The request names its own code, so the box gives way to it.
+                if current == nil { codeSection }
                 if workspaces.count > 1 || (pickedOrg == nil && !workspaces.isEmpty) { workspaceSection }
                 if let review = current { details(review) }
             }
@@ -149,7 +150,8 @@ struct CLIAuthorizeView: View {
         }
         .onChange(of: pickedOrg) {
             guard outcome == nil else { return }
-            let looked = review != nil || lookupIssue != nil
+            // A lookup still running counts: picking the default workspace must not end the one a link started.
+            let looked = review != nil || lookupIssue != nil || looking
             dropReview()
             if looked, canLookUp { find() }
         }
@@ -303,6 +305,7 @@ struct CLIAuthorizeView: View {
                     .disabled(granted.isEmpty || action.busy || paused != nil)
                 Button("Deny", systemImage: "xmark", role: .destructive) { deny(review) }
                     .disabled(action.busy || paused != nil)
+                differentCode
             } footer: {
                 if let paused {
                     Text(paused).foregroundStyle(WTheme.warning)
@@ -317,6 +320,15 @@ struct CLIAuthorizeView: View {
         } else {
             Section { Label("This code was already used. If you’re still being asked for one, start the sign-in again to get a new code.", systemImage: "checkmark.circle").foregroundStyle(WTheme.positive) }
         }
+        if status != "pending" || expired { Section { differentCode } }
+    }
+
+    private var differentCode: some View {
+        Button("Use a different code", systemImage: "arrow.counterclockwise") {
+            code = ""
+            dropReview()
+        }
+        .disabled(action.busy)
     }
 
     private static func name(_ request: WorkspaceDocument) -> String { request.text("client_name", "Warmbly CLI") }
@@ -787,7 +799,7 @@ struct OAuthConsentView: View {
         let name = info.text("name", "This app")
         Section {
             HStack(spacing: 12) {
-                DevLogo(url: info.text("logo_url"), size: 48)
+                DevLogo(url: info.text("logo_url"), symbol: "puzzlepiece.extension", size: 48)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(name) wants access to \(info.text("organization_name", "your workspace"))").font(.headline).foregroundStyle(WTheme.ink)
                     DevTag(text: info.flag("verified") ? "Verified" : "Unverified app",

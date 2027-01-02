@@ -334,15 +334,10 @@ final class SessionStore {
             .intersection(permissions)
     }
 
-    /// Whether the product tour is on screen: opened once for a new account, and replayable from Workspace tools.
+    /// Whether the product tour is on screen; only ever opened by the member, from Home before the first mailbox or Workspace tools.
     var productTourOpen = false
 
-    /// A first tour plays once onboarding is done and a workspace is open, never for a restricted client.
-    var productTourDue: Bool {
-        phase == .ready && !restricted && account?.onboardingCompletedAt != nil && account?.productTourPending == true
-    }
-
-    /// Closes the tour and records it as seen, so it does not play again on another device.
+    /// Closes the tour and records it as seen.
     func finishProductTour() async {
         productTourOpen = false
         guard account?.productTourPending == true else { return }

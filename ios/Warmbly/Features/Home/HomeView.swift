@@ -989,26 +989,37 @@ struct HomeView: View {
     }
 
     private var connectFirstMailbox: some View {
-        Button {
-            showMailboxes = true
-        } label: {
-            HStack(spacing: 12) {
-                IconTile(symbol: "plus", tone: .slate)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Connect your first mailbox")
-                        .font(.system(size: 15.5, weight: .medium))
-                        .foregroundStyle(WTheme.ink)
-                    Text("Start warming and sending in minutes.")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(WTheme.inkSecondary)
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                showMailboxes = true
+            } label: {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "plus", tone: .slate)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Connect your first mailbox")
+                            .font(.system(size: 15.5, weight: .medium))
+                            .foregroundStyle(WTheme.ink)
+                        Text("Start warming and sending in minutes.")
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(WTheme.inkSecondary)
+                    }
+                    Spacer()
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(WTheme.inkTertiary)
                 }
-                Spacer()
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(WTheme.inkTertiary)
+            }
+            .buttonStyle(TapScaleStyle())
+            if !env.session.restricted {
+                Button("Look around first") { env.session.productTourOpen = true }
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(WTheme.accentDeep)
+                    .frame(minHeight: 44)
+                    .buttonStyle(TapScaleStyle())
+                    // Under the card's text, past its icon.
+                    .padding(.leading, 52)
             }
         }
-        .buttonStyle(TapScaleStyle())
     }
 
     /// Manage mailboxes without View campaigns: the count and the way in, without the forbidden list read.
