@@ -7,6 +7,8 @@ struct UniboxRailEditor: View {
     let rail: UniboxRailStore
     let rows: [String: UniboxRailRow]
     let presentSections: [String]
+    /// Campaign views exist only for members who can view campaigns.
+    let showsCampaigns: Bool
     let focus: String
 
     @Environment(\.dismiss) private var dismiss
@@ -61,9 +63,18 @@ struct UniboxRailEditor: View {
 
     // MARK: Sections
 
+    private var sections: [String] {
+        rail.sectionOrder().filter { showsCampaigns || $0 != "campaigns" }
+    }
+
+    /// Rows that exist right now; the campaign row comes and goes with the workspace's campaigns.
+    private func rowKeys(_ section: String) -> [String] {
+        rail.rowOrder(section).filter { $0 != "no_campaign" || rows[$0] != nil }
+    }
+
     private var sectionsSection: some View {
         Section {
-            ForEach(rail.sectionOrder(), id: \.self) { section in
+            ForEach(sections, id: \.self) { section in
                 HStack {
                     Text(UniboxRail.sectionTitle(section))
                         .font(.system(size: 16))
@@ -78,9 +89,9 @@ struct UniboxRailEditor: View {
                 .listRowBackground(WTheme.raised)
             }
             .onMove { from, to in
-                var order = rail.sectionOrder()
+                var order = sections
                 order.move(fromOffsets: from, toOffset: to)
-                rail.setSectionOrder(order)
+                rail.setSectionOrder(UniboxRail.applyOrder(UniboxRail.sections, saved: order))
             }
         } header: {
             header("Sections")
@@ -156,7 +167,7 @@ struct UniboxRailEditor: View {
 
     private func rowsSection(_ section: String) -> some View {
         Section {
-            ForEach(rail.rowOrder(section), id: \.self) { key in
+            ForEach(rowKeys(section), id: \.self) { key in
                 let row = rows[key]
                 let hidden = rail.isHidden(key)
                 HStack(spacing: 12) {
@@ -191,9 +202,9 @@ struct UniboxRailEditor: View {
                 .listRowBackground(WTheme.raised)
             }
             .onMove { from, to in
-                var order = rail.rowOrder(section)
+                var order = rowKeys(section)
                 order.move(fromOffsets: from, toOffset: to)
-                rail.setRowOrder(section, order)
+                rail.setRowOrder(section, UniboxRail.applyOrder(UniboxRailStore.defaults(for: section), saved: order))
             }
         } header: {
             HStack {

@@ -44,14 +44,26 @@ final class UniboxStore {
     private(set) var loadMoreError: String?
     /// Why the list is empty without asking the server (an unnarrowable search); never answered with a wider list.
     private(set) var filterNotice: String?
+    /// The notice is about the campaigns asked for, not the search.
+    private(set) var noticeIsCampaign = false
     private(set) var hasLoaded = false
     /// A list action that failed, for the root to show.
     var actionError: String?
 
     var query = ""
-    var scope: UniboxScope = .inbox
+    var scope: UniboxScope = .inbox {
+        didSet { if scope != oldValue { campaignFilter = nil } }
+    }
     /// Oldest first instead of newest (`sort=oldest`).
     var oldestFirst = false
+    /// Narrows the view to one campaign's conversations (`campaign_id`).
+    var campaignFilter: String?
+    /// Whether the server has the routes that read several campaigns and whole views; nil until one was asked.
+    private(set) var readsWholeViews: Bool?
+    /// A filing or snooze too large for one request, while it runs.
+    private(set) var bulkProgress: UniboxBulkProgress?
+    /// The list the rows on screen were read for.
+    private var shownKey: String?
 
     /// Saved compose draft ids (`GET /v1/unibox/drafts`) as last read for `boundScope`; nil until a read answered.
     private var composeDraftIDs: Set<String>?
@@ -203,6 +215,12 @@ final class UniboxStore {
         composeDraftIDs = nil
         sentToday = nil
         busyThreads = []
+        campaignFilter = nil
+        // Campaign ids mean nothing in another workspace.
+        if self.scope.decidesCampaign { self.scope = .inbox }
+        readsWholeViews = nil
+        bulkProgress = nil
+        shownKey = nil
     }
 
     // MARK: Query building
@@ -216,6 +234,11 @@ final class UniboxStore {
     /// Scope + search -> `GET /v1/unibox` params; the server ORs ids per filter, so terms intersect here and an empty one shows nothing.
     private func plan(cursor: String?) -> Plan {
         var params: [String: String?] = ["limit": String(Self.pageLimit)]
+        let campaigns = askedCampaigns
+        if let first = campaigns.first {
+            params["campaign_id"] = first
+            if campaigns.count > 1 { params["campaign_ids"] = campaigns.joined(separator: ",") }
+        }
         if let cursor { params["cursor"] = cursor }
         var scopeCategories: [String]?
         var scopeMailbox: String?
@@ -268,6 +291,9 @@ final class UniboxStore {
                     params["automated"] = "false"
                 }
             }
+        case .campaignSet, .outsideCampaigns:
+            params["folder"] = "inbox"
+            params["automated"] = "false"
         }
 
         let parsed = UniboxQueryParser.parse(query)
@@ -338,6 +364,92 @@ final class UniboxStore {
             params["email_ids"] = ids.sorted().joined(separator: ",")
         }
         return .request(params)
+    }
+
+    /// The campaigns the list is narrowed to, by the view or by the filter.
+    private var askedCampaigns: [String] {
+        let picked = scope.pickedCampaigns
+        if !picked.isEmpty { return picked }
+        guard !scope.decidesCampaign, let campaignFilter else { return [] }
+        return [campaignFilter]
+    }
+
+    /// An older server refuses this path instead of ignoring the filter.
+    private var listPath: String {
+        scope == .outsideCampaigns ? "unibox/outside-campaigns" : "unibox"
+    }
+
+    /// Identity of the exact list asked for: view, search, filter and order.
+    var listKey: String {
+        [scope.key, query.trimmingCharacters(in: .whitespaces), campaignFilter ?? "", oldestFirst ? "oldest" : "newest"]
+            .joined(separator: "\u{1F}")
+    }
+
+    /// Whether the list shows less than its view holds.
+    var isNarrowed: Bool { isSearching || (campaignFilter != nil && !scope.decidesCampaign) }
+
+    /// Asked once per server: a route that arrived together with combining campaigns and whole-view ids.
+    private func checkWholeViews(_ api: APIClient, scope: UniboxActionScope) async throws -> Bool {
+        if let readsWholeViews { return readsWholeViews }
+        let found: Bool
+        do {
+            let _: UniboxThreadIDPage = try await scope.run { try await api.get("unibox/thread-ids", query: ["limit": "1"]) }
+            found = true
+        } catch where UniboxOptionalRoute.isUnavailable(error) {
+            found = false
+        }
+        if scope == boundScope { readsWholeViews = found }
+        return found
+    }
+
+    /// Why this server can't answer the campaigns asked for; nil when `page` is what was asked.
+    private func campaignRefusal(_ page: UniboxListPage, _ api: APIClient, scope: UniboxActionScope) async throws -> String? {
+        let rows = page.data ?? []
+        guard !askedCampaigns.isEmpty, !rows.isEmpty, rows.allSatisfy({ $0.campaignID == nil }) else { return nil }
+        // Every filtered row names its campaign, so rows without one came from a server that skipped the filter.
+        return try await checkWholeViews(api, scope: scope) ? nil : "This server can't filter by campaign yet. Update it to use campaign views."
+    }
+
+    /// Reads the first page, or why it can't be shown as asked.
+    private func firstPage(_ api: APIClient, params: [String: String?], scope: UniboxActionScope) async throws -> Result<UniboxListPage, UniboxListRefusal> {
+        let path = listPath
+        let campaigns = askedCampaigns
+        if campaigns.count > 1, try await !checkWholeViews(api, scope: scope) {
+            return .failure(UniboxListRefusal(notice: "This server can't combine campaigns yet. Open one at a time."))
+        }
+        do {
+            let page: UniboxListPage = try await scope.run { try await api.get(path, query: params) }
+            if let notice = try await campaignRefusal(page, api, scope: scope) { return .failure(UniboxListRefusal(notice: notice)) }
+            return .success(page)
+        } catch where path != "unibox" && UniboxOptionalRoute.isMissing(error) {
+            return .failure(UniboxListRefusal(notice: "This server can't show mail outside campaigns yet. Update it to use this view."))
+        } catch let APIError.server(status, _) where status == 404 && !campaigns.isEmpty {
+            return .failure(UniboxListRefusal(notice: campaigns.count == 1
+                ? "That campaign was deleted, or you can no longer open it."
+                : "One of these campaigns was deleted, or you can no longer open it."))
+        }
+    }
+
+    /// Every conversation the current list holds, loaded or not, up to what one selection may hold.
+    func wholeView(_ api: APIClient) async throws -> UniboxWholeView {
+        guard let scope = boundScope, case let .request(list) = plan(cursor: nil) else { throw RequestScopeError.workspaceChanged }
+        var params = list
+        params["limit"] = String(UniboxWholeView.max)
+        if self.scope == .outsideCampaigns { params["no_campaign"] = "true" }
+        let request = params
+        let key = listKey
+        do {
+            let page: UniboxThreadIDPage = try await scope.run { try await api.get("unibox/thread-ids", query: request) }
+            guard scope == boundScope else { throw RequestScopeError.workspaceChanged }
+            readsWholeViews = true
+            var seen: Set<String> = []
+            let ids = (page.data ?? []).filter { seen.insert($0).inserted }
+            return UniboxWholeView(listKey: key, ids: Array(ids.prefix(UniboxWholeView.max)),
+                                   capped: ids.count > UniboxWholeView.max || page.pagination?.hasMore == true)
+        } catch where UniboxOptionalRoute.isUnavailable(error) {
+            if scope == boundScope { readsWholeViews = false }
+            throw error
+        }
     }
 
     // MARK: Loading
@@ -452,6 +564,8 @@ final class UniboxStore {
         let gen = generation
         isLoading = true
         if !hasLoaded { errorMessage = nil }
+        // A server may have been updated since it last refused.
+        if readsWholeViews == false { readsWholeViews = nil }
 
         // Views and mailbox terms resolve against the overview, so it comes first.
         await refreshOverview(api, badges: badges)
@@ -460,22 +574,22 @@ final class UniboxStore {
         Task { await loadComposeDrafts(api) }
         Task { await loadSocialStatus(api) }
 
+        let key = listKey
         switch plan(cursor: nil) {
         case let .nothing(notice):
-            withAnimation(.snappy) {
-                messages = []
-                nextCursor = nil
-                hasMore = false
-            }
-            filterNotice = notice
-            errorMessage = nil
-            loadMoreError = nil
-            hasLoaded = true
-            isLoading = false
+            showNothing(notice, key: key)
         case let .request(params):
             do {
-                let page: UniboxListPage = try await scope.run { try await api.get("unibox", query: params) }
+                let answer = try await firstPage(api, params: params, scope: scope)
                 guard gen == generation, scope == boundScope else { return }
+                let page: UniboxListPage
+                switch answer {
+                case let .success(read): page = read
+                case let .failure(refusal):
+                    showNothing(refusal.notice, key: key, campaign: true)
+                    return
+                }
+                shownKey = key
                 withAnimation(.snappy) {
                     messages = page.data ?? []
                     nextCursor = page.pagination?.nextCursor
@@ -488,21 +602,44 @@ final class UniboxStore {
                 isLoading = false
             } catch {
                 guard gen == generation, scope == boundScope else { return }
+                // Rows read for another view never stand in for the one that failed.
+                if shownKey != key {
+                    messages = []
+                    nextCursor = nil
+                    hasMore = false
+                    filterNotice = nil
+                }
                 errorMessage = error.localizedDescription
                 isLoading = false
             }
         }
     }
 
+    private func showNothing(_ notice: String, key: String, campaign: Bool = false) {
+        noticeIsCampaign = campaign
+        withAnimation(.snappy) {
+            messages = []
+            nextCursor = nil
+            hasMore = false
+        }
+        shownKey = key
+        filterNotice = notice
+        errorMessage = nil
+        loadMoreError = nil
+        hasLoaded = true
+        isLoading = false
+    }
+
     func loadMore(_ api: APIClient) async {
         guard hasMore, !isLoadingMore, let cursor = nextCursor, let scope = boundScope,
-              case let .request(params) = plan(cursor: cursor) else { return }
+              shownKey == listKey, case let .request(params) = plan(cursor: cursor) else { return }
         let gen = generation
+        let path = listPath
         isLoadingMore = true
         loadMoreError = nil
         defer { isLoadingMore = false }
         do {
-            let page: UniboxListPage = try await scope.run { try await api.get("unibox", query: params) }
+            let page: UniboxListPage = try await scope.run { try await api.get(path, query: params) }
             guard gen == generation, scope == boundScope else { return }
             let fresh = (page.data ?? []).filter { new in !messages.contains(where: { $0.threadKey == new.threadKey }) }
             withAnimation(.snappy) {
@@ -527,13 +664,17 @@ final class UniboxStore {
     }
 
     /// Sends `keys` in batches under the bound scope; the first refusal stops the rest and is reported.
-    private func inBatches(_ keys: [String], size: Int = UniboxBulk.max,
+    private func inBatches(_ keys: [String], size: Int = UniboxBulk.max, doing: String,
                            _ send: ([String]) async throws -> Void) async -> UniboxBulkResult {
         var result = UniboxBulkResult()
+        let scope = boundScope
+        if keys.count > size { bulkProgress = UniboxBulkProgress(verb: doing, done: 0, total: keys.count) }
+        defer { if scope == boundScope, keys.count > size { bulkProgress = nil } }
         for chunk in UniboxBulk.chunks(keys, size: size) {
             do {
                 try await send(chunk)
                 result.done += chunk
+                if scope == boundScope, keys.count > size { bulkProgress?.done = result.done.count }
             } catch {
                 result.remaining = Array(keys.dropFirst(result.done.count))
                 result.error = error.localizedDescription
@@ -553,24 +694,26 @@ final class UniboxStore {
         let keys = claim(threadKeys)
         guard !keys.isEmpty else { return UniboxBulkResult() }
         defer { busyThreads.subtract(keys) }
-        let previous = Dictionary(messages.filter { keys.contains($0.threadKey) }.map { ($0.threadKey, ($0.seen, $0.hasUnread)) },
+        let changing = Set(keys)
+        let previous = Dictionary(messages.filter { changing.contains($0.threadKey) }.map { ($0.threadKey, ($0.seen, $0.hasUnread)) },
                                   uniquingKeysWith: { first, _ in first })
         withAnimation(.snappy) {
-            for index in messages.indices where keys.contains(messages[index].threadKey) {
+            for index in messages.indices where changing.contains(messages[index].threadKey) {
                 messages[index].seen = seen
                 messages[index].hasUnread = !seen
             }
         }
-        let result = await inBatches(keys) { chunk in
+        let result = await inBatches(keys, doing: seen ? "Marking read" : "Marking unread") { chunk in
             let body = try APIClient.encoder.encode(UniboxSeenRequest(threadIDs: chunk, seen: seen))
             let _: WorkspaceValue = try await scope.run { try await api.request(.patch, "unibox/seen", bodyData: body) }
         }
         guard scope == boundScope else { return result }
         if !result.remaining.isEmpty {
+            let refused = Set(result.remaining)
             withAnimation(.snappy) {
                 for index in messages.indices {
                     let key = messages[index].threadKey
-                    guard result.remaining.contains(key), let old = previous[key] else { continue }
+                    guard refused.contains(key), let old = previous[key] else { continue }
                     messages[index].seen = old.0
                     messages[index].hasUnread = old.1
                 }
@@ -587,11 +730,13 @@ final class UniboxStore {
         guard !keys.isEmpty else { return UniboxBulkResult() }
         defer { busyThreads.subtract(keys) }
         let removed = folder.stillShown(in: self.scope) ? [] : takeRows(keys)
-        let result = await inBatches(keys) { chunk in
+        let result = await inBatches(keys, doing: folder.doing) { chunk in
             let body = try APIClient.encoder.encode(UniboxMoveFolderRequest(threadIDs: chunk, folder: folder.rawValue))
             let _: WorkspaceValue = try await scope.run { try await api.request(.patch, "unibox/folder", bodyData: body) }
         }
         guard scope == boundScope else { return result }
+        // A reload during a long run can bring rows back that were filed after it read them.
+        if !folder.stillShown(in: self.scope) { _ = takeRows(result.done) }
         restoreRows(removed, keeping: result.remaining)
         await refreshOverview(api, badges: badges)
         return result
@@ -604,7 +749,7 @@ final class UniboxStore {
         guard !keys.isEmpty else { return UniboxBulkResult() }
         defer { busyThreads.subtract(keys) }
         let removed = self.scope == .snoozed ? [] : takeRows(keys)
-        let result = await inBatches(keys) { chunk in
+        let result = await inBatches(keys, doing: "Snoozing") { chunk in
             let body = try APIClient.encoder.encode(UniboxBulkSnoozeRequest(threadIDs: chunk, snoozedUntil: until))
             let _: WorkspaceValue = try await scope.run { try await api.request(.post, "unibox/snooze", bodyData: body) }
         }
@@ -621,7 +766,7 @@ final class UniboxStore {
         guard !keys.isEmpty else { return UniboxBulkResult() }
         defer { busyThreads.subtract(keys) }
         let removed = self.scope == .snoozed ? takeRows(keys) : []
-        let result = await inBatches(keys, size: UniboxBulk.queryMax) { chunk in
+        let result = await inBatches(keys, size: UniboxBulk.queryMax, doing: "Unsnoozing") { chunk in
             let joined = chunk.joined(separator: ",")
             let _: WorkspaceValue = try await scope.run { try await api.request(.delete, "unibox/snooze", query: ["thread_id": joined]) }
         }
@@ -633,15 +778,17 @@ final class UniboxStore {
 
     /// Removes the loaded rows of `keys`, remembering where each sat.
     private func takeRows(_ keys: [String]) -> [(Int, UniboxMessage)] {
-        let taken = messages.enumerated().filter { keys.contains($0.element.threadKey) }.map { ($0.offset, $0.element) }
-        withAnimation(.snappy) { messages.removeAll { keys.contains($0.threadKey) } }
+        let leaving = Set(keys)
+        let taken = messages.enumerated().filter { leaving.contains($0.element.threadKey) }.map { ($0.offset, $0.element) }
+        withAnimation(.snappy) { messages.removeAll { leaving.contains($0.threadKey) } }
         return taken
     }
 
     /// Puts back the rows whose change was refused, at their old places.
     private func restoreRows(_ removed: [(Int, UniboxMessage)], keeping keys: [String]) {
+        let refused = Set(keys)
         let back = removed.filter { entry in
-            keys.contains(entry.1.threadKey) && !messages.contains(where: { $0.threadKey == entry.1.threadKey })
+            refused.contains(entry.1.threadKey) && !messages.contains(where: { $0.threadKey == entry.1.threadKey })
         }
         guard !back.isEmpty else { return }
         withAnimation(.snappy) {

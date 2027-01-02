@@ -5,13 +5,14 @@ import SwiftUI
 /// The drawer's rows and sections, matching the web's scope rail key for key
 /// so a layout saved on one shows the same on the other.
 enum UniboxRail {
-    static let sections = ["favorites", "mail", "views", "mailboxes", "labels", "tags"]
+    static let sections = ["favorites", "mail", "views", "campaigns", "mailboxes", "labels", "tags"]
 
     static func sectionTitle(_ id: String) -> String {
         switch id {
         case "favorites": "Favorites"
         case "mail": "Mail"
         case "views": "Views"
+        case "campaigns": "Campaigns"
         case "mailboxes": "Mailboxes"
         case "labels": "Labels"
         default: "Tags"
@@ -19,9 +20,20 @@ enum UniboxRail {
     }
 
     static let mailKeys = [
-        "all", "folder:inbox", "unread", "awaiting", "agent_drafts", "snoozed",
+        "all", "folder:inbox", "no_campaign", "unread", "awaiting", "agent_drafts", "snoozed",
         "folder:drafts", "folder:sent", "scheduled", "folder:archive", "folder:spam", "folder:trash",
     ]
+
+    /// A saved order over keys that come and go: a key it never saw lands right after its default predecessor, like the web.
+    static func applyOrder(_ defaults: [String], saved: [String]) -> [String] {
+        var out = saved.filter { defaults.contains($0) }
+        guard !out.isEmpty else { return defaults }
+        for (index, key) in defaults.enumerated() where !out.contains(key) {
+            let previous = index > 0 ? out.firstIndex(of: defaults[index - 1]) : nil
+            out.insert(key, at: previous.map { $0 + 1 } ?? 0)
+        }
+        return out
+    }
 
     static func folderTitle(_ folder: String) -> String {
         switch folder {
@@ -251,8 +263,7 @@ final class UniboxRailStore {
     // MARK: Sections
 
     func sectionOrder() -> [String] {
-        let saved = layout.sectionOrder.filter { UniboxRail.sections.contains($0) }
-        return saved + UniboxRail.sections.filter { !saved.contains($0) }
+        UniboxRail.applyOrder(UniboxRail.sections, saved: layout.sectionOrder)
     }
 
     func moveSection(_ id: String, by offset: Int, present: [String]) {
@@ -276,9 +287,7 @@ final class UniboxRailStore {
     }
 
     func rowOrder(_ section: String) -> [String] {
-        let defaults = Self.defaults(for: section)
-        let saved = (layout.order[section] ?? []).filter { defaults.contains($0) }
-        return saved + defaults.filter { !saved.contains($0) }
+        UniboxRail.applyOrder(Self.defaults(for: section), saved: layout.order[section] ?? [])
     }
 
     func setRowOrder(_ section: String, _ keys: [String]) {
