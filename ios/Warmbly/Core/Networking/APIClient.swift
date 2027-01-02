@@ -71,7 +71,7 @@ actor APIClient {
     /// Asked before any request whose content reaches an AI service; it throws while that isn't allowed.
     private var aiGate: (@Sendable () async throws -> Void)?
     /// Whether AI may be used now, for requests that also work without it.
-    private var aiAllowed: (@Sendable () async -> Bool)?
+    private var aiAllowed: (@Sendable () async throws -> Bool)?
 
     /// Bumped whenever the signed-in identity is replaced or ends; a refresh keeps it.
     private var identityEpoch = 0
@@ -147,15 +147,15 @@ actor APIClient {
         authFailureHandler = handler
     }
 
-    func onAIRequest(_ gate: @escaping @Sendable () async throws -> Void, allowed: @escaping @Sendable () async -> Bool) {
+    func onAIRequest(_ gate: @escaping @Sendable () async throws -> Void, allowed: @escaping @Sendable () async throws -> Bool) {
         aiGate = gate
         aiAllowed = allowed
     }
 
     /// True when the server must leave its AI services out of this request.
-    private func declinesAI(_ method: Method, _ path: String) async -> Bool {
+    private func declinesAI(_ method: Method, _ path: String) async throws -> Bool {
         guard method == .post, AIConsent.isOptional(path) else { return false }
-        return await aiAllowed?() != true
+        return try await aiAllowed?() != true
     }
 
     private static func declineAI(_ request: inout URLRequest) {
@@ -710,7 +710,7 @@ actor APIClient {
         timeout: TimeInterval? = nil
     ) async throws -> T {
         try await passAIGate(method, path)
-        let withoutAI = await declinesAI(method, path)
+        let withoutAI = try await declinesAI(method, path)
         let scope = try await makeScope(path, method)
         var request = try buildRequest(method, path, query: query, body: bodyData, idempotencyKey: idempotencyKey, scope: scope)
         if withoutAI { Self.declineAI(&request) }
@@ -791,7 +791,7 @@ actor APIClient {
 
     /// POSTs `multipart/form-data`: text fields plus an optional file.
     func postMultipart<T: Decodable>(_ path: String, fields: [String: String], file: UploadFile? = nil, timeout: TimeInterval = 60) async throws -> T {
-        let withoutAI = await declinesAI(.post, path)
+        let withoutAI = try await declinesAI(.post, path)
         let scope = try await makeScope(path, .post)
         let boundary = Multipart.boundary()
         var body = Data()
@@ -876,7 +876,7 @@ actor APIClient {
         boundaryID: UUID? = nil,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> T {
-        let withoutAI = await declinesAI(.post, path)
+        let withoutAI = try await declinesAI(.post, path)
         let scope = try await makeScope(path, .post)
         // One upload intent passes the same boundary on every attempt, so a retry under its key sends identical bytes.
         let boundary = boundaryID.map(Multipart.boundary(for:)) ?? Multipart.boundary()

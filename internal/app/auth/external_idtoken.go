@@ -83,7 +83,7 @@ func (s *authService) externalIDTokenAuth(ctx context.Context, verifier IDTokenV
 	if provider == token.AuthProviderApple && s.appleGrants != nil {
 		if res.LinkRequired {
 			// Not this account's yet: its password decides.
-			res.AppleCode = authorizationCode
+			res.AppleTokenSealed, res.AppleNative = s.appleGrants.HoldNative(ctx, claims.Subject, authorizationCode), true
 		} else {
 			s.appleGrants.CaptureNative(ctx, res.UserID, claims.Subject, authorizationCode)
 		}
@@ -101,8 +101,8 @@ type federatedResolution struct {
 	LinkRequired bool
 	Identity     models.UserIdentity
 	// Apple's grant, parked with the link challenge.
-	AppleCode        string
 	AppleTokenSealed string
+	AppleNative      bool
 }
 
 // finishFederatedLogin: the password challenge while the account still has

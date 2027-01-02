@@ -216,12 +216,15 @@ struct StoreDomainDetailView: View {
 
     private func loadParent(_ name: String) async {
         guard !name.isEmpty else { return parent = nil }
-        guard let page = try? await WorkspaceQuery("store/domains").fetchAll(env.api) else {
+        let list = try? await WorkspaceQuery("store/domains", query: ["limit": "100"]).fetchEvery(env.api, maxPages: 100)
+        let found = list?.rows.first { $0.text("name") == name }
+        // A list cut short can't say the parent is missing.
+        guard found != nil || list?.complete == true else {
             if !Task.isCancelled { parentFailed = true }
             return
         }
         parentFailed = false
-        parent = page.first { $0.text("name") == name }
+        parent = found
     }
 
     /// The one way forward for a domain connected earlier with records added by its owner.

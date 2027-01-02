@@ -108,6 +108,14 @@ final class AIConsent {
         return self.key == key && covered(key, services)
     }
 
+    /// For work AI only adds to: whether to include it. A server too old to leave it out needs a yes first.
+    func permitsOptional() async throws -> Bool {
+        if await permits() { return true }
+        guard key != nil, try await services() == nil else { return false }
+        try await require()
+        return true
+    }
+
     /// Returns once AI is allowed; otherwise throws an answer that says nothing was sent.
     func require() async throws {
         guard let key else { return }

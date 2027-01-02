@@ -41,7 +41,10 @@ extension AutomationGraph {
             guard reachable.contains(id), let node = node(id) else { return false }
             switch node.text("type") {
             case "condition": return node.object("condition").text("field") == "ai"
-            case "action": return AutomationVocabulary.isAI(node.text("action")) && !skipped.contains(id)
+            case "action":
+                // A switch on a value compares text on the server, without the model.
+                if node.text("action") == "warmbly.ai_switch", node.object("config").text("switch_on", "ai") == "value" { return false }
+                return AutomationVocabulary.isAI(node.text("action")) && !skipped.contains(id)
             default: return false
             }
         }

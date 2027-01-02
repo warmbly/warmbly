@@ -508,12 +508,14 @@ struct AutomationTestRun: View {
 
     private func saveFirst(_ draft: AutomationDraft) {
         let api = env.api
+        let consent = env.aiConsent
         let session = env.session
         action.run({
             guard session.canAct(.manageSettings) else { throw WorkspaceIssue("Your role can no longer edit automations.") }
             guard !(draft.current.enabled && (draft.isNew || !draft.baseline.enabled)) else {
                 throw WorkspaceIssue("Saving would turn this automation on. Save it from the builder, which asks first.")
             }
+            try await draft.requireAI(consent)
             try await draft.save(api)
             await load()
         }, in: env.session.currentOrgID)

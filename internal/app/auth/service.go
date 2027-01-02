@@ -35,9 +35,10 @@ type TwoFAChallenger interface {
 type AppleGrants interface {
 	CaptureNative(ctx context.Context, userID uuid.UUID, subject, code string)
 	SaveWeb(ctx context.Context, userID uuid.UUID, refreshToken string)
-	// Hold seals a browser token until the account is confirmed; SaveHeld keeps it.
+	// Hold and HoldNative seal a token until the account is confirmed; SaveHeld keeps it.
 	Hold(refreshToken string) string
-	SaveHeld(ctx context.Context, userID uuid.UUID, sealed string)
+	HoldNative(ctx context.Context, subject, code string) string
+	SaveHeld(ctx context.Context, userID uuid.UUID, sealed string, native bool)
 }
 
 // AcquisitionRecorder stores where a signup came from on the new workspace.

@@ -582,6 +582,7 @@ struct MailboxGrantDetailView: View {
                 grant = try await env.api.post("emails/grants/\(grant.id)/check")
             } catch {
                 // A refused check leaves the grant invalid and its mailboxes stopped.
+                if let fresh: MailboxGrant = try? await env.api.get("emails/grants/\(grant.id)") { grant = fresh }
                 onChange()
                 throw error
             }

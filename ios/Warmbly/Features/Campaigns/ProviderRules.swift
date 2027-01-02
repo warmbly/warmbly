@@ -331,7 +331,10 @@ final class CampaignProviderPool {
             let (all, explicit) = try await WorkspaceContext.$owner.withValue(owner) {
                 async let list = Self.everyMailbox(api)
                 async let senders: CampaignSendersPage = api.get("campaigns/\(id)/senders")
-                return try await (list, senders.data ?? [])
+                async let seeds = try? WorkspaceQuery("placement/seeds").fetchAll(api)
+                // A seed is a placement test inbox and never sends campaign mail.
+                let tests = Set((await seeds ?? []).filter { $0.flag("seed") }.map { $0.text("email_account_id") })
+                return try await (list.filter { !tests.contains($0.id) }, senders.data ?? [])
             }
             guard !Task.isCancelled, owner == session.workspaceOwner else { return }
             mailboxes = all

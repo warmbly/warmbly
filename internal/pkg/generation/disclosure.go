@@ -55,15 +55,18 @@ func WebServiceNames(get SearchLookup) []string {
 		{"SEARCH_PROVIDER", "search/provider", "SEARCH_", "search/"},
 		{"WEB_READER", "web_reader/providers", "WEB_READER_", "web_reader/"},
 	} {
-		for i, id := range strings.Split(get(kind.list, kind.listKey, false), ",") {
+		first := true
+		for _, id := range strings.Split(get(kind.list, kind.listKey, false), ",") {
 			id = strings.ToLower(strings.TrimSpace(id))
 			if id == "" {
 				continue
 			}
+			primary := first
+			first = false
 			name := serviceNames[id]
 			if name == "" {
 				endpoint := get(kind.prefix+strings.ToUpper(id)+"_URL", kind.prefixKey+id+"_url", false)
-				if endpoint == "" && i == 0 && kind.prefix == "SEARCH_" {
+				if endpoint == "" && primary && kind.prefix == "SEARCH_" {
 					endpoint = get("SEARCH_API_URL", "search/api_url", false)
 				}
 				name = publicHost(endpoint)

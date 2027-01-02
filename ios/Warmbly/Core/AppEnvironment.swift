@@ -119,7 +119,7 @@ final class AppEnvironment {
         realtime = RealtimeService(api: api)
         let consent = AIConsent(api: api, session: session)
         aiConsent = consent
-        Task { await api.onAIRequest({ try await consent.require() }, allowed: { await consent.permits() }) }
+        Task { await api.onAIRequest({ try await consent.require() }, allowed: { try await consent.permitsOptional() }) }
         PushManager.shared.configure(api: api)
         badges.bind(api: api, session: session)
 

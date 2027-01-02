@@ -21,8 +21,10 @@ import (
 
 const (
 	captureTimeout = 20 * time.Second
-	sweepInterval  = 5 * time.Minute
-	sweepBatch     = 50
+	// A sign-in waits on this one, so it gives up sooner.
+	holdTimeout   = 5 * time.Second
+	sweepInterval = 5 * time.Minute
+	sweepBatch    = 50
 	// maxAttempts, an hour longer each time, spans a little over two days.
 	maxAttempts = 10
 )
@@ -77,19 +79,37 @@ func (s *Service) CaptureNative(ctx context.Context, userID uuid.UUID, subject, 
 		}()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), captureTimeout)
 		defer cancel()
-		// A native code was issued without a redirect URI, so none is sent.
-		tokens, err := client.ExchangeCode(ctx, code, "")
-		if err != nil {
-			if !errors.Is(err, appleauth.ErrInvalidGrant) {
-				errs.CaptureException(fmt.Errorf("apple sign-in code exchange: %w", err))
-			}
-			return
-		}
-		if subject == "" || tokens.Subject() != subject {
-			return
-		}
-		s.save(ctx, userID, s.nativeID, tokens.RefreshToken)
+		s.saveSealed(ctx, userID, s.nativeID, s.exchangeNative(ctx, client, subject, code))
 	}()
+}
+
+// exchangeNative returns the sealed refresh token Apple issued subject for the
+// app's code, or "".
+func (s *Service) exchangeNative(ctx context.Context, client Client, subject, code string) string {
+	// A native code was issued without a redirect URI, so none is sent.
+	tokens, err := client.ExchangeCode(ctx, code, "")
+	if err != nil {
+		if !errors.Is(err, appleauth.ErrInvalidGrant) {
+			errs.CaptureException(fmt.Errorf("apple sign-in code exchange: %w", err))
+		}
+		return ""
+	}
+	if subject == "" || tokens.Subject() != subject {
+		return ""
+	}
+	return s.Hold(tokens.RefreshToken)
+}
+
+// HoldNative trades the app's code at once, because it expires sooner than the
+// account may take to confirm, and returns the refresh token sealed.
+func (s *Service) HoldNative(ctx context.Context, subject, code string) string {
+	client := s.clients[s.nativeID]
+	if client == nil || code == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, holdTimeout)
+	defer cancel()
+	return s.exchangeNative(ctx, client, subject, code)
 }
 
 // SaveWeb keeps the refresh token the browser flow already received.
@@ -111,9 +131,13 @@ func (s *Service) Hold(refreshToken string) string {
 	return sealed
 }
 
-// SaveHeld keeps a token Hold sealed, once the account is confirmed.
-func (s *Service) SaveHeld(ctx context.Context, userID uuid.UUID, sealed string) {
-	s.saveSealed(ctx, userID, s.webID, sealed)
+// SaveHeld keeps a token Hold or HoldNative sealed, once the account is confirmed.
+func (s *Service) SaveHeld(ctx context.Context, userID uuid.UUID, sealed string, native bool) {
+	clientID := s.webID
+	if native {
+		clientID = s.nativeID
+	}
+	s.saveSealed(ctx, userID, clientID, sealed)
 }
 
 func (s *Service) save(ctx context.Context, userID uuid.UUID, clientID, refreshToken string) {

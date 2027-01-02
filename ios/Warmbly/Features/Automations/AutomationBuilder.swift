@@ -675,11 +675,7 @@ struct AutomationBuilder: View {
                 confirmingSave = true
                 return
             }
-            // Turning on a flow with AI steps, or adding one to a flow that is on, sends events to the AI services.
-            let ai = Set(draft.current.graph.aiSteps())
-            if draft.current.enabled, needsActivationConfirm(overwrite: overwrite) ? !ai.isEmpty : !ai.isSubset(of: draft.baseline.graph.aiSteps()) {
-                try await env.aiConsent.require()
-            }
+            try await draft.requireAI(env.aiConsent, overwrite: overwrite)
             do {
                 try await draft.save(env.api, overwrite: overwrite)
                 flash(draft.dirty ? "Saved. Changes made while saving are still unsaved." : "Automation saved.")

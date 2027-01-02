@@ -53,8 +53,8 @@ func (s *authService) createLinkChallenge(ctx context.Context, res federatedReso
 		Subject:  identity.Subject,
 		Email:    identity.Email,
 
-		AppleCode:        res.AppleCode,
 		AppleTokenSealed: res.AppleTokenSealed,
+		AppleNative:      res.AppleNative,
 	}
 	if xerr := s.saveSSOLinkPending(ctx, sid, pending, ssoLinkTTL); xerr != nil {
 		return nil, xerr
@@ -153,10 +153,8 @@ func (s *authService) SSOLinkConfirm(ctx context.Context, data *SSOLinkData, ipa
 	if xerr != nil {
 		return nil, xerr
 	}
-	// Before a second factor too: Apple's code lasts five minutes.
 	if s.appleGrants != nil {
-		s.appleGrants.CaptureNative(ctx, pend.UserID, pend.Subject, pend.AppleCode)
-		s.appleGrants.SaveHeld(ctx, pend.UserID, pend.AppleTokenSealed)
+		s.appleGrants.SaveHeld(ctx, pend.UserID, pend.AppleTokenSealed, pend.AppleNative)
 	}
 	return result, nil
 }

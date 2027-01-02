@@ -14,6 +14,7 @@ import (
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/aichoice"
 )
 
 // splitCSV parses a comma-separated env list, dropping empty entries.
@@ -305,6 +306,7 @@ func Run(
 			"Authorization",
 			"Idempotency-Key",
 			"X-Request-Id",
+			aichoice.Header,
 		},
 		ExposeHeaders: []string{
 			"Content-Length",
