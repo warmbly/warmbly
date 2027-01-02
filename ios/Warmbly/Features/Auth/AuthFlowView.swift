@@ -108,10 +108,7 @@ struct AuthFlowView: View {
     private var heroExpanded: Bool { step == .email }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            SkyBackdrop()
-            stepScreen
-        }
+        stepScreen
         .sensoryFeedback(.impact(weight: .light), trigger: step)
         .sensoryFeedback(.error, trigger: errorPulse)
         // The sheet can change the server, so the sign-in options are read again when it closes.
@@ -184,20 +181,20 @@ struct AuthFlowView: View {
         }
     }
 
-    // MARK: - Screen: sky hero + full-bleed bottom sheet
+    // MARK: - Screen
 
     private var stepScreen: some View {
-        VStack(spacing: 0) {
+        FlowScreen(showcase: true) {
             FlowTopBar(
                 onBack: step == .email ? nil : { goBackOneStep() },
                 progress: stepProgress.map { ($0.index, 3) }
             ) {
                 FlowSkyButton(symbol: "gearshape", label: "Settings") { openSettings() }
             }
-
+        } sky: {
             heroArea
                 .animation(.spring(response: 0.5, dampingFraction: 0.85), value: heroExpanded)
-
+        } sheet: {
             bottomSheet
         }
     }
@@ -272,9 +269,7 @@ struct AuthFlowView: View {
         }
     }
 
-    /// The white area: full width, flush to the bottom edge (the background
-    /// shape extends under the home indicator and the keyboard), rounded only
-    /// at the top. Content resizes with a spring as steps swap. It is as tall as
+    /// The form. Content resizes with a spring as steps swap. It is as tall as
     /// its content wherever that fits, and scrolls on a short screen, in
     /// landscape or at large text sizes, so every control stays reachable above the keyboard.
     private var bottomSheet: some View {
@@ -287,20 +282,7 @@ struct AuthFlowView: View {
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
         .frame(maxHeight: sheetContentHeight ?? .infinity)
-        // Takes the room it needs before the sky does; the sky keeps its minimum.
-        .layoutPriority(1)
-        .background {
-            // The extra tail keeps the sheet sealed to the edge while it overshoots the rising keyboard.
-            UnevenRoundedRectangle(cornerRadii: .init(topLeading: 32, topTrailing: 32), style: .continuous)
-                .fill(WTheme.canvas)
-                .overlay(
-                    UnevenRoundedRectangle(cornerRadii: .init(topLeading: 32, topTrailing: 32), style: .continuous)
-                        .stroke(WTheme.sheetEdge, lineWidth: 1)
-                )
-                .padding(.bottom, -600)
-                .ignoresSafeArea()
-        }
-        .geometryGroup()
+        .flowSheetSurface()
     }
 
     private var sheetContent: some View {
@@ -347,10 +329,7 @@ struct AuthFlowView: View {
                 .transition(.opacity)
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 30)
-        .padding(.bottom, 14)
-        // A readable column on iPad; the sheet itself stays full width.
+        .modifier(FlowFormPadding())
         .frame(maxWidth: 560, alignment: .leading)
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
@@ -2203,6 +2182,10 @@ struct PasswordStrengthBar: View {
 /// (its night variant in dark mode), drifting slowly under a veil that fades
 /// into the sheet. Content on it uses `WTheme.onSky`.
 struct SkyBackdrop: View {
+    /// Inside a framed picture rather than behind a whole screen.
+    var panel = false
+    /// Fades into the sheet docked below it.
+    var fades = true
     @Environment(\.colorScheme) private var scheme
     @State private var drift = false
 
@@ -2217,7 +2200,7 @@ struct SkyBackdrop: View {
                 .clipped()
                 .overlay { veil }
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(edges: panel ? [] : .all)
         .onAppear {
             withAnimation(.easeInOut(duration: 14).repeatForever(autoreverses: true)) {
                 drift = true
@@ -2230,7 +2213,7 @@ struct SkyBackdrop: View {
         let edge: Color = scheme == .dark ? .black : .white
         let stops: [Double] = scheme == .dark ? [0.2, 0, 0.12] : [0.42, 0.08, 0.3]
         return LinearGradient(
-            colors: [edge.opacity(stops[0]), edge.opacity(stops[1]), edge.opacity(stops[2]), WTheme.canvas],
+            colors: [edge.opacity(stops[0]), edge.opacity(stops[1]), edge.opacity(stops[2]), fades && !panel ? WTheme.canvas : edge.opacity(stops[2])],
             startPoint: .top,
             endPoint: .bottom
         )

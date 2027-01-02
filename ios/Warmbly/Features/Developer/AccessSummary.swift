@@ -211,9 +211,10 @@ struct AccessWarning: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 2)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(WTheme.warning.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .combine)
-        .listRowBackground(WTheme.warning.opacity(0.1))
     }
 }
 

@@ -43,6 +43,14 @@ extension AppRoute {
         }
     }
 
+    /// An app, CLI or AI agent asking for access.
+    var isAccessReview: Bool {
+        switch self {
+        case .oauthReview, .cliReview: true
+        default: false
+        }
+    }
+
     /// The shell tab that already shows this, when a link names a whole list.
     var tab: AppTab? {
         switch self {
@@ -187,6 +195,7 @@ struct AppLinkSheet: View {
         }
         // A row inside (a notification, a related record) opens on top of this page rather than waiting for it.
         .appRoutingSurface()
+        .presentationSizing(LinkedPageSizing(review: route.isAccessReview))
     }
 }
 

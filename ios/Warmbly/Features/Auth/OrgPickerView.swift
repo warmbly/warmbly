@@ -9,7 +9,6 @@ struct OrgPickerView: View {
     @State private var busyOrgID: String?
     @State private var errorMessage: String?
     @State private var showCreate = false
-    @State private var badgeAppeared = false
 
     var body: some View {
         Group {
@@ -25,73 +24,18 @@ struct OrgPickerView: View {
     // MARK: - Picker (one or more workspaces)
 
     private var picker: some View {
-        ZStack(alignment: .bottom) {
-            SkyBackdrop()
-            VStack(spacing: 0) {
-                topBar
-                skyArea
-                sheet
+        FlowScreen {
+            FlowTopBar {
+                FlowSkyPill(title: "Sign out") { Task { await env.session.logout() } }
             }
+        } sky: {
+            FlowSkyStage(icon: "person.2.fill", title: "Choose a workspace")
+                .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
+        } sheet: {
+            sheet
         }
         .fullScreenCover(isPresented: $showCreate) {
             WorkspaceCreateFlow(context: .cover, onClose: { showCreate = false })
-        }
-    }
-
-    private var topBar: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                WarmblyLogo()
-                    .fill(WTheme.onSky)
-                    .frame(width: 27, height: 28)
-                Text("Warmbly")
-                    .font(.system(size: 20, weight: .heavy))
-                    .tracking(-0.4)
-                    .foregroundStyle(WTheme.onSky)
-                    .fixedSize()
-            }
-            .shadow(color: Color(hex: 0x0C4A6E).opacity(0.25), radius: 8, y: 3)
-
-            Spacer()
-
-            Button("Sign out") {
-                Task { await env.session.logout() }
-            }
-            .font(.system(size: 13.5, weight: .semibold))
-            .foregroundStyle(WTheme.onSky.opacity(0.9))
-            .padding(.horizontal, 14)
-            .frame(height: 34)
-            .glassEffect(.regular.interactive(), in: Capsule())
-            .buttonStyle(PressableButtonStyle())
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-    }
-
-    private var skyArea: some View {
-        ZStack {
-            HeroFlightScene()
-
-            VStack(spacing: 12) {
-                Image(systemName: "person.2.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(WTheme.onSky)
-                    .frame(width: 54, height: 54)
-                    .glassEffect(.regular, in: Circle())
-
-                Text("Choose a workspace")
-                    .font(.system(size: 15.5, weight: .bold))
-                    .foregroundStyle(WTheme.onSky)
-            }
-            .shadow(color: Color(hex: 0x0C4A6E).opacity(0.25), radius: 6, y: 2)
-            .scaleEffect(badgeAppeared ? 1 : 0.9)
-            .opacity(badgeAppeared ? 1 : 0)
-        }
-        .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
-        .onAppear {
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.75).delay(0.05)) {
-                badgeAppeared = true
-            }
         }
     }
 
@@ -99,8 +43,8 @@ struct OrgPickerView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 7) {
                 Text("Welcome back")
-                    .font(.system(size: 30, weight: .bold))
-                    .tracking(-0.6)
+                    .displayFont(32)
+                    .foregroundStyle(WTheme.ink)
                 Text("Pick up where your team left off, or start fresh.")
                     .font(.system(size: 15.5))
                     .foregroundStyle(.secondary)
@@ -108,7 +52,7 @@ struct OrgPickerView: View {
             .padding(.top, 30)
             .padding(.bottom, 18)
 
-            ScrollView {
+            FlowScroll {
                 VStack(spacing: 0) {
                     ForEach(Array(env.session.memberships.enumerated()), id: \.element.id) { index, membership in
                         if let org = membership.organization {
@@ -120,24 +64,12 @@ struct OrgPickerView: View {
                     }
                 }
             }
-            .scrollBounceBehavior(.basedOnSize)
 
             footer
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            UnevenRoundedRectangle(cornerRadii: .init(topLeading: 36, topTrailing: 36))
-                .fill(WTheme.canvas
-                    .shadow(.drop(color: Color(hex: 0x0F172A).opacity(0.28), radius: 34, y: -6)))
-                .overlay(
-                    UnevenRoundedRectangle(cornerRadii: .init(topLeading: 36, topTrailing: 36))
-                        .stroke(WTheme.sheetEdge, lineWidth: 1)
-                )
-                .padding(.bottom, -600)
-                .ignoresSafeArea()
-        }
-        .layoutPriority(1)
+        .flowSheetSurface()
     }
 
     private func workspaceRow(membership: OrganizationMember, org: Organization) -> some View {
@@ -204,8 +136,7 @@ struct OrgPickerView: View {
             .buttonStyle(PressableButtonStyle())
             .disabled(busyOrgID != nil)
         }
-        .padding(.top, 12)
-        .padding(.bottom, 14)
+        .modifier(FlowFooterPadding())
         .animation(.easeOut(duration: 0.2), value: errorMessage != nil)
     }
 

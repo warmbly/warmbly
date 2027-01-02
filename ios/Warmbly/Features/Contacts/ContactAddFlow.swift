@@ -90,8 +90,6 @@ struct ContactAddFlow: View {
     @State private var blocked: ContactCreateRequest?
     /// The exact tap a fresh sign-in reruns, under the key it first went out with.
     @State private var reauthRequest: ContactCreateRequest?
-    @State private var ambienceReady = false
-    @State private var badgeAppeared = false
 
     @FocusState private var focused: Field?
 
@@ -165,21 +163,16 @@ struct ContactAddFlow: View {
     private var campaignsReadable: Bool { ContactBulkAccess(session: env.session).campaigns }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            SkyBackdrop()
-            VStack(spacing: 0) {
-                topBar
-                skyArea
-                sheet
-            }
+        FlowScreen {
+            topBar
+        } sky: {
+            skyArea
+        } sheet: {
+            sheet
         }
         .sensoryFeedback(.impact(weight: .light), trigger: page)
         .sensoryFeedback(.error, trigger: errorPulse)
         .interactiveDismissDisabled(busy)
-        .task {
-            try? await Task.sleep(for: .milliseconds(480))
-            withAnimation(.easeIn(duration: 0.7)) { ambienceReady = true }
-        }
         .task(id: env.session.currentOrgID) { await categoryStore.load(env.api) }
         .task(id: env.session.currentOrgID) {
             // Other campaigns are offered only from the contacts list, to a member who can see them.
@@ -240,114 +233,31 @@ struct ContactAddFlow: View {
     // MARK: Sky chrome
 
     private var topBar: some View {
-        HStack(spacing: 12) {
-            if stepIndex > 0 {
-                Button { goBack() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(.white.opacity(0.16), in: Circle())
-                }
-                .buttonStyle(PressableButtonStyle())
+        FlowTopBar(
+            title: context == nil ? "New contacts" : "New contact",
+            onBack: stepIndex > 0 ? { if !busy { goBack() } } : nil,
+            progress: pages.count > 1 ? (stepIndex, pages.count) : nil
+        ) {
+            FlowSkyButton(symbol: "xmark", label: "Close") { dismiss() }
                 .disabled(busy)
-                .transition(.opacity.combined(with: .scale(scale: 0.7)))
-            }
-            HStack(spacing: 8) {
-                WarmblyLogo().fill(.white).frame(width: 27, height: 28)
-                Text(context == nil ? "New contacts" : "New contact")
-                    .font(.system(size: 20, weight: .heavy))
-                    .tracking(-0.4)
-                    .foregroundStyle(.white)
-                    .fixedSize()
-            }
-            .shadow(color: Color(hex: 0x0C4A6E).opacity(0.25), radius: 8, y: 3)
-            Spacer()
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(width: 34, height: 34)
-                    .background(.white.opacity(0.16), in: Circle())
-            }
-            .buttonStyle(PressableButtonStyle())
-            .disabled(busy)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .animation(.spring(response: 0.45, dampingFraction: 0.86), value: page)
     }
 
     private var skyArea: some View {
-        ZStack {
-            Color.clear.contentShape(Rectangle()).onTapGesture { focused = nil }
-            if ambienceReady { HeroFlightScene().transition(.opacity) }
-            pageBadge
-                .scaleEffect(badgeAppeared ? 1 : 0.9)
-                .opacity(badgeAppeared ? 1 : 0)
-        }
-        .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
-        .animation(.spring(response: 0.5, dampingFraction: 0.85), value: page)
-        .onAppear {
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.75).delay(0.05)) { badgeAppeared = true }
-        }
-    }
-
-    private var pageBadge: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                Circle().fill(.white.opacity(0.16))
-                Circle().strokeBorder(.white.opacity(0.3), lineWidth: 1)
-                Image(systemName: page.icon)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .frame(width: 54, height: 54)
-            VStack(spacing: 4) {
-                Text(page.skyLabel)
-                    .font(.system(size: 15.5, weight: .bold))
-                    .foregroundStyle(.white)
-                    .contentTransition(.opacity)
-                Text("Step \(stepIndex + 1) of \(pages.count)")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .contentTransition(.numericText())
-            }
-            segments
-        }
-        .padding(.vertical, 16)
-        .shadow(color: Color(hex: 0x0C4A6E).opacity(0.25), radius: 6, y: 2)
-    }
-
-    private var segments: some View {
-        HStack(spacing: 6) {
-            ForEach(Array(pages.enumerated()), id: \.offset) { index, segment in
-                Capsule()
-                    .fill(.white.opacity(index <= stepIndex ? 0.95 : 0.3))
-                    .frame(width: segment == page ? 26 : 14, height: 4)
-            }
-        }
+        FlowSkyStage(icon: page.icon, title: page.skyLabel) { focused = nil }
+            .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
     }
 
     // MARK: Sheet
 
     private var sheet: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Always a ScrollView: ViewThatFits swaps identities when the
-            // keyboard shrinks the space, which destroys the focused field.
-            ScrollView { pageContent }
+            FlowScroll { pageContent }
                 .disabled(busy)
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollDismissesKeyboard(.interactively)
             footer
         }
         .frame(maxWidth: .infinity)
-        .background(
-            UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous)
-                .fill(Color(.systemBackground))
-                .ignoresSafeArea(edges: .bottom)
-        )
+        .flowSheetSurface()
     }
 
     @ViewBuilder
@@ -859,8 +769,7 @@ struct ContactAddFlow: View {
             .buttonStyle(TapScaleStyle())
             .disabled(!footerEnabled || busy)
             .padding(.horizontal, 20)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
+            .modifier(FlowFooterPadding())
         }
     }
 

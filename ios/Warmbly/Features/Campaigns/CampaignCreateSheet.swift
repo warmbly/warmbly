@@ -49,11 +49,6 @@ struct CampaignCreateFlow: View {
     @State private var draftOwner: WorkspaceOwner?
     @State private var errorMessage: String?
     @State private var errorPulse = 0
-    @State private var badgeAppeared = false
-    /// The 40fps flight-scene canvas mounts only after the cover's slide-up
-    /// finishes, so presenting the flow never competes with it for frames.
-    @State private var ambienceReady = false
-
     @State private var folderQuery = ""
 
     @FocusState private var focusedField: Field?
@@ -98,13 +93,12 @@ struct CampaignCreateFlow: View {
 
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .bottom) {
-                SkyBackdrop()
-                VStack(spacing: 0) {
-                    topBar
-                    skyArea
-                    sheet
-                }
+            FlowScreen {
+                topBar
+            } sky: {
+                skyArea
+            } sheet: {
+                sheet
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $showGuided) {
@@ -146,7 +140,6 @@ struct CampaignCreateFlow: View {
         .task {
             if draftOwner == nil { draftOwner = env.session.workspaceOwner }
             try? await Task.sleep(for: .milliseconds(480))
-            withAnimation(.easeIn(duration: 0.7)) { ambienceReady = true }
             if page == .name, draft.name.isEmpty { focusedField = .name }
         }
     }
@@ -161,179 +154,32 @@ struct CampaignCreateFlow: View {
     // MARK: - Sky chrome
 
     private var topBar: some View {
-        HStack(spacing: 12) {
-            if page != .name {
-                Button {
-                    goBack()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(.white.opacity(0.16), in: Circle())
-                }
-                .buttonStyle(PressableButtonStyle())
-                .accessibilityLabel("Back")
-                .transition(.opacity.combined(with: .scale(scale: 0.7)))
-            }
-
-            HStack(spacing: 8) {
-                WarmblyLogo()
-                    .fill(.white)
-                    .frame(width: 27, height: 28)
-                Text("New campaign")
-                    .font(.system(size: 20, weight: .heavy))
-                    .tracking(-0.4)
-                    .foregroundStyle(.white)
-                    .fixedSize()
-            }
-            .shadow(color: Color(hex: 0x0C4A6E).opacity(0.25), radius: 8, y: 3)
-
-            Spacer()
-
-            Button {
-                requestClose()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(width: 34, height: 34)
-                    .background(.white.opacity(0.16), in: Circle())
-            }
-            .buttonStyle(PressableButtonStyle())
-            .disabled(busy)
-            .accessibilityLabel("Cancel")
+        FlowTopBar(
+            title: "New campaign",
+            onBack: page == .name ? nil : { goBack() },
+            progress: pages.count > 1 ? (stepIndex, pages.count) : nil
+        ) {
+            FlowSkyButton(symbol: "xmark", label: "Cancel") { requestClose() }
+                .disabled(busy)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .animation(.spring(response: 0.45, dampingFraction: 0.86), value: page)
     }
 
-    /// The animated sky window: flight ambience plus the current page's badge.
-    /// Picks the tallest badge that fits so the keyboard on the name page
-    /// only compacts it, never kills it.
     private var skyArea: some View {
-        ZStack {
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture { focusedField = nil }
-
-            if ambienceReady {
-                HeroFlightScene()
-                    .transition(.opacity)
-            }
-
-            pageBadge
-                .scaleEffect(badgeAppeared ? 1 : 0.9)
-                .opacity(badgeAppeared ? 1 : 0)
-        }
-        .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
-        .animation(.spring(response: 0.5, dampingFraction: 0.85), value: page)
-        .onAppear {
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.75).delay(0.05)) {
-                badgeAppeared = true
-            }
-        }
-    }
-
-    private var pageBadge: some View {
-        ViewThatFits(in: .vertical) {
-            VStack(spacing: 12) {
-                ZStack {
-                    Circle().fill(.white.opacity(0.16))
-                    Circle().strokeBorder(.white.opacity(0.3), lineWidth: 1)
-                    Image(systemName: page.icon)
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .frame(width: 54, height: 54)
-
-                VStack(spacing: 4) {
-                    Text(page.skyLabel)
-                        .font(.system(size: 15.5, weight: .bold))
-                        .foregroundStyle(.white)
-                        .contentTransition(.opacity)
-                    Text(stepText)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .contentTransition(.numericText())
-                }
-
-                pageSegments
-            }
-            .padding(.vertical, 16)
-
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle().fill(.white.opacity(0.16))
-                    Circle().strokeBorder(.white.opacity(0.3), lineWidth: 1)
-                    Image(systemName: page.icon)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .frame(width: 34, height: 34)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(page.skyLabel)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .contentTransition(.opacity)
-                    HStack(spacing: 7) {
-                        pageSegments
-                        Text(stepText)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.7))
-                            .contentTransition(.numericText())
-                    }
-                }
-            }
-            .padding(.vertical, 8)
-        }
-        .shadow(color: Color(hex: 0x0C4A6E).opacity(0.25), radius: 6, y: 2)
-    }
-
-    private var pageSegments: some View {
-        HStack(spacing: 6) {
-            ForEach(Array(pages.enumerated()), id: \.offset) { index, segment in
-                Capsule()
-                    .fill(.white.opacity(index <= stepIndex ? 0.95 : 0.3))
-                    .frame(width: segment == page ? 26 : 14, height: 4)
-            }
-        }
+        FlowSkyStage(icon: page.icon, title: page.skyLabel, detail: stepText) { focusedField = nil }
+            .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
     }
 
     // MARK: - The sheet
 
     private var sheet: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Always a ScrollView: ViewThatFits swaps identities when the
-            // keyboard shrinks the space, which destroys the focused field.
-            ScrollView {
-                pageContent
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDismissesKeyboard(.interactively)
+            FlowScroll { pageContent }
 
             footer
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            // The tail below keeps the sheet sealed to the screen edge even
-            // mid-animation while the keyboard moves.
-            UnevenRoundedRectangle(cornerRadii: .init(topLeading: 36, topTrailing: 36))
-                .fill(Color(.systemBackground)
-                    .shadow(.drop(color: Color(hex: 0x0F172A).opacity(0.28), radius: 34, y: -6)))
-                .padding(.bottom, -600)
-                .ignoresSafeArea()
-        }
-        .geometryGroup()
-        // The sheet wins the height negotiation: it takes what its page
-        // needs and the sky absorbs the rest, so options never hide behind
-        // the Continue button.
-        .layoutPriority(1)
+        .flowSheetSurface()
     }
 
     private var pageContent: some View {
@@ -408,8 +254,7 @@ struct CampaignCreateFlow: View {
                 .transition(.opacity)
             }
         }
-        .padding(.top, 10)
-        .padding(.bottom, 14)
+        .modifier(FlowFooterPadding())
         .animation(.easeOut(duration: 0.2), value: page)
         .animation(.easeOut(duration: 0.2), value: shownError != nil)
     }

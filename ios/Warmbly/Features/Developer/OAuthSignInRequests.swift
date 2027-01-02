@@ -40,6 +40,9 @@ struct CLIAuthorizeView: View {
     @State private var action = WorkspaceAction()
     @State private var confirming: Review?
     @State private var now = Date.now
+    /// The code a link brought has been looked up, or couldn't be, so its box may show.
+    @State private var opened = false
+    @Environment(\.dismiss) private var dismiss
 
     /// What one lookup showed, and for whom.
     private struct Review: Identifiable, Equatable {
@@ -118,16 +121,22 @@ struct CLIAuthorizeView: View {
     }
 
     var body: some View {
-        Form {
+        // Not a Group: the lookup below must live as long as the screen, whichever part of it shows.
+        ZStack {
             if let outcome {
                 finished(outcome)
             } else if let blocker {
-                Section { Label(blocker, systemImage: "lock").foregroundStyle(WTheme.inkSecondary) }
+                ConsentStatus(symbol: "lock", title: "You can’t approve this here", message: blocker) {}
+            } else if let review = current {
+                details(review)
+            } else if looking || (!opened && !code.isEmpty) {
+                ConsentLoading()
             } else {
-                // The request names its own code, so the box gives way to it.
-                if current == nil { codeSection }
-                if workspaces.count > 1 || (pickedOrg == nil && !workspaces.isEmpty) { workspaceSection }
-                if let review = current { details(review) }
+                Form {
+                    codeSection
+                    if workspaces.count > 1 || (pickedOrg == nil && !workspaces.isEmpty) { workspaceSection }
+                }
+                .readableMargins(520)
             }
         }
         .navigationTitle("Approve a sign-in")
@@ -136,6 +145,7 @@ struct CLIAuthorizeView: View {
         .task {
             if pickedOrg == nil { pickedOrg = defaultOrg() }
             if review == nil, case .code = entry, canLookUp { find() }
+            opened = true
         }
         .task(id: review?.serial) {
             // Redraws when the code on screen expires, so it is never shown as still pending.
@@ -178,17 +188,6 @@ struct CLIAuthorizeView: View {
             lookup = nil
             looking = false
         }
-        .confirmationDialog("Approve this sign-in?", isPresented: Binding(
-            get: { confirming != nil },
-            set: { if !$0 { confirming = nil } }
-        ), titleVisibility: .visible, presenting: confirming) { review in
-            if isCurrent(review) {
-                Button("Authorize") { approve(review) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { review in
-            Text("It creates an API key in \(review.target.name) for \(Self.name(review.document)) with the access listed.")
-        }
     }
 
     private var codeSection: some View {
@@ -200,9 +199,6 @@ struct CLIAuthorizeView: View {
                 .onSubmit { if canLookUp { find() } }
             Button("Look up code", systemImage: "magnifyingglass", action: find)
                 .disabled(!canLookUp)
-            if looking {
-                HStack { ProgressView(); Text("Checking the code").foregroundStyle(WTheme.inkSecondary) }
-            }
         } header: {
             Text("Your code")
         } footer: {
@@ -243,92 +239,78 @@ struct CLIAuthorizeView: View {
     }
 
     @ViewBuilder private func details(_ review: Review) -> some View {
+        let status = review.document.text("status")
+        if status == "pending", (review.expiresAt ?? .distantPast) <= max(now, Date.now) {
+            ConsentStatus(symbol: "clock.badge.xmark", title: "This code has expired", message: "Start the sign-in again to get a new one.") { differentCode }
+        } else if status == "pending" {
+            pending(review)
+        } else if status == "denied" {
+            ConsentStatus(symbol: "xmark", title: "Request denied", message: "Start the sign-in again if you changed your mind.") { differentCode }
+        } else {
+            ConsentStatus(symbol: "checkmark", title: "This code was already used",
+                          message: "If you’re still being asked for one, start the sign-in again to get a new code.") { differentCode }
+        }
+    }
+
+    private func pending(_ review: Review) -> some View {
         let request = review.document
-        let status = request.text("status")
-        let expired = status == "pending" && (review.expiresAt ?? .distantPast) <= max(now, Date.now)
         let name = Self.name(request)
         // The name is only a claim, so even the CLI's own is never presented as confirmed.
         let claimsCLI = Self.claimsCLI(name)
-        Section {
-            HStack(spacing: 12) {
-                Image(systemName: claimsCLI ? "terminal" : "sparkles")
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(WTheme.inkSecondary)
-                    .frame(width: 44, height: 44)
-                    .background(WTheme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("\(name) wants access to \(review.target.name)").font(.headline).foregroundStyle(WTheme.ink)
-                    if !request.text("hostname").isEmpty {
-                        Text("Says it’s on \(request.text("hostname"))").font(.footnote).foregroundStyle(WTheme.inkSecondary)
-                    }
+        let host = request.text("hostname")
+        let granted = review.granted
+        let withheld = request.strings("scope_names").filter { !granted.contains($0) }
+        return ConsentReview {
+            ConsentIdentity(title: "\(name) wants access to \(review.target.name)", note: host.isEmpty ? nil : "Says it’s on \(host)") {
+                ConsentMark(symbol: claimsCLI ? "terminal" : "sparkles")
+            } details: {
+                ConsentFact(label: "Code", value: review.code, detail: "Expires \(request.devWhen("expires_at", "soon"))", code: true) { startOver() }
+                    .disabled(action.busy)
+                if workspaces.count > 1 {
+                    ConsentWorkspaceMenu(workspaces: workspaces.map { ($0.id, $0.name) },
+                                         selection: Binding(get: { pickedOrg ?? "" }, set: { pickedOrg = $0 }))
+                        .disabled(action.busy)
                 }
             }
-            .padding(.vertical, 4)
-            LabeledContent("Code", value: review.code)
-            LabeledContent("Expires", value: request.devWhen("expires_at", "Soon"))
-            if status != "pending" || expired {
-                LabeledContent("Status") {
-                    DevTag(text: expired ? "Expired" : status.workspaceLabel,
-                           color: expired || status == "denied" ? WTheme.negative : WTheme.positive)
-                }
-            }
-        } header: {
-            Text("Request")
-        }
-        if status == "pending", !expired {
-            Section {
+        } access: {
+            VStack(alignment: .leading, spacing: 16) {
                 AccessWarning(text: claimsCLI
                     ? "It says it’s the Warmbly CLI, but could be made by someone else. Authorize it only if you just ran warmbly auth yourself."
                     : "It chose its own name and could be made by someone else. Authorize it only if you trust it and started this yourself.")
-            }
-            let granted = review.granted
-            let withheld = request.strings("scope_names").filter { !granted.contains($0) }
-            let asked = granted.count + withheld.count
-            Section {
-                if granted.isEmpty {
-                    Text("Your role in this workspace allows none of what it asked for.").foregroundStyle(WTheme.inkSecondary)
-                }
-                ForEach(AccessSummary.rows(granted)) { AccessRowView(row: $0) }
-                NavigationLink {
-                    AccessListView(granted: granted, withheld: withheld, footer: "You can revoke access in API keys at any time.")
-                } label: {
-                    Text(asked == 1 ? "See the permission" : "See all \(asked) permissions")
-                }
-            } header: {
-                Text("Requested access")
-            } footer: {
-                accessFooter(granted: granted, withheld: withheld)
-            }
-            Section {
-                Button("Authorize", systemImage: "checkmark.seal") { confirming = review }
-                    .disabled(granted.isEmpty || action.busy || paused != nil)
-                Button("Deny", systemImage: "xmark", role: .destructive) { deny(review) }
-                    .disabled(action.busy || paused != nil)
-                differentCode
-            } footer: {
-                if let paused {
-                    Text(paused).foregroundStyle(WTheme.warning)
-                } else {
-                    Text("Check that the code you were shown is \(review.code). Authorizing asks you to confirm it’s you.")
+                ConsentAccess(granted: granted, withheld: withheld,
+                              empty: "Your role in this workspace allows none of what it asked for.",
+                              listFooter: "You can revoke access in API keys at any time.") {
+                    accessFooter(granted: granted, withheld: withheld)
                 }
             }
-        } else if expired {
-            Section { Label("This code has expired. Start the sign-in again to get a new one.", systemImage: "clock.badge.xmark").foregroundStyle(WTheme.negative) }
-        } else if status == "denied" {
-            Section { Label("Denied. Start the sign-in again if you changed your mind.", systemImage: "xmark.circle").foregroundStyle(WTheme.negative) }
-        } else {
-            Section { Label("This code was already used. If you’re still being asked for one, start the sign-in again to get a new code.", systemImage: "checkmark.circle").foregroundStyle(WTheme.positive) }
+        } actions: {
+            ConsentActions(note: paused ?? "Check that the code you were shown is \(review.code).",
+                           noteColor: paused == nil ? WTheme.inkSecondary : WTheme.warning,
+                           denyDisabled: action.busy || paused != nil,
+                           approveDisabled: granted.isEmpty || action.busy || paused != nil,
+                           onDeny: { deny(review) }, onApprove: { confirming = review })
+                .confirmationDialog("Approve this sign-in?", isPresented: Binding(
+                    get: { confirming != nil },
+                    set: { if !$0 { confirming = nil } }
+                ), titleVisibility: .visible, presenting: confirming) { review in
+                    if isCurrent(review) {
+                        Button("Authorize") { approve(review) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { review in
+                    Text("It creates an API key in \(review.target.name) for \(Self.name(review.document)) with the access listed.")
+                }
         }
-        if status != "pending" || expired { Section { differentCode } }
     }
 
     private var differentCode: some View {
-        Button("Use a different code", systemImage: "arrow.counterclockwise") {
-            code = ""
-            dropReview()
-        }
-        .disabled(action.busy)
+        Button("Use a different code") { startOver() }
+            .disabled(action.busy)
+    }
+
+    private func startOver() {
+        code = ""
+        dropReview()
     }
 
     private static func name(_ request: WorkspaceDocument) -> String { request.text("client_name", "Warmbly CLI") }
@@ -350,40 +332,43 @@ struct CLIAuthorizeView: View {
     }
 
     @ViewBuilder private func finished(_ outcome: Outcome) -> some View {
-        Section {
-            switch outcome {
-            case let .approved(workspace, scopes, narrowed):
-                Label("Connected. It can now work in \(workspace). Go back to where you started it.", systemImage: "checkmark.circle")
-                    .foregroundStyle(WTheme.positive)
-                if narrowed {
-                    Text("Your role changed meanwhile, so the key holds less than was shown: \(scopes.map(\.workspaceLabel).joined(separator: ", ")).")
-                        .font(.footnote).foregroundStyle(WTheme.warning)
-                }
-            case .denied:
-                Label("Denied. Nothing was shared.", systemImage: "xmark.circle")
-                    .foregroundStyle(WTheme.negative)
-            case let .unconfirmed(workspace):
-                Label("Warmbly couldn’t confirm the approval. If it signed in, you’re done; otherwise look the code up again, or check API keys in \(workspace).", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(WTheme.warning)
-                Button("Look up the code again", systemImage: "magnifyingglass") {
-                    self.outcome = nil
-                    if canLookUp { find() }
-                }
-            case .denyUnconfirmed:
-                Label("Warmbly couldn’t confirm the denial. Look the code up to see whether it’s still waiting before doing anything else.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(WTheme.warning)
-                Button("Look up the code again", systemImage: "magnifyingglass") {
-                    self.outcome = nil
-                    if canLookUp { find() }
-                }
-            case let .unexpected(workspace):
-                Label("The server answered in a way Warmbly didn’t expect. Check API keys in \(workspace) before using it, and revoke any key you don’t recognize.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(WTheme.warning)
-            }
-            Button("Approve another code", systemImage: "arrow.counterclockwise") {
-                code = ""
-                reset()
-            }
+        switch outcome {
+        case let .approved(workspace, scopes, narrowed):
+            ConsentStatus(symbol: "checkmark", color: WTheme.positive, title: "Connected",
+                          message: "It can now work in \(workspace). Go back to where you started it."
+                              + (narrowed ? " Your role changed meanwhile, so the key holds less than was shown: \(scopes.map(\.workspaceLabel).joined(separator: ", "))." : "")) { closing }
+        case .denied:
+            ConsentStatus(symbol: "xmark", title: "Request denied", message: "Nothing was shared.") { closing }
+        case let .unconfirmed(workspace):
+            ConsentStatus(symbol: "exclamationmark.triangle", color: WTheme.warning, title: "Couldn’t confirm the approval",
+                          message: "If it signed in, you’re done. Otherwise look the code up again, or check API keys in \(workspace).") { lookAgain }
+        case .denyUnconfirmed:
+            ConsentStatus(symbol: "exclamationmark.triangle", color: WTheme.warning, title: "Couldn’t confirm the denial",
+                          message: "Look the code up to see whether it’s still waiting before doing anything else.") { lookAgain }
+        case let .unexpected(workspace):
+            ConsentStatus(symbol: "exclamationmark.triangle", color: WTheme.warning, title: "Check your API keys",
+                          message: "The server answered in a way Warmbly didn’t expect. Check API keys in \(workspace) before using it, and revoke any key you don’t recognize.") { closing }
+        }
+    }
+
+    @ViewBuilder private var closing: some View {
+        Button("Done") { dismiss() }.buttonStyle(ConsentButtonStyle(prominent: true))
+        approveAnother
+    }
+
+    @ViewBuilder private var lookAgain: some View {
+        Button("Look up the code again") {
+            outcome = nil
+            if canLookUp { find() }
+        }
+        .buttonStyle(ConsentButtonStyle(prominent: true))
+        approveAnother
+    }
+
+    private var approveAnother: some View {
+        Button("Approve another code") {
+            code = ""
+            reset()
         }
     }
 
@@ -662,6 +647,7 @@ struct OAuthConsentView: View {
     @State private var action = WorkspaceAction()
     @State private var switchTarget: DevSwitchTarget?
     @State private var switching = false
+    @Environment(\.dismiss) private var dismiss
 
     /// What one load showed, and for whom.
     private struct Reviewed {
@@ -737,25 +723,17 @@ struct OAuthConsentView: View {
     }
 
     var body: some View {
-        List {
+        ZStack {
             if let finished {
-                finishedSection(finished)
+                finishedStatus(finished)
+            } else if let issue {
+                issueStatus(issue)
+            } else if let info {
+                content(info)
             } else {
-                if workspaces.count > 1 || needsWorkspace { workspaceSection }
-                if let issue {
-                    Section {
-                        Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(WTheme.negative)
-                        if !needsWorkspace, SignInApprovalContext.blocker(env.session) == nil {
-                            Button("Try again") { Task { await review() } }
-                        }
-                    }
-                } else if let info {
-                    content(info)
-                }
+                ConsentLoading()
             }
         }
-        .listStyle(.insetGrouped)
-        .overlay { if info == nil, issue == nil, finished == nil { ProgressView() } }
         .navigationTitle("Connect an app")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: context) { await review() }
@@ -774,142 +752,159 @@ struct OAuthConsentView: View {
         }
     }
 
-    private var workspaceSection: some View {
-        Section {
-            Picker("Workspace", selection: Binding(
-                get: { env.session.currentOrgID ?? "" },
-                set: { id in
-                    guard id != env.session.currentOrgID else { return }
-                    switchTarget = workspaces.first { $0.id == id }
-                }
-            )) {
-                ForEach(workspaces) { Text($0.name).tag($0.id) }
+    private var workspaceMenu: some View {
+        ConsentWorkspaceMenu(workspaces: workspaces.map { ($0.id, $0.name) }, selection: Binding(
+            get: { env.session.currentOrgID ?? "" },
+            set: { id in
+                guard id != env.session.currentOrgID else { return }
+                switchTarget = workspaces.first { $0.id == id }
             }
-            .disabled(switching || action.busy || attempted)
-        } header: {
-            Text("Connect to workspace")
-        } footer: {
-            if needsWorkspace {
-                Text("Choose the workspace this app should reach.")
+        ))
+        .disabled(switching || action.busy || attempted)
+    }
+
+    private func issueStatus(_ issue: String) -> some View {
+        ConsentStatus(symbol: needsWorkspace ? "building.2" : "exclamationmark.triangle",
+                      color: needsWorkspace ? WTheme.inkSecondary : WTheme.negative,
+                      title: needsWorkspace ? "Choose a workspace" : "This request can’t be reviewed", message: issue) {
+            if workspaces.count > 1 || needsWorkspace {
+                Menu(env.session.currentOrg?.name ?? "Choose a workspace") {
+                    ForEach(workspaces) { target in
+                        Button(target.name) { switchTarget = target }.disabled(target.id == env.session.currentOrgID)
+                    }
+                }
+                .disabled(switching || action.busy || attempted)
+            }
+            if !needsWorkspace, SignInApprovalContext.blocker(env.session) == nil {
+                Button("Try again") { Task { await review() } }.buttonStyle(ConsentButtonStyle(prominent: true))
             }
         }
     }
 
-    @ViewBuilder private func content(_ info: WorkspaceDocument) -> some View {
+    private func content(_ info: WorkspaceDocument) -> some View {
         let name = info.text("name", "This app")
-        Section {
-            HStack(spacing: 12) {
-                DevLogo(url: info.text("logo_url"), symbol: "puzzlepiece.extension", size: 48)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(name) wants access to \(info.text("organization_name", "your workspace"))").font(.headline).foregroundStyle(WTheme.ink)
-                    DevTag(text: info.flag("verified") ? "Verified" : "Unverified app",
-                           color: info.flag("verified") ? WTheme.positive : WTheme.warning)
-                }
-            }
-            .padding(.vertical, 4)
-            if !info.text("description").isEmpty {
-                Text(info.text("description")).foregroundStyle(WTheme.inkSecondary)
-            }
-            if DevURL.web(info.text("website_url")) {
-                LabeledContent("Website", value: DevURL.host(info.text("website_url")))
-            }
-            LabeledContent("Sends you back to", value: OAuthCallback.destination(info.text("redirect_uri")))
-        }
-        if !info.flag("verified") {
-            Section {
-                AccessWarning(text: (info.flag("self_registered")
-                    ? "It chose its own name and could be made by someone else."
-                    : "It was made by someone outside Warmbly, and Warmbly has not reviewed it.")
-                    + " Authorize it only if you trust it and started this yourself.")
-            }
-        }
-        if let expected = wrongWorkspace {
-            Section {
-                if let target = workspaces.first(where: { $0.id.lowercased() == expected.lowercased() }) {
-                    Text("This link is for another Warmbly workspace.")
-                    Button("Switch to \(target.name)") { switchTarget = target }.disabled(switching || attempted)
-                } else {
-                    Text("Sign in with access to the Warmbly workspace where you started this connection.")
-                }
-            }
-        }
+        let verified = info.flag("verified")
         let withheld = info.strings("withheld_scopes")
-        let asked = scopes.count + withheld.count
-        Section {
-            if scopes.isEmpty {
-                Text("No permissions your role allows.").foregroundStyle(WTheme.inkSecondary)
-            }
-            ForEach(AccessSummary.rows(scopes)) { AccessRowView(row: $0) }
-            if asked > 0 {
-                NavigationLink {
-                    AccessListView(granted: scopes, withheld: withheld, footer: "You can revoke the app at any time under Apps you’ve authorized.")
-                } label: {
-                    Text(asked == 1 ? "See the permission" : "See all \(asked) permissions")
-                }
-            }
-        } header: {
-            Text("Requested access")
-        } footer: {
-            if !withheld.isEmpty {
-                Text("Asked for but outside your role, so not granted: \(withheld.map(\.workspaceLabel).joined(separator: ", "))")
-                    .foregroundStyle(WTheme.warning)
-            }
-        }
-        if launchOffered {
-            Section {
-                Toggle("Launch campaigns and allow sending", isOn: $launch)
-                    .disabled(attempted)
-            } footer: {
-                Text("The app can then launch and pause campaigns, run placement tests and send real email from your mailboxes. You can take this back later without disconnecting it.")
-            }
-        }
-        Section {
-            Button("Authorize", systemImage: "checkmark.seal") { if let reviewed { approve(reviewed) } }
-                .disabled(missingPermissions || wrongWorkspace != nil || (!grantLaunch && scopes.isEmpty) || switching || attempted || paused != nil)
-            Button("Deny", systemImage: "xmark", role: .destructive) { if let reviewed { deny(reviewed) } }
-                .disabled(switching || attempted)
-        } footer: {
-            if let paused {
-                Text(paused).foregroundStyle(WTheme.warning)
-            } else if missingPermissions {
-                Text("\(name) needs every permission it asked for, and your role doesn’t include all of them.")
-            } else {
-                Text("Authorizing asks you to confirm it’s you. You can revoke the app at any time under Apps you’ve authorized.")
-            }
-        }
-    }
-
-    @ViewBuilder private func finishedSection(_ finished: Finished) -> some View {
-        Section {
-            switch finished {
-            case let .approved(app, url):
-                Label("Approved. \(app) is finishing the connection.", systemImage: "checkmark.circle").foregroundStyle(WTheme.positive)
-                returnControls(url)
-            case let .denied(app, url):
-                Label("Denied. Nothing was shared with \(app).", systemImage: "xmark.circle").foregroundStyle(WTheme.positive)
-                if let url {
-                    returnControls(url)
+        return ConsentReview {
+            ConsentIdentity(title: "\(name) wants access to \(info.text("organization_name", "your workspace"))",
+                            eyebrow: verified ? "Verified" : "Unverified app",
+                            eyebrowColor: verified ? WTheme.positive : WTheme.warning,
+                            note: info.text("description").isEmpty ? nil : info.text("description")) {
+                if info.text("logo_url").hasPrefix("https://") {
+                    DevLogo(url: info.text("logo_url"), symbol: "puzzlepiece.extension", size: 52)
                 } else {
-                    Text("Close the app’s sign-in window yourself.").font(.footnote).foregroundStyle(WTheme.inkSecondary)
+                    ConsentMark(symbol: "puzzlepiece.extension")
                 }
-            case let .unconfirmed(app):
-                Label("Warmbly couldn’t confirm whether \(app) was approved, so it won’t ask again. Start connecting again from the app, and check Apps you’ve authorized.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(WTheme.warning)
-            case let .unverified(app):
-                Label("Approved, but the return address didn’t match what \(app) registered, so Warmbly didn’t open it. You can revoke it under Apps you’ve authorized.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(WTheme.warning)
-            case let .notReturned(app):
-                Label("Approved, but your account, workspace or access changed first, so Warmbly didn’t open \(app). Start connecting again from the app if it’s still waiting.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(WTheme.warning)
+            } details: {
+                if workspaces.count > 1 { workspaceMenu }
+                if DevURL.web(info.text("website_url")) {
+                    ConsentFact(label: "Website", value: DevURL.host(info.text("website_url")))
+                }
+                ConsentFact(label: "Sends you back to", value: Self.sentenceStart(OAuthCallback.destination(info.text("redirect_uri"))))
             }
+        } access: {
+            VStack(alignment: .leading, spacing: 16) {
+                if !verified {
+                    AccessWarning(text: (info.flag("self_registered")
+                        ? "It chose its own name and could be made by someone else."
+                        : "It was made by someone outside Warmbly, and Warmbly has not reviewed it.")
+                        + " Authorize it only if you trust it and started this yourself.")
+                }
+                if let expected = wrongWorkspace { wrongWorkspaceNotice(expected) }
+                ConsentAccess(granted: scopes, withheld: withheld, empty: "No permissions your role allows.",
+                              listFooter: "You can revoke the app at any time under Apps you’ve authorized.") {
+                    if !withheld.isEmpty {
+                        Text("Asked for but outside your role, so not granted: \(withheld.map(\.workspaceLabel).joined(separator: ", "))")
+                            .foregroundStyle(WTheme.warning)
+                    }
+                }
+                if launchOffered { launchToggle }
+            }
+        } actions: {
+            ConsentActions(note: actionNote(name), noteColor: paused == nil ? WTheme.inkSecondary : WTheme.warning,
+                           denyDisabled: switching || attempted,
+                           approveDisabled: missingPermissions || wrongWorkspace != nil || (!grantLaunch && scopes.isEmpty) || switching || attempted || paused != nil,
+                           onDeny: { if let reviewed { deny(reviewed) } }, onApprove: { if let reviewed { approve(reviewed) } })
         }
     }
 
-    @ViewBuilder private func returnControls(_ url: URL) -> some View {
-        if openFailed {
-            Text("Warmbly couldn’t open \(OAuthCallback.destination(url.absoluteString)). Switch back to the app yourself.")
-                .font(.footnote).foregroundStyle(WTheme.warning)
-            Button("Try opening it again", systemImage: "arrow.up.forward.app") { open(url) }
+    /// "an app on this device" on a line of its own; an address keeps its spelling.
+    private static func sentenceStart(_ text: String) -> String {
+        text.contains(" ") ? text.prefix(1).uppercased() + text.dropFirst() : text
+    }
+
+    private func actionNote(_ name: String) -> String {
+        if let paused { return paused }
+        if missingPermissions { return "\(name) needs every permission it asked for, and your role doesn’t include all of them." }
+        return "You can revoke the app at any time under Apps you’ve authorized."
+    }
+
+    private func wrongWorkspaceNotice(_ expected: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let target = workspaces.first(where: { $0.id.lowercased() == expected.lowercased() }) {
+                Text("This link is for another Warmbly workspace.")
+                Button("Switch to \(target.name)") { switchTarget = target }
+                    .fontWeight(.medium)
+                    .frame(minHeight: 44)
+                    .disabled(switching || attempted)
+            } else {
+                Text("Sign in with access to the Warmbly workspace where you started this connection.")
+            }
+        }
+        .font(.subheadline)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(WTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var launchToggle: some View {
+        Toggle(isOn: $launch) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Launch campaigns and allow sending").font(.subheadline.weight(.semibold)).foregroundStyle(WTheme.ink)
+                Text("The app can then launch and pause campaigns, run placement tests and send real email from your mailboxes. You can take this back later without disconnecting it.")
+                    .font(.footnote).foregroundStyle(WTheme.inkSecondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .disabled(attempted)
+        .padding(14)
+        .background(WTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    @ViewBuilder private func finishedStatus(_ finished: Finished) -> some View {
+        switch finished {
+        case let .approved(app, url):
+            ConsentStatus(symbol: "checkmark", color: WTheme.positive, title: "Approved",
+                          message: returnProblem(url) ?? "\(app) is finishing the connection.") { returnControls(url) }
+        case let .denied(app, url):
+            ConsentStatus(symbol: "xmark", title: "Request denied",
+                          message: "Nothing was shared with \(app)."
+                              + (url == nil ? " Close the app’s sign-in window yourself." : returnProblem(url).map { " " + $0 } ?? "")) { returnControls(url) }
+        case let .unconfirmed(app):
+            ConsentStatus(symbol: "exclamationmark.triangle", color: WTheme.warning, title: "Couldn’t confirm the approval",
+                          message: "Warmbly won’t ask again for \(app). Start connecting again from the app, and check Apps you’ve authorized.") { done }
+        case let .unverified(app):
+            ConsentStatus(symbol: "exclamationmark.triangle", color: WTheme.warning, title: "Approved, but not opened",
+                          message: "The return address didn’t match what \(app) registered, so Warmbly didn’t open it. You can revoke it under Apps you’ve authorized.") { done }
+        case let .notReturned(app):
+            ConsentStatus(symbol: "exclamationmark.triangle", color: WTheme.warning, title: "Approved, but not opened",
+                          message: "Your account, workspace or access changed first, so Warmbly didn’t open \(app). Start connecting again from the app if it’s still waiting.") { done }
+        }
+    }
+
+    private var done: some View {
+        Button("Done") { dismiss() }.buttonStyle(ConsentButtonStyle(prominent: true))
+    }
+
+    private func returnProblem(_ url: URL?) -> String? {
+        guard openFailed, let url else { return nil }
+        return "Warmbly couldn’t open \(OAuthCallback.destination(url.absoluteString)). Switch back to the app yourself."
+    }
+
+    @ViewBuilder private func returnControls(_ url: URL?) -> some View {
+        done
+        if openFailed, let url {
+            Button("Try opening it again") { open(url) }
         }
     }
 

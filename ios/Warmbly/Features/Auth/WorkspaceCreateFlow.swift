@@ -60,13 +60,12 @@ struct WorkspaceCreateFlow: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            SkyBackdrop()
-            VStack(spacing: 0) {
-                topBar
-                skyArea
-                sheet
-            }
+        FlowScreen {
+            topBar
+        } sky: {
+            skyArea
+        } sheet: {
+            sheet
         }
         .sensoryFeedback(.impact(weight: .light), trigger: page)
         .sensoryFeedback(.error, trigger: errorPulse)
@@ -113,31 +112,13 @@ struct WorkspaceCreateFlow: View {
 
     private var sheet: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Always a ScrollView: ViewThatFits swaps identities when the
-            // keyboard shrinks the space, which destroys the focused field.
-            ScrollView {
-                pageContent
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDismissesKeyboard(.interactively)
+            FlowScroll { pageContent }
 
             footer
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            UnevenRoundedRectangle(cornerRadii: .init(topLeading: 36, topTrailing: 36))
-                .fill(WTheme.canvas
-                    .shadow(.drop(color: Color(hex: 0x0F172A).opacity(0.28), radius: 34, y: -6)))
-                .overlay(
-                    UnevenRoundedRectangle(cornerRadii: .init(topLeading: 36, topTrailing: 36))
-                        .stroke(WTheme.sheetEdge, lineWidth: 1)
-                )
-                .padding(.bottom, -600)
-                .ignoresSafeArea()
-        }
-        .geometryGroup()
-        .layoutPriority(1)
+        .flowSheetSurface()
     }
 
     private var pageContent: some View {
@@ -201,8 +182,7 @@ struct WorkspaceCreateFlow: View {
                 .transition(.opacity)
             }
         }
-        .padding(.top, 10)
-        .padding(.bottom, 14)
+        .modifier(FlowFooterPadding())
         .animation(.easeOut(duration: 0.2), value: page)
         .animation(.easeOut(duration: 0.2), value: errorMessage != nil)
     }
