@@ -458,6 +458,15 @@ actor APIClient {
         }
     }
 
+    /// Searches sent as POST for their filters. They change nothing, so they wait for an opening workspace like any read.
+    private static let postedReads: Set<String> = [
+        "contacts/search", "crm/deals/search", "crm/deals/summary", "crm/tasks/search", "crm/tasks/summary",
+    ]
+
+    private static func postedRead(_ path: String) -> Bool {
+        postedReads.contains(path.split(separator: "/").joined(separator: "/"))
+    }
+
     private func makeScope(_ path: String, _ method: Method) async throws -> Scope {
         let identity = identityEpoch
         if let bound = WorkspaceContext.identity, bound != identity { throw RequestScopeError.signedOut }
@@ -471,7 +480,8 @@ actor APIClient {
             return Scope(identity: identity, origin: origin, workspace: nil, ticket: ticket)
         }
         // Taken before any wait, so a read held across a switch never answers for the next workspace.
-        let scope = Scope(identity: identity, origin: origin, workspace: workspaceEpoch, changes: method != .get, openOptional: profile)
+        let scope = Scope(identity: identity, origin: origin, workspace: workspaceEpoch,
+                          changes: method != .get && !Self.postedRead(path), openOptional: profile)
         try await admit(scope)
         return scope
     }
