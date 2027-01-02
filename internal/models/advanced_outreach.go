@@ -1139,14 +1139,15 @@ type ABAutoPromoteCandidate struct {
 
 func DefaultAdvancedOutreachSettings() AdvancedOutreachSettings {
 	return AdvancedOutreachSettings{
+		// Pause rates are percentages: SES reviews a sender at 5% bounces, Google says never to reach 0.30% complaints.
 		BouncePipeline: BouncePipelineSettings{
 			Enabled:                     true,
 			AutoSuppressOnBounce:        true,
 			AutoSuppressOnComplaint:     true,
 			AutoSuppressOnUnsubscribe:   true,
 			AutoPauseCampaignOnSpike:    true,
-			PauseBounceRateThreshold:    8,
-			PauseComplaintRateThreshold: 1.5,
+			PauseBounceRateThreshold:    5,
+			PauseComplaintRateThreshold: 0.3,
 		},
 		TaskReliability: TaskReliabilitySettings{
 			Enabled:                true,
