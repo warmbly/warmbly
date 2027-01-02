@@ -847,6 +847,11 @@ func (r *warmupRepository) UpdateParticipantHealth(ctx context.Context, accountI
 	// promise it lifts on recovery. Deciding it here, against the row as it is
 	// at write time, is what keeps an admin unblock that lands mid-sweep from
 	// being overwritten by the block the sweep read a moment earlier.
+	//
+	// A hold that has run out re-enters through probation: a reading no worse than
+	// throttled becomes a throttle of config.WarmupReentryProbationDays, and that
+	// throttle is held for its term too, because the held mailbox sent nothing
+	// and its fresh reading is an empty sample. Anything more severe applies.
 	query := `
 		WITH cur AS (
 			SELECT email_account_id, health_state, blocked_until,
@@ -855,21 +860,29 @@ func (r *warmupRepository) UpdateParticipantHealth(ctx context.Context, accountI
 			           WHEN 'watch' THEN 2 WHEN 'healthy' THEN 1 ELSE 0 END AS cur_rank,
 			       CASE $1::text
 			           WHEN 'blocked' THEN 5 WHEN 'quarantined' THEN 4 WHEN 'throttled' THEN 3
-			           WHEN 'watch' THEN 2 WHEN 'healthy' THEN 1 ELSE 0 END AS new_rank
+			           WHEN 'watch' THEN 2 WHEN 'healthy' THEN 1 ELSE 0 END AS new_rank,
+			       COALESCE(health_state = 'throttled' AND last_health_reason = $6::text, false) AS probation
 			  FROM warmup_pool_participants
 			 WHERE email_account_id = $5::uuid
+			   FOR UPDATE -- the decision reads the row this write changes, whatever committed in between
+		),
+		verdict AS (
+			SELECT cur.*,
+			       COALESCE(blocked_until > now(), false)
+			           AND ((cur_rank >= 4 AND new_rank < cur_rank) OR (probation AND new_rank <= 3)) AS held,
+			       COALESCE(blocked_until <= now(), false) AND cur_rank >= 4 AND new_rank <= 3 AS reentry
+			  FROM cur
 		),
 		eff AS (
-			SELECT email_account_id,
-			       (blocked_until IS NOT NULL AND blocked_until > now() AND cur_rank >= 4 AND new_rank < cur_rank) AS held,
-			       CASE WHEN blocked_until IS NOT NULL AND blocked_until > now() AND cur_rank >= 4 AND new_rank < cur_rank
-			            THEN health_state ELSE $1::text END AS state,
-			       CASE WHEN blocked_until IS NOT NULL AND blocked_until > now() AND cur_rank >= 4 AND new_rank < cur_rank
-			            THEN blocked_until
+			SELECT email_account_id, held,
+			       CASE WHEN held THEN health_state WHEN reentry THEN 'throttled' ELSE $1::text END AS state,
+			       CASE WHEN reentry THEN $6::text ELSE $3::text END AS reason,
+			       CASE WHEN held THEN blocked_until
+			            WHEN reentry THEN now() + $7::int * interval '1 day'
 			            WHEN new_rank = cur_rank AND cur_rank >= 4 AND blocked_until IS NOT NULL AND $2::timestamptz IS NOT NULL
 			            THEN GREATEST(blocked_until, $2::timestamptz)
 			            ELSE $2::timestamptz END AS until
-			  FROM cur
+			  FROM verdict
 		)
 		UPDATE warmup_pool_participants p
 		SET
@@ -884,12 +897,12 @@ func (r *warmupRepository) UpdateParticipantHealth(ctx context.Context, accountI
 			END,
 			blocked_reason = CASE
 				WHEN eff.held THEN p.blocked_reason
-				WHEN eff.until IS NOT NULL OR eff.state = 'blocked' THEN $3::text
+				WHEN eff.until IS NOT NULL OR eff.state = 'blocked' THEN eff.reason
 				WHEN eff.state = 'healthy' THEN NULL
-				ELSE COALESCE($3::text, p.blocked_reason)
+				ELSE COALESCE(eff.reason, p.blocked_reason)
 			END,
 			last_health_score = CASE WHEN eff.held THEN p.last_health_score ELSE $4::double precision END,
-			last_health_reason = CASE WHEN eff.held THEN p.last_health_reason ELSE NULLIF($3::text, '') END,
+			last_health_reason = CASE WHEN eff.held THEN p.last_health_reason ELSE NULLIF(eff.reason, '') END,
 			last_health_evaluated_at = NOW()
 		FROM eff
 		WHERE p.email_account_id = eff.email_account_id
@@ -900,7 +913,8 @@ func (r *warmupRepository) UpdateParticipantHealth(ctx context.Context, accountI
 	`
 	// The RETURNING list is participantHealthSelect's shape with an empty pool
 	// type, so the standing the floor decided comes back in the write's trip.
-	return r.scanParticipantHealth(resultDB(ctx, r.db).QueryRow(ctx, query, state, blockedUntil, reason, score, accountID))
+	return r.scanParticipantHealth(resultDB(ctx, r.db).QueryRow(ctx, query, state, blockedUntil, reason, score, accountID,
+		models.WarmupReasonReentryProbation, config.WarmupReentryProbationDays))
 }
 
 // ListParticipantHealth: stalest first, so a deadline is pacing, not a blind spot.

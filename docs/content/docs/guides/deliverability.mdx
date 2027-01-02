@@ -140,6 +140,8 @@ Warmbly never acts on the composite score alone. Complaint rate, spam placement,
 
 Time elapsing is not enough. A blocked mailbox must requalify: SPF, DKIM, and DMARC still healthy; no recent complaints or hard-bounce spikes; no recent tampering with received warmup mail; spam placement back under `10%` on a fresh probation sample. Re-entry then starts low, around `5-10/day` of warmup.
 
+When a quarantine or block runs out, the mailbox re-enters **Throttled** for `3 days`: warmup and cold sending at half volume, with warmup also spaced wider. A mailbox sends nothing while it is held, so a clean reading at that moment is an empty sample and does not end the probation early. A reading that calls for another quarantine or block applies at once. An admin unblock, or a hold withdrawn because the evidence behind it did not stand, skips the probation.
+
 </Fold>
 
 <Fold>

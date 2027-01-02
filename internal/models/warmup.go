@@ -423,6 +423,9 @@ const (
 	WarmupHealthBlocked     WarmupHealthState = "blocked"
 )
 
+// WarmupReasonReentryProbation is the standing of a mailbox whose quarantine or block ran out; the health write finds its own probation by it.
+const WarmupReasonReentryProbation = "Back from a pause. Warmup and cold sending run at half volume for 3 days, then return to normal if its numbers stay healthy."
+
 // Holds reports whether s takes a mailbox out of the pool and out of cold rotation.
 func (s WarmupHealthState) Holds() bool {
 	return s == WarmupHealthQuarantined || s == WarmupHealthBlocked

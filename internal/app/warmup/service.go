@@ -276,24 +276,13 @@ func (s *service) CanParticipate(ctx context.Context, accountID uuid.UUID, poolT
 
 	now := s.now().UTC()
 	if health.BlockedUntil != nil && !health.BlockedUntil.After(now) {
-		// Block period expired. Instead of snapping back to healthy, enter probation
-		// (throttled state with a 3-day window at reduced volume).
-		wasBlocked := health.HealthState == models.WarmupHealthQuarantined || health.HealthState == models.WarmupHealthBlocked
-		health, xerr := s.evaluateAndPersist(ctx, health)
-		if xerr != nil {
+		// The term is over: judge it afresh, and UpdateParticipantHealth starts the re-entry probation.
+		var xerr *errx.Error
+		if health, xerr = s.evaluateAndPersist(ctx, health); xerr != nil {
 			return false, "", xerr
 		}
 		if health == nil {
 			return false, "not_in_pool", nil
-		}
-		// If metrics are clean and the mailbox was previously blocked, force probation
-		if wasBlocked && health.HealthState == models.WarmupHealthHealthy {
-			probationEnd := now.Add(warmupThrottleDuration)
-			reason := "re-entry probation after block expiry"
-			if _, err := s.repo.UpdateParticipantHealth(ctx, accountID, models.WarmupHealthThrottled, &probationEnd, reason, 0); err != nil {
-				return false, "", errx.InternalError()
-			}
-			return true, "throttled", nil
 		}
 	}
 
@@ -676,7 +665,12 @@ func (s *service) evaluateAndPersist(ctx context.Context, participant *models.Wa
 	health.PoolType = poolType
 
 	if priorState != "" {
-		s.dispatchHealthEvent(ctx, accountID, priorState, health.HealthState, decision.Reason)
+		// The write may have decided another standing than the reading, so its reason is the one to tell.
+		reason := decision.Reason
+		if health.LastHealthReason != nil {
+			reason = *health.LastHealthReason
+		}
+		s.dispatchHealthEvent(ctx, accountID, priorState, health.HealthState, reason)
 	}
 	return health, nil
 }
