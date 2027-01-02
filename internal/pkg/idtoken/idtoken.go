@@ -40,6 +40,8 @@ type Claims struct {
 	Nonce string
 	// Groups carries the group or role claim when the provider sends one.
 	Groups []string
+	// AppleRefreshToken came with Apple's browser code exchange, never from the ID token.
+	AppleRefreshToken string
 }
 
 // Verifier validates RS256 ID tokens for one provider: signature via the

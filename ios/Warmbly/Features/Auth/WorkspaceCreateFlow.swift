@@ -1,11 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// Creating a workspace wears the same air as sign-up: the sky with its
-/// flight ambience and a step badge, a full-bleed white sheet below. Two
-/// steps: name the workspace, then optionally invite teammates. The org is
+/// Two steps: name the workspace, then optionally invite teammates. The org is
 /// created (and invites sent) at the very end, so the flow works both as the
-/// zero-orgs gate (the session flips to ready underneath it) and as a cover
+/// zero-orgs gate (the session flips to ready underneath it) and as a sheet
 /// from the workspace switcher.
 struct WorkspaceCreateFlow: View {
     /// How the flow is presented: the `.selectOrg` gate offers Sign out and
@@ -17,20 +15,6 @@ struct WorkspaceCreateFlow: View {
 
     private enum Page: Int, CaseIterable {
         case name, invite
-
-        var icon: String {
-            switch self {
-            case .name: "briefcase.fill"
-            case .invite: "person.badge.plus"
-            }
-        }
-
-        var skyLabel: String {
-            switch self {
-            case .name: "Your workspace"
-            case .invite: "Invite your team"
-            }
-        }
     }
 
     @Environment(AppEnvironment.self) private var env
@@ -60,14 +44,13 @@ struct WorkspaceCreateFlow: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            SkyBackdrop()
-            VStack(spacing: 0) {
-                topBar
-                skyArea
-                sheet
-            }
+        FlowScreen(picture: context == .gate ? .beside : .none) {
+            topBar
+        } form: {
+            form
         }
+        .flowSheet()
+        .interactiveDismissDisabled(busy || createdOrgID != nil || !name.isEmpty)
         .sensoryFeedback(.impact(weight: .light), trigger: page)
         .sensoryFeedback(.error, trigger: errorPulse)
     }
@@ -79,65 +62,37 @@ struct WorkspaceCreateFlow: View {
         )
     }
 
-    // MARK: - Sky chrome
+    // MARK: - Chrome
 
     private var topBar: some View {
         FlowTopBar(
+            title: context == .gate ? nil : "New workspace",
             onBack: page == .name || createdOrgID != nil ? nil : { goBack() },
             progress: (page.rawValue, Page.allCases.count)
         ) {
             if context == .gate {
                 // Nothing to go back to without a workspace; the only exit
                 // is signing out, like the web's select-org gate.
-                FlowSkyPill(title: "Sign out") {
+                FlowBarTextButton(title: "Sign out") {
                     Task { await env.session.logout() }
                 }
                 .disabled(busy)
             } else {
                 // Presented as a cover: the app's standard circular close.
-                FlowSkyButton(symbol: "xmark", label: "Cancel") { onClose() }
+                FlowBarButton(symbol: "xmark", label: "Cancel") { onClose() }
                     .disabled(busy)
             }
         }
     }
 
-    /// The sky between the top bar and the sheet: the page's icon and name
-    /// when there is room, plain sky while the keyboard is up.
-    private var skyArea: some View {
-        FlowSkyStage(icon: page.icon, title: page.skyLabel) {
-            nameFocused = false
-            focusedInvite = nil
-        }
-        .frame(maxWidth: .infinity, minHeight: 88, maxHeight: .infinity)
-    }
-
-    private var sheet: some View {
+    private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Always a ScrollView: ViewThatFits swaps identities when the
-            // keyboard shrinks the space, which destroys the focused field.
-            ScrollView {
-                pageContent
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDismissesKeyboard(.interactively)
+            FlowScroll { pageContent }
 
             footer
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            UnevenRoundedRectangle(cornerRadii: .init(topLeading: 36, topTrailing: 36))
-                .fill(WTheme.canvas
-                    .shadow(.drop(color: Color(hex: 0x0F172A).opacity(0.28), radius: 34, y: -6)))
-                .overlay(
-                    UnevenRoundedRectangle(cornerRadii: .init(topLeading: 36, topTrailing: 36))
-                        .stroke(WTheme.sheetEdge, lineWidth: 1)
-                )
-                .padding(.bottom, -600)
-                .ignoresSafeArea()
-        }
-        .geometryGroup()
-        .layoutPriority(1)
     }
 
     private var pageContent: some View {
@@ -147,7 +102,7 @@ struct WorkspaceCreateFlow: View {
             case .invite: invitePage
             }
         }
-        .padding(.top, 30)
+        .padding(.top, 24)
         .padding(.bottom, 8)
         .transition(pageTransition)
     }
@@ -166,28 +121,10 @@ struct WorkspaceCreateFlow: View {
             Button {
                 Task { await advance() }
             } label: {
-                Group {
-                    if busy {
-                        ProgressView().tint(WTheme.inkInverse)
-                    } else {
-                        HStack(spacing: 8) {
-                            Text(page == .invite ? "Create workspace" : "Continue")
-                            if page == .invite {
-                                Image(systemName: "paperplane.fill")
-                                    .font(.system(size: 14, weight: .semibold))
-                            }
-                        }
-                    }
-                }
-                .font(.system(size: 16.5, weight: .medium))
-                .foregroundStyle(WTheme.inkInverse)
-                .frame(maxWidth: .infinity)
-                .frame(height: 54)
-                .background(WTheme.ink.opacity(!canAdvance && !busy ? 0.18 : 1), in: Capsule())
+                FlowPrimaryLabel(title: page == .invite ? "Create workspace" : "Continue", busy: busy, enabled: canAdvance)
             }
             .buttonStyle(PressableButtonStyle())
             .disabled(busy || !canAdvance)
-            .animation(.easeOut(duration: 0.18), value: canAdvance)
 
             if page == .invite {
                 Button("Skip for now") {
@@ -201,27 +138,14 @@ struct WorkspaceCreateFlow: View {
                 .transition(.opacity)
             }
         }
-        .padding(.top, 10)
-        .padding(.bottom, 14)
+        .modifier(FlowFooterPadding())
         .animation(.easeOut(duration: 0.2), value: page)
         .animation(.easeOut(duration: 0.2), value: errorMessage != nil)
     }
 
     // MARK: - Pages
 
-    private func pageTitle(_ title: String, _ subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title)
-                .displayFont(32)
-                .foregroundStyle(WTheme.ink)
-            Text(subtitle)
-                .font(.system(size: 15.5))
-                .foregroundStyle(WTheme.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 22)
-    }
+    private func pageTitle(_ title: String, _ subtitle: String) -> some View { FlowTitle(title, subtitle) }
 
     private var namePage: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -234,19 +158,11 @@ struct WorkspaceCreateFlow: View {
                 .focused($nameFocused)
                 .submitLabel(.continue)
                 .onSubmit { Task { await advance() } }
-                .font(.system(size: 16.5))
-                .padding(.horizontal, 16)
-                .frame(height: 56)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 17))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 17)
-                        .strokeBorder(nameFocused ? WTheme.accent : .clear, lineWidth: 1.8)
-                )
-                .animation(.easeOut(duration: 0.18), value: nameFocused)
+                .flowField(focused: nameFocused)
 
             Text("You'll be the owner. Rename it or invite more people anytime.")
                 .font(.system(size: 13))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .padding(.top, 12)
         }
         .onAppear {

@@ -114,6 +114,9 @@ private struct CampaignSendPlanContent: View {
                 LabeledContent("Waiting on a later step", value: CampaignInsightFormat.count(leads.waitingOnStep))
                 LabeledContent("In a branch window", value: CampaignInsightFormat.count(leads.waitingOnCondition))
                 LabeledContent("Waiting for their own mailbox", value: CampaignInsightFormat.count(leads.waitingOnSender))
+                if let waiting = leads.waitingOnProviderLimit, waiting > 0 {
+                    LabeledContent("Past their provider's daily limit", value: CampaignInsightFormat.count(waiting))
+                }
                 LabeledContent("Held", value: CampaignInsightFormat.count(leads.held))
                 if let next = leads.nextDueAt {
                     LabeledContent("Next lead due", value: CampaignInsightFormat.moment(next, in: zone))
@@ -296,7 +299,7 @@ enum SendPlanWords {
         case "cloud_status_hold": "Waiting for Warmbly Cloud status"
         case "send_recovery": "Send recovery hold"
         case "send_cooldown": "Provider cooldown"
-        case "other_campaigns": "Used by other campaigns"
+        case "other_campaigns": "Shared with other campaigns"
         case "warmup_health_pace": "Slowed by warmup health"
         case "mailbox_hours": "Outside the mailbox's hours"
         case "sending_behavior": "Sending behaviour plan"
@@ -323,7 +326,7 @@ enum SendPlanWords {
         case "cloud_status_hold": "Warmbly Cloud has not reported a current status for a mailbox it warms. This is not a block."
         case "send_recovery": "A mailbox has an unresolved send or provider refusal. Healthy mailboxes stay available."
         case "send_cooldown": "A mailbox is paused after a provider refusal and is checked again when its cooldown ends."
-        case "other_campaigns": "A mailbox's daily cap is shared by every campaign it is on."
+        case "other_campaigns": "Other campaigns have sent or reserved these slots. Open Shared senders in the campaign's settings to see the forecast and adjust priority."
         case "warmup_health_pace": "A mailbox on watch or throttled has its sends spaced wider today."
         case "mailbox_hours": "A mailbox in another timezone, or with its own workday, is closed for the rest of today."
         case "sending_behavior": "A mailbox's workday plan gives it fewer sends today than its cap."

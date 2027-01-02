@@ -1,5 +1,27 @@
 import SwiftUI
 
+/// A connected domain whose DNS Warmbly does not manage, and the change that lets it take mailboxes (web `recordsByHand`).
+enum StoreDNS {
+    static func byHand(_ domain: WorkspaceDocument) -> Bool {
+        let link = domain.object("connection")
+        guard domain.text("source") == "connected" else { return false }
+        return link.text("method") == "manual" || (link.text("method") == "subdomain" && !link.object("records_check").isEmpty)
+    }
+
+    /// A subdomain's last records check can predate its parent's move, so a managed parent settles it.
+    static func byHand(_ domain: WorkspaceDocument, parent: WorkspaceDocument?) -> Bool {
+        guard byHand(domain) else { return false }
+        guard domain.object("connection").text("method") == "subdomain", let parent else { return true }
+        return parent.text("source") == "connected" && (parent.object("connection").text("status") != "active" || byHand(parent))
+    }
+
+    static func inCloudflare(_ domain: WorkspaceDocument) -> Bool {
+        domain.object("connection").object("dns_provider").text("connect") == "cloudflare"
+    }
+
+    static func nextStep(_ domain: WorkspaceDocument) -> String { inCloudflare(domain) ? "Connect Cloudflare" : "Change nameservers" }
+}
+
 // MARK: - List
 
 /// The workspace's bought and connected domains.
@@ -11,7 +33,7 @@ struct StoreDomainsView: View {
                     NavigationLink {
                         StoreDomainDetailView(id: domain.recordID, name: domain.text("name"))
                     } label: {
-                        StoreDomainRow(domain: domain)
+                        StoreDomainRow(domain: domain, parent: page.rows.first { $0.text("name") == domain.text("parent_domain") })
                     }
                 }
             } footer: {
@@ -24,6 +46,7 @@ struct StoreDomainsView: View {
 
 private struct StoreDomainRow: View {
     let domain: WorkspaceDocument
+    let parent: WorkspaceDocument?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -33,6 +56,9 @@ private struct StoreDomainRow: View {
                 StoreBadge(domain.text("status"))
             }
             Text(summary).font(.subheadline).foregroundStyle(WTheme.inkSecondary)
+            if StoreDNS.byHand(domain, parent: parent) {
+                Text("\(StoreDNS.nextStep(parent ?? domain)) to add mailboxes").font(.subheadline).foregroundStyle(WTheme.warning)
+            }
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .combine)
@@ -60,16 +86,21 @@ struct StoreDomainDetailView: View {
     @State private var consent: StoreConsentLink?
     @State private var editingForwarding = false
     @State private var consentDone = false
+    /// The domain a subdomain's records live in, whose DNS decides whether mailboxes can be added.
+    @State private var parent: WorkspaceDocument?
+    @State private var parentFailed = false
 
     var body: some View {
         let access = StoreAccess(env.session)
         WorkspaceScreen(name, WorkspaceQuery("store/domains/\(id)")) { page, _ in
             let domain = page.root
+            let byHand = StoreDNS.byHand(domain, parent: parent)
+            if byHand { dnsChange(domain, access) }
             overview(domain)
             forwarding(domain, access)
             mailAuth(domain)
-            connection(domain, access)
-            records(domain, access)
+            connection(domain, access, byHand: byHand)
+            if !byHand { records(domain, access) }
             conflicts(domain, access)
             ownership(domain)
             if domain.text("provider") == "microsoft", access.manage {
@@ -125,7 +156,15 @@ struct StoreDomainDetailView: View {
             LabeledContent("Kind", value: domain.text("source") == "connected" ? "Connected, registered elsewhere" : "Bought in Warmbly")
             if !domain.text("provider").isEmpty { LabeledContent("Mailboxes on", value: StoreText.provider(domain.text("provider"))) }
             LabeledContent("Mailboxes", value: domain.int("mailbox_count").formatted())
-            if !domain.text("parent_domain").isEmpty { LabeledContent("Records live in", value: domain.text("parent_domain")) }
+            if !domain.text("parent_domain").isEmpty {
+                LabeledContent("Records live in", value: domain.text("parent_domain"))
+                    .task(id: domain.text("parent_domain")) { await loadParent(domain.text("parent_domain")) }
+                if parentFailed {
+                    WorkspaceButton("Couldn't read \(domain.text("parent_domain")). Try again", symbol: "arrow.clockwise") {
+                        await loadParent(domain.text("parent_domain"))
+                    }
+                }
+            }
             if !domain.text("tracking_host").isEmpty { StoreCopyRow(label: "Tracking host", value: domain.text("tracking_host")) }
             if domain.flag("renewable") {
                 if !domain.text("expires_at").isEmpty { LabeledContent("Expires", value: StoreText.day(domain.text("expires_at"))) }
@@ -175,28 +214,67 @@ struct StoreDomainDetailView: View {
         }
     }
 
-    @ViewBuilder private func connection(_ domain: WorkspaceDocument, _ access: StoreAccess) -> some View {
+    private func loadParent(_ name: String) async {
+        guard !name.isEmpty else { return parent = nil }
+        let list = try? await WorkspaceQuery("store/domains", query: ["limit": "100"]).fetchEvery(env.api, maxPages: 100)
+        let found = list?.rows.first { $0.text("name") == name }
+        // A list cut short can't say the parent is missing.
+        guard found != nil || list?.complete == true else {
+            if !Task.isCancelled { parentFailed = true }
+            return
+        }
+        parentFailed = false
+        parent = found
+    }
+
+    /// The one way forward for a domain connected earlier with records added by its owner.
+    @ViewBuilder private func dnsChange(_ domain: WorkspaceDocument, _ access: StoreAccess) -> some View {
+        let name = domain.text("name", self.name)
+        if domain.object("connection").text("method") == "subdomain" {
+            let host = domain.text("parent_domain")
+            Section {
+                if let parent {
+                    NavigationLink { StoreDomainDetailView(id: parent.recordID, name: host) } label: {
+                        Label("Open \(host)", systemImage: "globe")
+                    }
+                }
+            } header: {
+                Text("Waiting for \(host)")
+            } footer: {
+                Text("\(name) uses the DNS of \(host). Its mailboxes are set up once Warmbly manages \(host).")
+            }
+        } else {
+            let cloudflare = StoreDNS.inCloudflare(domain)
+            Section {
+                if access.manage {
+                    Button(StoreDNS.nextStep(domain), systemImage: cloudflare ? "cloud" : "arrow.left.arrow.right") {
+                        changingConnection = StoreConnectionTarget(domainID: id, domain: name, method: "manual", suggested: cloudflare ? "cloudflare" : "nameservers")
+                    }
+                    .frame(minHeight: 44)
+                }
+            } header: {
+                Text("Needs a DNS change")
+            } footer: {
+                Text(cloudflare
+                     ? "The DNS for \(name) is in Cloudflare. Its mailboxes need the account connected: Warmbly then writes every record there itself. Nothing else in the zone changes."
+                     : "Mailboxes need Warmbly to manage this domain's DNS. The records it serves today are copied over, and Warmbly adds every record mail needs. You only change two nameservers at your registrar.")
+            }
+        }
+    }
+
+    @ViewBuilder private func connection(_ domain: WorkspaceDocument, _ access: StoreAccess, byHand: Bool) -> some View {
         let link = domain.object("connection")
         if !link.isEmpty {
             Section {
                 LabeledContent("Method", value: Self.methodLabel(link.text("method")))
                 LabeledContent("Status") { StoreBadge(link.text("status")) }
-                if !link.text("expires_at").isEmpty, link.text("status") == "pending" {
+                if !byHand, !link.text("expires_at").isEmpty, link.text("status") == "pending" {
                     LabeledContent("Waiting until", value: StoreText.moment(link.text("expires_at")))
                 }
                 if !link.text("checked_at").isEmpty { LabeledContent("Last checked", value: StoreText.moment(link.text("checked_at"))) }
                 let provider = link.object("dns_provider")
                 if !provider.text("name").isEmpty {
                     LabeledContent("DNS host", value: provider.text("name"))
-                    if let help = URL(string: provider.text("help_url")), help.scheme == "https" {
-                        Link(destination: help) { Label("How to add a record at \(provider.text("name"))", systemImage: "questionmark.circle") }
-                    }
-                }
-                let check = link.object("records_check")
-                if !check.text("status").isEmpty {
-                    LabeledContent("Records") {
-                        StoreBadge(check.text("status") == "ok" ? "All found" : "\(check.int("missing")) missing", color: StoreText.tone(check.text("status")))
-                    }
                 }
                 if link.text("method") == "nameservers", link.text("status") != "active" {
                     ForEach(Array(domain.strings("nameservers").enumerated()), id: \.offset) { index, server in
@@ -207,7 +285,7 @@ struct StoreDomainDetailView: View {
                         LabeledContent("Public DNS shows", value: current.joined(separator: ", "))
                     }
                 }
-                if access.manage {
+                if access.manage, !byHand {
                     WorkspaceButton("Check the connection", symbol: "arrow.clockwise") {
                         _ = try await env.api.change(.post, "store/domains/\(id)/connection/check")
                     }
@@ -227,7 +305,7 @@ struct StoreDomainDetailView: View {
             } header: {
                 Text("Connection")
             } footer: {
-                Text(Self.connectionFooter(link))
+                if !byHand { Text(Self.connectionFooter(link)) }
             }
         }
     }
@@ -307,7 +385,7 @@ struct StoreDomainDetailView: View {
         switch method {
         case "nameservers": "Nameservers point at Warmbly"
         case "cloudflare": "Through a Cloudflare account"
-        case "manual": "Records added by hand"
+        case "manual": "Your own records"
         case "subdomain": "Records in the parent domain"
         default: method.workspaceLabel
         }
@@ -316,7 +394,7 @@ struct StoreDomainDetailView: View {
     static func connectionFooter(_ link: WorkspaceDocument) -> String {
         switch (link.text("method"), link.text("status")) {
         case ("nameservers", "pending"):
-            "Set these nameservers at the registrar. A pending connection expires 48 hours after it started."
+            "First check under DNS records that the ones for your website and current mail are there, and add any that are missing. Then replace the nameservers at the registrar with these two, and turn DNSSEC off there if it is on. A pending connection expires 48 hours after it started."
         case (_, "moved"):
             "The domain's DNS moved away from Warmbly. Point it back, or change how it's connected."
         case (_, "expired"):
@@ -556,6 +634,8 @@ struct StoreConnectionTarget: Identifiable, Equatable {
     let domainID: String
     let domain: String
     let method: String
+    /// The way in the domain needs, picked when the sheet opens.
+    var suggested: String?
 }
 
 /// The exact free change the member is asked to confirm, with where it was asked.
@@ -588,7 +668,7 @@ private struct StoreConnectionChangeView: View {
 
     init(target: StoreConnectionTarget) {
         self.target = target
-        _method = State(initialValue: target.method == "cloudflare" ? "nameservers" : "cloudflare")
+        _method = State(initialValue: target.suggested ?? (target.method == "cloudflare" ? "nameservers" : "cloudflare"))
     }
 
     /// Moving to nameservers again changes nothing; another Cloudflare account is still a change.

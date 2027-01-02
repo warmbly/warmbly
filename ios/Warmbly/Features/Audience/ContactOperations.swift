@@ -410,7 +410,7 @@ struct ContactOperations: View {
             if env.session.can(.accessUnibox) {
                 NavigationLink("Social messages") { SocialInbox(contact: id) }
             }
-            NavigationLink("Campaign activity") { ContactCampaignActivity(contactID: id) }
+            NavigationLink("Campaign activity") { ContactCampaignActivity(contactID: id, contactName: contactName ?? "") }
             NavigationLink("CRM activity") { ContactCRMActivity(contactID: id) }
         }
         .navigationTitle("Contact tools")
@@ -555,6 +555,16 @@ private struct ContactSegmentMembership: View {
 private struct ContactCampaignActivity: View {
     @Environment(AppEnvironment.self) private var env
     let contactID: String
+    var contactName = ""
+
+    /// A reply being recorded or read, with the screen to refresh after it.
+    private struct Replying: Identifiable {
+        let target: ExternalReplyTarget
+        let load: WorkspaceLoad
+        var id: UUID { target.id }
+    }
+
+    @State private var replying: Replying?
 
     /// The campaign a pause is being set up for, with the screen to refresh after it.
     private struct Pausing: Identifiable {
@@ -585,6 +595,7 @@ private struct ContactCampaignActivity: View {
                     if !row.text("failure_reason").isEmpty {
                         Text(row.text("failure_reason")).foregroundStyle(WTheme.negative)
                     }
+                    replyControl(row, load: load)
                     controls(row, load: load)
                     if access.view, !row.text("campaign_id").isEmpty {
                         NavigationLink {
@@ -602,7 +613,10 @@ private struct ContactCampaignActivity: View {
         .sheet(item: $pausing) { target in
             NavigationStack {
                 CampaignLeadHoldEditor(campaignID: target.campaignID, contactIDs: [contactID]) { target.load.reload() }
-            }
+            }.environment(\.editorInSheet, true)
+        }
+        .sheet(item: $replying) { item in
+            ExternalReplySheet(target: item.target) { item.load.reload() }
         }
         .alert("Not paused", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
             Button("OK", role: .cancel) {}
@@ -628,6 +642,26 @@ private struct ContactCampaignActivity: View {
                 }
             }
             .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// Recorded by hand, also while the lead is held; a role that can't manage campaigns only reads a saved reply.
+    @ViewBuilder
+    private func replyControl(_ row: WorkspaceDocument, load: WorkspaceLoad) -> some View {
+        let reply = ExternalReply(row.object("external_reply"))
+        let campaignID = row.text("campaign_id")
+        if !campaignID.isEmpty, reply != nil || access.markReplied {
+            Button {
+                replying = ExternalReplyTarget(
+                    campaignID: campaignID, campaignName: row.text("campaign_name", "Campaign"), contactIDs: [contactID],
+                    name: contactName.isEmpty ? "This contact" : contactName, reply: reply, session: env.session
+                ).map { Replying(target: $0, load: load) }
+            } label: {
+                Label(reply?.label ?? "Mark as replied", systemImage: reply == nil ? "arrowshape.turn.up.left" : "checkmark")
+            }
+            .buttonStyle(.borderless)
+            .frame(minHeight: 44)
+            .accessibilityHint(reply == nil ? "" : access.markReplied ? "View or undo" : "View details")
         }
     }
 

@@ -9,11 +9,15 @@ Each guide covers its feature in full. This page shows where things are in the a
 
 ## Sign in and join a workspace
 
-The sign-in options depend on the server. On Warmbly Cloud, choose **Sign in with a passkey** if you already saved one. If you use an authenticator and lose access to it, choose **Use a recovery code** when asked for a code. When the server sends an emailed code only to new devices, you can turn on **Remember this device for 30 days** at that step. It skips only the emailed code. An account with an authenticator on is asked for that code and never for an emailed one. See [Security](./security.mdx#how-signing-in-works).
+The sign-in screen lists the ways in your server offers, such as **Continue with Apple**, **Continue with Google**, **Sign in with a passkey** and **Continue with email**. **Last used** marks the one you used last on this device.
+
+With **Continue with email**, enter your address and type the 6-digit code Warmbly sends you. There is no password to remember. If nobody has signed up with that address yet, the app offers to create the account from the same code. On a new account, you add your name and name your workspace before the app opens. To use a password, tap **Use a password** under the address.
+
+If you use an authenticator and lose access to it, choose **Use a recovery code** when asked for a code. When the server sends a code after your password only on new devices, you can turn on **Remember this device for 30 days** at that step. It skips only the emailed code. Signing in with a password to an account with an authenticator asks for that code and never for an emailed one. **Continue with email** always starts with the emailed code, then asks for the authenticator. See [Security](./security.mdx#how-signing-in-works).
 
 If you were invited before creating an account, tap **Have an invitation link?** and paste the link. The app looks up the invitation, shows the workspace and fills in the invited address. When you choose to continue, sign in or create the account with that address, and the app joins the workspace once you're signed in. If you're already signed in, open **Invitations** under **More** or **Settings**, tap **Join** and confirm.
 
-To reset a password, choose **Forgot password?**. Once the email arrives, tap **I have the link** and paste the reset link. Setting a new password this way signs out your other devices.
+To reset a password, choose **Continue with email**, then **Use a password**, then **Forgot password?**. Once the email arrives, tap **I have the link** and paste the reset link. Setting a new password this way signs out your other devices.
 
 ## Manage your account
 
@@ -27,6 +31,14 @@ On iPhone, open **More**. On iPad, open **Settings** in the sidebar.
 When Warmbly asks you to confirm a sensitive change, use one of the methods offered for your account. Check the workspace and action before confirming.
 
 Deleting your account (**Profile > Delete account**) or a workspace (**Workspace settings > Danger zone**, owner only) is scheduled, not immediate. The page shows when it runs. Until it starts, choose **Cancel deletion** for your account or **Keep this workspace** for a workspace. Scheduling a workspace deletion doesn't cancel its billing. A workspace managed by a reseller is ended or restored by the reseller, so ask them.
+
+### Privacy and AI
+
+The first time you use an AI feature in the app, such as [Remie](./ai-assistant.mdx), writing help or contact research, it asks before sending anything. The question names the AI services your server uses and what is shared with them. Choose **Allow** or **Not now**. With **Not now** nothing is sent, and the app asks again the next time you use AI.
+
+Change your answer in **Settings > Privacy and AI**. The choice belongs to your account on that device and server. The app asks again if the server adds an AI service. It covers what you start in the app, including turning on an [automation](./automations.mdx) with an AI step. AI the workspace runs by itself, such as the [inbox agent](./inbox-agent.mdx), follows the workspace's own settings.
+
+The same page links to your server's privacy policy, terms and support address.
 
 ## Find a tool
 
@@ -55,21 +67,21 @@ On iPhone, tap **More > Workspace tools**. In a wide iPad window, select **Works
 | Move a workspace between servers | [Workspace data](./workspace-export-import.mdx) |
 | Import from a different outreach service | [Migrate](./migrate-from-another-tool.mdx) |
 
-Use **Workspace standing** to check sending restrictions and usage against your limits. **Limits** shows usage against each limit and your earlier requests. Members who can request an increase choose **Request an increase**, and a pending request can be withdrawn. A request asks for review. It doesn't buy or change a plan, and the current limit stays until it is approved. To see the introduction again, choose **Product tour** at the bottom of **Workspace tools**.
+Use **Workspace standing** to check sending restrictions and usage against your limits. **Limits** shows usage against each limit and your earlier requests. Members who can request an increase choose **Request an increase**, and a pending request can be withdrawn. A request asks for review. It doesn't buy or change a plan, and the current limit stays until it is approved. The introduction never opens by itself. Choose **Product tour** at the bottom of **Workspace tools**, or **Look around first** on **Home** before you connect a mailbox.
 
 Changes you save apply to the selected workspace. Switching workspaces reloads its folders, labels and access. Before enrolling contacts or enabling an automation, check which people it can reach and when it can run.
 
 ## Open links in the app
 
-Some Warmbly links open in the app instead of the browser: invitations, password resets, CLI sign-in and app authorization reviews, Slack account links, Remie conversations opened from Slack and shared community apps. Other dashboard links open in the browser. Notifications can also open the record they are about, such as a conversation, order or placement batch. An order opens as a read-only record.
+Some Warmbly links open in the app instead of the browser: invitations, password resets, CLI, AI agent and app authorization reviews, Slack account links, Remie conversations opened from Slack and shared community apps. Other dashboard links open in the browser. Notifications can also open the record they are about, such as a conversation, order or placement batch. An order opens as a read-only record.
 
-A link never runs an action by itself. You review what it asks and confirm. If a link arrives while you're editing, it waits in a banner for five minutes so you can open it or dismiss it.
+A link never runs an action by itself. You review what it asks and confirm. If you open a CLI, AI agent, app authorization or Slack link while signed out, sign in or create an account and the review comes up once you're in, for up to ten minutes. If a link arrives while you're editing, it waits in a banner for five minutes so you can open it or dismiss it.
 
-## Approve a CLI or app sign-in
+## Approve a CLI, AI agent or app
 
-In **OAuth apps**, choose **Approve a CLI sign-in** and enter the eight-character code your terminal shows, or open the link it prints. Choose the workspace the key belongs to. The workspace needs your role to allow managing API keys, with full access. Check the computer name, the access it gets and the warning when the key can send mail, then choose **Approve** and confirm it's you. Choose **Deny** for a code you didn't start.
+In **OAuth apps**, choose **Approve a CLI or AI agent** and enter the eight-character code your terminal or agent shows, or open the link it gives you. Choose the workspace the key belongs to. Your role there has to allow managing API keys, with full access. Check the name, the computer and the summary of what it can do, such as sending for you or spending your balance. Tap the number of permissions next to **Requested access** to see each one. Then choose **Authorize** and confirm it's you. Choose **Deny** for a request you didn't start.
 
-For an app asking to connect, choose **Review an authorization link** or open the link. If the app targets another workspace, Warmbly asks before switching and shows the request again there. Only permissions your role allows are granted.
+For an app asking to connect, choose **Review an authorization link** or open the link. The review shows the same summary, and marks an app Warmbly hasn't verified. If the app targets another workspace, Warmbly asks before switching and shows the request again there. Only permissions your role allows are granted.
 
 If the app loses the answer, it says so and offers **Look up the code again**. Check before approving again. Members viewing as a client or with limited access can't approve.
 
@@ -77,7 +89,7 @@ If the app loses the answer, it says so and offers **Look up the code again**. C
 
 Open **Mailbox setup > Add a mailbox**. Choose the provider and follow the sign-in instructions. When a provider asks you to approve access, check the account in the system sign-in sheet. The available methods depend on the provider and the server.
 
-For a whole Google Workspace domain or Microsoft 365 organization, open the grant settings in **Mailbox setup**. You may need a domain administrator to complete the approval. Open **Vendors, links and imports** to connect a vendor account, import a file or check an import. A file of failed rows can contain mailbox passwords. Save it only to a protected location and remove it when you finish. See [Mailboxes](./mailboxes.mdx) and [Mailbox import](./mailbox-import.mdx).
+For a whole Google Workspace domain or Microsoft 365 organization, open the grant settings in **Mailbox setup**. You may need a domain administrator to complete the approval. When a Microsoft 365 organization adds a domain, a Global Administrator chooses **Approve again** to bring in its mailboxes. Open **Vendors, links and imports** to connect a vendor account, import a file or check an import. A file of failed rows can contain mailbox passwords. Save it only to a protected location and remove it when you finish. See [Mailboxes](./mailboxes.mdx) and [Mailbox import](./mailbox-import.mdx).
 
 Choose **Sign-in links** for one mailbox owner or **Client connect links** for a client connecting several mailboxes. Share the address only with the intended person.
 
@@ -95,6 +107,16 @@ If a self-hosted server already uses [Warmbly Cloud](./warmbly-cloud.mdx), choos
 
 Open **Teams and roles**, then invite someone or choose a member. Pick a role and limit access to the intended campaigns, folders and mailboxes. The role decides what the person can do inside that selection. See [Teams and roles](./team-roles.mdx).
 
+## Work through the inbox
+
+Open **Inbox** and tap the menu button at the top to choose a view.
+
+- **Campaigns** lists the campaigns you have launched, active first. Tap a name to open only that campaign's conversations, or tick several to read them together. **Outside campaigns**, under **Inbox**, holds the mail that belongs to no campaign. In any other view, the campaign menu beside the sort order narrows the list to one campaign. These need the **View campaigns** permission and cover only the campaigns you can open.
+- To act on a whole view, select every loaded conversation, then choose **Select all**. It covers up to 10,000 conversations and keeps your search and filters. Deleting a whole view asks you to confirm first.
+- A reply quotes the message it answers and any earlier ones found before it. Tap the quote to review them. Choose **Quote only this message** to leave out the earlier ones, or **Remove the quoted message** to send without a quote. When earlier messages are included, the send button says **Send with history**.
+
+See [Unibox](./unibox.mdx) for how each of these works.
+
 ## Review a suggested reply
 
 Open **Inbox tools > Agent drafts**. Check the recipient and the proposed reply, then choose **Edit and send** or **Discard**. **Snoozed** shows when conversations return, and **Scheduled sends** lists messages waiting to go out. See [Unibox](./unibox.mdx).
@@ -106,6 +128,24 @@ Open **Campaigns**, choose a campaign and tap **Sequence**. Tap a step to edit i
 ## Work on campaigns and contacts
 
 A campaign's actions menu has **Share image** and **Share client report**. See [Campaigns](./campaigns.mdx) for scheduling, sending and lead review.
+
+Starting or resuming a campaign needs **Send campaigns**. Pausing one needs **Send campaigns** or **Manage campaigns**. See [Start and stop](./campaigns.mdx#start-and-stop).
+
+### Record a reply from another channel
+
+In a campaign's **Leads**, swipe a lead right or open it and choose **Mark as replied**. To mark up to 500 at once, select the leads and choose it from the selection's **More** menu. You can also do it from a campaign card in a contact's **Activity**. Pick the channel, add a note and choose what happens to the follow-ups. Anyone who can see the lead can open the saved reply; **Undo** needs **Manage campaigns**. The campaign's totals list **Email replies**, **External replies** and **Total responses** separately. See [Mark a lead as replied](./campaigns.mdx#mark-a-lead-as-replied).
+
+### Share senders between campaigns
+
+Open a campaign's **Settings > Shared senders** to set its priority and choose **Smart**, **Weighted** or **Reserved**. The estimate below shows how today would change for this campaign and the others on the same mailboxes before you save. The guided setup for a new campaign has the same choices on its **Senders** page, and the launch review repeats the estimate before you start.
+
+Tap a mailbox in a campaign's **Senders** list to see its **Capacity & queue** for today. A social account has the same page under **Social**. These figures are estimates, because health, pacing and replies can change them. See [Sharing a mailbox across campaigns](./campaigns.mdx#sharing-a-mailbox-across-campaigns) and [Sharing a sender across campaigns](./social.mdx#sharing-a-sender-across-campaigns).
+
+### Treat one email provider differently
+
+Open **Settings > Provider rules** in a campaign to skip leads on a provider, choose which mailboxes may write to them or cap their emails per day. **Coverage** shows which of the campaign's mailboxes can reach each provider. A rule takes effect when you save, and leads on a skipped provider show **Skipped**. See [Provider rules](./campaigns.mdx#provider-rules).
+
+### Export contacts
 
 Several places export contacts. In **Contacts**, choose **Export this list** or select contacts and export them. A campaign's **Leads** page and a segment's members each have their own export. **Contact data** handles large file imports and full exports. Adding one contact, acting on a selection and excluding contacts from a campaign are separate actions in those lists. See [Contacts and CRM](./contacts-crm.mdx).
 

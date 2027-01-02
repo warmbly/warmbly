@@ -148,6 +148,14 @@ final class AutomationDraft {
         clearLocal()
     }
 
+    /// Turning on a flow with AI steps, or adding one to a flow that is on, sends events to the AI services.
+    func requireAI(_ consent: AIConsent, overwrite: Bool = false) async throws {
+        guard current.enabled else { return }
+        let served = overwrite ? remote.map(Snapshot.init) ?? baseline : baseline
+        let known = !isNew && served.enabled ? served.graph.aiSteps() : []
+        if !Set(current.graph.aiSteps()).isSubset(of: known) { try await consent.require() }
+    }
+
     /// Creates or saves without overwriting a teammate's newer save unless `overwrite`; edits made during the save stay unsaved on the device.
     func save(_ api: APIClient, overwrite: Bool = false) async throws {
         guard !saving else { throw WorkspaceIssue("A save is already running.") }

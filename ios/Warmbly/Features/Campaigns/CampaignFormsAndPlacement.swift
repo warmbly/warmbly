@@ -137,7 +137,7 @@ struct CampaignPlacementMonitorView: View {
         .sheet(item: Binding(get: { editing.map(MonitorDraft.init) }, set: { editing = $0?.data })) { draft in
             NavigationStack {
                 MonitorEditor(path: path, initial: draft.data)
-            }
+            }.environment(\.editorInSheet, true)
         }
     }
 

@@ -83,7 +83,7 @@ enum CommandPage: CaseIterable, Hashable {
 
 /// Your own settings, opened through the router like a settings link.
 enum CommandSetting: CaseIterable, Hashable {
-    case profile, notifications, security, invitations, billing, limits
+    case profile, notifications, security, invitations, privacy, billing, limits
 
     var destination: SettingsDestination {
         switch self {
@@ -91,6 +91,7 @@ enum CommandSetting: CaseIterable, Hashable {
         case .notifications: .notifications
         case .security: .security
         case .invitations: .invitations
+        case .privacy: .privacy
         case .billing: .billing
         case .limits: .limits
         }
@@ -102,6 +103,7 @@ enum CommandSetting: CaseIterable, Hashable {
         case .notifications: ("Notifications", "Your feed and how you are told", "bell", "alerts push email digest preferences")
         case .security: ("Security", "Two-factor, passkeys and sign-in", "lock.shield", "2fa two factor passkey mfa sign in")
         case .invitations: ("Invitations", "Workspaces waiting for you", "envelope.open", "invites join workspace")
+        case .privacy: ("Privacy and AI", "AI permission, policies and support", "hand.raised", "privacy policy terms ai consent data support help contact")
         case .billing: ("Billing", "Plan, usage and invoices (view only)", "creditcard", "plan subscription invoices usage trial")
         case .limits: ("Limits", "Workspace usage and increase requests", "gauge.with.dots.needle.33percent", "limits usage quota allowance increase request mailboxes contacts")
         }

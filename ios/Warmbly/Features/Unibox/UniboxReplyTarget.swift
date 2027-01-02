@@ -507,7 +507,8 @@ enum UniboxReplyPlanner {
             senderReason: inboxSender == nil ? .holder : .answersFromSender,
             problem: problem,
             notes: notes,
-            replyToAddress: replyToAddress
+            replyToAddress: replyToAddress,
+            answered: detail
         )
     }
 

@@ -44,6 +44,7 @@ type SealedColumn struct {
 // instanceOnlyColumns are sealed under an instance-wide key on tables that never travel in a workspace archive.
 var instanceOnlyColumns = []SealedColumn{
 	{Table: "agency_vendor_connections", Column: "credentials", Domain: DomainInstance},
+	{Table: "apple_sign_in_tokens", Column: "refresh_token_sealed", Domain: DomainInstance},
 	{Table: "cloud_link", Column: "token", Domain: DomainInstance},
 	{Table: "mailbox_erasures", Column: "refresh_token", Domain: DomainInstance, mailbox: true},
 	{Table: "store_graphkit_connect_attempts", Column: "code_verifier", Domain: DomainInstance},

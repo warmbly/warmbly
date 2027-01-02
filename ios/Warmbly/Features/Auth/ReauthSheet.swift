@@ -356,18 +356,18 @@ struct ReauthSheet: View {
 
     private func confirmWithApple(_ attempt: Int) async {
         await confirmNative(provider: "apple", attempt: attempt) { nonce in
-            try await appleFlow.identityToken(nonce: nonce)
+            try await appleFlow.proof(nonce: nonce)
         }
     }
 
     private func confirmWithGoogle(clientID: String, attempt: Int) async {
         await confirmNative(provider: "google", attempt: attempt) { nonce in
-            try await googleFlow.signIn(clientID: clientID, nonce: nonce)
+            try await (googleFlow.signIn(clientID: clientID, nonce: nonce), nil)
         }
     }
 
     /// Begin, run the provider sheet with the session's nonce, then hand the ID token back.
-    private func confirmNative(provider: String, attempt: Int, idToken: (String) async throws -> String) async {
+    private func confirmNative(provider: String, attempt: Int, proof: (String) async throws -> (idToken: String, code: String?)) async {
         nativeBusy = true
         defer { nativeBusy = false }
         errorMessage = nil
@@ -375,11 +375,11 @@ struct ReauthSheet: View {
             let scope = try await bound(attempt)
             let begin: ReauthNativeBegin = try await send(scope) { try await env.api.post("auth/reauth/native/begin") }
             try await bound(attempt)
-            let token = try await idToken(begin.nonce)
+            let proof = try await proof(begin.nonce)
             // A token proves this sheet's sign-in only, so it is never sent once anything moved.
             try await bound(attempt)
             let _: EmptyBody = try await send(scope) {
-                try await env.api.post("auth/reauth/native", body: ReauthNativeBody(provider: provider, idToken: token))
+                try await env.api.post("auth/reauth/native", body: ReauthNativeBody(provider: provider, idToken: proof.idToken, authorizationCode: proof.code))
             }
             try await finish(attempt)
         } catch AppleIDReauthFlow.Failure.cancelled {
@@ -511,7 +511,7 @@ struct ReauthSheet: View {
     }
 }
 
-/// Native Sign in with Apple run for its ID token alone, with a nonce the
+/// Native Sign in with Apple run to prove who is here, with a nonce the
 /// server minted, so the token proves a fresh sign-in to this session.
 @MainActor
 final class AppleIDReauthFlow {
@@ -523,7 +523,7 @@ final class AppleIDReauthFlow {
     /// One Apple sheet at a time; a second request while it is open is refused.
     private let sheet = SystemAuthorization()
 
-    func identityToken(nonce: String) async throws -> String {
+    func proof(nonce: String) async throws -> (idToken: String, code: String?) {
         let request = ASAuthorizationAppleIDProvider().createRequest()
         // Passed verbatim: the server compares the token's nonce claim to the raw string.
         request.nonce = nonce
@@ -535,10 +535,9 @@ final class AppleIDReauthFlow {
         } catch let error as ASAuthorizationError where error.code == .canceled {
             throw Failure.cancelled
         }
-        guard let token = (authorization.credential as? ASAuthorizationAppleIDCredential)?
-            .identityToken
-            .flatMap({ String(data: $0, encoding: .utf8) })
+        guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+              let token = credential.identityToken.flatMap({ String(data: $0, encoding: .utf8) })
         else { throw Failure.malformedResponse }
-        return token
+        return (token, credential.authorizationCode.flatMap { String(data: $0, encoding: .utf8) })
     }
 }

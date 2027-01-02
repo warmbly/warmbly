@@ -491,7 +491,7 @@ struct ContactImportEditor: View {
     /// A refusal: either Warmbly's answer for this key, or a stop on the way (sign-in, role, rate, switch) that keeps bytes and key.
     private func refused(_ error: Error, current: StartIntent, earlier: Date?, known: Bool,
                          link: ContactImportDraftSaver.Link) async throws {
-        if case let .server(status, _)? = error as? APIError, status != 401, status != 403, status != 429 {
+        if case let .server(status, _)? = error as? APIError, status != 401, status != 403, status != 428, status != 429 {
             if intent?.key == current.key { intent = nil }
             if status == 404 { return draft.found(.gone) }
             if status == 409, let after = try? await link.scoped({ try await link.read() }), after.text("status") != "draft" {

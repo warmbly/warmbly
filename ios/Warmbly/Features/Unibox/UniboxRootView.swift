@@ -9,10 +9,15 @@ struct UniboxRootView: View {
     @Environment(\.shellLayout) private var shell
     @State private var store = UniboxStore()
     @State private var rail = UniboxRailStore()
+    @State private var campaigns = UniboxCampaignDirectory()
     @State private var path: [UniboxRoute] = []
     @State private var sidebarOpen = false
     /// Selected conversations by thread key, so a new message in one does not drop it from the selection.
     @State private var selectedIDs: Set<String> = []
+    /// The whole view was selected, rows not loaded included; it describes one exact list.
+    @State private var wholeView: UniboxWholeView?
+    /// All loaded rows were ticked, so the offer to take the rest stays while more pages load unticked.
+    @State private var tickedAll = false
     /// Row whose labels are being edited from the context menu, with the scope it was read under.
     @State private var labelTarget: RowLabelTarget?
     /// The conversations a bulk label change was opened for.
@@ -46,9 +51,11 @@ struct UniboxRootView: View {
     private static let sidebarWidth: CGFloat = 320
 
     private struct FileRequest: Identifiable {
+        let id = UUID()
         let keys: [String]
         let folder: UniboxFilingFolder
-        var id: String { folder.rawValue + keys.joined(separator: ",") }
+        /// Names conversations the list has not loaded.
+        let whole: Bool
     }
 
     private struct FilingUndo: Equatable {
@@ -73,8 +80,16 @@ struct UniboxRootView: View {
     }
 
     private var inSelectionMode: Bool { !selectedIDs.isEmpty }
-    /// The selected conversations in list order.
-    private var selectedKeys: [String] { store.messages.map(\.threadKey).filter(selectedIDs.contains) }
+    /// The selected conversations in list order; only loaded rows, unless the whole view was asked for.
+    private var selectedKeys: [String] {
+        let loaded = store.messages.map(\.threadKey).filter(selectedIDs.contains)
+        guard let wholeView else { return loaded }
+        let known = Set(wholeView.ids)
+        let added = loaded.filter { !known.contains($0) }
+        // One added to a whole view stays selected after its row leaves the list.
+        let unloaded = selectedIDs.subtracting(known).subtracting(added).sorted()
+        return wholeView.ids.filter(selectedIDs.contains) + added + unloaded
+    }
     private var sourceFolder: UniboxFilingFolder? { UniboxFilingFolder.source(of: store.scope) }
     private var canAct: Bool { env.session.canAct(.accessUnibox) }
     /// `POST /unibox/compose` needs unibox write access; a restricted member only answers held threads (server and web gate).
@@ -124,7 +139,7 @@ struct UniboxRootView: View {
                 if scope != actionScope {
                     // Nothing chosen, shown or offered in the last workspace carries into this one.
                     actionScope = scope
-                    selectedIDs.removeAll()
+                    clearSelection()
                     filingUndo = nil
                     fileRequest = nil
                     snoozeTarget = nil
@@ -145,7 +160,14 @@ struct UniboxRootView: View {
                 store.readsSocialStatus = canReadDrafts && env.session.can(.manageEmails)
                 if !canReadDrafts { showSocial = false }
                 store.knownLabels = drawerLabels
+                let readsCampaigns = env.session.can(.viewCampaigns)
+                campaigns.bind(scope, readable: readsCampaigns)
+                if !readsCampaigns {
+                    store.campaignFilter = nil
+                    if store.scope.decidesCampaign { store.scope = .inbox }
+                }
                 Task { await rail.load(env.api, scope: scope) }
+                Task { await campaigns.load(env.api) }
                 await store.load(env.api, badges: env.badges)
             }
     }
@@ -156,14 +178,26 @@ struct UniboxRootView: View {
                 guard store.hasLoaded else { return }
                 try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled else { return }
-                withAnimation(.snappy) { selectedIDs.removeAll() }
+                withAnimation(.snappy) { clearSelection() }
                 await store.load(env.api, badges: env.badges)
             }
             .onChange(of: store.scope) {
-                withAnimation(.snappy) { selectedIDs.removeAll() }
+                withAnimation(.snappy) { clearSelection() }
                 filingUndo = nil
                 store.knownLabels = drawerLabels
                 Task { await store.load(env.api, badges: env.badges) }
+            }
+            .onChange(of: store.campaignFilter) {
+                withAnimation(.snappy) { clearSelection() }
+                filingUndo = nil
+                Task { await store.load(env.api, badges: env.badges) }
+            }
+            .onChange(of: store.listKey) {
+                // A whole view was named for the last list; nothing may act on it now.
+                if wholeView != nil || tickedAll { withAnimation(.snappy) { clearSelection() } }
+            }
+            .task(id: env.realtime.pulse(for: .campaigns)) {
+                await campaigns.refreshAfterEvent(env.api)
             }
             .onChange(of: store.oldestFirst) {
                 Task { await store.load(env.api, badges: env.badges) }
@@ -172,11 +206,13 @@ struct UniboxRootView: View {
                 Task {
                     await store.load(env.api, badges: env.badges)
                     // A bulk label change works on the conversations it captured; the selection waits for it.
-                    guard bulkLabelTarget == nil else { return }
+                    // A whole view reaches rows the list never loaded, so only filing takes one out of it.
+                    guard bulkLabelTarget == nil, wholeView == nil else { return }
                     // A selected conversation that left the list cannot be acted on from here, and the member is told.
                     let present = Set(store.messages.map(\.threadKey))
                     let gone = selectedIDs.subtracting(present).count
                     selectedIDs.formIntersection(present)
+                    if selectedIDs.isEmpty { clearSelection() }
                     if gone > 0 {
                         showToast(gone == 1 ? "A selected conversation left this view, so it's no longer selected."
                             : "\(gone) selected conversations left this view, so they're no longer selected.")
@@ -207,7 +243,7 @@ struct UniboxRootView: View {
                 Text(report.message)
             }
             .confirmationDialog(
-                fileRequest.map { "\($0.folder.verb) \($0.keys.count == 1 ? "this conversation" : "\($0.keys.count) conversations")?" } ?? "",
+                fileRequest.map { $0.folder.question($0.keys.count) } ?? "",
                 isPresented: Binding(get: { fileRequest != nil }, set: { if !$0 { fileRequest = nil } }),
                 titleVisibility: .visible,
                 presenting: fileRequest
@@ -216,7 +252,8 @@ struct UniboxRootView: View {
                     Task { await file(request.keys, to: request.folder) }
                 }
             } message: { request in
-                Text(UniboxFilingCopy.explain(request.folder, count: request.keys.count))
+                Text((request.whole ? "This includes conversations that are not loaded in the list. " : "")
+                    + UniboxFilingCopy.explain(request.folder, count: request.keys.count))
             }
             .confirmationDialog(
                 "Snooze until…",
@@ -378,6 +415,7 @@ struct UniboxRootView: View {
         return VStack(spacing: 0) {
             topBar
                 .animation(.snappy, value: inSelectionMode)
+            selectAllBar
             if searchFocused {
                 operatorHints
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -392,6 +430,10 @@ struct UniboxRootView: View {
         }
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
+                if let progress = store.bulkProgress {
+                    progressPill(progress)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 if let toast {
                     Text(toast)
                         .font(.system(size: 13.5, weight: .medium))
@@ -448,7 +490,7 @@ struct UniboxRootView: View {
                 ? Text("\(Text(WFormat.compact(store.unreadCount)).foregroundStyle(WTheme.accent).fontWeight(.semibold)) unread")
                 : Text("All caught up"),
             query: $store.query,
-            searchPrompt: "Search \(scopeTitle.lowercased())",
+            searchPrompt: "Search \(store.scope.pickedCampaigns.isEmpty ? scopeTitle.lowercased() : scopeTitle)",
             searchFocused: $searchFocused,
             menuLabel: "Open inbox menu",
             onMenu: openSidebar
@@ -463,12 +505,61 @@ struct UniboxRootView: View {
         }
     }
 
-    private var scopeTitle: String { store.scope.title }
+    private var scopeTitle: String { store.scope.title(campaigns) }
+
+    @ViewBuilder
+    private var selectAllBar: some View {
+        if inSelectionMode, wholeView != nil || (store.hasMore && (tickedAll || allLoadedSelected)) {
+            UniboxSelectAllBar(
+                store: store,
+                count: selectedIDs.count,
+                taken: wholeView,
+                place: store.isNarrowed ? "matching your filters" : "in \(scopeTitle)",
+                onSelectAll: { view in
+                    guard !view.ids.isEmpty else { return }
+                    withAnimation(.snappy) {
+                        selectedIDs = Set(view.ids)
+                        wholeView = view
+                    }
+                },
+                onClear: { withAnimation(.snappy) { clearSelection() } }
+            )
+            .transition(.opacity)
+        }
+    }
+
+    private var allLoadedSelected: Bool {
+        !store.messages.isEmpty && store.messages.allSatisfy { selectedIDs.contains($0.threadKey) }
+    }
+
+    private func clearSelection() {
+        selectedIDs.removeAll()
+        wholeView = nil
+        tickedAll = false
+    }
+
+    /// How far a change to more than one request's worth of conversations has got.
+    private func progressPill(_ progress: UniboxBulkProgress) -> some View {
+        HStack(spacing: 9) {
+            ProgressView()
+                .controlSize(.small)
+                .tint(WTheme.inkInverse)
+            Text(progress.text)
+                .font(.system(size: 13.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(WTheme.inkInverse)
+                .contentTransition(.numericText())
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 38)
+        .background(WTheme.ink, in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
 
     private var selectionBar: some View {
         HStack(spacing: 4) {
             Button {
-                withAnimation(.snappy) { selectedIDs.removeAll() }
+                withAnimation(.snappy) { clearSelection() }
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 16, weight: .medium))
@@ -480,7 +571,7 @@ struct UniboxRootView: View {
             .accessibilityLabel("Exit selection")
 
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(selectedIDs.count)")
+                Text(selectedIDs.count.formatted())
                     .displayFont(22)
                     .monospacedDigit()
                     .contentTransition(.numericText())
@@ -515,10 +606,13 @@ struct UniboxRootView: View {
                 } label: {
                     Label("Mark as unread", systemImage: "envelope.badge")
                 }
-                Button {
-                    openBulkLabels()
-                } label: {
-                    Label("Labels…", systemImage: "tag")
+                // Labels change one conversation at a time, so a whole view doesn't offer them.
+                if wholeView == nil {
+                    Button {
+                        openBulkLabels()
+                    } label: {
+                        Label("Labels…", systemImage: "tag")
+                    }
                 }
                 if store.scope == .snoozed {
                     Button {
@@ -546,7 +640,7 @@ struct UniboxRootView: View {
                 }
                 Section {
                     Button {
-                        withAnimation(.snappy) { selectedIDs = Set(store.messages.map(\.threadKey)) }
+                        withAnimation(.snappy) { selectLoaded() }
                     } label: {
                         Label(store.hasMore ? "Select all loaded (\(store.messages.count))" : "Select all", systemImage: "checklist")
                     }
@@ -581,7 +675,7 @@ struct UniboxRootView: View {
     /// Under the search field: how many results matched, and the order the list reads in.
     @ViewBuilder
     private var scopeCaption: some View {
-        if store.hasLoaded, store.isSearching || store.oldestFirst || !store.messages.isEmpty {
+        if store.hasLoaded, store.isSearching || store.oldestFirst || store.campaignFilter != nil || !store.messages.isEmpty {
             HStack(spacing: 8) {
                 if store.isSearching {
                     Text("\(store.messages.count)\(store.hasMore ? "+" : "") \(store.messages.count == 1 ? "result" : "results")")
@@ -589,7 +683,9 @@ struct UniboxRootView: View {
                         .monospacedDigit()
                         .foregroundStyle(WTheme.inkSecondary)
                         .contentTransition(.numericText())
+                        .layoutPriority(1)
                 }
+                campaignFilter
                 Spacer(minLength: 0)
                 Menu {
                     Picker("Order", selection: Bindable(store).oldestFirst) {
@@ -606,11 +702,25 @@ struct UniboxRootView: View {
                     .frame(minHeight: 32)
                     .contentShape(Rectangle())
                 }
+                .layoutPriority(1)
                 .accessibilityLabel("Sort order")
             }
             .padding(.horizontal, 20)
             .padding(.top, 2)
             .padding(.bottom, 2)
+        }
+    }
+
+    @ViewBuilder
+    private var campaignFilter: some View {
+        if !store.scope.decidesCampaign, store.campaignFilter != nil || !campaigns.launched.isEmpty {
+            UniboxCampaignFilter(
+                campaigns: campaigns.launched,
+                name: campaigns.name(of: store.campaignFilter),
+                selection: Bindable(store).campaignFilter
+            )
+            // The full touch target without a taller strip.
+            .padding(.vertical, -6)
         }
     }
 
@@ -669,6 +779,12 @@ struct UniboxRootView: View {
             ErrorStateView(title: "Couldn't load inbox", message: error) {
                 await store.load(env.api, badges: env.badges)
             }
+        } else if store.messages.isEmpty, store.hasMore || store.bulkProgress != nil {
+            ScrollView { SkeletonRows(rows: 10) }
+                .task(id: store.busyThreads.isEmpty) {
+                    // Every loaded row was filed; read what is next once the change has gone through.
+                    if store.busyThreads.isEmpty { await store.load(env.api, badges: env.badges) }
+                }
         } else if store.messages.isEmpty {
             emptyState
         } else {
@@ -735,20 +851,36 @@ struct UniboxRootView: View {
     @ViewBuilder
     private var emptyState: some View {
         let searching = !store.query.trimmingCharacters(in: .whitespaces).isEmpty
-        if let notice = store.filterNotice {
+        if let notice = store.filterNotice, store.noticeIsCampaign {
+            let filtered = store.campaignFilter != nil
+            EmptyStateView(title: "Nothing to show", message: notice, symbol: "megaphone",
+                           ctaTitle: filtered ? "Show all campaigns" : "Open the inbox") {
+                if filtered { store.campaignFilter = nil } else { store.scope = .inbox }
+            }
+        } else if let notice = store.filterNotice {
             EmptyStateView(title: "Nothing to show", message: notice, symbol: "line.3.horizontal.decrease.circle",
                            ctaTitle: searching ? "Clear search" : "Open the inbox") {
                 if searching { store.query = "" } else { store.scope = .inbox }
             }
         } else if searching {
             EmptyStateView(title: "No matches",
-                           message: "Nothing in \(store.scope.title) matches. Search reads subjects, previews, bodies and people.",
+                           message: "Nothing in \(scopeTitle) matches. Search reads subjects, previews, bodies and people.",
                            symbol: "magnifyingglass",
                            ctaTitle: store.scope == .all ? "Clear search" : "Search all mail") {
                 if store.scope == .all { store.query = "" } else { store.scope = .all }
             }
+        } else if store.campaignFilter != nil {
+            EmptyStateView(title: "No matches", message: "No conversation in \(scopeTitle) answers this campaign.",
+                           symbol: "megaphone", ctaTitle: "Show all campaigns") {
+                store.campaignFilter = nil
+            }
         } else {
             switch store.scope {
+            case .campaignSet:
+                EmptyStateView(title: "No replies yet", message: "Replies to \(store.scope.pickedCampaigns.count == 1 ? "this campaign" : "these campaigns") land here in real time.",
+                               symbol: "megaphone")
+            case .outsideCampaigns:
+                EmptyStateView(title: "All caught up", message: "Inbox mail that is not part of any campaign's conversations shows up here.")
             case .unread:
                 EmptyStateView(title: "All caught up", message: "No unread conversations.")
             case .awaiting:
@@ -914,8 +1046,12 @@ struct UniboxRootView: View {
                         .font(.system(size: 15.5, weight: message.isUnread ? .semibold : .medium))
                         .foregroundStyle(WTheme.ink)
                         .lineLimit(1)
+                    if let campaign = campaigns.name(of: message.campaignID) {
+                        UniboxCampaignChip(name: campaign)
+                    }
                     Spacer(minLength: 4)
                     Text(UniboxFormat.listTime(message.internalDate))
+                        .layoutPriority(1)
                         .font(.system(size: 13, weight: message.isUnread ? .semibold : .regular))
                         .monospacedDigit()
                         .foregroundStyle(message.isUnread ? WTheme.ink : WTheme.inkTertiary)
@@ -1064,6 +1200,7 @@ struct UniboxRootView: View {
         UniboxSidebar(
             store: store,
             rail: rail,
+            campaigns: campaigns,
             labels: drawerLabels,
             selection: store.scope,
             topInset: topInset,
@@ -1078,6 +1215,8 @@ struct UniboxRootView: View {
                 try? await Task.sleep(for: .milliseconds(280))
                 closeSidebar()
             }
+        } onCombine: { scope in
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { store.scope = scope }
         } onScheduled: {
             closeSidebar()
             open(.scheduled)
@@ -1105,13 +1244,27 @@ struct UniboxRootView: View {
     // MARK: Selection + actions
 
     private func toggleSelection(_ message: UniboxMessage) {
-        withAnimation(.snappy) {
-            if selectedIDs.contains(message.threadKey) {
-                selectedIDs.remove(message.threadKey)
-            } else {
-                selectedIDs.insert(message.threadKey)
-            }
+        let adding = !selectedIDs.contains(message.threadKey)
+        guard !adding || selectedIDs.count < UniboxWholeView.max else {
+            showToast("One selection holds up to \(UniboxWholeView.max.formatted()) conversations")
+            return
         }
+        withAnimation(.snappy) {
+            if adding { selectedIDs.insert(message.threadKey) } else { selectedIDs.remove(message.threadKey) }
+            if selectedIDs.isEmpty { clearSelection() }
+        }
+    }
+
+    private func selectLoaded() {
+        let loaded = store.messages.map(\.threadKey).filter { !selectedIDs.contains($0) }
+        selectedIDs.formUnion(loaded.prefix(max(0, UniboxWholeView.max - selectedIDs.count)))
+        tickedAll = true
+    }
+
+    /// Takes handled conversations out of the selection, and ends a whole-view one that is used up.
+    private func deselect(_ keys: [String]) {
+        selectedIDs.subtract(keys)
+        if selectedIDs.isEmpty { clearSelection() }
     }
 
     /// A toast when everything went through, otherwise an alert offering to retry only what failed.
@@ -1134,7 +1287,7 @@ struct UniboxRootView: View {
     private func bulkMarkSeen(_ seen: Bool) async {
         let keys = selectedKeys
         guard !keys.isEmpty else { return }
-        withAnimation(.snappy) { selectedIDs.removeAll() }
+        withAnimation(.snappy) { clearSelection() }
         await setSeen(keys, seen: seen)
     }
 
@@ -1142,7 +1295,7 @@ struct UniboxRootView: View {
     private func requestFile(_ keys: [String], to folder: UniboxFilingFolder) {
         guard canAct, !keys.isEmpty else { return }
         if folder == .trash || keys.count > 1 {
-            fileRequest = FileRequest(keys: keys, folder: folder)
+            fileRequest = FileRequest(keys: keys, folder: folder, whole: wholeView != nil && keys.count > 1)
         } else {
             Task { await file(keys, to: folder) }
         }
@@ -1151,7 +1304,7 @@ struct UniboxRootView: View {
     private func file(_ keys: [String], to folder: UniboxFilingFolder) async {
         let from = sourceFolder
         let next = nextRoute(afterRemoving: keys, filedTo: folder)
-        withAnimation(.snappy) { selectedIDs.subtract(keys) }
+        withAnimation(.snappy) { deselect(keys) }
         let result = await store.file(env.api, threadKeys: keys, folder: folder, badges: env.badges)
         guard !result.done.isEmpty else {
             report(result, action: folder.done) { await file($0, to: folder) }
@@ -1169,7 +1322,7 @@ struct UniboxRootView: View {
     private func threadFiled(_ key: String, _ folder: UniboxFilingFolder) {
         let next = nextRoute(afterRemoving: [key], filedTo: folder)
         if !folder.stillShown(in: store.scope) { store.removeLocal(threadKey: key) }
-        selectedIDs.remove(key)
+        deselect([key])
         leaveFiled([key], next: next, filedTo: folder)
         offerUndo([key], from: sourceFolder, to: folder)
         Task { await store.refreshOverview(env.api, badges: env.badges) }
@@ -1180,7 +1333,8 @@ struct UniboxRootView: View {
         guard layout.showsDetail, !folder.stillShown(in: store.scope),
               case let .thread(open, _) = openRoute, keys.contains(open.key),
               let index = store.messages.firstIndex(where: { $0.threadKey == open.key }) else { return nil }
-        let rest = store.messages.enumerated().filter { !keys.contains($0.element.threadKey) }
+        let leaving = Set(keys)
+        let rest = store.messages.enumerated().filter { !leaving.contains($0.element.threadKey) }
         let after = rest.first { $0.offset > index } ?? rest.last { $0.offset < index }
         return after.map { .thread(threadValue($0.element), reply: false) }
     }
@@ -1193,7 +1347,7 @@ struct UniboxRootView: View {
     /// Undo is offered only when the list names the folder the conversations came from.
     private func offerUndo(_ keys: [String], from: UniboxFilingFolder?, to folder: UniboxFilingFolder) {
         guard let from, from != folder, let actionScope else {
-            showToast(keys.count == 1 ? folder.done : "\(folder.done): \(keys.count) conversations")
+            showToast(keys.count == 1 ? folder.done : "\(folder.done): \(keys.count.formatted()) conversations")
             return
         }
         toastPulse += 1
@@ -1207,7 +1361,7 @@ struct UniboxRootView: View {
 
     private func filingUndoBar(_ undo: FilingUndo) -> some View {
         HStack(spacing: 12) {
-            Text(undo.keys.count == 1 ? undo.to.done : "\(undo.to.done): \(undo.keys.count)")
+            Text(undo.keys.count == 1 ? undo.to.done : "\(undo.to.done): \(undo.keys.count.formatted())")
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(WTheme.inkInverse)
             Button("Undo") {
@@ -1250,7 +1404,7 @@ struct UniboxRootView: View {
     private func bulkLabelsFinished(_ run: UniboxBulkLabelRun) {
         guard run.target.scope == actionScope else { return }
         let settled = run.settled.filter { !run.unresolved.contains($0) }
-        withAnimation(.snappy) { selectedIDs.subtract(settled) }
+        withAnimation(.snappy) { deselect(settled) }
         Task { await store.refreshOverview(env.api, badges: env.badges) }
         if run.unresolved.isEmpty, !settled.isEmpty {
             showToast("Labels updated on \(settled.count) conversation\(settled.count == 1 ? "" : "s")")
@@ -1303,24 +1457,24 @@ struct UniboxRootView: View {
     private func snooze(_ keys: [String], until: Date) async {
         guard !keys.isEmpty else { return }
         let next = nextRoute(afterRemoving: keys, filedTo: .archive)
-        withAnimation(.snappy) { selectedIDs.subtract(keys) }
+        withAnimation(.snappy) { deselect(keys) }
         let result = await store.snooze(env.api, threadKeys: keys, until: until, badges: env.badges)
         if !result.done.isEmpty, case let .thread(open, _) = openRoute, result.done.contains(open.key) { openRoute = next }
         if result.failed {
             report(result, action: "Snoozed") { await snooze($0, until: until) }
         } else if !result.done.isEmpty {
-            showToast(result.done.count == 1 ? "Snoozed" : "Snoozed \(result.done.count) conversations")
+            showToast(result.done.count == 1 ? "Snoozed" : "Snoozed \(result.done.count.formatted()) conversations")
         }
     }
 
     private func unsnooze(_ keys: [String]) async {
         guard !keys.isEmpty else { return }
-        withAnimation(.snappy) { selectedIDs.subtract(keys) }
+        withAnimation(.snappy) { deselect(keys) }
         let result = await store.unsnooze(env.api, threadKeys: keys, badges: env.badges)
         if result.failed {
             report(result, action: "Unsnoozed") { await unsnooze($0) }
         } else if !result.done.isEmpty {
-            showToast(result.done.count == 1 ? "Back in the inbox" : "Unsnoozed \(result.done.count) conversations")
+            showToast(result.done.count == 1 ? "Back in the inbox" : "Unsnoozed \(result.done.count.formatted()) conversations")
         }
     }
 

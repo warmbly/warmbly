@@ -104,7 +104,7 @@ struct CampaignReportAttempt {
 
     private static func answersForKey(_ error: Error) -> Bool {
         guard case let APIError.server(status, _) = error else { return false }
-        return status != 401 && status != 403 && status != 429
+        return status != 401 && status != 403 && status != 428 && status != 429
     }
 
     /// What the sheet says while this attempt is unresolved.

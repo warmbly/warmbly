@@ -31,6 +31,16 @@ type TwoFAChallenger interface {
 	CreatePendingChallenge(ctx context.Context, userID uuid.UUID, authProvider string, link *models.UserIdentity) (string, int, *errx.Error)
 }
 
+// AppleGrants keeps the Apple refresh token behind a sign-in. Satisfied by *applegrant.Service.
+type AppleGrants interface {
+	CaptureNative(ctx context.Context, userID uuid.UUID, subject, code string)
+	SaveWeb(ctx context.Context, userID uuid.UUID, refreshToken string)
+	// Hold and HoldNative seal a token until the account is confirmed; SaveHeld keeps it.
+	Hold(refreshToken string) string
+	HoldNative(ctx context.Context, subject, code string) string
+	SaveHeld(ctx context.Context, userID uuid.UUID, sealed string, native bool)
+}
+
 // AcquisitionRecorder stores where a signup came from on the new workspace.
 // Satisfied by repository.OrganizationRepository; injected post-construction
 // (WireAcquisition) and nil-safe, so a deployment that never wires it simply
@@ -106,7 +116,7 @@ type AuthService interface {
 	// Native-app social sign-in: the client authenticates with the provider on
 	// device and exchanges the resulting ID token for a session. First sign-in
 	// provisions the account (org + trial) like password registration.
-	AppleIDTokenAuth(ctx context.Context, rawToken, firstName, lastName, ipaddr, userAgent string) (*models.LoginResult, *errx.Error)
+	AppleIDTokenAuth(ctx context.Context, rawToken, authorizationCode, firstName, lastName, ipaddr, userAgent string) (*models.LoginResult, *errx.Error)
 	GoogleIDTokenAuth(ctx context.Context, rawToken, ipaddr, userAgent string) (*models.LoginResult, *errx.Error)
 	// WireExternalIDTokens attaches the ID-token verifiers (post-construction;
 	// a nil verifier disables that provider).
@@ -156,6 +166,9 @@ type AuthService interface {
 	// sign-in resolves accounts by (issuer, subject) instead of email.
 	WireIdentities(r repository.IdentityRepository)
 
+	// WireAppleGrants attaches the store for the Apple tokens an account deletion revokes.
+	WireAppleGrants(g AppleGrants)
+
 	// Browser sign-in: generic OIDC, Sign in with Google, Sign in with Apple.
 	// WireFederatedProvider attaches one under its identity-provider key
 	// ("oidc", "google", "apple"); a provider that is never wired stays
@@ -183,7 +196,7 @@ type AuthService interface {
 	ReauthSSOBegin(ctx context.Context, provider string, userID, sessionID uuid.UUID) (*SSORedirect, *errx.Error)
 	ReauthSSOFinish(ctx context.Context, code, binding string, userID, sessionID uuid.UUID) *errx.Error
 	ReauthNativeBegin(ctx context.Context, sessionID uuid.UUID) (string, *errx.Error)
-	ReauthNativeVerify(ctx context.Context, provider, rawToken string, userID, sessionID uuid.UUID) *errx.Error
+	ReauthNativeVerify(ctx context.Context, provider, rawToken, authorizationCode string, userID, sessionID uuid.UUID) *errx.Error
 }
 
 // OperatorNotifier is the instance-wide operator alert surface, injected
@@ -234,6 +247,8 @@ type authService struct {
 	// unwired repository falls back to the historic email-only matching, which
 	// is only safe for Apple and Google.
 	identities repository.IdentityRepository
+	// appleGrants is nil where no Apple key is configured.
+	appleGrants AppleGrants
 	// providers are the configured browser sign-in flows, keyed by identity
 	// provider ("oidc", "google", "apple"). Empty unless one is configured.
 	providers map[string]FederatedProvider
@@ -280,6 +295,8 @@ func (s *authService) WireDeployment(policy *config.AuthPolicy, mailDelivers boo
 func (s *authService) Policy() *config.AuthPolicy { return s.policy }
 
 func (s *authService) WireIdentities(r repository.IdentityRepository) { s.identities = r }
+
+func (s *authService) WireAppleGrants(g AppleGrants) { s.appleGrants = g }
 
 // WireAcquisition attaches the store for signup attribution.
 func (s *authService) WireAcquisition(r AcquisitionRecorder) { s.acquisition = r }

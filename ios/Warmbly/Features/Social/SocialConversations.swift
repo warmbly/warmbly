@@ -42,6 +42,7 @@ private struct SocialConversationRow: View {
         let unread = thread.int("unread_count")
         let participant = thread.object("participant")
         let network = thread.text("channel").workspaceLabel
+        let subtitle = SocialThread.subtitle(participant)
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: unread > 0 ? "bubble.left.fill" : "bubble.left")
                 .foregroundStyle(WTheme.accentDeep)
@@ -54,6 +55,7 @@ private struct SocialConversationRow: View {
                     Spacer(minLength: 8)
                     Text(SocialTime.short(thread.text("last_message_at"))).font(.caption).foregroundStyle(.secondary)
                 }
+                if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 Text(thread.text("last_message_preview", "No messages yet")).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 HStack(spacing: 6) {
                     Text(network)
@@ -111,7 +113,12 @@ struct SocialThread: View {
     private var scriptLimit: Int { SocialChannelRules.voiceScriptMax[channel] ?? 840 }
 
     static func name(_ participant: WorkspaceDocument, network: String) -> String {
-        participant.firstText(["full_name", "handle"], fallback: network.isEmpty ? "Social contact" : "\(network) contact")
+        participant.firstText(["full_name", "public_id", "handle"], fallback: network.isEmpty ? "Social contact" : "\(network) contact")
+    }
+
+    /// The headline, or the handle when the name isn't already showing it.
+    static func subtitle(_ participant: WorkspaceDocument) -> String {
+        participant.firstText(participant.text("full_name").isEmpty ? ["headline"] : ["headline", "public_id", "handle"])
     }
 
     private var name: String { Self.name(conversation.object("participant"), network: channel.workspaceLabel) }
@@ -179,7 +186,7 @@ struct SocialThread: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(name).font(.headline)
-                let line = participant.firstText(["headline", "handle"])
+                let line = Self.subtitle(participant)
                 if !line.isEmpty { Text(line).font(.subheadline).foregroundStyle(.secondary) }
             }
             .accessibilityElement(children: .combine)

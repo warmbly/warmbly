@@ -105,7 +105,7 @@ struct ContactsRootView: View {
 
     private var withCreationSheets: some View {
         shell
-            .fullScreenCover(isPresented: $showCreate) {
+            .sheet(isPresented: $showCreate) {
                 ContactAddFlow(store: store, categoryStore: categoryStore) { created in
                     if let first = created.first { open(first) }
                 }

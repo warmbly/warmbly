@@ -10,22 +10,6 @@ import UniformTypeIdentifiers
 struct ContactAddFlow: View {
     private enum Page: Int, CaseIterable {
         case method, details, organize
-
-        var icon: String {
-            switch self {
-            case .method: "person.badge.plus"
-            case .details: "square.and.pencil"
-            case .organize: "tag.fill"
-            }
-        }
-
-        var skyLabel: String {
-            switch self {
-            case .method: "Add contacts"
-            case .details: "Their details"
-            case .organize: "Organize them"
-            }
-        }
     }
 
     private enum Mode { case single, paste, importFile }
@@ -90,8 +74,6 @@ struct ContactAddFlow: View {
     @State private var blocked: ContactCreateRequest?
     /// The exact tap a fresh sign-in reruns, under the key it first went out with.
     @State private var reauthRequest: ContactCreateRequest?
-    @State private var ambienceReady = false
-    @State private var badgeAppeared = false
 
     @FocusState private var focused: Field?
 
@@ -162,24 +144,24 @@ struct ContactAddFlow: View {
         }
     }
 
+    /// Anything typed or picked that a swipe would lose.
+    private var hasInput: Bool {
+        csv != nil || ![email, firstName, lastName, company, phone, socialHandle, pasted].allSatisfy { $0.isEmpty }
+            || customFields.contains { !$0.key.isEmpty || !$0.value.isEmpty }
+    }
+
     private var campaignsReadable: Bool { ContactBulkAccess(session: env.session).campaigns }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            SkyBackdrop()
-            VStack(spacing: 0) {
-                topBar
-                skyArea
-                sheet
-            }
+        FlowScreen(picture: .none) {
+            topBar
+        } form: {
+            form
         }
         .sensoryFeedback(.impact(weight: .light), trigger: page)
         .sensoryFeedback(.error, trigger: errorPulse)
-        .interactiveDismissDisabled(busy)
-        .task {
-            try? await Task.sleep(for: .milliseconds(480))
-            withAnimation(.easeIn(duration: 0.7)) { ambienceReady = true }
-        }
+        .flowSheet()
+        .interactiveDismissDisabled(busy || hasInput)
         .task(id: env.session.currentOrgID) { await categoryStore.load(env.api) }
         .task(id: env.session.currentOrgID) {
             // Other campaigns are offered only from the contacts list, to a member who can see them.
@@ -237,117 +219,28 @@ struct ContactAddFlow: View {
         )
     }
 
-    // MARK: Sky chrome
+    // MARK: Chrome
 
     private var topBar: some View {
-        HStack(spacing: 12) {
-            if stepIndex > 0 {
-                Button { goBack() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(.white.opacity(0.16), in: Circle())
-                }
-                .buttonStyle(PressableButtonStyle())
+        FlowTopBar(
+            title: context == nil ? "New contacts" : "New contact",
+            onBack: stepIndex > 0 ? { if !busy { goBack() } } : nil,
+            progress: pages.count > 1 ? (stepIndex, pages.count) : nil
+        ) {
+            FlowBarButton(symbol: "xmark", label: "Close") { dismiss() }
                 .disabled(busy)
-                .transition(.opacity.combined(with: .scale(scale: 0.7)))
-            }
-            HStack(spacing: 8) {
-                WarmblyLogo().fill(.white).frame(width: 27, height: 28)
-                Text(context == nil ? "New contacts" : "New contact")
-                    .font(.system(size: 20, weight: .heavy))
-                    .tracking(-0.4)
-                    .foregroundStyle(.white)
-                    .fixedSize()
-            }
-            .shadow(color: Color(hex: 0x0C4A6E).opacity(0.25), radius: 8, y: 3)
-            Spacer()
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(width: 34, height: 34)
-                    .background(.white.opacity(0.16), in: Circle())
-            }
-            .buttonStyle(PressableButtonStyle())
-            .disabled(busy)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .animation(.spring(response: 0.45, dampingFraction: 0.86), value: page)
-    }
-
-    private var skyArea: some View {
-        ZStack {
-            Color.clear.contentShape(Rectangle()).onTapGesture { focused = nil }
-            if ambienceReady { HeroFlightScene().transition(.opacity) }
-            pageBadge
-                .scaleEffect(badgeAppeared ? 1 : 0.9)
-                .opacity(badgeAppeared ? 1 : 0)
-        }
-        .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
-        .animation(.spring(response: 0.5, dampingFraction: 0.85), value: page)
-        .onAppear {
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.75).delay(0.05)) { badgeAppeared = true }
         }
     }
 
-    private var pageBadge: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                Circle().fill(.white.opacity(0.16))
-                Circle().strokeBorder(.white.opacity(0.3), lineWidth: 1)
-                Image(systemName: page.icon)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .frame(width: 54, height: 54)
-            VStack(spacing: 4) {
-                Text(page.skyLabel)
-                    .font(.system(size: 15.5, weight: .bold))
-                    .foregroundStyle(.white)
-                    .contentTransition(.opacity)
-                Text("Step \(stepIndex + 1) of \(pages.count)")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .contentTransition(.numericText())
-            }
-            segments
-        }
-        .padding(.vertical, 16)
-        .shadow(color: Color(hex: 0x0C4A6E).opacity(0.25), radius: 6, y: 2)
-    }
+    // MARK: Form
 
-    private var segments: some View {
-        HStack(spacing: 6) {
-            ForEach(Array(pages.enumerated()), id: \.offset) { index, segment in
-                Capsule()
-                    .fill(.white.opacity(index <= stepIndex ? 0.95 : 0.3))
-                    .frame(width: segment == page ? 26 : 14, height: 4)
-            }
-        }
-    }
-
-    // MARK: Sheet
-
-    private var sheet: some View {
+    private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Always a ScrollView: ViewThatFits swaps identities when the
-            // keyboard shrinks the space, which destroys the focused field.
-            ScrollView { pageContent }
+            FlowScroll { pageContent }
                 .disabled(busy)
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollDismissesKeyboard(.interactively)
             footer
         }
         .frame(maxWidth: .infinity)
-        .background(
-            UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous)
-                .fill(Color(.systemBackground))
-                .ignoresSafeArea(edges: .bottom)
-        )
     }
 
     @ViewBuilder
@@ -359,20 +252,14 @@ struct ContactAddFlow: View {
             case .organize: organizePage
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 22)
+        .padding(.horizontal, 24)
+        .padding(.top, 24)
+        .padding(.bottom, 14)
         .transition(pageTransition)
         .id(page)
     }
 
-    private func pageTitle(_ title: String, _ subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.system(size: 22, weight: .bold))
-            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 4)
-    }
+    private func pageTitle(_ title: String, _ subtitle: String) -> some View { FlowTitle(title, subtitle).padding(.bottom, -8) }
 
     // MARK: Method page
 
@@ -491,7 +378,7 @@ struct ContactAddFlow: View {
                         .padding(.vertical, 6)
                         .frame(minHeight: 150)
                 }
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .flowFieldBox(focused: focused == .paste)
                 previewSummary(pastePreview, problem: pasteProblem, empty: "No emails detected yet")
             }
         } else {
@@ -548,13 +435,13 @@ struct ContactAddFlow: View {
                         .padding(.horizontal, 12)
                         .frame(height: 44)
                         .frame(maxWidth: 140)
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .flowFieldBox(focused: focused == .customName(row.id))
                         .accessibilityLabel("Custom field name")
                     TextField("Value", text: $row.value)
                         .focused($focused, equals: .customValue(row.id))
                         .padding(.horizontal, 12)
                         .frame(height: 44)
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .flowFieldBox(focused: focused == .customValue(row.id))
                         .accessibilityLabel("Value for \(row.key.isEmpty ? "this field" : row.key)")
                     Button {
                         let id = row.id
@@ -611,8 +498,8 @@ struct ContactAddFlow: View {
                     }
                     .foregroundStyle(WTheme.accent)
                     .padding(.horizontal, 12)
-                    .frame(height: 48)
-                    .background(Tone.sky.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .frame(height: 52)
+                    .background(Tone.sky.background, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .accessibilityLabel("Social channel, \(socialSpec.label)")
                 TextField(socialSpec.placeholder, text: $socialHandle)
@@ -622,8 +509,8 @@ struct ContactAddFlow: View {
                     .autocorrectionDisabled()
                     .font(.body)
                     .padding(.horizontal, 14)
-                    .frame(height: 48)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .frame(height: 52)
+                    .flowFieldBox(focused: focused == .social)
                     .accessibilityLabel("\(socialSpec.label) handle, optional")
             }
             if let socialProblem {
@@ -769,10 +656,7 @@ struct ContactAddFlow: View {
             .keyboardType(keyboard)
             .textInputAutocapitalization(lower ? .never : .words)
             .autocorrectionDisabled(lower)
-            .font(.body)
-            .padding(.horizontal, 14)
-            .frame(height: 48)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .flowField(focused: focused == field)
     }
 
     // MARK: Organize page
@@ -845,22 +729,12 @@ struct ContactAddFlow: View {
                     advance()
                 }
             } label: {
-                HStack(spacing: 8) {
-                    if busy { ProgressView().tint(.white) }
-                    Text(footerTitle)
-                        .font(.system(size: 16, weight: .semibold))
-                        .contentTransition(.numericText())
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
-                .background(footerEnabled ? AnyShapeStyle(WTheme.accent) : AnyShapeStyle(Color(.tertiarySystemFill)), in: Capsule())
-                .foregroundStyle(footerEnabled ? Color.white : Color.secondary)
+                FlowPrimaryLabel(title: footerTitle, busy: busy, enabled: footerEnabled)
             }
             .buttonStyle(TapScaleStyle())
             .disabled(!footerEnabled || busy)
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 24)
+            .modifier(FlowFooterPadding())
         }
     }
 

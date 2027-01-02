@@ -469,9 +469,12 @@ struct AutomationTestRun: View {
     private func send(_ ask: Ask) {
         let api = env.api
         let session = env.session
+        let consent = env.aiConsent
         let charge = charge
         action.run({
             try verify(ask.subject, session: session)
+            // A test that reaches an AI step sends the sample to the AI services.
+            if !ask.subject.chargedSteps(skipping: Set(ask.inputs.skipped)).isEmpty { try await consent.require() }
             do {
                 _ = try await charge.send(api, ask.subject, ask.inputs, tap: ask.tap) {
                     // An older server ignores expected_updated_at, so the saved version is read once more right before.
@@ -505,12 +508,14 @@ struct AutomationTestRun: View {
 
     private func saveFirst(_ draft: AutomationDraft) {
         let api = env.api
+        let consent = env.aiConsent
         let session = env.session
         action.run({
             guard session.canAct(.manageSettings) else { throw WorkspaceIssue("Your role can no longer edit automations.") }
             guard !(draft.current.enabled && (draft.isNew || !draft.baseline.enabled)) else {
                 throw WorkspaceIssue("Saving would turn this automation on. Save it from the builder, which asks first.")
             }
+            try await draft.requireAI(consent)
             try await draft.save(api)
             await load()
         }, in: env.session.currentOrgID)

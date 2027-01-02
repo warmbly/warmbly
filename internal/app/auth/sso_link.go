@@ -31,7 +31,8 @@ func getSSOLinkTriesKey(sessionID uuid.UUID) string {
 
 // createLinkChallenge parks the verified identity behind a single-use pending
 // token; the client gets the address and provider to display, nothing else.
-func (s *authService) createLinkChallenge(ctx context.Context, userID uuid.UUID, identity models.UserIdentity) (*models.LoginResult, *errx.Error) {
+func (s *authService) createLinkChallenge(ctx context.Context, res federatedResolution) (*models.LoginResult, *errx.Error) {
+	userID, identity := res.UserID, res.Identity
 	sid := uuid.New()
 	nonce, err := crypt.Nonce()
 	if err != nil {
@@ -51,6 +52,9 @@ func (s *authService) createLinkChallenge(ctx context.Context, userID uuid.UUID,
 		Issuer:   identity.Issuer,
 		Subject:  identity.Subject,
 		Email:    identity.Email,
+
+		AppleTokenSealed: res.AppleTokenSealed,
+		AppleNative:      res.AppleNative,
 	}
 	if xerr := s.saveSSOLinkPending(ctx, sid, pending, ssoLinkTTL); xerr != nil {
 		return nil, xerr
@@ -145,7 +149,14 @@ func (s *authService) SSOLinkConfirm(ctx context.Context, data *SSOLinkData, ipa
 	}
 
 	// The same gates as every other login; the link happens behind them.
-	return s.completeLogin(ctx, pend.UserID, ipaddr, userAgent, sessionProvider(pend.Provider), nil, link)
+	result, xerr := s.completeLogin(ctx, pend.UserID, ipaddr, userAgent, sessionProvider(pend.Provider), nil, link)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if s.appleGrants != nil {
+		s.appleGrants.SaveHeld(ctx, pend.UserID, pend.AppleTokenSealed, pend.AppleNative)
+	}
+	return result, nil
 }
 
 // identityUnclaimed reports whether the identity still has to be linked to

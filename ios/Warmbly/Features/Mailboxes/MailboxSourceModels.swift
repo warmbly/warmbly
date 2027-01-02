@@ -58,9 +58,12 @@ struct MailboxGrant: Decodable, Identifiable, Sendable, Hashable {
     var verifiedAt: Date?
     /// Made by the store for a bought domain; its admin address is one of its mailboxes.
     var purchased: Bool?
+    /// Proved by the tenant's administrator, so domains added to it later are covered too; nil on an older server.
+    var coversTenant: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, provider, tenant, domains, status, mailboxes, purchased
+        case coversTenant = "covers_tenant"
         case adminEmail = "admin_email"
         case lastError = "last_error"
         case verifiedAt = "verified_at"
@@ -173,10 +176,13 @@ struct ReauthNativeBegin: Decodable, Sendable {
 struct ReauthNativeBody: Encodable {
     var provider: String
     var idToken: String
+    /// Apple's, so an account deletion can revoke the sign-in there.
+    var authorizationCode: String?
 
     enum CodingKeys: String, CodingKey {
         case provider
         case idToken = "id_token"
+        case authorizationCode = "authorization_code"
     }
 }
 

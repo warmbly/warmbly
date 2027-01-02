@@ -110,7 +110,7 @@ struct CampaignAddLeadsSheet: View {
         }
         .interactiveDismissDisabled(selectedCount > 0 || action.busy)
         .workspaceAction(action)
-        .fullScreenCover(isPresented: $creating) {
+        .sheet(isPresented: $creating) {
             ContactAddFlow(store: createStore, categoryStore: labels,
                            context: .campaign(id: campaignID, name: campaignName)) { _ in
                 // The leads list and this picker refresh; the member stays here.

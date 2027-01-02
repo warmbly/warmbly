@@ -29,7 +29,7 @@ struct OTPCodeField: View {
                 .accessibilityValue(progress)
                 .accessibilityHint("Enter the \(boxCount)-digit code. It can fill in from Mail or Messages.")
 
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 ForEach(0 ..< boxCount, id: \.self) { index in
                     box(at: index)
                 }
@@ -57,12 +57,12 @@ struct OTPCodeField: View {
             .font(.system(size: 27, weight: .semibold, design: .monospaced))
             .minimumScaleFactor(0.6)
             // Narrows on a small or landscape screen; full size wherever it fits.
-            .frame(minWidth: 34, maxWidth: 50)
-            .frame(height: 62)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+            .frame(minWidth: 34, maxWidth: .infinity)
+            .frame(height: 60)
+            .background(WTheme.raised, in: RoundedRectangle(cornerRadius: 14))
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(isActive ? WTheme.accent : Color(.separator).opacity(0.4), lineWidth: isActive ? 2 : 1)
+                    .strokeBorder(isActive ? WTheme.accent : WTheme.hairlineStrong, lineWidth: isActive ? 2 : 1)
             )
             .scaleEffect(char.isEmpty ? 1 : 1.02)
             .animation(.easeOut(duration: 0.15), value: isActive)

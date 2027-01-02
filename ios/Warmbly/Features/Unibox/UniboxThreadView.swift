@@ -1048,7 +1048,8 @@ struct UniboxThreadView: View {
             let snapshot = UniboxReplySnapshot(to: [target.toAddr], cc: [], bcc: [], subject: target.subject, body: approved.body ?? text,
                                                sourceMessageID: anchor?.sourceMessageID,
                                                senderMailboxID: target.emailAccountID ?? anchor?.accountID,
-                                               holderMailboxID: anchor?.holderMailboxID, inReplyTo: anchor?.inReplyTo)
+                                               holderMailboxID: anchor?.holderMailboxID, inReplyTo: anchor?.inReplyTo,
+                                               quote: UniboxQuoteChoice(parents: []))
             if response.sendMode == "instant" || response.sendMode == nil,
                let taskID = response.taskID, let scheduledAt = response.scheduledAt {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
@@ -1704,20 +1705,28 @@ private struct UniboxMessageRow: View {
     private var toolsRow: some View {
         if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 10) {
-                replyButtons
+                replyButtons(short: false)
                 HStack(spacing: 10) { quietTools }
             }
         } else {
-            HStack(spacing: 10) {
-                replyButtons
-                Spacer(minLength: 0)
-                quietTools
+            // A narrow phone gets the shorter AI label instead of a wrapped one.
+            ViewThatFits(in: .horizontal) {
+                toolsLine(short: false)
+                toolsLine(short: true)
             }
         }
     }
 
+    private func toolsLine(short: Bool) -> some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 10) { replyButtons(short: short) }
+            Spacer(minLength: 0)
+            quietTools
+        }
+    }
+
     @ViewBuilder
-    private var replyButtons: some View {
+    private func replyButtons(short: Bool) -> some View {
         if let onReply {
             Button(action: onReply) {
                 HStack(spacing: 6) {
@@ -1741,12 +1750,13 @@ private struct UniboxMessageRow: View {
                     Image(systemName: "sparkles")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(WTheme.accent)
-                    Text("Draft with AI")
+                    Text(short ? "AI draft" : "Draft with AI")
                 }
                 .frame(minHeight: 44)
             }
             .buttonStyle(OutlineButtonStyle(size: .small))
             .disabled(actionsBusy)
+            .accessibilityLabel("Draft with AI")
         }
     }
 

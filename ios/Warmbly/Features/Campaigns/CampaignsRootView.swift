@@ -39,8 +39,7 @@ struct CampaignsRootView: View {
     private var access: CampaignAccess { CampaignAccess(session: env.session) }
     /// Creating and deleting are outside a restricted member's scope; starting and pausing are not.
     private var canManage: Bool { access.create }
-    private var canSend: Bool { access.startStop }
-    private var canBulk: Bool { access.bulkStartStop || access.bulkDelete }
+    private var canBulk: Bool { access.bulkStart || access.bulkPause || access.bulkDelete }
 
     private var pulseKey: Int {
         env.realtime.pulse(for: .campaigns) &+ env.realtime.pulse(for: .analytics)
@@ -85,7 +84,7 @@ struct CampaignsRootView: View {
                 await store.start(env.api, scope: request.scope, attempt: attempt)
             }
         }
-        .fullScreenCover(isPresented: $showCreate) {
+        .sheet(isPresented: $showCreate) {
             CampaignCreateFlow(store: store) { campaign in
                 open(campaign)
             }
@@ -204,7 +203,7 @@ struct CampaignsRootView: View {
         .onDisappear { listOnScreen = false }
         .overlay(alignment: .bottom) {
             if selection.active {
-                CampaignBulkBar(selection: selection, canStartStop: access.bulkStartStop, canDelete: access.bulkDelete)
+                CampaignBulkBar(selection: selection, access: access)
                     .padding(.bottom, 10)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -435,7 +434,7 @@ struct CampaignsRootView: View {
             if canBulk, !selection.active {
                 Button { selection.begin(with: campaign.id) } label: { Label("Select", systemImage: "checkmark.circle") }
             }
-            if canSend, let action = quickAction(campaign) {
+            if let action = quickAction(campaign), access.allows(action) {
                 Button {
                     askToggle(campaign, action)
                 } label: {
@@ -452,7 +451,7 @@ struct CampaignsRootView: View {
             }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
-            if canSend, let action = quickAction(campaign), !store.busy.contains(campaign.id) {
+            if let action = quickAction(campaign), access.allows(action), !store.busy.contains(campaign.id) {
                 Button {
                     askToggle(campaign, action)
                 } label: {
@@ -532,7 +531,7 @@ struct CampaignsRootView: View {
                             Text("No sends yet")
                             Text("·")
                         }
-                        Text("\(campaign.dailyLimit ?? 50) a day")
+                        Text(["\(campaign.dailyLimit ?? 50) a day", campaign.allocation?.label].compactMap { $0 }.joined(separator: " · "))
                     }
                     .transition(Self.swap)
                 }
@@ -662,7 +661,7 @@ struct CampaignsRootView: View {
 
     /// Start opens the launch review for that one campaign; pause stays one quick confirmation.
     private func askToggle(_ campaign: Campaign, _ action: CampaignToggleAction) {
-        guard canSend, !store.busy.contains(campaign.id) else { return }
+        guard access.allows(action), !store.busy.contains(campaign.id) else { return }
         if action.isStart {
             guard launchRequest == nil, !openingLaunch else { return }
             openingLaunch = true
@@ -688,7 +687,7 @@ struct CampaignsRootView: View {
     /// Runs the pause that was confirmed, for that campaign and only where it was asked; a start never runs from here.
     private func confirmToggle(_ ask: WorkspaceAsk<CampaignRowToggle>) {
         guard !ask.value.action.isStart else { return }
-        guard ask.current(env.session), canSend else {
+        guard ask.current(env.session), access.pause else {
             store.actionError = WorkspaceAsk<Void>.outdated
             return
         }

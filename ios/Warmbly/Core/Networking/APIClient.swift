@@ -68,6 +68,10 @@ actor APIClient {
     private let session: URLSession
     /// Called with the identity that replaced the ended sign-in.
     private var authFailureHandler: (@Sendable (Int) -> Void)?
+    /// Asked before any request whose content reaches an AI service; it throws while that isn't allowed.
+    private var aiGate: (@Sendable () async throws -> Void)?
+    /// Whether AI may be used now, for requests that also work without it.
+    private var aiAllowed: (@Sendable () async throws -> Bool)?
 
     /// Bumped whenever the signed-in identity is replaced or ends; a refresh keeps it.
     private var identityEpoch = 0
@@ -141,6 +145,27 @@ actor APIClient {
 
     func onAuthFailure(_ handler: @escaping @Sendable (Int) -> Void) {
         authFailureHandler = handler
+    }
+
+    func onAIRequest(_ gate: @escaping @Sendable () async throws -> Void, allowed: @escaping @Sendable () async throws -> Bool) {
+        aiGate = gate
+        aiAllowed = allowed
+    }
+
+    /// True when the server must leave its AI services out of this request.
+    private func declinesAI(_ method: Method, _ path: String) async throws -> Bool {
+        guard method == .post, AIConsent.isOptional(path) else { return false }
+        return try await aiAllowed?() != true
+    }
+
+    private static func declineAI(_ request: inout URLRequest) {
+        request.setValue("off", forHTTPHeaderField: "X-Warmbly-AI")
+    }
+
+    private func passAIGate(_ method: Method, _ path: String) async throws {
+        guard method != .get, method != .delete, AIConsent.covers(path) else { return }
+        try await aiGate?()
+        try Task.checkCancellation()
     }
 
     /// Only a token from the server configured now counts.
@@ -446,6 +471,15 @@ actor APIClient {
         }
     }
 
+    /// Searches sent as POST for their filters. They change nothing, so they wait for an opening workspace like any read.
+    private static let postedReads: Set<String> = [
+        "contacts/search", "crm/deals/search", "crm/deals/summary", "crm/tasks/search", "crm/tasks/summary",
+    ]
+
+    private static func postedRead(_ path: String) -> Bool {
+        postedReads.contains(path.split(separator: "/").joined(separator: "/"))
+    }
+
     private func makeScope(_ path: String, _ method: Method) async throws -> Scope {
         let identity = identityEpoch
         if let bound = WorkspaceContext.identity, bound != identity { throw RequestScopeError.signedOut }
@@ -459,7 +493,8 @@ actor APIClient {
             return Scope(identity: identity, origin: origin, workspace: nil, ticket: ticket)
         }
         // Taken before any wait, so a read held across a switch never answers for the next workspace.
-        let scope = Scope(identity: identity, origin: origin, workspace: workspaceEpoch, changes: method != .get, openOptional: profile)
+        let scope = Scope(identity: identity, origin: origin, workspace: workspaceEpoch,
+                          changes: method != .get && !Self.postedRead(path), openOptional: profile)
         try await admit(scope)
         return scope
     }
@@ -674,8 +709,11 @@ actor APIClient {
         idempotencyKey: String? = nil,
         timeout: TimeInterval? = nil
     ) async throws -> T {
+        try await passAIGate(method, path)
+        let withoutAI = try await declinesAI(method, path)
         let scope = try await makeScope(path, method)
         var request = try buildRequest(method, path, query: query, body: bodyData, idempotencyKey: idempotencyKey, scope: scope)
+        if withoutAI { Self.declineAI(&request) }
         // A caller's own value wins; otherwise the dashboard's longer allowance for that route, else the session's 30 s.
         if let timeout = timeout ?? Self.routeTimeout(method, path) { request.timeoutInterval = timeout }
         let (data, http) = try await execute(request, authorized: authorized, scope: scope)
@@ -753,6 +791,7 @@ actor APIClient {
 
     /// POSTs `multipart/form-data`: text fields plus an optional file.
     func postMultipart<T: Decodable>(_ path: String, fields: [String: String], file: UploadFile? = nil, timeout: TimeInterval = 60) async throws -> T {
+        let withoutAI = try await declinesAI(.post, path)
         let scope = try await makeScope(path, .post)
         let boundary = Multipart.boundary()
         var body = Data()
@@ -769,6 +808,7 @@ actor APIClient {
         body.append(Data("--\(boundary)--\r\n".utf8))
 
         var request = try buildRequest(.post, path, query: [:], body: body, idempotencyKey: nil, scope: scope)
+        if withoutAI { Self.declineAI(&request) }
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = timeout
         let (data, http) = try await execute(request, authorized: true, scope: scope)
@@ -836,6 +876,7 @@ actor APIClient {
         boundaryID: UUID? = nil,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> T {
+        let withoutAI = try await declinesAI(.post, path)
         let scope = try await makeScope(path, .post)
         // One upload intent passes the same boundary on every attempt, so a retry under its key sends identical bytes.
         let boundary = boundaryID.map(Multipart.boundary(for:)) ?? Multipart.boundary()
@@ -844,6 +885,7 @@ actor APIClient {
         try Task.checkCancellation()
 
         var request = try buildRequest(.post, path, query: [:], body: nil, idempotencyKey: idempotencyKey, scope: scope)
+        if withoutAI { Self.declineAI(&request) }
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 300
 
@@ -996,6 +1038,7 @@ actor APIClient {
     /// run server-side. The long timeout covers slow multi-tool agent runs.
     /// A sign-out, server change or workspace switch ends the stream.
     func stream<B: Encodable>(_ path: String, body: B) async throws -> AsyncThrowingStream<Data, Error> {
+        try await passAIGate(.post, path)
         let scope = try await makeScope(path, .post)
         var request = try buildRequest(.post, path, query: [:], body: try Self.encoder.encode(body), idempotencyKey: nil, scope: scope)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")

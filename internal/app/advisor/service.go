@@ -13,6 +13,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/aitools"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/aichoice"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -329,7 +330,7 @@ func (s *service) autopilot(ctx context.Context, orgID uuid.UUID, settings *mode
 // severe first, and writes the results back. Failures are silent by design:
 // the fallback copy is already complete.
 func (s *service) narrateBatch(ctx context.Context, orgID uuid.UUID, findings []*models.AdvisorFinding) int {
-	if s.narrator == nil || !s.narrator.Enabled() {
+	if s.narrator == nil || !s.narrator.Enabled() || aichoice.Declined(ctx) {
 		return 0
 	}
 	// stored comes back in detector order, which is already severity-sorted by

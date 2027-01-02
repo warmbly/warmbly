@@ -32,7 +32,7 @@ enum AdminCatalog {
 
     static let permissions: [AdminPermission] = [
         .init(bit: 1024, label: "View campaigns", detail: "Read campaign settings, steps and analytics.", category: .data),
-        .init(bit: 4, label: "Manage campaigns", detail: "Create, edit and archive campaigns.", category: .data),
+        .init(bit: 4, label: "Manage campaigns", detail: "Create, edit, pause and archive campaigns.", category: .data),
         .init(bit: 2048, label: "View contacts", detail: "Read contacts, segments and tags.", category: .data),
         .init(bit: 8, label: "Manage contacts", detail: "Create, edit and delete contacts.", category: .data),
         .init(bit: 256, label: "Manage steps", detail: "Edit step content and spacing inside a campaign.", category: .data),
@@ -42,7 +42,7 @@ enum AdminCatalog {
         .init(bit: 1, label: "Manage team", detail: "Invite, remove and re-role members.", category: .people),
         .init(bit: 4096, label: "Transfer ownership", detail: "Hand workspace ownership to another member.", category: .people),
         .init(bit: 16, label: "Manage mailboxes", detail: "Connect, disconnect and configure sending mailboxes.", category: .send),
-        .init(bit: 64, label: "Send campaigns", detail: "Start, pause and resume campaigns.", category: .send),
+        .init(bit: 64, label: "Send campaigns", detail: "Start and resume campaigns. Pausing needs only Manage campaigns.", category: .send),
         .init(bit: 128, label: "Use unified inbox", detail: "Read and reply from the shared inbox.", category: .send),
         .init(bit: 512, label: "Manage settings", detail: "Edit workspace-wide settings.", category: .admin),
         .init(bit: 2, label: "Manage billing", detail: "Change or cancel the plan and open the billing portal.", category: .admin),
@@ -73,8 +73,10 @@ enum AdminCatalog {
         .init(name: "Viewer", summary: "Reads campaigns, contacts and analytics.", color: "#f59e0b", permissions: 1024 | 2048 | 32),
     ]
 
-    /// One-tap roles for clients restricted to shared resources (web CLIENT_ROLE_PRESETS).
+    /// One-tap roles for members limited to selected resources (web CLIENT_ROLE_PRESETS).
     static let clientPresets: [Template] = [
+        .init(name: "Inbox teammate", summary: "Reads, replies, labels, archives and snoozes in the selected mailboxes. Sees no campaigns or analytics.",
+              color: "#8b5cf6", permissions: 128, actsInScope: true),
         .init(name: "Client: view only", summary: "Sees the shared campaigns and their analytics, and reads the shared mailboxes' conversations.",
               color: "#64748b", permissions: scopeReads),
         .init(name: "Client: can reply", summary: "View only, plus replying, labelling, archiving and snoozing in the shared mailboxes.",
@@ -180,7 +182,7 @@ struct AccessDraft: Equatable {
         let parts = [(folders.count, "folder"), (campaigns.count, "campaign"), (mailboxes.count, "mailbox")]
             .filter { $0.0 > 0 }
             .map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : ($0.1 == "mailbox" ? "es" : "s"))" }
-        return parts.isEmpty ? "Restricted, nothing shared" : "Restricted to " + parts.joined(separator: ", ")
+        return parts.isEmpty ? "Selected resources, nothing picked" : "Only " + parts.joined(separator: ", ")
     }
 }
 

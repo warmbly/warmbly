@@ -31,6 +31,8 @@ private struct CampaignCreateSaved {
     let identity: Int
     let segments: [String]
     var linked: Bool
+    /// A setting the server accepted without keeping it.
+    var dropped: String?
 }
 
 /// Saves one draft under a stable Idempotency-Key, then links the lists that request was made with, like the web wizard.
@@ -207,16 +209,32 @@ final class CampaignCreateSubmitter {
         intent = nil
         pending = nil
         let state = CampaignCreateSaved(campaign: campaign, owner: current.owner, origin: current.origin,
-                                        identity: current.identity, segments: current.segments, linked: current.segments.isEmpty)
+                                        identity: current.identity, segments: current.segments, linked: current.segments.isEmpty,
+                                        dropped: Self.droppedAllocation(asked: current.body, saved: campaign))
         savedState = state
         saved = campaign
+        savedNote = state.dropped
         if !state.linked {
             await link(env: env)
             guard gen == generation else { return .ignored }
             if linkIssue != nil { return .saved }
         }
-        if let campaign = await openable(env) { return .open(campaign) }
+        if let campaign = await openable(env), state.dropped == nil { return .open(campaign) }
         return .saved
+    }
+
+    /// What the saved draft is missing: a dropped setting, lists left to link, or both.
+    var savedIssue: String? {
+        let parts = [savedNote, linkIssue].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    /// An older server drops the allocation fields without an error.
+    private static func droppedAllocation(asked: WorkspaceDocument, saved: Campaign) -> String? {
+        guard asked["priority"] != nil else { return nil }
+        let kept = saved.allocation?.fields ?? [:]
+        return kept.allSatisfy { asked[$0.key] == $0.value } && !kept.isEmpty ? nil
+            : "The server did not save this campaign's priority or sender allocation. Try saving again before launching."
     }
 
     /// Links the lists again after a partial save, in the workspace and under the sign-in it was saved with.
@@ -239,7 +257,7 @@ final class CampaignCreateSubmitter {
             savedNote = "Saved as a draft in the workspace and sign-in you started with. Open it from Drafts there."
             return nil
         }
-        savedNote = nil
+        savedNote = state.dropped
         return state.campaign
     }
 

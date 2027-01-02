@@ -108,6 +108,7 @@ final class AppEnvironment {
     let session: SessionStore
     let realtime: RealtimeService
     let badges = AppBadges()
+    let aiConsent: AIConsent
     /// The workspace the shell last opened, so badges reset only when it changes.
     @ObservationIgnored private var readyOrg: String?
 
@@ -116,6 +117,9 @@ final class AppEnvironment {
         self.api = api
         session = SessionStore(api: api)
         realtime = RealtimeService(api: api)
+        let consent = AIConsent(api: api, session: session)
+        aiConsent = consent
+        Task { await api.onAIRequest({ try await consent.require() }, allowed: { try await consent.permitsOptional() }) }
         PushManager.shared.configure(api: api)
         badges.bind(api: api, session: session)
 

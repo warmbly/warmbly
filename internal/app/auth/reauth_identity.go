@@ -102,6 +102,9 @@ func (s *authService) completeReauthFlow(ctx context.Context, flow ssoFlow, clai
 	if xerr := s.identityBelongsTo(ctx, claims, flow.UserID); xerr != nil {
 		return "", xerr
 	}
+	if claims.AppleRefreshToken != "" && s.appleGrants != nil {
+		s.appleGrants.SaveWeb(ctx, flow.UserID, claims.AppleRefreshToken)
+	}
 	code, err := randomHex(32)
 	if err != nil {
 		errs.CaptureException(err)
@@ -164,7 +167,7 @@ func (s *authService) ReauthNativeBegin(ctx context.Context, sessionID uuid.UUID
 
 // ReauthNativeVerify accepts a native Sign in with Apple or Google ID token
 // carrying the session's nonce and an identity linked to the account.
-func (s *authService) ReauthNativeVerify(ctx context.Context, provider, rawToken string, userID, sessionID uuid.UUID) *errx.Error {
+func (s *authService) ReauthNativeVerify(ctx context.Context, provider, rawToken, authorizationCode string, userID, sessionID uuid.UUID) *errx.Error {
 	var verifier IDTokenVerifier
 	switch provider {
 	case models.IdentityProviderApple:
@@ -194,6 +197,9 @@ func (s *authService) ReauthNativeVerify(ctx context.Context, provider, rawToken
 	}
 	if xerr := s.identityBelongsTo(ctx, claims, userID); xerr != nil {
 		return xerr
+	}
+	if provider == models.IdentityProviderApple && s.appleGrants != nil {
+		s.appleGrants.CaptureNative(ctx, userID, claims.Subject, authorizationCode)
 	}
 	return s.refuseSuspended(ctx, userID)
 }

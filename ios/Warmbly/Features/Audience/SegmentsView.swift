@@ -121,7 +121,7 @@ struct SegmentDetail: View {
             catalog = (try? await WorkspaceQuery("segments/fields").fetch(env.api).rows) ?? []
             names = await SegmentNames.load(env)
         }
-        .fullScreenCover(item: $creatingIn) { context in
+        .sheet(item: $creatingIn) { context in
             ContactAddFlow(store: createStore, categoryStore: createLabels, context: context) { _ in
                 // Counts and member lists read again; the member stays on this segment.
                 NotificationCenter.default.post(name: .workspaceDidChange, object: nil)

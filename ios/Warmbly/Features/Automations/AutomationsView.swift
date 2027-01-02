@@ -151,7 +151,7 @@ struct AutomationsView: View {
 
     private func setEnabled(_ row: WorkspaceDocument, _ enabled: Bool) {
         let reviewed = row.text("updated_at")
-        action.run({ try await AutomationWrites.setEnabled(env.api, id: row.recordID, enabled, reviewed: reviewed) }, in: env.session.currentOrgID)
+        action.run({ try await AutomationWrites.setEnabled(env.api, env.aiConsent, id: row.recordID, enabled, reviewed: reviewed) }, in: env.session.currentOrgID)
     }
 
     private func duplicate(_ row: WorkspaceDocument) {
@@ -174,7 +174,7 @@ struct AutomationsView: View {
 enum AutomationWrites {
     /// Re-sends the latest saved copy with the switch; turning on refuses a version newer than `reviewed` (its `updated_at`).
     @MainActor
-    static func setEnabled(_ api: APIClient, id: String, _ enabled: Bool, reviewed: String = "") async throws {
+    static func setEnabled(_ api: APIClient, _ consent: AIConsent, id: String, _ enabled: Bool, reviewed: String = "") async throws {
         let fresh: WorkspaceValue = try await api.get("automations/\(id)")
         let flow = fresh.record.object("automation")
         guard !flow.isEmpty else { throw WorkspaceIssue("This automation no longer exists.") }
@@ -186,6 +186,7 @@ enum AutomationWrites {
             if let first = graph.issues(trigger: flow.text("trigger_event")).first(where: \.blocking) {
                 throw WorkspaceIssue("Finish setting up this flow before turning it on. \(first.message)")
             }
+            if !graph.aiSteps().isEmpty { try await consent.require() }
         }
         var body = flow.only(["name", "trigger_event", "filter", "graph"])
         body["enabled"] = .bool(enabled)
@@ -331,7 +332,7 @@ private struct AutomationLoaderPage: View {
     }
 
     private func setEnabled(_ enabled: Bool, reviewed: String = "") {
-        action.run({ try await AutomationWrites.setEnabled(env.api, id: id, enabled, reviewed: reviewed) }, in: env.session.currentOrgID)
+        action.run({ try await AutomationWrites.setEnabled(env.api, env.aiConsent, id: id, enabled, reviewed: reviewed) }, in: env.session.currentOrgID)
     }
 
     /// The graph is an object whose nodes and edges are lists (Go writes an empty one as null), never read as an empty flow otherwise.

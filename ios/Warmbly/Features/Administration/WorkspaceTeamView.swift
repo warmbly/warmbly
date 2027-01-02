@@ -202,7 +202,7 @@ struct MemberRow: View {
                         if row.rows("roles").isEmpty { AdminChip(row.text("role").workspaceLabel) }
                     }
                     if row.text("access_scope") == "restricted" {
-                        AdminChip("Restricted", color: WTheme.special)
+                        AdminChip("Selected resources", color: WTheme.special)
                     }
                 }
             }
@@ -262,7 +262,7 @@ private struct InvitationRow: View {
                         AdminChip(role.1, color: Color(adminHex: role.2))
                     }
                     if row.rows("roles").isEmpty, !row.text("role").isEmpty { AdminChip(row.text("role").workspaceLabel) }
-                    if AccessDraft(row.object("access")).restricted { AdminChip("Restricted", color: WTheme.special) }
+                    if AccessDraft(row.object("access")).restricted { AdminChip("Selected resources", color: WTheme.special) }
                     AdminChip(expired ? "Expired" : "Expires \(AdminFormat.date(row.text("expires_at")))",
                               color: expired ? WTheme.negative : WTheme.inkSecondary)
                 }

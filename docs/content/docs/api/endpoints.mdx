@@ -1210,7 +1210,7 @@ Each either hands out a credential that outlives the session that created it, re
 - **Password or code:** `POST /auth/reauth` with `password` or a current two-factor or recovery `code`.
 - **Passkey:** `POST /auth/reauth/passkey/begin` returns WebAuthn request `options` limited to the account's own passkeys; pass `options.publicKey` to the browser and send the assertion to `POST /auth/reauth/passkey/finish` as `credential`. The authenticator must verify the user.
 - **Linked identity in a browser:** `POST /auth/reauth/sso/begin` with `provider` (one of `providers[].id`) returns `url` and `binding`. Open `url` in a window and keep `binding`. The provider returns that window to the dashboard's `/reauth/complete` with a single-use `code`, which only the session that began the flow can redeem: `POST /auth/reauth/sso/finish` with `code` and `binding`. The identity the provider verifies must already be linked to the account; another account is refused with `reauth_identity_mismatch`, never matched by email address.
-- **Native app:** `POST /auth/reauth/native/begin` returns a `nonce`. Pass it unchanged as the Sign in with Apple request nonce or the Google authorization `nonce`, then send the ID token to `POST /auth/reauth/native` with `provider` (`apple` or `google`). The nonce is single-use and bound to the session.
+- **Native app:** `POST /auth/reauth/native/begin` returns a `nonce`. Pass it unchanged as the Sign in with Apple request nonce or the Google authorization `nonce`, then send the ID token to `POST /auth/reauth/native` with `provider` (`apple` or `google`). The nonce is single-use and bound to the session. With Apple, also send the `authorization_code` from the same sign-in, so the sign-in can be revoked at Apple when the account is deleted.
 
 Each succeeds with `{ "valid_for_seconds": 300 }` and confirms only the session that made the call.
 
@@ -1560,6 +1560,7 @@ Remie, the dashboard AI assistant, is JWT only: sessions are private to the memb
 
 | Method | Path | JWT permission |
 |--------|------|----------------|
+| GET | `/ai/services` | organization member |
 | POST | `/ai/sessions` | organization member (use AI) |
 | GET | `/ai/sessions` | organization member (use AI) |
 | DELETE | `/ai/sessions` | organization member (use AI) |
@@ -1569,6 +1570,10 @@ Remie, the dashboard AI assistant, is JWT only: sessions are private to the memb
 | POST | `/ai/sessions/:id/approve` | organization member (use AI, SSE) |
 | GET | `/ai/tool-policies` | `manage_settings` |
 | DELETE | `/ai/tool-policies/:tool` | `manage_settings` |
+
+`GET /ai/services` names the outside services this deployment's AI features send content to, so an app can ask before it shares anything: `{"models": ["OpenAI"], "web": ["Serper"]}`. `models` are the services whose models read the content, and `web` are the ones that search the web and read pages. Services the operator runs themselves are left out, so either list can be empty.
+
+Some requests work without AI but use it to fill a gap: the column suggestions of `POST /contacts/imports`, `POST /contacts/import/preview`, `POST /emails/imports/preview`, `POST /emails/imports` and `POST /lead-sync/google/preview`, and the wording of `POST /advisor/refresh`. Send `X-Warmbly-AI: off` with any of them and that step is skipped; everything else in the answer is the same. Do not send it with a request that exists only to use AI.
 
 `POST /ai/sessions/:id/approve` takes `{"decision": "approve" | "deny" | "always_allow", "tool_call_id": "..."}`. `tool_call_id` is required and must be the call the session is waiting on (the `tool_call_id` of its `approval_required` event, or `pending.tool_call_id` from `GET /ai/sessions/:id/messages`); any other answers `409` `approval_not_pending`, and so does a second decision on the same call. `always_allow` saves a workspace policy only for a member with `manage_settings` and only for a tool that may be always allowed; otherwise it approves this one call. The `approval_required` event and `pending` carry `arguments` (every argument as indented JSON with sorted keys, capped at 16 KiB, with `arguments_truncated`), `preview` for a send (`from`, `to`, `subject`, `body`, `body_html`), and `always_allow_offered`.
 

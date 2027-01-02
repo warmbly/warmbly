@@ -728,6 +728,11 @@ extension WorkspaceScreen where Header == EmptyView {
     }
 }
 
+extension String {
+    /// Wraps after the @ and never adds a hyphen, which would read as part of the address.
+    var unhyphenated: String { map { $0 == "@" ? "@\u{200B}" : "\($0)\u{2060}" }.joined() }
+}
+
 struct WorkspaceRow: View {
     let title: String
     var subtitle: String
@@ -754,7 +759,8 @@ struct WorkspaceRow: View {
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.body.weight(.medium)).foregroundStyle(WTheme.ink)
+                Text(title.contains("@") ? title.unhyphenated : title).font(.body.weight(.medium)).foregroundStyle(WTheme.ink)
+                    .accessibilityLabel(title)
                 if !subtitle.isEmpty {
                     Text(subtitle).font(.subheadline).foregroundStyle(WTheme.inkSecondary)
                 }
@@ -795,9 +801,15 @@ struct WorkspaceRows<Content: View>: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Set where an editor is the root of its own sheet, so it offers Cancel; a pushed one has Back.
+    @Entry var editorInSheet = false
+}
+
 struct WorkspaceEditor<Content: View>: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.editorInSheet) private var inSheet
     @State private var action = WorkspaceAction()
     /// The save shown in the open confirmation, with where it was asked.
     @State private var asked: WorkspaceAsk<@MainActor () async throws -> Void>?
@@ -826,6 +838,9 @@ struct WorkspaceEditor<Content: View>: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if inSheet {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(action.busy) }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(submit) {
                         if let confirmation {

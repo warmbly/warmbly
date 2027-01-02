@@ -14,6 +14,7 @@ import (
 	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/aichoice"
 )
 
 // splitCSV parses a comma-separated env list, dropping empty entries.
@@ -305,6 +306,7 @@ func Run(
 			"Authorization",
 			"Idempotency-Key",
 			"X-Request-Id",
+			aichoice.Header,
 		},
 		ExposeHeaders: []string{
 			"Content-Length",
@@ -360,6 +362,7 @@ func Run(
 	r.Use(cors.New(corsConfig))
 	r.Use(middleware.DashboardOriginMiddleware())
 	r.Use(middleware.QueryValidation())
+	r.Use(middleware.AIChoice())
 
 	// Limit request body size to 10MB to prevent OOM. The contact file uploads
 	// apply their own, larger cap in the handler before reading.
@@ -2166,6 +2169,7 @@ func Run(
 				// permission; admins can revoke a member's AI access without
 				// touching the rest of their role.
 				useAI := m.RequirePermission(models.PermUseAI)
+				ai.GET("/services", h.ListAIServices)
 				ai.POST("/sessions", useAI, h.CreateAgentSession)
 				ai.GET("/sessions", useAI, h.ListAgentSessions)
 				ai.DELETE("/sessions", useAI, h.ClearAgentSessions)

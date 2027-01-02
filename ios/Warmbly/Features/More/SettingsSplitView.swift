@@ -12,6 +12,7 @@ enum SettingsPane: Hashable {
     static let notifications = SettingsPane.page(.notifications)
     static let security = SettingsPane.page(.security)
     static let invitations = SettingsPane.page(.invitations)
+    static let privacy = SettingsPane.page(.privacy)
     static let billing = SettingsPane.page(.billing)
     static let team = SettingsPane.page(.team)
     static let templates = SettingsPane.page(.templates)
@@ -112,6 +113,7 @@ private struct SettingsPaneList: View {
                         dot: store.securityValue.text.isEmpty ? nil : store.securityValue.color
                     )
                     row(.invitations, icon: "envelope.open.fill", color: SettingsPalette.invitations, title: "Invitations", badge: store.pendingInvitations)
+                    row(.privacy, icon: "hand.raised.fill", color: SettingsPalette.privacy, title: "Privacy and AI")
                     if access.billing {
                         row(
                             .billing, icon: "creditcard.fill", color: SettingsPalette.billing, title: "Billing",

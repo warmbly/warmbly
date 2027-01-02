@@ -675,6 +675,7 @@ struct AutomationBuilder: View {
                 confirmingSave = true
                 return
             }
+            try await draft.requireAI(env.aiConsent, overwrite: overwrite)
             do {
                 try await draft.save(env.api, overwrite: overwrite)
                 flash(draft.dirty ? "Saved. Changes made while saving are still unsaved." : "Automation saved.")

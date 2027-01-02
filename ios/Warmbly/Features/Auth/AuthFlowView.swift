@@ -1,15 +1,15 @@
 import Combine
 import SwiftUI
 
-/// The signed-out experience: the website's airy-sky backdrop (painterly cloud
-/// images, breathing gradient, sun glow) with a full-bleed bottom sheet that
-/// docks flush to the screen edge and rides the keyboard. Steps mirror the web
-/// (email -> password -> emailed 6-digit code -> optional TOTP) plus native
-/// Sign in with Apple / Google. Registration confirm returns no tokens, so it
-/// chains back into the login flow.
+/// The signed-out experience, laid out like the web's: one short list of ways
+/// in beside the picture (above it on a phone). Apple, Google, single sign-on, a
+/// passkey, or an address that gets an emailed 6-digit code (or takes a
+/// password), then an optional TOTP.
 struct AuthFlowView: View {
     private enum Step: Equatable {
+        /// The ways in, or the address form itself when email is the only one.
         case email
+        case address
         case password
         case verify(session: String)
         case twoFA(pendingToken: String)
@@ -17,7 +17,38 @@ struct AuthFlowView: View {
         case newPassword(pendingToken: String)
         /// Apple or Google signed in to an address that already has a password.
         case link(SSOLinkChallenge)
+        /// A proven address nobody has signed up with.
+        case noAccount(ProvenAddress)
         case resetSent
+    }
+
+    /// The emailed code stays good after `no_account`, so the same one creates the account.
+    private struct ProvenAddress: Equatable {
+        var session: String
+        var code: String
+        var block: SignUpBlock?
+    }
+
+    /// Why an account can't be created for a proven address.
+    private enum SignUpBlock: String {
+        case inviteOnly = "registration_invite_only"
+        case closed = "registration_closed"
+        case invitationInvalid = "invitation_invalid"
+        case portal = "portal_registration_closed"
+
+        var message: String {
+            switch self {
+            case .inviteOnly: "This server creates accounts only from an invitation. Ask an administrator to invite you."
+            case .closed: "This server doesn't take new sign-ups."
+            case .invitationInvalid: "The invitation is invalid, expired or for a different address. Ask whoever invited you for a new one."
+            case .portal: "Accounts here are created from an invitation. Open the link in the one you received."
+            }
+        }
+    }
+
+    /// What the code on screen completes.
+    private enum CodeKind {
+        case login, register, email
     }
 
     private enum Mode {
@@ -25,6 +56,7 @@ struct AuthFlowView: View {
     }
 
     @Environment(AppEnvironment.self) private var env
+    @Environment(AppRouter.self) private var router
 
     @State private var step = Step.email
     @State private var direction = 1.0
@@ -36,7 +68,7 @@ struct AuthFlowView: View {
     @State private var code = ""
     @State private var recoveryCode = ""
     @State private var useRecovery = false
-    @State private var registerFlow = false
+    @State private var codeKind = CodeKind.login
     /// "Remember this device for 30 days" on a password sign-in's emailed code; off until chosen.
     @State private var rememberDevice = false
     /// The last code submission failed for a reason a retry can fix (offline, throttled, server error), so the code is kept.
@@ -53,7 +85,6 @@ struct AuthFlowView: View {
     /// A chosen password whose save went unanswered, so it may be the account's password now.
     @State private var unconfirmedPassword: String?
     @State private var providersGeneration = 0
-    @State private var heroAppeared = false
     @State private var modeSwitchEdge = Edge.trailing
     @State private var signInOptions: SessionStore.SignInOptions?
     @State private var passkeyCeremony = PasskeyCeremony()
@@ -70,15 +101,8 @@ struct AuthFlowView: View {
 
     private enum Field { case email, password, newPassword, confirmPassword, recovery }
 
-    /// The email step keeps the big cloud art; deeper steps clear the sky
-    /// for the step badge.
-    private var heroExpanded: Bool { step == .email }
-
     var body: some View {
-        ZStack(alignment: .bottom) {
-            SkyBackdrop()
-            stepScreen
-        }
+        stepScreen
         .sensoryFeedback(.impact(weight: .light), trigger: step)
         .sensoryFeedback(.error, trigger: errorPulse)
         // The sheet can change the server, so the sign-in options are read again when it closes.
@@ -112,8 +136,14 @@ struct AuthFlowView: View {
             email = "dev@warmbly.com"
             switch target {
             case "signup": mode = .signUp
+            case "address": step = .address
             case "password": step = .password
             case "verify": step = .verify(session: "debug")
+            case "emailcode":
+                codeKind = .email
+                resendRemaining = Self.emailCodeWait
+                step = .verify(session: "debug")
+            case "noaccount": step = .noAccount(ProvenAddress(session: "debug", code: "000000"))
             case "twofa": step = .twoFA(pendingToken: "debug")
             case "newpassword": step = .newPassword(pendingToken: "debug")
             case "link": step = .link(SSOLinkChallenge(pendingToken: "debug", email: email, provider: "google"))
@@ -145,96 +175,25 @@ struct AuthFlowView: View {
         }
     }
 
-    // MARK: - Screen: sky hero + full-bleed bottom sheet
+    // MARK: - Screen
 
     private var stepScreen: some View {
-        VStack(spacing: 0) {
+        FlowScreen(picture: step == .email && focusedField == nil ? .opening : .beside) {
             FlowTopBar(
-                onBack: step == .email ? nil : { goBackOneStep() },
-                progress: stepProgress.map { ($0.index, 3) }
+                showsLogo: step == .email && focusedField != nil,
+                onBack: step == .email ? nil : { goBackOneStep() }
             ) {
-                FlowSkyButton(symbol: "gearshape", label: "Settings") { openSettings() }
+                FlowBarButton(symbol: "gearshape", label: "Settings") { openSettings() }
             }
-
-            heroArea
-                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: heroExpanded)
-
-            bottomSheet
+        } form: {
+            formArea
         }
     }
 
-    /// The sky between the top bar and the sheet. On the email step it shows
-    /// the richest thing the available height can hold: the showcase at full
-    /// size, the showcase gently scaled down (to ~72%) when the space is only
-    /// a little tight (error line, small screens), the one-line ticker when
-    /// the keyboard truly eats the room, plain sky as a last resort. Deeper
-    /// steps show the step badge. Always a tap-to-dismiss surface, and the
-    /// ambience never stops.
-    private var heroArea: some View {
-        ZStack {
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture { focusedField = nil }
-
-            if step == .email {
-                HeroFlightScene()
-                    .transition(.opacity)
-            }
-
-            if step == .email {
-                GeometryReader { proxy in
-                    let available = proxy.size.height
-                    ZStack {
-                        if available >= FeatureShowcase.idealHeight * 0.72 {
-                            FeatureShowcase()
-                                .scaleEffect(min(1, available / FeatureShowcase.idealHeight))
-                        } else if available >= 64 {
-                            FeatureTicker()
-                        }
-                    }
-                    .frame(width: proxy.size.width, height: available)
-                }
-                .scaleEffect(heroAppeared ? 1 : 0.92)
-                .opacity(heroAppeared ? 1 : 0)
-                .transition(.opacity.combined(with: .scale(scale: 0.94)))
-            } else if let progress = stepProgress {
-                FlowSkyStage(icon: progress.icon, title: progress.label) { focusedField = nil }
-                    .transition(.opacity)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
-        .onAppear {
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.75).delay(0.05)) {
-                heroAppeared = true
-            }
-        }
-    }
-
-    /// Where the user is on the deeper steps: the step's position for the top
-    /// bar, and its icon and name for the sky.
-    private var stepProgress: (index: Int, icon: String, label: String)? {
-        switch step {
-        case .email, .resetSent:
-            return nil
-        case .password:
-            return (1, "lock.fill", mode == .signIn ? "Your password" : "Choose a password")
-        case .newPassword:
-            return (2, "key.fill", "Choose your password")
-        case .verify:
-            return (2, "envelope.open.fill", "Check your email")
-        case .twoFA:
-            return (2, "shield.lefthalf.filled", "Two-factor check")
-        case .link:
-            return (1, "link", "Confirm it's you")
-        }
-    }
-
-    /// The white area: full width, flush to the bottom edge (the background
-    /// shape extends under the home indicator and the keyboard), rounded only
-    /// at the top. Content resizes with a spring as steps swap. It is as tall as
+    /// The form. Content resizes with a spring as steps swap. It is as tall as
     /// its content wherever that fits, and scrolls on a short screen, in
     /// landscape or at large text sizes, so every control stays reachable above the keyboard.
-    private var bottomSheet: some View {
+    private var formArea: some View {
         ScrollView {
             sheetContent
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -244,20 +203,6 @@ struct AuthFlowView: View {
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
         .frame(maxHeight: sheetContentHeight ?? .infinity)
-        // Takes the room it needs before the sky does; the sky keeps its minimum.
-        .layoutPriority(1)
-        .background {
-            // The extra tail keeps the sheet sealed to the edge while it overshoots the rising keyboard.
-            UnevenRoundedRectangle(cornerRadii: .init(topLeading: 32, topTrailing: 32), style: .continuous)
-                .fill(WTheme.canvas)
-                .overlay(
-                    UnevenRoundedRectangle(cornerRadii: .init(topLeading: 32, topTrailing: 32), style: .continuous)
-                        .stroke(WTheme.sheetEdge, lineWidth: 1)
-                )
-                .padding(.bottom, -600)
-                .ignoresSafeArea()
-        }
-        .geometryGroup()
     }
 
     private var sheetContent: some View {
@@ -266,6 +211,8 @@ struct AuthFlowView: View {
                 switch step {
                 case .email:
                     emailStep
+                case .address:
+                    addressStep
                 case .password:
                     passwordStep
                 case .verify:
@@ -276,6 +223,8 @@ struct AuthFlowView: View {
                     newPasswordStep
                 case let .link(challenge):
                     linkStep(challenge)
+                case let .noAccount(proven):
+                    noAccountStep(proven)
                 case .resetSent:
                     resetSentStep
                 }
@@ -293,31 +242,32 @@ struct AuthFlowView: View {
                             .foregroundStyle(WTheme.negative)
                     }
                 }
-                .font(.system(size: 13.5))
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
+                .font(.system(size: 14))
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 14)
                 .transition(.opacity)
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 30)
-        .padding(.bottom, 14)
-        // A readable column on iPad; the sheet itself stays full width.
-        .frame(maxWidth: 560, alignment: .leading)
-        .frame(maxWidth: .infinity)
+        .modifier(FlowFormPadding())
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { focusedField = nil }
     }
 
     private func goBackOneStep() {
         switch step {
-        case .password, .resetSent:
+        case .address:
+            infoMessage = nil
             go(to: .email, direction: -1)
+        case .password, .resetSent:
+            go(to: formStep, direction: -1)
+        case .noAccount:
+            guard !busy else { return }
+            useAnotherAddress()
         case .verify:
             code = ""
             infoMessage = nil
-            go(to: .password, direction: -1)
+            go(to: codeKind == .email ? formStep : .password, direction: -1)
         case .newPassword:
             // A save in flight finishes the sign-in it started.
             guard !busy else { return }
@@ -335,60 +285,36 @@ struct AuthFlowView: View {
 
     // MARK: - Shared sheet pieces
 
-    private func sheetTitle(_ title: String, _ subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title)
-                .displayFont(32)
-                .foregroundStyle(WTheme.ink)
-            Text(subtitle)
-                .font(.system(size: 15.5))
-                .foregroundStyle(WTheme.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 22)
-    }
+    private func sheetTitle(_ title: String, _ subtitle: String) -> some View { FlowTitle(title, subtitle) }
 
     private func primaryButton(_ title: String, disabled: Bool, action: @escaping () async -> Void) -> some View {
         Button {
             Task { await action() }
         } label: {
-            HStack(spacing: 8) {
-                if busy {
-                    ProgressView().tint(WTheme.inkInverse)
-                } else {
-                    Text(title)
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 14, weight: .medium))
-                }
-            }
-            .font(.system(size: 16.5, weight: .medium))
-            .foregroundStyle(disabled && !busy ? WTheme.inkTertiary : WTheme.inkInverse)
-            .frame(maxWidth: .infinity)
-            .frame(height: 54)
-            .background(disabled && !busy ? WTheme.fill : WTheme.ink, in: Capsule())
+            FlowPrimaryLabel(title: title, busy: busy, enabled: !disabled)
         }
         .buttonStyle(PressableButtonStyle())
         .disabled(busy || disabled)
-        .animation(.easeOut(duration: 0.18), value: disabled)
+    }
+
+    /// A second choice under a form.
+    private func quietButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .font(.system(size: 15))
+            .foregroundStyle(WTheme.inkSecondary)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .disabled(busy)
     }
 
     private func authField(_ content: some View, focused: Bool) -> some View {
-        content
-            .font(.system(size: 16.5))
-            .padding(.horizontal, 18)
-            .frame(height: 54)
-            .background(focused ? WTheme.raised : WTheme.surface, in: Capsule())
-            .overlay(
-                Capsule().strokeBorder(focused ? WTheme.ink.opacity(0.85) : WTheme.hairlineStrong, lineWidth: focused ? 1.4 : 1)
-            )
-            .animation(.easeOut(duration: 0.18), value: focused)
+        content.flowField(focused: focused)
     }
 
     /// The address entered earlier, as a tappable chip that goes back a step.
     private var emailPill: some View {
         Button {
-            go(to: .email, direction: -1)
+            go(to: formStep, direction: -1)
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: "envelope")
@@ -411,7 +337,7 @@ struct AuthFlowView: View {
         .buttonStyle(PressableButtonStyle())
     }
 
-    // MARK: - Step: email (social-first)
+    // MARK: - Step: ways in
 
     /// Sign-in and create-account are two pages of the same sheet: toggling
     /// pushes the whole step content sideways like a native page turn.
@@ -445,8 +371,15 @@ struct AuthFlowView: View {
 
     // MARK: - What this server lets the app offer
 
-    /// Email and password can be used here; unknown until the config answers, so assumed until it says otherwise.
-    private var emailFormAvailable: Bool { signInOptions?.emailPasswordAvailable ?? true }
+    /// Unknown until the config answers, so a password is assumed and an emailed code is not.
+    private var passwordAvailable: Bool { signInOptions?.emailPasswordAvailable ?? true }
+    private var codeAvailable: Bool { signInOptions?.emailCodeAvailable ?? false }
+    private var emailFormAvailable: Bool { passwordAvailable || codeAvailable }
+
+    /// Which form an address opens: the emailed code, unless a password is all there is or was used last.
+    private var passwordFirst: Bool {
+        passwordAvailable && (!codeAvailable || (mode == .signIn && LastSignIn.method == LastSignIn.password))
+    }
 
     /// The pending invitation, only when it belongs to the server configured now.
     private var invitationHere: SessionStore.PendingInvitation? {
@@ -465,21 +398,20 @@ struct AuthFlowView: View {
         }
     }
 
-    /// Apple, Google, single sign-on or passkey buttons will be drawn above the email form.
-    private var alternativesShown: Bool {
-        let social = providers == nil || providers?.appleEnabled == true || providers?.googleAvailable == true
-        let browser = signInOptions?.browserHost != nil && !(signInOptions?.browserProviders.isEmpty ?? true)
-        let passkey = mode == .signIn && signInOptions?.passkeys == true
-        return social || browser || passkey
+    private var ways: [SignInWay] {
+        SignInWayList.ways(providers: providers, options: signInOptions, signingIn: mode == .signIn, email: emailFormAvailable)
     }
 
-    private var signUpSubtitle: String {
-        // Only Warmbly Cloud with billing on starts free; a self-host has its own terms.
-        if let options = signInOptions, !options.selfHosted, options.billingEnabled {
-            return "Free to start. No credit card required."
-        }
-        return "Create an account on this server."
+    /// With nothing to choose from, the form itself opens first.
+    private var listed: Bool { ways.contains { $0 != .email } }
+
+    private var lastWay: SignInWay? {
+        guard mode == .signIn, let method = LastSignIn.method else { return nil }
+        return ways.first { $0.key == (method == LastSignIn.password ? SignInWay.email.key : method) }
     }
+
+    /// Where the address is typed.
+    private var formStep: Step { listed ? .address : .email }
 
     private var emailStepContent: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -492,10 +424,11 @@ struct AuthFlowView: View {
             if let invitation = env.session.pendingInvitation {
                 invitationBanner(invitation)
             }
-            sheetTitle(
-                mode == .signIn ? "Welcome back" : "Create your account",
-                mode == .signIn ? "Sign in to pick up where you left off." : signUpSubtitle
-            )
+            if router.awaitingSignIn != nil {
+                heldBanner("link", "Sign in or create an account first. The request you opened comes up once you're in.",
+                           dropLabel: "Don't open it") { router.dropAwaitingSignIn() }
+            }
+            FlowTitle(title: modeTitle) { modeToggle }
 
             if signInOptions?.setupRequired == true {
                 setupRequiredNotice
@@ -503,112 +436,160 @@ struct AuthFlowView: View {
                 signUpUnavailableNotice
             } else {
                 methods
-            }
-
-            if signInOptions?.setupRequired != true {
-                modeToggle
+                if mode == .signUp {
+                    termsFootnote.padding(.top, 18)
+                }
             }
 
             if env.session.pendingInvitation == nil, focusedField != .email, signInOptions?.setupRequired != true {
                 Button("Have an invitation link?") { showInvitation = true }
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.system(size: 15))
                     .foregroundStyle(WTheme.inkSecondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 10)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .padding(.top, 8)
                     .disabled(busy)
             }
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: focusedField)
     }
 
-    /// The sign-in methods this server and build support, with a divider only between two that are both shown.
+    private var modeTitle: String {
+        if mode == .signIn { return "Sign in to \(signInOptions?.brandName ?? "Warmbly")" }
+        return invitationHere == nil ? "Create your account" : "Accept your invitation"
+    }
+
     @ViewBuilder
     private var methods: some View {
-        let alternatives = alternativesShown
-        let emailForm = emailFormAvailable
-        // Social options collapse while typing to keep the field and button above the keyboard.
-        if alternatives, focusedField != .email {
-            VStack(spacing: 12) {
-                SocialSignInRow(
-                    providers: providers,
-                    busy: $busy,
-                    onError: { message in showError(message) },
-                    onChallenge: { outcome in handleSocial(outcome) },
-                    browserProviders: signInOptions?.browserProviders ?? [],
-                    browserHost: signInOptions?.browserHost
-                )
-
-                if mode == .signIn, signInOptions?.passkeys == true {
-                    passkeyButton
+        if listed {
+            SignInWayList(
+                ways: ways,
+                last: lastWay,
+                providers: providers,
+                browserHost: signInOptions?.browserHost,
+                busy: $busy,
+                onError: { message in showError(message) },
+                onChallenge: { outcome in handleSocial(outcome) },
+                onPasskey: { Task { await signInWithPasskey() } },
+                onEmail: {
+                    infoMessage = nil
+                    go(to: .address)
                 }
-
-                if emailForm {
-                    HStack(spacing: 12) {
-                        Hairline()
-                        Text("OR")
-                            .font(WFont.meta(11, weight: .medium))
-                            .tracking(0.6)
-                            .foregroundStyle(WTheme.inkTertiary)
-                            .fixedSize()
-                        Hairline()
-                    }
-                    .padding(.vertical, 4)
-                    .accessibilityHidden(true)
-                }
-            }
-            .padding(.bottom, 12)
-            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+            )
+        } else if emailFormAvailable {
+            addressForm
         }
-
-        if emailForm {
-            VStack(spacing: 12) {
-                authField(
-                    // .username is what AutoFill matches saved passwords against.
-                    TextField("name@company.com", text: $email)
-                        .textContentType(.username)
-                        .keyboardType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($focusedField, equals: .email)
-                        .submitLabel(.continue)
-                        .onSubmit { continueFromEmail() },
-                    focused: focusedField == .email
-                )
-
-                primaryButton("Continue with email", disabled: !isPlausibleEmail(email)) {
-                    continueFromEmail()
-                }
-            }
-        } else if let options = signInOptions {
-            noEmailNotice(options, alone: !alternatives)
+        if !emailFormAvailable, let options = signInOptions {
+            noEmailNotice(options, alone: !listed)
+                .padding(.top, listed ? 14 : 0)
         }
     }
 
+    /// The switch between signing in and signing up, where the web has it: under the title.
+    @ViewBuilder
     private var modeToggle: some View {
-        // A closed server has no account to create here, so the toggle is offered only on the way back to sign-in.
-        Group {
-            if mode == .signUp || registration != .closed {
-                HStack(spacing: 5) {
-                    Text(mode == .signIn ? "New here?" : "Already have an account?")
-                        .foregroundStyle(.secondary)
-                    Button(mode == .signIn ? "Create an account" : "Sign in") {
-                        modeSwitchEdge = mode == .signIn ? .trailing : .leading
-                        errorMessage = nil
-                        withAnimation(.spring(response: 0.45, dampingFraction: 0.88)) {
-                            mode = mode == .signIn ? .signUp : .signIn
-                        }
+        // A closed server has no account to create here, so it is offered only on the way back to sign-in.
+        if signInOptions?.setupRequired == true || (mode == .signIn && registration == .closed) {
+            Text("Welcome back.").foregroundStyle(WTheme.inkSecondary)
+        } else {
+            HStack(spacing: 5) {
+                Text(mode == .signIn ? "New here?" : "Already have an account?")
+                    .foregroundStyle(WTheme.inkSecondary)
+                Button(mode == .signIn ? "Create an account" : "Sign in") {
+                    modeSwitchEdge = mode == .signIn ? .trailing : .leading
+                    errorMessage = nil
+                    infoMessage = nil
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.88)) {
+                        mode = mode == .signIn ? .signUp : .signIn
                     }
-                    .foregroundStyle(WTheme.ink)
-                    .fontWeight(.medium)
-                    .underline(true, color: WTheme.ink.opacity(0.25))
-                    .disabled(busy)
                 }
-                .font(.system(size: 14.5))
-                .frame(maxWidth: .infinity)
-                .padding(.top, 18)
+                .foregroundStyle(WTheme.ink)
+                .fontWeight(.medium)
+                .disabled(busy)
             }
         }
     }
+
+    // MARK: - Step: address
+
+    private var addressStep: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sheetTitle(
+                mode == .signIn ? "Sign in with email" : "Sign up with email",
+                passwordFirst ? "Enter the address for your account." : "We'll email you a 6-digit code. No password needed."
+            )
+            addressForm
+            if mode == .signUp {
+                termsFootnote.padding(.top, 14)
+            }
+        }
+        .onAppear { focusedField = .email }
+    }
+
+    private var addressForm: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Work email")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(WTheme.ink)
+                .padding(.bottom, -4)
+                .accessibilityHidden(true)
+            authField(
+                // .username is what AutoFill matches saved passwords against.
+                TextField("name@company.com", text: $email)
+                    .textContentType(.username)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($focusedField, equals: .email)
+                    .submitLabel(.continue)
+                    .onSubmit { Task { await continueFromEmail() } },
+                focused: focusedField == .email
+            )
+            .accessibilityLabel("Work email")
+
+            primaryButton("Continue", disabled: !isPlausibleEmail(email)) {
+                await continueFromEmail()
+            }
+
+            if passwordAvailable, codeAvailable {
+                quietButton(passwordFirst ? "Email me a code instead" : "Use a password") {
+                    if passwordFirst { Task { await sendEmailCode() } } else { openPassword() }
+                }
+            }
+        }
+    }
+
+    // MARK: - Step: no account
+
+    private func noAccountStep(_ proven: ProvenAddress) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sheetTitle(
+                "No account yet",
+                "Nobody has signed up with \(email). "
+                    + (proven.block?.message ?? "Create an account with it, or use the address you signed up with.")
+            )
+            VStack(alignment: .leading, spacing: 12) {
+                if proven.block == nil {
+                    primaryButton("Create account", disabled: false) {
+                        await createFromCode(proven)
+                    }
+                }
+                quietButton("Use another email") { useAnotherAddress() }
+                if proven.block == nil {
+                    termsFootnote
+                }
+            }
+        }
+    }
+
+    private func useAnotherAddress() {
+        code = ""
+        infoMessage = nil
+        go(to: formStep, direction: -1)
+        focusedField = .email
+    }
+
+    // MARK: - Notices
 
     private func notice(_ symbol: String, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -632,9 +613,9 @@ struct AuthFlowView: View {
     /// Why there is no email form, and what can be done about it from here.
     @ViewBuilder
     private func noEmailNotice(_ options: SessionStore.SignInOptions, alone: Bool) -> some View {
-        let reason = options.passwordLogin
-            ? "This server checks email sign-in with a browser captcha and hasn't turned on App Attest, so this app can't use email and password here."
-            : "Email and password sign-in is turned off on this server."
+        let reason = options.passwordLogin || options.emailCode
+            ? "This server checks email sign-in with a browser captcha and hasn't turned on App Attest, so this app can't sign in by email here."
+            : "Signing in by email is turned off on this server."
         let next = alone
             ? " None of its other sign-in methods can hand back to this app. Check the server address in Settings, or ask the server's administrator how to sign in."
             : ""
@@ -705,41 +686,29 @@ struct AuthFlowView: View {
         }
     }
 
-    private var passkeyButton: some View {
-        Button {
-            Task { await signInWithPasskey() }
-        } label: {
-            HStack(spacing: 9) {
-                Image(systemName: "person.badge.key.fill")
-                    .font(.system(size: 17, weight: .medium))
-                Text("Sign in with a passkey")
-                    .font(.system(size: 16.5, weight: .medium))
-            }
-            .foregroundStyle(WTheme.ink)
-            .frame(maxWidth: .infinity)
-            .frame(height: 54)
-            .background(WTheme.raised, in: Capsule())
-            .overlay(Capsule().strokeBorder(WTheme.hairlineStrong, lineWidth: 1))
-        }
-        .buttonStyle(PressableButtonStyle())
-        .disabled(busy)
-        .accessibilityHint("Uses Face ID, Touch ID or a security key")
+    private func invitationBanner(_ invitation: SessionStore.PendingInvitation) -> some View {
+        heldBanner(
+            "envelope.open.fill",
+            invitation.origin == APIClient.originKey()
+                ? "You'll join \(invitation.organizationName) once you're in. Use \(invitation.email)."
+                : "The invitation to \(invitation.organizationName) belongs to another server, so it won't be used here.",
+            dropLabel: "Don't join \(invitation.organizationName)"
+        ) { env.session.pendingInvitation = nil }
     }
 
-    private func invitationBanner(_ invitation: SessionStore.PendingInvitation) -> some View {
+    /// Something they opened before signing in, kept until they're in.
+    private func heldBanner(_ symbol: String, _ text: String, dropLabel: String, drop: @escaping () -> Void) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "envelope.open.fill")
+            Image(systemName: symbol)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(WTheme.accent)
-            Text(invitation.origin == APIClient.originKey()
-                 ? "You'll join \(invitation.organizationName) once you're in. Use \(invitation.email)."
-                 : "The invitation to \(invitation.organizationName) belongs to another server, so it won't be used here.")
+            Text(text)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             Button {
-                withAnimation(.snappy) { env.session.pendingInvitation = nil }
+                withAnimation(.snappy) { drop() }
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .bold))
@@ -748,7 +717,7 @@ struct AuthFlowView: View {
                     .background(WTheme.fill, in: Circle())
             }
             .buttonStyle(TapScaleStyle())
-            .accessibilityLabel("Don't join \(invitation.organizationName)")
+            .accessibilityLabel(dropLabel)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -803,10 +772,12 @@ struct AuthFlowView: View {
         busy = true
         errorMessage = nil
         defer { busy = false }
+        infoMessage = nil
         do {
             // The challenge, assertion and token all stay with the server the sign-in began on.
             let tag = await env.session.flowStart()
             try await env.session.onServer(tag) { try await env.session.signInWithPasskey(passkeyCeremony) }
+            LastSignIn.remember(SignInWay.passkey.key)
         } catch PasskeyCeremony.Failure.cancelled {
             // Closing the passkey sheet is not an error worth surfacing.
         } catch {
@@ -825,10 +796,41 @@ struct AuthFlowView: View {
         }
     }
 
-    private func continueFromEmail() {
-        guard isPlausibleEmail(email), emailFormAvailable, mode == .signIn || signUpPossible else { return }
+    private func continueFromEmail() async {
+        if passwordFirst { openPassword() } else { await sendEmailCode() }
+    }
+
+    private var canContinue: Bool {
+        isPlausibleEmail(email) && (mode == .signIn || signUpPossible)
+    }
+
+    private func openPassword() {
+        guard isPlausibleEmail(email) else { return showError("Enter your email address first.") }
+        guard passwordAvailable, canContinue else { return }
         password = ""
+        infoMessage = nil
         go(to: .password)
+    }
+
+    /// Seconds before an emailed sign-in code can be sent again.
+    private static let emailCodeWait = 30
+
+    private func sendEmailCode() async {
+        guard !busy else { return }
+        guard isPlausibleEmail(email) else { return showError("Enter your email address first.") }
+        guard codeAvailable, canContinue else { return }
+        let asked = step, address = email
+        await run {
+            let session = try await env.session.startEmailSignIn(email: address)
+            // The code went to the address sent, so an edited one starts over.
+            guard step == asked, email == address else { return }
+            codeKind = .email
+            code = ""
+            codeRetryable = false
+            infoMessage = nil
+            resendRemaining = Self.emailCodeWait
+            go(to: .verify(session: session))
+        }
     }
 
     // MARK: - Step: password
@@ -870,20 +872,18 @@ struct AuthFlowView: View {
             }
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: password.isEmpty)
 
-            Group {
+            VStack(alignment: .leading, spacing: 0) {
                 if mode == .signIn {
-                    Button("Forgot password?") {
-                        Task { await submitReset() }
-                    }
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(WTheme.accent)
-                    .disabled(busy)
-                } else {
-                    termsFootnote
+                    quietButton("Forgot password?") { Task { await submitReset() } }
+                }
+                if codeAvailable {
+                    quietButton("Email me a code instead") { Task { await sendEmailCode() } }
+                }
+                if mode == .signUp {
+                    termsFootnote.padding(.top, 6)
                 }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 18)
+            .padding(.top, 10)
         }
         .onAppear { focusedField = .password }
     }
@@ -893,7 +893,9 @@ struct AuthFlowView: View {
     private var autofillUsername: some View {
         TextField("", text: $email)
             .textContentType(.username)
+            .foregroundStyle(.clear)
             .frame(width: 1, height: 1)
+            .clipped()
             .opacity(0.01)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -1031,41 +1033,40 @@ struct AuthFlowView: View {
     private var termsFootnote: some View {
         let links = legalLinks
         if links.terms != nil || links.privacy != nil {
-            VStack(spacing: 2) {
-                Text("By creating an account, you agree to the")
-                HStack(spacing: 4) {
-                    if let terms = links.terms {
-                        Link("Terms of Service", destination: terms)
-                            .foregroundStyle(WTheme.accent)
-                    }
-                    if links.terms != nil, links.privacy != nil {
-                        Text("and")
-                    }
-                    if let privacy = links.privacy {
-                        Link("Privacy Policy", destination: privacy)
-                            .foregroundStyle(WTheme.accent)
-                    }
-                }
-            }
-            .font(.system(size: 12.5))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity)
-            .multilineTextAlignment(.center)
+            Text(Self.termsText(terms: links.terms, privacy: links.privacy))
+                .font(.system(size: 13))
+                .foregroundStyle(WTheme.inkSecondary)
+                .tint(WTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private static func termsText(terms: URL?, privacy: URL?) -> AttributedString {
+        func link(_ title: String, _ url: URL) -> AttributedString {
+            var text = AttributedString(title)
+            text.link = url
+            text.underlineStyle = .single
+            return text
+        }
+        var text = AttributedString("By creating an account you agree to the ")
+        if let terms { text += link("Terms of Service", terms) }
+        if terms != nil, privacy != nil { text += AttributedString(" and ") }
+        if let privacy { text += link("Privacy Policy", privacy) }
+        return text + AttributedString(".")
     }
 
     // MARK: - Step: verify (emailed code)
 
     private var verifyStep: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sheetTitle("Check your email", "We sent a 6-digit code to \(email).")
+            sheetTitle("Check your email", "Enter the 6-digit code we sent to \(email).")
 
             if signInOptions?.mailDelivers == false {
                 notice("doc.text.magnifyingglass", "This server has no mail transport set up, so the code was written to its backend logs instead of being emailed. Ask the server's operator for it.")
                     .padding(.bottom, 16)
             }
 
-            VStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 16) {
                 // Above the code, because the last digit submits it.
                 if case let .verify(session) = step, offersRememberDevice(session) {
                     rememberDeviceToggle
@@ -1083,32 +1084,30 @@ struct AuthFlowView: View {
                     .transition(.opacity)
                 }
 
-                Group {
+                HStack(spacing: 22) {
                     if busy {
                         ProgressView()
                     } else if resendRemaining > 0 {
-                        Text("Resend code in \(resendRemaining)s")
-                            .font(.system(size: 14.5))
-                            .foregroundStyle(.secondary)
+                        Text("Send again in \(resendRemaining)s")
+                            .font(.system(size: 15))
+                            .foregroundStyle(WTheme.inkTertiary)
                             .monospacedDigit()
                             .contentTransition(.numericText(countsDown: true))
                     } else {
-                        Button("Resend code") {
-                            Task { await resendCode() }
-                        }
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(WTheme.accent)
+                        quietButton("Send again") { Task { await resendCode() } }
+                    }
+                    if codeKind == .email {
+                        quietButton("Change email") { useAnotherAddress() }
                     }
                 }
-                .frame(minHeight: 24)
+                .frame(minHeight: 44)
             }
-            .frame(maxWidth: .infinity)
         }
     }
 
     /// Only a password sign-in's code, on the server it came from, where that server remembers devices.
     private func offersRememberDevice(_ session: String) -> Bool {
-        mode == .signIn && !registerFlow
+        mode == .signIn && codeKind == .login
             && signInOptions?.loginCode == "new_device"
             && env.session.canRememberDevice(codeSession: session)
     }
@@ -1138,7 +1137,7 @@ struct AuthFlowView: View {
                 useRecovery ? "Enter one of your recovery codes." : "Enter the code from your authenticator app."
             )
 
-            VStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 if useRecovery {
                     authField(
                         TextField("xxxxx-xxxxx", text: $recoveryCode)
@@ -1161,7 +1160,7 @@ struct AuthFlowView: View {
                     if busy { ProgressView() }
                 }
 
-                Button(useRecovery ? "Use your authenticator app" : "Use a recovery code") {
+                quietButton(useRecovery ? "Use your authenticator app" : "Use a recovery code") {
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
                         useRecovery.toggle()
                         code = ""
@@ -1169,10 +1168,11 @@ struct AuthFlowView: View {
                         errorMessage = nil
                     }
                 }
-                .font(.system(size: 14.5, weight: .semibold))
-                .foregroundStyle(WTheme.accent)
+
+                if signInOptions?.passkeys == true {
+                    quietButton("Use a passkey instead") { Task { await signInWithPasskey() } }
+                }
             }
-            .frame(maxWidth: .infinity)
         }
     }
 
@@ -1182,13 +1182,11 @@ struct AuthFlowView: View {
         VStack(alignment: .leading, spacing: 0) {
             sheetTitle("Reset link sent", "If an account exists for \(email), a reset link is on its way. Complete the reset from the email, then sign in with your new password.")
 
-            VStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 primaryButton("I have the link", disabled: false) {
                     showResetLink = true
                 }
-                Button("Back to sign in") { restart() }
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(WTheme.accent)
+                quietButton("Back to sign in") { restart() }
             }
         }
     }
@@ -1221,7 +1219,7 @@ struct AuthFlowView: View {
         invitationAwaitsOptions = false
         // Codes, challenges and passwords belong to the server that issued them.
         switch step {
-        case .email, .password, .resetSent:
+        case .email, .address, .password, .resetSent:
             break
         default:
             password = ""
@@ -1235,7 +1233,7 @@ struct AuthFlowView: View {
         code = ""
         recoveryCode = ""
         useRecovery = false
-        registerFlow = false
+        codeKind = .login
         rememberDevice = false
         codeRetryable = false
         infoMessage = nil
@@ -1280,80 +1278,62 @@ struct AuthFlowView: View {
         await run {
             switch mode {
             case .signIn:
-                registerFlow = false
-                // A deployment can sign someone in without emailing a code, so
-                // the first call may already be the whole login.
-                let outcome = try await env.session.startLogin(email: email, password: password)
-                switch outcome {
-                case .loggedIn:
-                    return
-                case let .needsTwoFA(pendingToken):
-                    code = ""
-                    go(to: .twoFA(pendingToken: pendingToken))
-                    return
-                case let .needsCode(session):
-                    code = ""
-                    infoMessage = nil
-                    resendRemaining = 60
-                    go(to: .verify(session: session))
-                case let .needsNewPassword(pendingToken):
-                    showNewPassword(pendingToken)
-                }
+                try await signInWithPassword()
             case .signUp:
-                registerFlow = true
-                // With email verification off the account already exists, so
-                // fall straight through to signing in.
-                guard let session = try await env.session.startRegister(email: email, password: password) else {
-                    registerFlow = false
-                    let outcome = try await env.session.startLogin(email: email, password: password)
-                    switch outcome {
-                    case .loggedIn:
-                        return
-                    case let .needsTwoFA(pendingToken):
-                        code = ""
-                        go(to: .twoFA(pendingToken: pendingToken))
-                    case let .needsCode(loginSession):
-                        code = ""
-                        resendRemaining = 60
-                        go(to: .verify(session: loginSession))
-                    case let .needsNewPassword(pendingToken):
-                        showNewPassword(pendingToken)
-                    }
-                    return
+                codeKind = .register
+                switch try await env.session.startRegister(email: email, password: password) {
+                case .loggedIn:
+                    LastSignIn.remember(LastSignIn.password)
+                case .created:
+                    try await signInWithPassword()
+                case let .needsCode(session):
+                    showCode(session)
                 }
-                code = ""
-                infoMessage = nil
-                resendRemaining = 60
-                go(to: .verify(session: session))
             }
         }
+    }
+
+    /// A deployment can sign someone in without emailing a code, so the first call may already be the whole login.
+    private func signInWithPassword(codeNote: String? = nil) async throws {
+        codeKind = .login
+        let outcome = try await env.session.startLogin(email: email, password: password)
+        LastSignIn.remember(LastSignIn.password)
+        switch outcome {
+        case .loggedIn:
+            return
+        case let .needsTwoFA(pendingToken):
+            code = ""
+            go(to: .twoFA(pendingToken: pendingToken))
+        case let .needsCode(session):
+            showCode(session, note: codeNote)
+        case let .needsNewPassword(pendingToken):
+            showNewPassword(pendingToken)
+        }
+    }
+
+    private func showCode(_ session: String, note: String? = nil) {
+        code = ""
+        resendRemaining = 60
+        withAnimation(.easeOut(duration: 0.2)) { infoMessage = note }
+        go(to: .verify(session: session))
     }
 
     private func submitEmailCode(_ submitted: String) async {
         guard case let .verify(session) = step, !busy else { return }
         codeRetryable = false
+        let kind = codeKind
         let failure = await run {
-            if registerFlow {
-                try await env.session.confirmRegister(session: session, code: submitted)
-                // Registration returns no tokens; chain into login with the same credentials.
-                let outcome = try await env.session.startLogin(email: email, password: password)
-                registerFlow = false
-                code = ""
-                resendRemaining = 60
-                switch outcome {
+            switch kind {
+            case .email:
+                try await finishEmailSignIn(session: session, code: submitted, create: mode == .signUp)
+            case .register:
+                switch try await env.session.confirmRegister(session: session, code: submitted) {
                 case .loggedIn:
-                    return
-                case let .needsTwoFA(pendingToken):
-                    go(to: .twoFA(pendingToken: pendingToken))
-                case let .needsCode(loginSession):
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        infoMessage = "Account created. We emailed you a sign-in code."
-                    }
-                    go(to: .verify(session: loginSession))
-                case let .needsNewPassword(pendingToken):
-                    showNewPassword(pendingToken)
+                    LastSignIn.remember(LastSignIn.password)
+                case .created, .needsCode:
+                    try await signInWithPassword(codeNote: "Account created. We emailed you a sign-in code.")
                 }
-            } else {
+            case .login:
                 let remember = rememberDevice && offersRememberDevice(session)
                 let outcome = try await env.session.confirmLogin(session: session, code: submitted, rememberDevice: remember)
                 if case let .needsTwoFA(pendingToken) = outcome {
@@ -1364,33 +1344,74 @@ struct AuthFlowView: View {
         }
         guard let failure, step == .verify(session: session) else { return }
         // A refused code is cleared for the next one; a code nobody judged is kept for "Try again".
-        if Self.retryable(failure), !registerFlow, submitted.count == 6 {
+        if Self.retryable(failure), kind != .register, submitted.count == 6 {
             codeRetryable = true
         } else {
             code = ""
         }
     }
 
+    /// Completes an emailed code. An address with no account is asked about first, unless this is already a sign-up.
+    private func finishEmailSignIn(session: String, code submitted: String, create: Bool) async throws {
+        do {
+            switch try await env.session.verifyEmailSignIn(session: session, code: submitted, create: create) {
+            case .loggedIn:
+                LastSignIn.remember(SignInWay.email.key)
+            case let .needsTwoFA(pendingToken):
+                LastSignIn.remember(SignInWay.email.key)
+                code = ""
+                go(to: .twoFA(pendingToken: pendingToken))
+            case .createdSignedOut:
+                code = ""
+                mode = .signIn
+                go(to: formStep, direction: -1)
+                withAnimation(.easeOut(duration: 0.2)) { infoMessage = "Account created. Sign in to continue." }
+            }
+        } catch let error as APIError {
+            let refusal = error.code ?? ""
+            let block = SignUpBlock(rawValue: refusal)
+            if refusal == "no_account" || block != nil {
+                infoMessage = nil
+                go(to: .noAccount(ProvenAddress(session: session, code: submitted, block: block)))
+            } else if refusal == "password_change_required", passwordAvailable {
+                // An issued password is replaced through the password sign-in.
+                mode = .signIn
+                password = ""
+                go(to: .password)
+                throw error
+            } else {
+                throw error
+            }
+        }
+    }
+
+    private func createFromCode(_ proven: ProvenAddress) async {
+        guard !busy, step == .noAccount(proven) else { return }
+        await run {
+            try await finishEmailSignIn(session: proven.session, code: proven.code, create: true)
+        }
+    }
+
     private func resendCode() async {
         guard case .verify = step else { return }
         await run {
-            let session: String?
-            if registerFlow {
-                session = try await env.session.startRegister(email: email, password: password)
-            } else {
-                if case let .needsCode(loginSession) = try await env.session.startLogin(email: email, password: password) {
-                    session = loginSession
-                } else {
-                    // The retry resolved the login outright; nothing to resend.
-                    return
-                }
+            let session: String
+            switch codeKind {
+            case .email:
+                session = try await env.session.startEmailSignIn(email: email)
+            case .register:
+                guard case let .needsCode(next) = try await env.session.startRegister(email: email, password: password) else { return }
+                session = next
+            case .login:
+                // Anything else means the retry resolved the login outright; nothing to resend.
+                guard case let .needsCode(next) = try await env.session.startLogin(email: email, password: password) else { return }
+                session = next
             }
-            guard let session else { return }
             code = ""
-            resendRemaining = 60
+            resendRemaining = codeKind == .email ? Self.emailCodeWait : 60
             step = .verify(session: session)
             withAnimation(.easeOut(duration: 0.2)) {
-                infoMessage = "Code resent."
+                infoMessage = "We sent a new code."
             }
         }
     }
@@ -1530,457 +1551,6 @@ struct AuthFlowView: View {
     }
 }
 
-// MARK: - Hero ambience
-
-/// Ambient motion around the hero mark: a dashed flight path that keeps
-/// redrawing itself across the sky, and a few envelopes drifting upward at
-/// different depths. Pure decoration, drawn in one Canvas pass.
-struct HeroFlightScene: View {
-    private struct EnvelopeSpec {
-        let x: CGFloat
-        let size: CGFloat
-        let period: Double
-        let phase: Double
-        let baseOpacity: Double
-    }
-
-    private static let envelopes: [EnvelopeSpec] = [
-        EnvelopeSpec(x: 0.14, size: 20, period: 13, phase: 0.0, baseOpacity: 0.4),
-        EnvelopeSpec(x: 0.84, size: 15, period: 17, phase: 0.45, baseOpacity: 0.3),
-        EnvelopeSpec(x: 0.32, size: 12, period: 21, phase: 0.8, baseOpacity: 0.22),
-    ]
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 40)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            Canvas { ctx, size in
-                let rect = CGRect(origin: .zero, size: size)
-                let trail = Self.trailPath(in: rect)
-
-                // The faint full route, plus a brighter segment forever
-                // travelling along it like a gust carrying the plane.
-                ctx.stroke(trail, with: .color(WTheme.onSky.opacity(0.14)), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [2, 9]))
-                let phase = (t / 6).truncatingRemainder(dividingBy: 1)
-                let window: CGFloat = 0.26
-                let segment = trail.trimmedPath(from: CGFloat(phase), to: min(CGFloat(phase) + window, 1))
-                ctx.stroke(segment, with: .color(WTheme.onSky.opacity(0.5)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, dash: [2, 9]))
-
-                // Envelopes rising with a gentle sway, fading at both ends.
-                for spec in Self.envelopes {
-                    let progress = ((t / spec.period) + spec.phase).truncatingRemainder(dividingBy: 1)
-                    let y = size.height * (1.08 - 1.3 * progress)
-                    let x = size.width * spec.x + sin(t / 2.6 + spec.phase * 9) * 13
-                    let fade = sin(.pi * progress)
-                    var image = ctx.resolve(Image(systemName: "envelope.fill"))
-                    image.shading = .color(WTheme.onSky.opacity(spec.baseOpacity * fade))
-                    let box = CGRect(x: x - spec.size / 2, y: y - spec.size / 2, width: spec.size, height: spec.size * 0.72)
-                    ctx.draw(image, in: box)
-                }
-            }
-        }
-        .allowsHitTesting(false)
-    }
-
-    /// A wind current arcing over the mark from off-screen left to right.
-    private static func trailPath(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX - 24, y: rect.height * 0.66))
-        path.addCurve(
-            to: CGPoint(x: rect.midX, y: rect.height * 0.14),
-            control1: CGPoint(x: rect.width * 0.18, y: rect.height * 0.62),
-            control2: CGPoint(x: rect.width * 0.3, y: rect.height * 0.14)
-        )
-        path.addCurve(
-            to: CGPoint(x: rect.maxX + 24, y: rect.height * 0.5),
-            control1: CGPoint(x: rect.width * 0.72, y: rect.height * 0.14),
-            control2: CGPoint(x: rect.width * 0.86, y: rect.height * 0.42)
-        )
-        return path
-    }
-}
-
-// MARK: - Feature showcase
-
-/// Rotating product vignettes filling the sky while the email step is at
-/// rest: glass cards with animated white-line scenes of what Warmbly does.
-/// Auto-advances, swipeable, dots to jump.
-struct FeatureShowcase: View {
-    /// Natural height (cards + dots); the auth screen scales the whole
-    /// showcase down from this when the sky gets a little tight.
-    static let idealHeight: CGFloat = 256
-
-    private struct Slide: Identifiable {
-        let id: Int
-        let title: String
-        let subtitle: String
-    }
-
-    private static let slides: [Slide] = [
-        Slide(id: 0, title: "Warm up gradually", subtitle: "Every inbox ramps its volume up slowly, at a pace you set."),
-        Slide(id: 1, title: "Watch placement", subtitle: "See where warmup mail lands and spot spam placement early."),
-        Slide(id: 2, title: "Every reply, one place", subtitle: "All your mailboxes and your team in a single unified inbox."),
-        Slide(id: 3, title: "Know what works", subtitle: "Opens, clicks, and replies per campaign, at a glance."),
-    ]
-
-    @State private var index = 0
-    @State private var float = false
-
-    var body: some View {
-        VStack(spacing: 13) {
-            TabView(selection: $index) {
-                ForEach(Self.slides) { slide in
-                    card(slide)
-                        .padding(.horizontal, 5)
-                        .tag(slide.id)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: 226)
-
-            HStack(spacing: 7) {
-                ForEach(Self.slides) { slide in
-                    Button {
-                        withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
-                            index = slide.id
-                        }
-                    } label: {
-                        Capsule()
-                            .fill(WTheme.onSky.opacity(index == slide.id ? 0.95 : 0.35))
-                            .frame(width: index == slide.id ? 22 : 7, height: 7)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: index)
-        }
-        .padding(.bottom, 10)
-        .offset(y: float ? -3 : 3)
-        .sensoryFeedback(.selection, trigger: index)
-        .onAppear {
-            withAnimation(.easeInOut(duration: 6).repeatForever(autoreverses: true)) {
-                float = true
-            }
-        }
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in
-            withAnimation(.spring(response: 0.55, dampingFraction: 0.86)) {
-                index = (index + 1) % Self.slides.count
-            }
-        }
-    }
-
-    private func card(_ slide: Slide) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            visual(for: slide.id)
-                .frame(maxWidth: .infinity)
-                .frame(height: 100)
-                .padding(.bottom, 14)
-
-            Text(slide.title)
-                .displayFont(20)
-                .foregroundStyle(WTheme.onSky)
-
-            Text(slide.subtitle)
-                .font(.system(size: 13.5))
-                .foregroundStyle(WTheme.onSky.opacity(0.6))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 5)
-        }
-        .padding(22)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-    }
-
-    @ViewBuilder
-    private func visual(for id: Int) -> some View {
-        switch id {
-        case 0: WarmupRampVisual()
-        case 1: InboxPlacementVisual()
-        case 2: UnifiedInboxVisual()
-        default: CampaignStatsVisual()
-        }
-    }
-}
-
-/// The showcase distilled to one line: a glass chip cycling through the
-/// feature headlines, for the slim strip of sky left above the keyboard.
-struct FeatureTicker: View {
-    private static let items: [(icon: String, text: String)] = [
-        ("chart.line.uptrend.xyaxis", "Warm up gradually"),
-        ("checkmark.seal.fill", "Watch placement"),
-        ("arrowshape.turn.up.left.fill", "Every reply, one place"),
-        ("chart.bar.fill", "Know what works"),
-    ]
-
-    @State private var index = 0
-
-    var body: some View {
-        ZStack {
-            HStack(spacing: 8) {
-                Image(systemName: Self.items[index].icon)
-                    .font(.system(size: 12, weight: .semibold))
-                Text(Self.items[index].text)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .fixedSize()
-            }
-            .foregroundStyle(WTheme.onSky)
-            .padding(.horizontal, 15)
-            .frame(height: 36)
-            .glassEffect(.regular, in: Capsule())
-            .id(index)
-            .transition(.blurReplace)
-        }
-        .onReceive(Timer.publish(every: 3.5, on: .main, in: .common).autoconnect()) { _ in
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
-                index = (index + 1) % Self.items.count
-            }
-        }
-    }
-}
-
-/// A send-volume ramp drawing itself in over faint gridlines, with a glowing
-/// live dot at today's volume.
-struct WarmupRampVisual: View {
-    @State private var progress: CGFloat = 0
-    @State private var pulse = false
-
-    var body: some View {
-        GeometryReader { proxy in
-            let size = proxy.size
-            ZStack(alignment: .topLeading) {
-                VStack(spacing: 0) {
-                    ForEach(0 ..< 3, id: \.self) { _ in
-                        Rectangle().fill(WTheme.onSky.opacity(0.1)).frame(height: 1)
-                        Spacer()
-                    }
-                    Rectangle().fill(WTheme.onSky.opacity(0.22)).frame(height: 1)
-                }
-
-                Self.area(in: size)
-                    .fill(
-                        LinearGradient(
-                            colors: [WTheme.onSky.opacity(0.22), WTheme.onSky.opacity(0.02)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .opacity(progress)
-
-                Self.ramp(in: size)
-                    .trim(from: 0, to: progress)
-                    .stroke(WTheme.onSky, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-
-                Circle()
-                    .fill(WTheme.onSky)
-                    .frame(width: 7, height: 7)
-                    .background(
-                        Circle()
-                            .fill(WTheme.onSky.opacity(0.3))
-                            .frame(width: pulse ? 24 : 10, height: pulse ? 24 : 10)
-                    )
-                    .position(x: size.width - 2, y: size.height * 0.08)
-                    .opacity(progress > 0.96 ? 1 : 0)
-                    .animation(.easeOut(duration: 0.25), value: progress > 0.96)
-            }
-        }
-        .onAppear {
-            withAnimation(.easeOut(duration: 1.4).delay(0.25)) { progress = 1 }
-            withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true).delay(1.7)) { pulse = true }
-        }
-    }
-
-    private static func ramp(in size: CGSize) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: 2, y: size.height * 0.94))
-        path.addCurve(
-            to: CGPoint(x: size.width * 0.55, y: size.height * 0.6),
-            control1: CGPoint(x: size.width * 0.28, y: size.height * 0.94),
-            control2: CGPoint(x: size.width * 0.4, y: size.height * 0.72)
-        )
-        path.addCurve(
-            to: CGPoint(x: size.width - 2, y: size.height * 0.08),
-            control1: CGPoint(x: size.width * 0.72, y: size.height * 0.47),
-            control2: CGPoint(x: size.width * 0.86, y: size.height * 0.1)
-        )
-        return path
-    }
-
-    private static func area(in size: CGSize) -> Path {
-        var path = ramp(in: size)
-        path.addLine(to: CGPoint(x: size.width - 2, y: size.height))
-        path.addLine(to: CGPoint(x: 2, y: size.height))
-        path.closeSubpath()
-        return path
-    }
-}
-
-/// An illustrative placement gauge with no figures, since nothing on the sign-in screen is measured.
-struct InboxPlacementVisual: View {
-    @State private var progress: CGFloat = 0
-
-    var body: some View {
-        HStack(spacing: 26) {
-            ZStack {
-                Circle()
-                    .stroke(WTheme.onSky.opacity(0.18), lineWidth: 9)
-                Circle()
-                    .trim(from: 0, to: progress * 0.98)
-                    .stroke(WTheme.onSky, style: StrokeStyle(lineWidth: 9, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Image(systemName: "tray.full.fill")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(WTheme.onSky)
-                    .accessibilityHidden(true)
-            }
-            .frame(width: 96, height: 96)
-
-            VStack(alignment: .leading, spacing: 13) {
-                placementRow(icon: "tray.full.fill", label: "Inbox", fraction: 0.98)
-                placementRow(icon: "xmark.bin", label: "Spam", fraction: 0.02)
-            }
-        }
-        .padding(.horizontal, 4)
-        .onAppear {
-            withAnimation(.easeOut(duration: 1.3).delay(0.25)) {
-                progress = 1
-            }
-        }
-    }
-
-    private func placementRow(icon: String, label: String, fraction: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 10.5))
-                Text(label)
-                    .font(.system(size: 12.5, weight: .semibold))
-            }
-            .foregroundStyle(WTheme.onSky.opacity(0.85))
-
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(WTheme.onSky.opacity(0.18))
-                    Capsule()
-                        .fill(WTheme.onSky.opacity(0.9))
-                        .frame(width: max(5, proxy.size.width * fraction * progress))
-                }
-            }
-            .frame(height: 5)
-        }
-    }
-}
-
-/// Message rows from different providers sliding into one inbox, one of them
-/// already answered.
-struct UnifiedInboxVisual: View {
-    @State private var shown = false
-
-    private struct Row {
-        let initial: String
-        let lineWidth: CGFloat
-        let replied: Bool
-        let unread: Bool
-    }
-
-    private static let rows: [Row] = [
-        Row(initial: "G", lineWidth: 0.74, replied: false, unread: true),
-        Row(initial: "M", lineWidth: 0.52, replied: true, unread: false),
-        Row(initial: "O", lineWidth: 0.63, replied: false, unread: false),
-    ]
-
-    var body: some View {
-        VStack(spacing: 8) {
-            ForEach(Array(Self.rows.enumerated()), id: \.offset) { pair in
-                let row = pair.element
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(WTheme.onSky.opacity(0.28))
-                        .frame(width: 26, height: 26)
-                        .overlay(
-                            Text(row.initial)
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundStyle(WTheme.onSky)
-                        )
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        GeometryReader { proxy in
-                            Capsule()
-                                .fill(WTheme.onSky.opacity(0.75))
-                                .frame(width: proxy.size.width * row.lineWidth, height: 5)
-                        }
-                        .frame(height: 5)
-                        Capsule()
-                            .fill(WTheme.onSky.opacity(0.3))
-                            .frame(width: 52, height: 5)
-                    }
-
-                    if row.replied {
-                        Image(systemName: "arrowshape.turn.up.left.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(WTheme.onSky.opacity(0.85))
-                    }
-                    if row.unread {
-                        Circle().fill(WTheme.onSky).frame(width: 7, height: 7)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(WTheme.skyTile(0.1), in: RoundedRectangle(cornerRadius: 13))
-                .offset(x: shown ? 0 : 46)
-                .opacity(shown ? 1 : 0)
-                .animation(
-                    .spring(response: 0.55, dampingFraction: 0.8).delay(0.2 + Double(pair.offset) * 0.13),
-                    value: shown
-                )
-            }
-        }
-        .onAppear { shown = true }
-    }
-}
-
-/// Campaign results growing in: opens, clicks, replies as labeled bars.
-struct CampaignStatsVisual: View {
-    @State private var grown = false
-
-    private static let bars: [(label: String, fraction: CGFloat)] = [
-        ("Opened", 0.72),
-        ("Clicked", 0.44),
-        ("Replied", 0.2),
-    ]
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 22) {
-            ForEach(Array(Self.bars.enumerated()), id: \.offset) { pair in
-                let bar = pair.element
-                VStack(spacing: 7) {
-                    Text("\(Int(bar.fraction * 100))%")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(WTheme.onSky.opacity(0.9))
-                        .monospacedDigit()
-                        .opacity(grown ? 1 : 0)
-
-                    VStack {
-                        Spacer(minLength: 0)
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(WTheme.onSky.opacity(0.9 - Double(pair.offset) * 0.18))
-                            .frame(height: grown ? 66 * bar.fraction + 8 : 6)
-                    }
-                    .frame(height: 74)
-
-                    Text(bar.label)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(WTheme.onSky.opacity(0.7))
-                }
-                .frame(width: 62)
-                .animation(
-                    .spring(response: 0.6, dampingFraction: 0.75).delay(0.2 + Double(pair.offset) * 0.12),
-                    value: grown
-                )
-            }
-        }
-        .onAppear { grown = true }
-    }
-}
-
 // MARK: - Button press feel
 
 /// Springy scale-down on press, shared by every tappable in the auth flow.
@@ -2043,9 +1613,7 @@ struct PasswordStrengthBar: View {
 
 // MARK: - Brand backdrop
 
-/// The brand moment behind sign-in and onboarding: the site's sheer sky photo
-/// (its night variant in dark mode), drifting slowly under a veil that fades
-/// into the sheet. Content on it uses `WTheme.onSky`.
+/// The app's sky photo, drifting slowly. Content on it uses `WTheme.onSky`.
 struct SkyBackdrop: View {
     @Environment(\.colorScheme) private var scheme
     @State private var drift = false
@@ -2069,7 +1637,7 @@ struct SkyBackdrop: View {
         }
     }
 
-    /// Keeps ink readable on the folds and fades into the sheet below.
+    /// Keeps ink readable on the folds.
     private var veil: some View {
         let edge: Color = scheme == .dark ? .black : .white
         let stops: [Double] = scheme == .dark ? [0.2, 0, 0.12] : [0.42, 0.08, 0.3]

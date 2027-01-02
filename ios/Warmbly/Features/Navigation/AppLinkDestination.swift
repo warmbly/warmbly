@@ -43,6 +43,14 @@ extension AppRoute {
         }
     }
 
+    /// An app, CLI or AI agent asking for access.
+    var isAccessReview: Bool {
+        switch self {
+        case .oauthReview, .cliReview: true
+        default: false
+        }
+    }
+
     /// The shell tab that already shows this, when a link names a whole list.
     var tab: AppTab? {
         switch self {
@@ -180,13 +188,19 @@ struct AppLinkSheet: View {
         NavigationStack {
             AppLinkDestination(route: route)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Close") { dismiss() }
+                    // A review opens with the logo where the button would be, as on the web.
+                    ToolbarItem(placement: route.isAccessReview ? .topBarTrailing : .cancellationAction) {
+                        if route.isAccessReview {
+                            Button("Close", systemImage: "xmark") { dismiss() }
+                        } else {
+                            Button("Close") { dismiss() }
+                        }
                     }
                 }
         }
         // A row inside (a notification, a related record) opens on top of this page rather than waiting for it.
         .appRoutingSurface()
+        .presentationSizing(LinkedPageSizing(review: route.isAccessReview))
     }
 }
 

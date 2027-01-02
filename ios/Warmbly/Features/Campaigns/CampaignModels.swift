@@ -48,12 +48,19 @@ struct Campaign: Codable, Identifiable, Hashable, Sendable {
     var rampLevel: Int?
     var warmupGraduation: Bool?
     var espMatchMode: String?
+    /// Rules per recipient provider; absent from deployments that predate them.
+    var espRules: CampaignProviderRules?
     var maxNewLeadsPerDay: Int?
     /// Minutes a contact's first email waits after they entered the campaign.
     var entryDelayMinutes: Int?
     /// Stays active and waits for leads instead of finishing; `idleSince` is set while it waits.
     var continuous: Bool?
     var idleSince: Date?
+    /// How it shares its senders with other campaigns (`SenderAllocation`); absent from deployments that predate it.
+    var priority: String?
+    var allocationMode: String?
+    var allocationWeight: Int?
+    var reservedSlots: Int?
     /// Holds each new lead until a member approves its first email.
     var reviewLeads: Bool?
     var guardrailEnabled: Bool?
@@ -99,10 +106,14 @@ struct Campaign: Codable, Identifiable, Hashable, Sendable {
         case rampLevel = "ramp_level"
         case warmupGraduation = "warmup_graduation"
         case espMatchMode = "esp_match_mode"
+        case espRules = "esp_rules"
         case maxNewLeadsPerDay = "max_new_leads_per_day"
         case entryDelayMinutes = "entry_delay_minutes"
-        case continuous
+        case continuous, priority
         case idleSince = "idle_since"
+        case allocationMode = "allocation_mode"
+        case allocationWeight = "allocation_weight"
+        case reservedSlots = "reserved_slots"
         case reviewLeads = "review_leads"
         case guardrailEnabled = "guardrail_enabled"
         case guardrailTrippedAt = "guardrail_tripped_at"
@@ -168,6 +179,8 @@ struct CampaignUpdateBody: Encodable {
     var senderStrategy: String? = nil
     var rotationMode: String? = nil
     var espMatchMode: String? = nil
+    /// Replaces every rule; an empty set clears them.
+    var espRules: CampaignProviderRules? = nil
     var maxNewLeadsPerDay: Int? = nil
     var entryDelayMinutes: Int? = nil
     var rampEnabled: Bool? = nil
@@ -189,6 +202,7 @@ struct CampaignUpdateBody: Encodable {
         case senderStrategy = "sender_strategy"
         case rotationMode = "rotation_mode"
         case espMatchMode = "esp_match_mode"
+        case espRules = "esp_rules"
         case maxNewLeadsPerDay = "max_new_leads_per_day"
         case entryDelayMinutes = "entry_delay_minutes"
         case rampEnabled = "ramp_enabled"
@@ -622,9 +636,13 @@ struct CampaignSenderAccount: Codable, Identifiable, Sendable {
     var email: String?
     var provider: String?
     var status: String?
+    /// Who hosts it (google_workspace, zoho, ...), once detected.
+    var mailHost: String?
+    var tags: [String]?
 
     enum CodingKeys: String, CodingKey {
-        case id, email, provider, status
+        case id, email, provider, status, tags
+        case mailHost = "mail_host"
     }
 }
 
@@ -734,6 +752,9 @@ struct CampaignAnalyticsSummary: Codable, Sendable {
     var openTrackedSent: Int?
     var clickTrackedSent: Int?
     var replies: Int?
+    /// Replies recorded by hand, and leads who answered either way; nil from a server that doesn't count them.
+    var externalReplies: Int?
+    var totalResponses: Int?
     var positiveReplies: Int?
     var interestedLeads: Int?
     var bounces: Int?
@@ -756,6 +777,8 @@ struct CampaignAnalyticsSummary: Codable, Sendable {
         case openTrackedSent = "open_tracked_sent"
         case clickTrackedSent = "click_tracked_sent"
         case replies, bounces, unsubscribes
+        case externalReplies = "external_replies"
+        case totalResponses = "total_responses"
         case positiveReplies = "positive_replies"
         case interestedLeads = "interested_leads"
         case replyBreakdown = "reply_breakdown"
@@ -965,9 +988,12 @@ struct CampaignLeadProgress: Codable, Sendable {
     var sender: String?
     /// The worker's reason for the last failed send, set only when status is "failed".
     var failureReason: String?
+    /// A reply a teammate recorded by hand.
+    var externalReply: ExternalReply?
 
     enum CodingKeys: String, CodingKey {
         case status, sent, opened, clicked, replied, bounced, sender
+        case externalReply = "external_reply"
         case lastActivityAt = "last_activity_at"
         case currentStep = "current_step"
         case failureReason = "failure_reason"
@@ -983,6 +1009,7 @@ struct CampaignLeadProgress: Codable, Sendable {
         case "unsubscribed": return "unsubscribed"
         case "completed": return "completed"
         case "failed": return "failed"
+        case "skipped": return "skipped"
         default: return "queued"
         }
     }
@@ -1021,12 +1048,15 @@ struct CampaignLeadCounts: Codable, Sendable {
     var unsubscribed: Int?
     var paused: Int?
     var undeliverable: Int?
+    /// Left out by a provider rule.
+    var skipped: Int?
     var contacted: Int?
+    var providers: CampaignLeadProviders?
 
     /// Leads whose flow has ended: every step sent, or stopped by a reply,
-    /// bounce, unsubscribe, failure or a refused address.
+    /// bounce, unsubscribe, failure, a refused address or a provider rule.
     var finished: Int {
-        [completed, replied, bounced, unsubscribed, failed, undeliverable].compactMap { $0 }.reduce(0, +)
+        [completed, replied, bounced, unsubscribed, failed, undeliverable, skipped].compactMap { $0 }.reduce(0, +)
     }
 
     /// Share of leads finished, 0...1; nil with no leads.

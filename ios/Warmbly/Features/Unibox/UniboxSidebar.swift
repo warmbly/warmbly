@@ -1,13 +1,14 @@
 import SwiftUI
 
 /// Navigation drawer for the unibox, the web's scope rail on a phone:
-/// Favorites, Mail, Views, Mailboxes, Labels and Tags as sections that fold,
+/// Favorites, Mail, Views, Campaigns, Mailboxes, Labels and Tags as sections that fold,
 /// move and filter, with rows that can be starred, renamed, hidden and
 /// reordered. Counts come from `GET /v1/unibox/overview`; the layout follows
 /// the account through `UniboxRailStore`. Presented full-bleed by `UniboxRootView`.
 struct UniboxSidebar: View {
     let store: UniboxStore
     let rail: UniboxRailStore
+    let campaigns: UniboxCampaignDirectory
     /// All of the member's categories (session), merged with overview unread counts.
     let labels: [UniboxGroupCount]
     let selection: UniboxScope
@@ -17,6 +18,8 @@ struct UniboxSidebar: View {
     let canReadDrafts: Bool
     let canMarkRead: Bool
     let onSelect: (UniboxScope) -> Void
+    /// Opens a scope and leaves the drawer open, for ticking campaigns together.
+    let onCombine: (UniboxScope) -> Void
     let onScheduled: () -> Void
     let onDrafts: () -> Void
     let onSocial: () -> Void
@@ -40,6 +43,7 @@ struct UniboxSidebar: View {
         var id: String { section }
     }
 
+    private static let listSections = ["campaigns", "mailboxes", "labels", "tags"]
     private static let collapseThreshold = 8
     private static let collapsedCount = 6
 
@@ -117,6 +121,7 @@ struct UniboxSidebar: View {
                 rail: rail,
                 rows: rowsByKey,
                 presentSections: presentSections,
+                showsCampaigns: campaigns.readable,
                 focus: target.section
             )
         }
@@ -134,6 +139,10 @@ struct UniboxSidebar: View {
         case "unread":
             let unread = overview?.unread ?? 0
             return UniboxRailRow(key: key, label: "Unread", symbol: "envelope.badge", count: unread, accent: unread > 0, scope: .unread)
+        case "no_campaign":
+            guard campaigns.readable, !campaigns.launched.isEmpty || selection == .outsideCampaigns else { return nil }
+            return UniboxRailRow(key: key, label: "Outside campaigns", symbol: "antenna.radiowaves.left.and.right.slash",
+                                 meaning: "Inbox mail that is not part of any campaign's conversations.", scope: .outsideCampaigns)
         case "awaiting":
             let value = overview?.awaitingReply ?? 0
             return UniboxRailRow(key: key, label: "Awaiting reply", symbol: "arrowshape.turn.up.left",
@@ -173,6 +182,16 @@ struct UniboxSidebar: View {
         return UniboxRailRow(key: key, label: view.label, symbol: view.symbol, count: unread > 0 ? unread : nil,
                              accent: unread > 0, meaning: view.meaning, scope: .view(view.id))
     }
+
+    private var campaignRows: [UniboxRailRow] {
+        campaigns.launched.map { campaign in
+            UniboxRailRow(key: "campaign:\(campaign.id.lowercased())", label: campaign.title, symbol: "megaphone",
+                          scope: .campaigns([campaign.id]))
+        }
+    }
+
+    /// Rail keys of the campaigns the view combines.
+    private var tickedKeys: Set<String> { Set(selection.pickedCampaigns.map { "campaign:\($0)" }) }
 
     private var mailboxRows: [UniboxRailRow] {
         store.mailboxes.map { mailbox in
@@ -218,7 +237,7 @@ struct UniboxSidebar: View {
         if store.overview != nil {
             for key in UniboxRail.viewKeys { if let row = viewRow(key) { rows[key] = row } }
         }
-        for row in mailboxRows + labelRows + tagRows { rows[row.key] = row }
+        for row in campaignRows + mailboxRows + labelRows + tagRows { rows[row.key] = row }
         return rows
     }
 
@@ -235,6 +254,7 @@ struct UniboxSidebar: View {
             }
         case "mail": return rail.rowOrder("mail").compactMap(mailRow)
         case "views": return store.overview == nil ? [] : rail.rowOrder("views").compactMap(viewRow)
+        case "campaigns": return campaignRows
         case "mailboxes": return mailboxRows
         case "labels": return labelRows
         default: return tagRows
@@ -265,6 +285,7 @@ struct UniboxSidebar: View {
             switch section {
             case "favorites": !allRows(section).isEmpty
             case "views": store.categories.contains { UniboxRail.labelMeanings[($0.title ?? "").lowercased()] != nil }
+            case "campaigns": !campaigns.launched.isEmpty
             case "labels": !labels.isEmpty
             case "tags": !store.tags.isEmpty
             default: true
@@ -275,6 +296,7 @@ struct UniboxSidebar: View {
     private func homeSection(_ key: String) -> String {
         if UniboxRail.mailKeys.contains(key) { return "mail" }
         if key.hasPrefix("view:") { return "views" }
+        if key.hasPrefix("campaign:") { return "campaigns" }
         if key.hasPrefix("mailbox:") { return "mailboxes" }
         if key.hasPrefix("tag:") { return "tags" }
         return "labels"
@@ -291,12 +313,10 @@ struct UniboxSidebar: View {
         let rows = visibleRows(section)
         let filtering = isFiltering(section)
         let folded = rail.isFolded(section) && !filtering
-        let listSection = ["mailboxes", "labels", "tags"].contains(section)
+        let listSection = Self.listSections.contains(section)
         let searchable = listSection && (allRows(section).count > Self.collapseThreshold || filtering)
         let long = listSection && rows.count > Self.collapseThreshold && !expanded.contains(section) && !filtering
-        let shown: [UniboxRailRow] = folded
-            ? rows.filter { $0.key == activeKey && highlightSection == section }
-            : (long ? Array(rows.prefix(Self.collapsedCount)) : rows)
+        let shown = shownRows(rows, in: section, folded: folded, long: long)
 
         VStack(alignment: .leading, spacing: 2) {
             sectionHeader(section, rows: rows, folded: folded)
@@ -311,7 +331,7 @@ struct UniboxSidebar: View {
                     .padding(.vertical, 8)
             }
             ForEach(Array(shown.enumerated()), id: \.element.id) { offset, row in
-                railRow(row, section: section, index: offset, siblings: rows.map(\.key))
+                sectionRow(row, section: section, index: offset, siblings: rows.map(\.key))
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
             if listSection, !folded, !filtering, rows.count > Self.collapseThreshold {
@@ -332,6 +352,16 @@ struct UniboxSidebar: View {
             if section == "mail", !folded { queueMeter }
         }
         .padding(.bottom, 6)
+    }
+
+    /// Ticked campaigns stay on screen past the cut and while the section is folded.
+    private func shownRows(_ rows: [UniboxRailRow], in section: String, folded: Bool, long: Bool) -> [UniboxRailRow] {
+        let ticked = section == "campaigns" ? tickedKeys : []
+        if folded {
+            return rows.filter { ticked.contains($0.key) || ($0.key == activeKey && highlightSection == section) }
+        }
+        guard long else { return rows }
+        return Array(rows.prefix(Self.collapsedCount)) + rows.dropFirst(Self.collapsedCount).filter { ticked.contains($0.key) }
     }
 
     private func sectionHeader(_ section: String, rows: [UniboxRailRow], folded: Bool) -> some View {
@@ -359,7 +389,7 @@ struct UniboxSidebar: View {
                             .accessibilityLabel("Highlighted count folded away")
                     }
                     Spacer(minLength: 6)
-                    if ["mailboxes", "labels", "tags"].contains(section) {
+                    if Self.listSections.contains(section) {
                         Text("\(rows.count)")
                             .font(.system(size: 13, weight: .medium))
                             .monospacedDigit()
@@ -499,6 +529,43 @@ struct UniboxSidebar: View {
 
     // MARK: Row
 
+    @ViewBuilder
+    private func sectionRow(_ row: UniboxRailRow, section: String, index: Int, siblings: [String]) -> some View {
+        if section == "campaigns" {
+            HStack(spacing: 0) {
+                railRow(row, section: section, index: index, siblings: siblings)
+                campaignTick(row)
+            }
+        } else {
+            railRow(row, section: section, index: index, siblings: siblings)
+        }
+    }
+
+    /// Takes a campaign in or out of the view; the row itself opens only that campaign.
+    private func campaignTick(_ row: UniboxRailRow) -> some View {
+        let on = tickedKeys.contains(row.key)
+        return Button {
+            combine(row)
+        } label: {
+            Image(systemName: on ? "checkmark.square.fill" : "square")
+                .font(.system(size: 18))
+                .foregroundStyle(on ? WTheme.accent : WTheme.inkTertiary)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Include \(row.label)")
+        .accessibilityValue(on ? "Selected" : "Not selected")
+        .accessibilityHint("Combines campaigns in one view")
+        .opacity(revealed ? 1 : 0)
+    }
+
+    private func combine(_ row: UniboxRailRow) {
+        homePick = true
+        onCombine(selection.togglingCampaign(String(row.key.dropFirst("campaign:".count))))
+    }
+
     private func railRow(_ row: UniboxRailRow, section: String, index: Int, siblings: [String]) -> some View {
         let selected = row.key == activeKey && highlightSection == section
         return Button {
@@ -612,6 +679,17 @@ struct UniboxSidebar: View {
                 rail.setHidden(row.key, true)
             } label: {
                 Label("Hide from sidebar", systemImage: "eye.slash")
+            }
+        }
+        if section == "campaigns" {
+            Button {
+                combine(row)
+            } label: {
+                if tickedKeys.contains(row.key) {
+                    Label("Remove from selection", systemImage: "minus.square")
+                } else {
+                    Label("Add to selection", systemImage: "checkmark.square")
+                }
             }
         }
         Button {

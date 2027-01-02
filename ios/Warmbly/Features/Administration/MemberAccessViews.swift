@@ -106,7 +106,7 @@ private struct MemberDetailContent: View {
             } header: {
                 Text("Resources")
             } footer: {
-                Text("A restricted member reaches only the campaign folders, campaigns and mailboxes shared with them.")
+                Text("Limited to selected resources, a member reaches only the campaign folders, campaigns and mailboxes picked for them.")
             }
         }
 
@@ -255,9 +255,9 @@ struct RoleChecklist: View {
                         .buttonStyle(.borderless)
                     }
                 } header: {
-                    Text("Client roles")
+                    Text("Roles for selected resources")
                 } footer: {
-                    Text("Creates the role in this workspace and selects it. Made for members restricted to shared campaigns and mailboxes.")
+                    Text("For teammates and clients limited to selected campaigns and mailboxes. These roles work only inside what you select. Tapping one adds it to this workspace and picks it.")
                 }
                 .workspaceAction(action)
             }
@@ -280,7 +280,7 @@ struct RoleChecklist: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(role.text("name")).foregroundStyle(WTheme.ink)
                     Text(!grantable ? "Holds permissions you don't" : (restricted && !scopeSafe
-                            ? "Only part of it applies to a restricted member"
+                            ? "Only part of it applies to selected resources"
                             : AdminCatalog.summary(role.int("permissions"))))
                         .font(.caption)
                         .foregroundStyle(!grantable || (restricted && !scopeSafe) ? WTheme.warning : WTheme.inkSecondary)
@@ -423,7 +423,7 @@ struct AccessGrantsEditor: View {
             Text("Access")
         } footer: {
             Text(draft.restricted
-                 ? "They see only what is shared here, and only what their roles allow: campaigns, their analytics and the inbox. Team, billing, settings, contacts and mailbox settings stay out of reach."
+                 ? "For a teammate or a client. They reach only the campaigns and mailboxes selected below, and their role decides what they can do there. Team, billing, settings, contacts, mailbox settings and the rest of the workspace stay hidden from them whatever the role."
                  : "Their roles apply across the whole workspace.")
         }
         .task(id: SenderKey(campaigns: draft.restricted ? draft.campaigns : [], folders: draft.restricted ? draft.folders : [])) { await suggest() }
@@ -433,15 +433,15 @@ struct AccessGrantsEditor: View {
                 WorkspaceSelection(title: "Campaigns", source: .campaigns, multiple: true, selected: $draft.campaigns)
                 WorkspaceSelection(title: "Mailboxes", source: .mailboxes, multiple: true, selected: $draft.mailboxes)
             } header: {
-                Text("Shared with them")
+                Text("Selected resources")
             } footer: {
                 if draft.overLimit {
-                    Text("Share at most \(AccessDraft.maxGrants) of each: folders, campaigns and mailboxes. A folder shares every campaign in it.")
+                    Text("Select at most \(AccessDraft.maxGrants) of each: folders, campaigns and mailboxes. A folder covers every campaign in it.")
                         .foregroundStyle(WTheme.negative)
                 } else if draft.grantsNothing {
-                    Text("Nothing is shared yet, so they will see nothing.").foregroundStyle(WTheme.warning)
+                    Text("Nothing is selected yet, so they will see nothing.").foregroundStyle(WTheme.warning)
                 } else {
-                    Text("A folder shares whatever campaigns it holds at the time, including ones added later.")
+                    Text("A folder covers whatever campaigns it holds at the time, including ones added later.")
                 }
             }
             SuggestedSenders(draft: $draft, senders: senders)

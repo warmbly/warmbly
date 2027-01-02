@@ -215,7 +215,8 @@ struct CampaignEstimateRequest: Equatable, Sendable {
 
     static let fields = ["segment_ids", "email_tag_ids", "daily_limit", "days", "timezone", "start_date",
                          "start_time", "end_time", "step_waits", "warmup_graduation", "ramp_enabled",
-                         "ramp_start", "ramp_increment", "ramp_ceiling", "campaign_id"]
+                         "ramp_start", "ramp_increment", "ramp_ceiling", "priority", "allocation_mode",
+                         "allocation_weight", "reserved_slots", "campaign_id"]
     static let dailyLimits = 3...5000
     static let waitDays = 0...365
     static let followUpsMax = 30

@@ -1,32 +1,13 @@
 import SwiftUI
 import UIKit
 
-/// Campaign creation as a stepped onboarding flow wearing the same air as
-/// sign-in: the sky with its flight ambience and a step badge up top, a
-/// full-bleed white sheet with the questions below. A quick draft asks for the
-/// name, pace and folder; the guided setup continues into leads, emails,
+/// Campaign creation as a short stepped sheet. A quick draft asks for the name, pace and folder; the guided setup continues into leads, emails,
 /// schedule and senders (CampaignGuidedSetup). Both save one draft through
 /// CampaignCreateSubmitter and never send, test or start. On success the new
 /// campaign is handed back so the caller can push its detail.
 struct CampaignCreateFlow: View {
     private enum Page: Int, CaseIterable {
         case name, pace, folder
-
-        var icon: String {
-            switch self {
-            case .name: "pencil.line"
-            case .pace: "speedometer"
-            case .folder: "folder.fill"
-            }
-        }
-
-        var skyLabel: String {
-            switch self {
-            case .name: "Name your campaign"
-            case .pace: "Sending pace"
-            case .folder: "Keep it organized"
-            }
-        }
     }
 
     @Environment(AppEnvironment.self) private var env
@@ -49,13 +30,9 @@ struct CampaignCreateFlow: View {
     @State private var draftOwner: WorkspaceOwner?
     @State private var errorMessage: String?
     @State private var errorPulse = 0
-    @State private var badgeAppeared = false
-    /// The 40fps flight-scene canvas mounts only after the cover's slide-up
-    /// finishes, so presenting the flow never competes with it for frames.
-    @State private var ambienceReady = false
-
     @State private var folderQuery = ""
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @FocusState private var focusedField: Field?
     private enum Field { case name, description, folderSearch }
 
@@ -84,12 +61,8 @@ struct CampaignCreateFlow: View {
 
     private var trimmedName: String { draft.trimmedName }
 
-    private var stepText: String {
-        guided ? "Then leads, emails, schedule and senders" : "Step \(stepIndex + 1) of \(pages.count)"
-    }
-
     private var shownError: String? {
-        submitter.issue ?? submitter.savedNote ?? submitter.linkIssue ?? errorMessage
+        submitter.issue ?? submitter.savedIssue ?? errorMessage
             ?? (access.create || submitter.saved != nil ? nil : "Your access doesn't allow creating campaigns in this workspace.")
     }
 
@@ -98,13 +71,10 @@ struct CampaignCreateFlow: View {
 
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .bottom) {
-                SkyBackdrop()
-                VStack(spacing: 0) {
-                    topBar
-                    skyArea
-                    sheet
-                }
+            FlowScreen(picture: .none) {
+                topBar
+            } form: {
+                form
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $showGuided) {
@@ -119,6 +89,7 @@ struct CampaignCreateFlow: View {
         }
         .sensoryFeedback(.impact(weight: .light), trigger: page)
         .sensoryFeedback(.error, trigger: errorPulse)
+        .flowSheet()
         .interactiveDismissDisabled(busy || submitter.uncertain || (submitter.saved == nil && draft.dirty))
         .confirmationDialog(submitter.uncertain ? "Close without an answer?" : "Discard this campaign?",
                             isPresented: $confirmDiscard, titleVisibility: .visible) {
@@ -146,8 +117,8 @@ struct CampaignCreateFlow: View {
         .task {
             if draftOwner == nil { draftOwner = env.session.workspaceOwner }
             try? await Task.sleep(for: .milliseconds(480))
-            withAnimation(.easeIn(duration: 0.7)) { ambienceReady = true }
-            if page == .name, draft.name.isEmpty { focusedField = .name }
+            // On iPhone the keyboard would cover the second way to start.
+            if sizeClass == .regular, page == .name, draft.name.isEmpty { focusedField = .name }
         }
     }
 
@@ -158,182 +129,29 @@ struct CampaignCreateFlow: View {
         )
     }
 
-    // MARK: - Sky chrome
+    // MARK: - Chrome
 
     private var topBar: some View {
-        HStack(spacing: 12) {
-            if page != .name {
-                Button {
-                    goBack()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(.white.opacity(0.16), in: Circle())
-                }
-                .buttonStyle(PressableButtonStyle())
-                .accessibilityLabel("Back")
-                .transition(.opacity.combined(with: .scale(scale: 0.7)))
-            }
-
-            HStack(spacing: 8) {
-                WarmblyLogo()
-                    .fill(.white)
-                    .frame(width: 27, height: 28)
-                Text("New campaign")
-                    .font(.system(size: 20, weight: .heavy))
-                    .tracking(-0.4)
-                    .foregroundStyle(.white)
-                    .fixedSize()
-            }
-            .shadow(color: Color(hex: 0x0C4A6E).opacity(0.25), radius: 8, y: 3)
-
-            Spacer()
-
-            Button {
-                requestClose()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(width: 34, height: 34)
-                    .background(.white.opacity(0.16), in: Circle())
-            }
-            .buttonStyle(PressableButtonStyle())
-            .disabled(busy)
-            .accessibilityLabel("Cancel")
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .animation(.spring(response: 0.45, dampingFraction: 0.86), value: page)
-    }
-
-    /// The animated sky window: flight ambience plus the current page's badge.
-    /// Picks the tallest badge that fits so the keyboard on the name page
-    /// only compacts it, never kills it.
-    private var skyArea: some View {
-        ZStack {
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture { focusedField = nil }
-
-            if ambienceReady {
-                HeroFlightScene()
-                    .transition(.opacity)
-            }
-
-            pageBadge
-                .scaleEffect(badgeAppeared ? 1 : 0.9)
-                .opacity(badgeAppeared ? 1 : 0)
-        }
-        .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
-        .animation(.spring(response: 0.5, dampingFraction: 0.85), value: page)
-        .onAppear {
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.75).delay(0.05)) {
-                badgeAppeared = true
-            }
+        FlowTopBar(
+            title: "New campaign",
+            onBack: page == .name ? nil : { goBack() },
+            progress: pages.count > 1 ? (stepIndex, pages.count) : nil
+        ) {
+            FlowBarButton(symbol: "xmark", label: "Cancel") { requestClose() }
+                .disabled(busy)
         }
     }
 
-    private var pageBadge: some View {
-        ViewThatFits(in: .vertical) {
-            VStack(spacing: 12) {
-                ZStack {
-                    Circle().fill(.white.opacity(0.16))
-                    Circle().strokeBorder(.white.opacity(0.3), lineWidth: 1)
-                    Image(systemName: page.icon)
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .frame(width: 54, height: 54)
+    // MARK: - The form
 
-                VStack(spacing: 4) {
-                    Text(page.skyLabel)
-                        .font(.system(size: 15.5, weight: .bold))
-                        .foregroundStyle(.white)
-                        .contentTransition(.opacity)
-                    Text(stepText)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .contentTransition(.numericText())
-                }
-
-                pageSegments
-            }
-            .padding(.vertical, 16)
-
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle().fill(.white.opacity(0.16))
-                    Circle().strokeBorder(.white.opacity(0.3), lineWidth: 1)
-                    Image(systemName: page.icon)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .frame(width: 34, height: 34)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(page.skyLabel)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .contentTransition(.opacity)
-                    HStack(spacing: 7) {
-                        pageSegments
-                        Text(stepText)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.7))
-                            .contentTransition(.numericText())
-                    }
-                }
-            }
-            .padding(.vertical, 8)
-        }
-        .shadow(color: Color(hex: 0x0C4A6E).opacity(0.25), radius: 6, y: 2)
-    }
-
-    private var pageSegments: some View {
-        HStack(spacing: 6) {
-            ForEach(Array(pages.enumerated()), id: \.offset) { index, segment in
-                Capsule()
-                    .fill(.white.opacity(index <= stepIndex ? 0.95 : 0.3))
-                    .frame(width: segment == page ? 26 : 14, height: 4)
-            }
-        }
-    }
-
-    // MARK: - The sheet
-
-    private var sheet: some View {
+    private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Always a ScrollView: ViewThatFits swaps identities when the
-            // keyboard shrinks the space, which destroys the focused field.
-            ScrollView {
-                pageContent
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDismissesKeyboard(.interactively)
+            FlowScroll { pageContent }
 
             footer
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            // The tail below keeps the sheet sealed to the screen edge even
-            // mid-animation while the keyboard moves.
-            UnevenRoundedRectangle(cornerRadii: .init(topLeading: 36, topTrailing: 36))
-                .fill(Color(.systemBackground)
-                    .shadow(.drop(color: Color(hex: 0x0F172A).opacity(0.28), radius: 34, y: -6)))
-                .padding(.bottom, -600)
-                .ignoresSafeArea()
-        }
-        .geometryGroup()
-        // The sheet wins the height negotiation: it takes what its page
-        // needs and the sky absorbs the rest, so options never hide behind
-        // the Continue button.
-        .layoutPriority(1)
     }
 
     private var pageContent: some View {
@@ -345,7 +163,7 @@ struct CampaignCreateFlow: View {
             }
         }
         .disabled(locked)
-        .padding(.top, 30)
+        .padding(.top, 24)
         .padding(.bottom, 8)
         .transition(pageTransition)
     }
@@ -364,34 +182,7 @@ struct CampaignCreateFlow: View {
             Button {
                 Task { await advance() }
             } label: {
-                Group {
-                    if busy {
-                        ProgressView().tint(.white)
-                    } else {
-                        HStack(spacing: 8) {
-                            Text(primaryLabel)
-                            if isLastPage, !guided, submitter.saved == nil {
-                                Image(systemName: "paperplane.fill")
-                                    .font(.system(size: 14, weight: .semibold))
-                            }
-                        }
-                    }
-                }
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 56)
-                .background(
-                    LinearGradient(
-                        colors: !canAdvance && !busy
-                            ? [WTheme.accent.opacity(0.35), WTheme.accent.opacity(0.35)]
-                            : [Color(hex: 0x0EA5E9), Color(hex: 0x0284C7)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    in: RoundedRectangle(cornerRadius: 17)
-                )
-                .shadow(color: !canAdvance ? .clear : Color(hex: 0x0284C7).opacity(0.32), radius: 12, y: 6)
+                FlowPrimaryLabel(title: primaryLabel, busy: busy, enabled: canAdvance)
             }
             .buttonStyle(PressableButtonStyle())
             .disabled(busy || !canAdvance)
@@ -408,28 +199,14 @@ struct CampaignCreateFlow: View {
                 .transition(.opacity)
             }
         }
-        .padding(.top, 10)
-        .padding(.bottom, 14)
+        .modifier(FlowFooterPadding())
         .animation(.easeOut(duration: 0.2), value: page)
         .animation(.easeOut(duration: 0.2), value: shownError != nil)
     }
 
     // MARK: - Pages
 
-    private func pageTitle(_ title: String, _ subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title)
-                .font(.system(size: 30, weight: .bold))
-                .tracking(-0.6)
-                .foregroundStyle(.primary)
-            Text(subtitle)
-                .font(.system(size: 15.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 22)
-    }
+    private func pageTitle(_ title: String, _ subtitle: String) -> some View { FlowTitle(title, subtitle) }
 
     private var namePage: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -530,16 +307,8 @@ struct CampaignCreateFlow: View {
             .focused($focusedField, equals: field)
             .submitLabel(submitLabel)
             .onSubmit(onSubmit)
-            .font(.system(size: 16.5))
-            .padding(.horizontal, 16)
             .padding(.trailing, field == .name ? 44 : 0)
-            .frame(height: 56)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 17))
-            .overlay(
-                RoundedRectangle(cornerRadius: 17)
-                    .strokeBorder(focusedField == field ? WTheme.accent : .clear, lineWidth: 1.8)
-            )
-            .animation(.easeOut(duration: 0.18), value: focusedField)
+            .flowField(focused: focusedField == field)
     }
 
     private var pacePage: some View {

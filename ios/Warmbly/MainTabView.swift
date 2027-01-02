@@ -135,16 +135,6 @@ struct MainTabView: View {
         return nil
     }
 
-    /// Scripted debug runs open a chosen screen; the first-run tour stays out of their way.
-    private var isScriptedRun: Bool {
-        #if DEBUG
-        let env = ProcessInfo.processInfo.environment
-        return env["WARMBLY_DEBUG_TAB"] != nil || env["WARMBLY_DEBUG_ASSISTANT"] != nil
-        #else
-        return false
-        #endif
-    }
-
     private var items: [WTabItem] {
         var items: [WTabItem] = []
         if canWorkspace {
@@ -293,7 +283,6 @@ struct MainTabView: View {
             // The sidebar pages are not tabs on iPhone, and a restricted member has no Home.
             sanitizeSelection()
             if debugPrompt != nil, canAssistant { showAssistant = true }
-            if env.session.productTourDue, !isScriptedRun { env.session.productTourOpen = true }
         }
         .onChange(of: accessKey) { _, _ in
             // A switch or a role change can take the open tab away; Remie closes with it.

@@ -49,6 +49,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/apikey"
 	"github.com/warmbly/warmbly/internal/app/apollo"
 	"github.com/warmbly/warmbly/internal/app/appdirectory"
+	"github.com/warmbly/warmbly/internal/app/applegrant"
 	"github.com/warmbly/warmbly/internal/app/audit"
 	"github.com/warmbly/warmbly/internal/app/auth"
 	"github.com/warmbly/warmbly/internal/app/balance"
@@ -281,6 +282,7 @@ func main() {
 	var aiDraftRepo repository.AIDraftRepository
 	var writingGenerator generation.WritingGenerator
 	var aiProvider generation.Provider
+	aiServices := handler.AIServices{Models: []string{}, Web: []string{}}
 	var aiSearch generation.SearchClient
 	var webReader webread.Reader
 	var aiToolRegistry *aitools.Registry
@@ -864,7 +866,7 @@ func main() {
 		// Reader services (Crawl4AI, Jina Reader, DDGS) fetch pages a site turned
 		// a direct visit away from, for the lead finder and fetch_url.
 		webReader = webread.FromConfig(cfg.Lookup(ctx))
-		if cfgAI, rerr := generation.Resolve(generation.ProviderSettings{
+		aiSettings := generation.ProviderSettings{
 			Provider:   aiProviderName,
 			APIKey:     aiKey,
 			BaseURL:    cfg.GetStringOptional(ctx, "AI_BASE_URL", "ai_base_url", ""),
@@ -873,16 +875,25 @@ func main() {
 			ModelPaid:  cfg.GetStringOptional(ctx, "AI_MODEL_PAID", "ai_model_paid", ""),
 			Free:       cfg.GetBoolPtr(ctx, "AI_FREE", "ai_free"),
 			Search:     aiSearch,
-		}); rerr != nil {
+		}
+		if cfgAI, rerr := generation.Resolve(aiSettings); rerr != nil {
 			log.Printf("AI provider misconfigured, AI features disabled: %v", rerr)
 		} else if provider, perr := generation.NewProvider(cfgAI); perr == nil {
 			aiProvider = provider
+			if name := generation.ModelServiceName(aiSettings); name != "" {
+				aiServices.Models = append(aiServices.Models, name)
+			}
 			if wg, ok := provider.(generation.WritingGenerator); ok {
 				writingGenerator = wg
 			} else if cfgAI.AnthropicAPIKey != "" {
 				writingGenerator = generation.NewAnthropicClient(cfgAI)
 			}
 		}
+
+		if typeSafeClient != nil {
+			aiServices.Models = append(aiServices.Models, "TypeSafe")
+		}
+		aiServices.Web = generation.WebServiceNames(cfg.Lookup(ctx))
 
 		// Warmup content bank + offline AI generator. The generator rides OpenAI's
 		// Batch API specifically, so it only runs when the selected provider is
@@ -1196,6 +1207,7 @@ func main() {
 		}
 		authService.WireExternalIDTokens(appleIDTokens, googleIDTokens)
 
+		var appleGrants *applegrant.Service
 		// Federated identities keyed on (issuer, subject). Without this,
 		// external sign-in resolves accounts by email alone, which is only safe
 		// for issuers that control their own email namespace.
@@ -1204,6 +1216,23 @@ func main() {
 		// A federated identity on a 2FA account links inside the 2FA verify.
 		if twofaService != nil {
 			twofaService.WireIdentityLinker(identityRepository)
+		}
+		// Apple refresh tokens, sealed and kept so a deleted account's sign-in is revoked at Apple.
+		if credEncrypter != nil && authCfg.AppleKeySecret != "" {
+			var nativeApple, webApple applegrant.Client
+			if authCfg.AppleIOSBundleID != "" {
+				if c, nerr := appleauth.New(authCfg.AppleIOSBundleID, authCfg.AppleTeamID, authCfg.AppleKeyID, authCfg.AppleKeySecret); nerr == nil {
+					nativeApple = c
+				}
+			}
+			if c, ok := appleAuthClient.(*appleauth.Client); ok && c != nil {
+				webApple = c
+			}
+			if nativeApple != nil || webApple != nil {
+				appleGrants = applegrant.New(repository.NewAppleSignInTokenRepository(primaryDB.Pool), credEncrypter,
+					authCfg.AppleIOSBundleID, nativeApple, authCfg.AppleAppID, webApple)
+				authService.WireAppleGrants(appleGrants)
+			}
 		}
 		// Where a signup came from, written onto the new org once it exists.
 		authService.WireAcquisition(organizationRepository)
@@ -2623,6 +2652,9 @@ func main() {
 		if m, ok := integrationServiceForHandler.(interface{ StartInboundSecretSealing(context.Context) }); ok {
 			elector.Go("inbound_secret_sealing", m.StartInboundSecretSealing)
 		}
+		if appleGrants != nil {
+			elector.Go("apple_sign_in_revocation", appleGrants.Start)
+		}
 		go elector.Run(ctx)
 
 		// Danger zone: schedule + execute delayed deletions (orgs, accounts).
@@ -3207,6 +3239,7 @@ func main() {
 		GraphKitWorkspaceService: graphKitWorkspaceService,
 		WritingGenerator:         writingGenerator,
 		AIProvider:               aiProvider,
+		AIServices:               aiServices,
 		TypeSafe:                 typeSafeAsker(typeSafeClient),
 		AISearch:                 aiSearch,
 		AITools:                  aiToolRegistry,

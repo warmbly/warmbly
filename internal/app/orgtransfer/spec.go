@@ -1301,6 +1301,7 @@ var ExcludedTables = map[string]string{
 	"warmup_conversations":             "The instance's shared warmup content library, not workspace data.",
 	"copy_judgments":                   "A cache of copy judgments keyed by the hash of the words judged, no longer written; nothing reads it.",
 	"warmup_thread_messages":           "Message identifiers this instance recognised as turns of a warmup conversation, so the reply to each is recognised too. The destination syncs provider mail afresh and rebuilds it from the warmup tokens, which do travel.",
+	"apple_sign_in_tokens":             "A person's Apple sign-in token, issued to this instance's Apple client and kept only to revoke it when they delete their account.",
 	"sessions":                         "Live login sessions. They are bound to the source instance's signing key and must not survive a move.",
 	"mailbox_erasures":                 "Erasure still owed for a mailbox this instance deleted: a grant to revoke at the provider, and message bodies to remove from this instance's blob store. Both name work on the instance that wrote the row, and the mailboxes are already gone.",
 	"workspace_object_erasures":        "Files still owed deletion from this instance's blob store for a workspace it deleted. The work belongs to the instance that wrote the row, and the workspace is already gone.",
