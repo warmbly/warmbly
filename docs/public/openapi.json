@@ -2565,11 +2565,11 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Page size. Default 50, max 100.",
+            "description": "Page size. Default 50; must be between 1 and 5000 or a 400 is returned.",
             "schema": {
               "type": "integer",
               "default": 50,
-              "maximum": 100,
+              "maximum": 5000,
               "minimum": 1
             }
           }
@@ -4608,11 +4608,11 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Page size (default 50, max 100).",
+            "description": "Page size. Default 50; must be between 1 and 5000 or a 400 is returned.",
             "schema": {
               "type": "integer",
               "default": 50,
-              "maximum": 100,
+              "maximum": 5000,
               "minimum": 1
             }
           }
@@ -8556,7 +8556,7 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Page size (numeric string), at least 1. Default 50, max 100.",
+            "description": "Page size (numeric string). Default 50; must be between 1 and 5000 or a 400 is returned.",
             "schema": {
               "type": "string"
             }

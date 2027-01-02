@@ -22,7 +22,7 @@ Inbox access lists mailboxes too, with **Scope** `READ_UNIBOX` · **Org permissi
 | `q` | query | string | Optional free-text search over mailbox address and name. |
 | `tag` | query | string (UUID) | Optional tag id to filter by. Must be a valid UUID. |
 | `cursor` | query | string (UUID) | Opaque cursor from a previous `pagination.next_cursor`. |
-| `limit` | query | integer | Page size. Defaults to `50`. Invalid limits return `400`. |
+| `limit` | query | integer | Page size, `1` to `5000`. Defaults to `50` when omitted or empty. Out-of-range or invalid values return `400`. |
 
 ### Response
 
