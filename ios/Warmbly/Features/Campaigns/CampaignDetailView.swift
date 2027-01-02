@@ -482,6 +482,12 @@ struct CampaignDetailView: View {
                             .foregroundStyle(WTheme.inkTertiary)
                             .lineLimit(1)
                     }
+                    if let allocation = campaign.allocation {
+                        Text(allocation.label)
+                            .font(WFont.meta(11.5))
+                            .foregroundStyle(WTheme.inkTertiary)
+                            .accessibilityLabel("Sender sharing: \(allocation.label)")
+                    }
                     if let reason = campaign.holdReason {
                         Text(reason)
                             .font(.system(size: 13))
@@ -551,7 +557,7 @@ struct CampaignDetailView: View {
 
     @ViewBuilder
     private var toggleButton: some View {
-        if access.startStop, let action = toggleAction {
+        if let action = toggleAction, access.allows(action) {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let remaining = cooldownRemaining(at: context.date)
                 let label = Group {
@@ -753,21 +759,23 @@ struct CampaignDetailView: View {
                             miniStat("Sent", sent.map(Double.init), index: 0)
                             miniStat("Opens", (summary?.uniqueOpens).map(Double.init), index: 1)
                             miniStat("Clicks", (summary?.uniqueClicks).map(Double.init), index: 2)
-                            miniStat("Replies", (summary?.replies).map(Double.init), index: 3)
-                            miniStat("Positive", (summary?.positiveReplies).map(Double.init), index: 4)
-                            miniStat("Interested", (summary?.interestedLeads).map(Double.init), index: 5)
-                            miniStat("Bounces", (summary?.bounces).map(Double.init), index: 6)
-                            miniStat("Unsubs", (summary?.unsubscribes).map(Double.init), index: 7)
-                            miniStat("In queue now", (summary?.emailsPending).map(Double.init), index: 8)
+                            miniStat("Email replies", (summary?.replies).map(Double.init), index: 3)
+                            miniStat("External replies", (summary?.externalReplies).map(Double.init), index: 4)
+                            miniStat("Total responses", (summary?.totalResponses).map(Double.init), index: 5)
+                            miniStat("Positive", (summary?.positiveReplies).map(Double.init), index: 6)
+                            miniStat("Interested", (summary?.interestedLeads).map(Double.init), index: 7)
+                            miniStat("Bounces", (summary?.bounces).map(Double.init), index: 8)
+                            miniStat("Unsubs", (summary?.unsubscribes).map(Double.init), index: 9)
+                            miniStat("In queue now", (summary?.emailsPending).map(Double.init), index: 10)
                         }
                         LazyVGrid(columns: Self.statColumns, alignment: .leading, spacing: 16) {
                             miniStat("Open rate", openOff ? nil : summary?.openRate, percent: true, tone: .sky,
-                                     placeholder: openOff ? "Not tracked" : "–", index: 9)
+                                     placeholder: openOff ? "Not tracked" : "–", index: 11)
                             miniStat("Click rate", clickOff ? nil : summary?.clickRate, percent: true, tone: .indigo,
-                                     placeholder: clickOff ? "Not tracked" : "–", index: 10)
-                            miniStat("Reply rate", summary?.replyRate, percent: true, tone: .emerald, index: 11)
-                            miniStat("Positive rate", summary?.positiveReplyRate, percent: true, tone: .emerald, index: 12)
-                            miniStat("Bounce rate", summary?.bounceRate, percent: true, tone: bounce >= 5 ? .rose : (bounce >= 2 ? .amber : nil), index: 13)
+                                     placeholder: clickOff ? "Not tracked" : "–", index: 12)
+                            miniStat("Reply rate", summary?.replyRate, percent: true, tone: .emerald, index: 13)
+                            miniStat("Positive rate", summary?.positiveReplyRate, percent: true, tone: .emerald, index: 14)
+                            miniStat("Bounce rate", summary?.bounceRate, percent: true, tone: bounce >= 5 ? .rose : (bounce >= 2 ? .amber : nil), index: 15)
                         }
                     }
                     .padding(.vertical, 12)
@@ -964,6 +972,13 @@ struct CampaignDetailView: View {
                     value: sendersStore.hasLoaded ? WFormat.compact(sendersStore.senders.count) : nil
                 ) {
                     CampaignSendersPageView(detail: store, store: sendersStore)
+                }
+            }
+            if campaign.allocation != nil {
+                plainRow {
+                    navRow(icon: "chart.pie", title: "Shared senders", value: nil) {
+                        CampaignAllocationPage(campaign: campaign) { await store.refresh(env.api) }
+                    }
                 }
             }
             plainRow {
@@ -1184,7 +1199,7 @@ struct CampaignDetailView: View {
 
     /// Start opens the launch review; pause stays one quick confirmation.
     private func askToggle(_ action: CampaignToggleAction) {
-        guard access.startStop, !store.isToggling else { return }
+        guard access.allows(action), !store.isToggling else { return }
         guard action.isStart else {
             askedToggle = WorkspaceAsk(action, message: action.title, session: env.session)
             return
@@ -1203,7 +1218,7 @@ struct CampaignDetailView: View {
             let shown = campaign
             // The status moved while edits landed; the hero now offers what fits it.
             guard shown.canStart else { return }
-            guard access.startStop,
+            guard access.start,
                   let request = await CampaignLaunchRequest.make(shown, api: env.api, session: env.session),
                   request.scope.owner == store.owner else {
                 store.actionError = WorkspaceAsk<Void>.outdated
@@ -1217,7 +1232,7 @@ struct CampaignDetailView: View {
     private func confirmToggle(_ ask: WorkspaceAsk<CampaignToggleAction>) {
         askedToggle = nil
         guard !ask.value.isStart else { return }
-        guard ask.current(env.session), access.startStop else {
+        guard ask.current(env.session), access.pause else {
             store.actionError = WorkspaceAsk<Void>.outdated
             return
         }

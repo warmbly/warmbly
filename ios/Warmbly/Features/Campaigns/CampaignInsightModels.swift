@@ -59,6 +59,7 @@ struct CampaignSendPlan: Decodable, Sendable {
         var waitingOnCondition: Int?
         var held: Int?
         var waitingOnSender: Int?
+        var waitingOnProviderLimit: Int?
         var newLeadsStartedToday: Int?
         var maxNewLeadsPerDay: Int?
         var nextDueAt: Date?
@@ -67,6 +68,7 @@ struct CampaignSendPlan: Decodable, Sendable {
             case held
             case dueNow = "due_now", dueLaterToday = "due_later_today", newLeadsDueToday = "new_leads_due_today"
             case waitingOnStep = "waiting_on_step", waitingOnCondition = "waiting_on_condition"
+            case waitingOnProviderLimit = "waiting_on_provider_limit"
             case waitingOnSender = "waiting_on_sender", newLeadsStartedToday = "new_leads_started_today"
             case maxNewLeadsPerDay = "max_new_leads_per_day", nextDueAt = "next_due_at"
         }

@@ -94,8 +94,7 @@ final class CampaignSelection {
 struct CampaignBulkBar: View {
     @Environment(AppEnvironment.self) private var env
     let selection: CampaignSelection
-    let canStartStop: Bool
-    let canDelete: Bool
+    let access: CampaignAccess
 
     var body: some View {
         HStack(spacing: 10) {
@@ -110,13 +109,15 @@ struct CampaignBulkBar: View {
             Spacer(minLength: 6)
             // Each 44pt hit frame holds a 30pt chip, so neighbours touch without overlapping.
             HStack(spacing: 0) {
-                if canStartStop {
+                if access.bulkStart {
                     Button { selection.ask(.start, session: env.session) } label: { Image(systemName: "play.fill") }
                         .accessibilityLabel("Start selected")
+                }
+                if access.bulkPause {
                     Button { selection.ask(.stop, session: env.session) } label: { Image(systemName: "pause.fill") }
                         .accessibilityLabel("Pause selected")
                 }
-                if canDelete {
+                if access.bulkDelete {
                     Button(role: .destructive) { selection.ask(.delete, session: env.session) } label: { Image(systemName: "trash") }
                         .buttonStyle(CompactHitButtonStyle(tone: WTheme.negative))
                         .accessibilityLabel("Delete selected")
@@ -163,7 +164,7 @@ struct CampaignBulkModifier: ViewModifier {
                     let ids = selection.risky
                     let owner = selection.riskyOwner
                     selection.risky = []
-                    guard let owner, owner == env.session.workspaceOwner else {
+                    guard let owner, owner == env.session.workspaceOwner, allowed(.start) else {
                         action.error = WorkspaceAsk<Void>.outdated
                         return
                     }
@@ -202,12 +203,22 @@ struct CampaignBulkModifier: ViewModifier {
         return "\(kind.verb) \(n) campaign\(n == 1 ? "" : "s")?"
     }
 
+    /// The role is read again when a confirmation is answered, since it may have changed while it was open.
+    private func allowed(_ kind: CampaignSelection.Kind) -> Bool {
+        let access = CampaignAccess(session: env.session)
+        switch kind {
+        case .start: return access.bulkStart
+        case .stop: return access.bulkPause
+        case .delete: return access.bulkDelete
+        }
+    }
+
     /// Runs what was confirmed, for the campaigns and workspace it was asked about.
     private func perform(_ kind: CampaignSelection.Kind) {
         let ids = selection.pendingIDs
         let owner = selection.pendingOwner
         selection.clearAsk()
-        guard let owner, owner == env.session.workspaceOwner, !ids.isEmpty else {
+        guard let owner, owner == env.session.workspaceOwner, allowed(kind), !ids.isEmpty else {
             action.error = WorkspaceAsk<Void>.outdated
             return
         }

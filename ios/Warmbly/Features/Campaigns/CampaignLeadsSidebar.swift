@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Every derived lead status the server filters on (models.ValidLeadStatus), answered by `lead_status` and counted by `lead_counts`.
 enum CampaignLeadBrowse: String, CaseIterable, Identifiable, Hashable {
-    case all, active, pending, paused, replied, completed, bounced, failed, unsubscribed, undeliverable
+    case all, active, pending, paused, replied, completed, bounced, failed, unsubscribed, undeliverable, skipped
 
     var id: String { rawValue }
 
@@ -25,6 +25,7 @@ enum CampaignLeadBrowse: String, CaseIterable, Identifiable, Hashable {
         case .failed: "exclamationmark.triangle.fill"
         case .unsubscribed: "bell.slash.fill"
         case .undeliverable: "xmark.shield.fill"
+        case .skipped: "forward.end.fill"
         }
     }
 
@@ -43,6 +44,7 @@ enum CampaignLeadBrowse: String, CaseIterable, Identifiable, Hashable {
         case .failed: return c.failed
         case .unsubscribed: return c.unsubscribed
         case .undeliverable: return c.undeliverable
+        case .skipped: return c.skipped
         }
     }
 
@@ -61,6 +63,7 @@ enum CampaignLeadBrowse: String, CaseIterable, Identifiable, Hashable {
         case .failed: "No failed leads"
         case .unsubscribed: "Nobody unsubscribed"
         case .undeliverable: "No undeliverable leads"
+        case .skipped: "No skipped leads"
         }
     }
 
@@ -76,6 +79,7 @@ enum CampaignLeadBrowse: String, CaseIterable, Identifiable, Hashable {
         case .failed: "Leads whose sends kept failing show up here."
         case .unsubscribed: "Unsubscribed leads show up here."
         case .undeliverable: "Leads whose address failed verification, so the campaign skips them, show up here."
+        case .skipped: "Leads on an email provider this campaign's rules skip show up here."
         }
     }
 }
@@ -92,13 +96,14 @@ struct CampaignLeadFunnelCounts: Decodable, Sendable, Equatable {
     var unsubscribed: Int?
     var paused: Int?
     var undeliverable: Int?
+    var skipped: Int?
     var contacted: Int?
     var opened: Int?
     var clicked: Int?
     var repliedAny: Int?
 
     enum CodingKeys: String, CodingKey {
-        case total, queued, processing, completed, replied, bounced, failed, unsubscribed, paused, undeliverable
+        case total, queued, processing, completed, replied, bounced, failed, unsubscribed, paused, undeliverable, skipped
         case contacted, opened, clicked
         case repliedAny = "replied_any"
     }
@@ -121,6 +126,7 @@ struct CampaignLeadFunnelCounts: Decodable, Sendable, Equatable {
         case "failed": dec(&failed)
         case "paused": dec(&paused)
         case "undeliverable": dec(&undeliverable)
+        case "skipped": dec(&skipped)
         default: dec(&queued)
         }
     }

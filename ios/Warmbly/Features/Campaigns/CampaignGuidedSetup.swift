@@ -179,7 +179,7 @@ struct CampaignGuidedSetup: View {
         case .leads: draft.leadsIssue
         case .emails: draft.emailsIssue
         case .schedule: draft.scheduleIssue()
-        case .senders: draft.sendersIssue
+        case .senders: draft.sendersIssue ?? draft.allocation.issue
         case .review: draft.nameIssue(required: false)
         }
     }
@@ -455,6 +455,13 @@ struct CampaignGuidedSetup: View {
                 .disabled(locked)
             }
         }
+        SenderAllocationFields(value: $draft.allocation, disabled: locked)
+        Section("Shared senders") {
+            CampaignProjectionPreview(draft: draft.estimateDocument())
+            Text("Timing assumes active campaigns keep sharing these mailboxes. The launch check shows today's impact.")
+                .font(.footnote)
+                .foregroundStyle(WTheme.inkSecondary)
+        }
     }
 
     // MARK: Review
@@ -501,6 +508,7 @@ struct CampaignGuidedSetup: View {
             summaryRow("Start", draft.startLater ? "Not before \(draft.startAt.formatted(date: .abbreviated, time: .shortened))" : "When you start it", page: .schedule)
             summaryRow("Pace", "Up to \(draft.dailyLimit) per mailbox a day · \(draft.rampLabel)", page: .schedule)
             summaryRow("Senders", draft.tagIDs.isEmpty ? "All active mailboxes" : "Mailboxes tagged with \(draft.tagIDs.count == 1 ? "1 tag" : "\(draft.tagIDs.count) tags")", page: .senders)
+            summaryRow("Shared senders", "\(draft.allocation.label) · Due follow-ups first", page: .senders)
             summaryRow("Rules", draft.rulesLabel, page: .schedule)
         }
 
