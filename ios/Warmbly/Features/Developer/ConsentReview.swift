@@ -20,6 +20,7 @@ struct ConsentReview<Identity: View, Access: View, Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
 
     static var sideBySideWidth: CGFloat { 640 }
+    @State private var wide = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -29,12 +30,13 @@ struct ConsentReview<Identity: View, Access: View, Actions: View>: View {
                 stacked
             }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= Self.sideBySideWidth } action: { wide = $0 }
         .background(WTheme.canvas.ignoresSafeArea())
         // The screen's own heading says more than a bar title would; VoiceOver still reads the title.
         .toolbar(removing: .title)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                FlowWordmark(size: 18, color: ConsentTone.text).padding(.leading, 6)
+                FlowWordmark(size: 18, color: ConsentTone.text).padding(.leading, wide ? 18 : 6)
             }
             .sharedBackgroundVisibility(.hidden)
         }

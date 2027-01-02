@@ -1,18 +1,22 @@
 import SwiftUI
 
 // The frame of every step-by-step flow, like the web's sign-in: a plain page with
-// the form on it, and a picture beside the form when the window has room for both.
+// the form on it, and a picture beside or above the form when the window has room.
 
 /// How a flow sits in its window.
 enum FlowArrangement: Equatable {
     /// The form is the page: a phone, or a sheet on iPad.
     case page
-    /// An iPad window: the form beside the picture.
+    /// An upright iPad window: the form under the picture.
+    case stacked
+    /// A wide iPad window: the form beside the picture.
     case split
 
     static func resolve(_ size: CGSize) -> FlowArrangement {
         // A phone on its side is wide but has no height to spare.
-        size.width >= 740 && size.height >= 600 ? .split : .page
+        guard size.width >= 600, size.height >= 600 else { return .page }
+        if size.height > size.width { return size.height >= 900 ? .stacked : .page }
+        return size.width >= 860 ? .split : .page
     }
 
     /// The window before the first layout pass, so a flow never opens in the wrong shape.
@@ -32,9 +36,9 @@ extension EnvironmentValues {
 enum FlowPicturePlacement {
     /// A task inside the app: never.
     case none
-    /// Beside the form, where there is room.
+    /// Beside or above the form, where there is room.
     case beside
-    /// Beside the form, or above it on a phone: the screen a signed-out person lands on.
+    /// The same, and above the form on a phone too: the screen a signed-out person lands on.
     case opening
 }
 
@@ -48,22 +52,25 @@ struct FlowScreen<Bar: View, Form: View>: View {
 
     private var layout: FlowArrangement { picture == .none ? .page : .resolve(size) }
     private var opening: Bool { picture == .opening && layout == .page }
+    private var pictureCorner: CGFloat { layout == .stacked ? 36 : 28 }
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                if opening {
+                if opening || layout == .stacked {
                     FlowPicture()
-                        .clipShape(UnevenRoundedRectangle(cornerRadii: .init(bottomLeading: 28, bottomTrailing: 28), style: .continuous))
+                        .clipShape(UnevenRoundedRectangle(cornerRadii: .init(bottomLeading: pictureCorner, bottomTrailing: pictureCorner), style: .continuous))
                         .ignoresSafeArea(edges: .top)
-                        .frame(minHeight: 56, maxHeight: .infinity)
+                        .frame(minHeight: 56, maxHeight: layout == .stacked ? size.height * 0.5 : .infinity)
+                        // Before the spacers, after the form: it gives way to the keyboard.
+                        .layoutPriority(0.5)
                         .transition(.opacity)
                 } else {
                     bar()
-                    if layout == .split { Spacer(minLength: 0) }
                 }
+                if layout != .page { Spacer(minLength: 0) }
                 VStack(alignment: .leading, spacing: 0) {
-                    if opening || layout == .split {
+                    if opening || layout != .page {
                         FlowWordmark()
                             .padding(.horizontal, 24)
                             .padding(.top, 26)
@@ -71,12 +78,12 @@ struct FlowScreen<Bar: View, Form: View>: View {
                     // Outside every switch, so a rotation keeps the focused field.
                     form()
                 }
-                .frame(maxWidth: layout == .split ? 448 : 560)
+                .frame(maxWidth: layout == .page ? 600 : 448)
                 .layoutPriority(1)
                 if !opening { Spacer(minLength: 0) }
             }
             .frame(maxWidth: .infinity)
-            .overlay(alignment: .top) { if opening { bar() } }
+            .overlay(alignment: .top) { if opening || layout == .stacked { bar() } }
             if layout == .split {
                 FlowPicture()
                     .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
@@ -144,7 +151,7 @@ struct FlowFooterPadding: ViewModifier {
 }
 
 /// A flow page's scroll view. Always one, because swapping it when the keyboard
-/// shrinks the space would destroy the focused field. Beside the picture it is only
+/// shrinks the space would destroy the focused field. With the picture it is only
 /// as tall as its content, so the form sits in the middle.
 struct FlowScroll<Content: View>: View {
     @Environment(\.flowLayout) private var layout
@@ -155,7 +162,8 @@ struct FlowScroll<Content: View>: View {
         ScrollView {
             content()
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                    withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { contentHeight = height }
+                    // The first measure is the opening layout, not a change to animate.
+                    withAnimation(contentHeight == nil ? nil : .spring(response: 0.45, dampingFraction: 0.86)) { contentHeight = height }
                 }
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -197,6 +205,7 @@ struct FlowTopBar<Trailing: View>: View {
             }
             if let progress {
                 FlowProgress(index: progress.index, total: progress.total)
+                    .modifier(FlowBarGlass(inset: 14))
                     .transition(.opacity)
             }
         }
@@ -250,16 +259,31 @@ struct FlowBarButton: View {
 
 /// A text button in the bar, like Sign out.
 struct FlowBarTextButton: View {
+    @Environment(\.flowLayout) private var layout
     let title: String
     let action: () -> Void
 
     var body: some View {
         Button(title, action: action)
             .font(.system(size: 14.5, weight: .medium))
-            .foregroundStyle(WTheme.inkSecondary)
+            .foregroundStyle(layout == .stacked ? WTheme.ink : WTheme.inkSecondary)
             .frame(minHeight: 44)
             .padding(.horizontal, 8)
             .contentShape(Rectangle())
+            .modifier(FlowBarGlass(inset: 8))
+    }
+}
+
+/// Keeps plain bar content readable where the bar lies on the picture.
+struct FlowBarGlass: ViewModifier {
+    @Environment(\.flowLayout) private var layout
+    let inset: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, layout == .stacked ? inset : 0)
+            .frame(minHeight: layout == .stacked ? 32 : nil)
+            .glassEffect(layout == .stacked ? .regular : .identity, in: Capsule())
     }
 }
 
@@ -370,7 +394,14 @@ extension View {
 
     /// A task flow: its own sheet on iPad, full height on a phone.
     func flowSheet() -> some View {
-        presentationSizing(.form)
+        presentationSizing(FlowSheetSizing())
             .presentationBackground(WTheme.canvas)
+    }
+}
+
+/// Tall enough for the longest first page without scrolling.
+struct FlowSheetSizing: PresentationSizing {
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+        ProposedViewSize(width: 600, height: 740)
     }
 }
