@@ -433,6 +433,10 @@ struct UniboxReplyRequest: Encodable, Sendable {
     var scheduledAt: Date?
     /// Makes the send a forward of that stored message; the server attaches it under the note.
     var forwardMessageID: String? = nil
+    /// The stored message the server quotes under the reply.
+    var quoteMessageID: String? = nil
+    /// Earlier messages quoted below it, in the order they were previewed.
+    var quoteHistoryIDs: [String]? = nil
 
     enum CodingKeys: String, CodingKey {
         case to, cc, bcc, subject
@@ -441,6 +445,8 @@ struct UniboxReplyRequest: Encodable, Sendable {
         case bodyPlain = "body_plain"
         case inReplyTo = "in_reply_to"
         case forwardMessageID = "forward_message_id"
+        case quoteMessageID = "quote_message_id"
+        case quoteHistoryIDs = "quote_history_ids"
         case threadID = "thread_id"
         case sendMode = "send_mode"
         case scheduledAt = "scheduled_at"
@@ -498,6 +504,8 @@ struct UniboxComposeContext {
     var notes: [String] = []
     /// The message's own Reply-To, offered as a one-tap recipient when it differs from `to`.
     var replyToAddress: String? = nil
+    /// The answered message as loaded for this reply, previewed as its quote.
+    var answered: UniboxMessageDetail? = nil
 
     /// The mailbox a reply goes out from when nobody picks another.
     var defaultSenderID: String { accountID }
