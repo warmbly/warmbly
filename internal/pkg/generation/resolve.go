@@ -6,9 +6,9 @@ import (
 )
 
 // This file makes provider selection a single choice. A self-hoster sets
-// AI_PROVIDER to a preset (openrouter, groq, ollama, openai, anthropic, custom)
-// and supplies just a key + model; the preset fills in the base URL and the
-// free/un-metered default. OpenRouter is the OSS-agentic-tool pattern: one
+// AI_PROVIDER to a preset (openrouter, groq, aiapi-network, ollama, openai,
+// anthropic, custom) and supplies just a key + model; the preset fills in the
+// base URL and the free/un-metered default. OpenRouter is the OSS-agentic-tool pattern: one
 // OpenAI-compatible endpoint + one key fronting every vendor's models, so
 // "switching models" is just changing AI_MODEL.
 
@@ -50,6 +50,8 @@ func presetFor(name string) (providerPreset, bool) {
 		return providerPreset{baseURL: "https://openrouter.ai/api/v1", defaultModel: "meta-llama/llama-3.1-8b-instruct:free", needsKey: true}, true
 	case "groq":
 		return providerPreset{baseURL: "https://api.groq.com/openai/v1", defaultModel: "openai/gpt-oss-20b", needsKey: true}, true
+	case "aiapi-network":
+		return providerPreset{baseURL: "https://api.aiapi.network/v1", defaultModel: "gpt-6.1-terra", needsKey: true}, true
 	case "ollama", "local":
 		return providerPreset{baseURL: "http://localhost:11434/v1", defaultModel: defaultLocalModel, free: true}, true
 	case "anthropic":
