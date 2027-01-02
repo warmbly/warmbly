@@ -30,18 +30,18 @@ type SearchResult struct {
 
 // SearchClient is the pluggable web-search backend the search_web tool (M2)
 // calls. Kept an interface so the hosted product and self-hosters can swap
-// backends (Serper, SearXNG, DDGS, Jina, Brave, Tavily, Keenable, Firecrawl, TinySearch, upAPI, SearchApi) without touching the tool.
+// backends (Serper, SearXNG, DDGS, Jina, Brave, Tavily, Keenable, Firecrawl, TinySearch, upAPI, SearchApi, Automatio) without touching the tool.
 type SearchClient interface {
 	Search(ctx context.Context, query string, limit int) ([]SearchResult, error)
 }
 
 // SearchProviders are the web-search backends NewSearchClient speaks.
-var SearchProviders = []string{"serper", "searxng", "ddgs", "jina", "brave", "tavily", "keenable", "firecrawl", "tinyfish", "upapi", "searchapi"}
+var SearchProviders = []string{"serper", "searxng", "ddgs", "jina", "brave", "tavily", "keenable", "firecrawl", "tinyfish", "upapi", "searchapi", "automatio"}
 
 // NewSearchClient builds the configured search backend, or nil when search is
 // disabled (empty provider). apiURL overrides the backend endpoint (required for
 // the self-hosted searxng and ddgs); apiKey is the backend key (serper, brave,
-// tavily, tinyfish, upapi and searchapi need one, jina search does too; keenable works without one, and
+// tavily, tinyfish, upapi, searchapi and automatio need one, jina search does too; keenable works without one, and
 // firecrawl does on a self-hosted server).
 func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 	provider = strings.ToLower(strings.TrimSpace(provider))
@@ -138,6 +138,15 @@ func NewSearchClient(provider, apiURL, apiKey string) SearchClient {
 		}
 		hc.CheckRedirect = keepSearchHost
 		return &searchapiClient{endpoint: endpoint, apiKey: apiKey, http: hc}
+	case "automatio":
+		if endpoint == "" {
+			endpoint = "https://automatio.ai/api/v1/tools/web_search"
+		}
+		if apiKey == "" {
+			return nil
+		}
+		hc.CheckRedirect = keepSearchHost
+		return &automatioClient{endpoint: endpoint, apiKey: apiKey, http: hc}
 	default:
 		return nil
 	}
@@ -812,4 +821,50 @@ func FormatSearchResults(results []SearchResult) string {
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// automatioClient calls Automatio's web search tool. It takes no result count
+// and answers up to 10 results, so the limit cuts the list.
+type automatioClient struct {
+	endpoint string
+	apiKey   string
+	http     *http.Client
+}
+
+func (c *automatioClient) Search(ctx context.Context, query string, limit int) ([]SearchResult, error) {
+	limit = clampSearchLimit(limit)
+	body, _ := json.Marshal(map[string]string{"query": query})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	var parsed struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Results []struct {
+				Title       string `json:"title"`
+				URL         string `json:"url"`
+				Description string `json:"description"`
+			} `json:"results"`
+		} `json:"data"`
+	}
+	if err := searchJSON(c.http, req, "automatio", &parsed); err != nil {
+		return nil, err
+	}
+	if !parsed.Success {
+		return nil, errors.New("search: automatio answered with an error")
+	}
+	out := make([]SearchResult, 0, limit)
+	for _, r := range parsed.Data.Results {
+		if strings.TrimSpace(r.URL) == "" {
+			continue
+		}
+		out = append(out, SearchResult{Title: r.Title, URL: r.URL, Snippet: r.Description})
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
 }
