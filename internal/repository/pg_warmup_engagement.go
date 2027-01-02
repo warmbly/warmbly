@@ -16,6 +16,7 @@ type PendingEngagement struct {
 	EmailAccountID uuid.UUID
 	Payload        []byte
 	FireAt         time.Time
+	CreatedAt      time.Time
 }
 
 // WarmupEngagementRepository is the durable schedule for dwell-delayed warmup
@@ -63,7 +64,7 @@ func (r *warmupEngagementRepository) ClaimDuePendingEngagements(ctx context.Cont
 		SET fire_at = NOW() + INTERVAL '5 minutes'
 		FROM due
 		WHERE p.id = due.id
-		RETURNING p.id, p.email_account_id, p.payload, due.fire_at
+		RETURNING p.id, p.email_account_id, p.payload, due.fire_at, p.created_at
 	`
 	rows, err := r.db.Query(ctx, query, limit)
 	if err != nil {
@@ -74,7 +75,7 @@ func (r *warmupEngagementRepository) ClaimDuePendingEngagements(ctx context.Cont
 	var out []PendingEngagement
 	for rows.Next() {
 		var p PendingEngagement
-		if err := rows.Scan(&p.ID, &p.EmailAccountID, &p.Payload, &p.FireAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.EmailAccountID, &p.Payload, &p.FireAt, &p.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
