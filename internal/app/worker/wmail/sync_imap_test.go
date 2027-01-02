@@ -148,7 +148,7 @@ func (c *fakeImapConn) SearchAll() ([]goimap.UID, *errx.MailError) {
 	return append([]goimap.UID(nil), c.all...), nil
 }
 
-func (c *fakeImapConn) SearchSince(time.Time) ([]goimap.UID, *errx.MailError) {
+func (c *fakeImapConn) SearchSince(time.Time, uint32) ([]goimap.UID, *errx.MailError) {
 	c.searches++
 	return append([]goimap.UID(nil), c.all...), nil
 }
@@ -408,7 +408,7 @@ func (c *backfillImapConn) SearchChangedSince(uint64) ([]goimap.UID, *errx.MailE
 	return nil, nil
 }
 
-func (c *backfillImapConn) SearchSince(time.Time) ([]goimap.UID, *errx.MailError) {
+func (c *backfillImapConn) SearchSince(time.Time, uint32) ([]goimap.UID, *errx.MailError) {
 	if n := c.fail[c.selected]; n != 0 {
 		if n > 0 {
 			c.fail[c.selected] = n - 1

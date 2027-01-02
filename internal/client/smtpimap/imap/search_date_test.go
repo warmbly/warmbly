@@ -60,7 +60,7 @@ func TestSearchSinceOnServerRefusingQuotedDates(t *testing.T) {
 	if _, err := c.SelectForSync("INBOX"); err != nil {
 		t.Fatalf("SelectForSync: %v", err)
 	}
-	got, err := c.SearchSince(since)
+	got, err := c.SearchSince(since, 0)
 	if err != nil {
 		t.Fatalf("SearchSince on a server refusing quoted dates: %s", err.Message)
 	}
@@ -86,7 +86,7 @@ func TestSearchSinceByDateExtendsInsteadOfRescanning(t *testing.T) {
 	if _, err := c.SelectForSync("INBOX"); err != nil {
 		t.Fatalf("SelectForSync: %v", err)
 	}
-	if got, err := c.SearchSince(since); err != nil || !slices.Equal(got, []imap.UID{first}) {
+	if got, err := c.SearchSince(since, 0); err != nil || !slices.Equal(got, []imap.UID{first}) {
 		t.Fatalf("first SearchSince = %v, %v; want [%d]", got, err, first)
 	}
 
@@ -94,7 +94,7 @@ func TestSearchSinceByDateExtendsInsteadOfRescanning(t *testing.T) {
 	if _, err := c.SelectForSync("INBOX"); err != nil {
 		t.Fatalf("SelectForSync: %v", err)
 	}
-	got, err := c.SearchSince(since)
+	got, err := c.SearchSince(since, 0)
 	if err != nil {
 		t.Fatalf("second SearchSince: %s", err.Message)
 	}
@@ -126,7 +126,7 @@ func TestSearchSinceUsesSearchWhenAccepted(t *testing.T) {
 	if _, err := c.SelectForSync("INBOX"); err != nil {
 		t.Fatalf("SelectForSync: %v", err)
 	}
-	got, err := c.SearchSince(since)
+	got, err := c.SearchSince(since, 0)
 	if err != nil {
 		t.Fatalf("SearchSince: %s", err.Message)
 	}
@@ -175,7 +175,7 @@ func TestSearchSinceRefusalWithoutSelectionIsNotSticky(t *testing.T) {
 	if err := c.Connect(); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	if _, err := c.SearchSince(time.Now()); err == nil {
+	if _, err := c.SearchSince(time.Now(), 0); err == nil {
 		t.Fatal("a refused SEARCH with nothing selected returned no error")
 	}
 	if c.sinceRefused.Load() {
@@ -202,7 +202,7 @@ func TestSearchSinceByDateSkipsCacheWithoutUIDValidity(t *testing.T) {
 	c.syncView = sel
 	c.sinceRefused.Store(true)
 
-	got, err := c.SearchSince(since)
+	got, err := c.SearchSince(since, 0)
 	if err != nil {
 		t.Fatalf("SearchSince: %s", err.Message)
 	}
