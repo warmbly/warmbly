@@ -25,7 +25,7 @@ struct DevApprovalWorkspace: Identifiable, Hashable {
     }
 }
 
-/// Approves a `warmbly auth login` code into a chosen workspace; any change to what was reviewed drops the review.
+/// Approves a code the CLI or an AI agent shows into a chosen workspace; any change to what was reviewed drops the review.
 struct CLIAuthorizeView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var code: String
@@ -129,7 +129,7 @@ struct CLIAuthorizeView: View {
                 if let review = current { details(review) }
             }
         }
-        .navigationTitle("CLI sign-in")
+        .navigationTitle("Approve a sign-in")
         .navigationBarTitleDisplayMode(.inline)
         .workspaceAction(action)
         .task {
@@ -181,11 +181,11 @@ struct CLIAuthorizeView: View {
             set: { if !$0 { confirming = nil } }
         ), titleVisibility: .visible, presenting: confirming) { review in
             if isCurrent(review) {
-                Button("Approve") { approve(review) }
+                Button("Authorize") { approve(review) }
             }
             Button("Cancel", role: .cancel) {}
         } message: { review in
-            Text("It creates an API key in \(review.target.name) for \(review.document.text("hostname", "this computer")) with the \(review.granted.count == 1 ? "permission" : "\(review.granted.count) permissions") listed.")
+            Text("It creates an API key in \(review.target.name) for \(Self.name(review.document)) with the access listed.")
         }
     }
 
@@ -199,10 +199,10 @@ struct CLIAuthorizeView: View {
             Button("Look up code", systemImage: "magnifyingglass", action: find)
                 .disabled(!canLookUp)
             if looking {
-                HStack { ProgressView(); Text("Looking up your terminal").foregroundStyle(WTheme.inkSecondary) }
+                HStack { ProgressView(); Text("Checking the code").foregroundStyle(WTheme.inkSecondary) }
             }
         } header: {
-            Text("Code from your terminal")
+            Text("Your code")
         } footer: {
             if let lookupIssue {
                 Text(lookupIssue).foregroundStyle(WTheme.negative)
@@ -211,9 +211,9 @@ struct CLIAuthorizeView: View {
             } else if let notice {
                 Text(notice).foregroundStyle(WTheme.warning)
             } else if workspaces.isEmpty {
-                Text("None of your workspaces lets you manage API keys with full access, so you can’t approve a CLI. Ask an owner or admin.")
+                Text("None of your workspaces lets you manage API keys with full access, so you can’t approve a sign-in. Ask an owner or admin.")
             } else {
-                Text("Run warmbly auth login and enter the eight-character code it shows, or paste the link it prints. Codes expire ten minutes after the terminal prints them.")
+                Text("The eight characters your terminal or AI agent is showing, or the link it gave you. Codes last ten minutes.")
             }
         }
     }
@@ -244,45 +244,62 @@ struct CLIAuthorizeView: View {
         let request = review.document
         let status = request.text("status")
         let expired = status == "pending" && (review.expiresAt ?? .distantPast) <= max(now, Date.now)
+        let name = Self.name(request)
+        // The name is only a claim, so even the CLI's own is never presented as confirmed.
+        let claimsCLI = Self.claimsCLI(name)
         Section {
-            LabeledContent("App", value: request.text("client_name", "Warmbly CLI"))
-            LabeledContent("Computer", value: request.text("hostname", "Not shared"))
-            if !request.text("cli_version").isEmpty { LabeledContent("Version", value: request.text("cli_version")) }
+            HStack(spacing: 12) {
+                Image(systemName: claimsCLI ? "terminal" : "sparkles")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(WTheme.inkSecondary)
+                    .frame(width: 44, height: 44)
+                    .background(WTheme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(name) wants access to \(review.target.name)").font(.headline).foregroundStyle(WTheme.ink)
+                    if !request.text("hostname").isEmpty {
+                        Text("Says it’s on \(request.text("hostname"))").font(.footnote).foregroundStyle(WTheme.inkSecondary)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
             LabeledContent("Code", value: review.code)
             LabeledContent("Expires", value: request.devWhen("expires_at", "Soon"))
-            LabeledContent("Status") {
-                DevTag(text: expired ? "Expired" : status.workspaceLabel,
-                       color: expired || status == "denied" ? WTheme.negative : status == "pending" ? WTheme.warning : WTheme.positive)
+            if status != "pending" || expired {
+                LabeledContent("Status") {
+                    DevTag(text: expired ? "Expired" : status.workspaceLabel,
+                           color: expired || status == "denied" ? WTheme.negative : WTheme.positive)
+                }
             }
         } header: {
             Text("Request")
-        } footer: {
-            Text("The app and computer names are reported by the terminal and aren’t verified. Continue only if you just ran warmbly auth login and the code matches.")
         }
         if status == "pending", !expired {
-            if workspaces.count == 1 {
-                Section { LabeledContent("Workspace", value: review.target.name) }
+            Section {
+                AccessWarning(text: claimsCLI
+                    ? "It says it’s the Warmbly CLI, but could be made by someone else. Authorize it only if you just ran warmbly auth yourself."
+                    : "It chose its own name and could be made by someone else. Authorize it only if you trust it and started this yourself.")
             }
             let granted = review.granted
             let withheld = request.strings("scope_names").filter { !granted.contains($0) }
+            let asked = granted.count + withheld.count
             Section {
                 if granted.isEmpty {
-                    Text("Nothing your role in this workspace allows.").foregroundStyle(WTheme.inkSecondary)
+                    Text("Your role in this workspace allows none of what it asked for.").foregroundStyle(WTheme.inkSecondary)
                 }
-                ForEach(granted, id: \.self) { Text($0.workspaceLabel) }
-                if !withheld.isEmpty {
-                    Text("Not granted, outside your role: \(withheld.map(\.workspaceLabel).joined(separator: ", "))")
-                        .font(.footnote).foregroundStyle(WTheme.inkSecondary)
+                ForEach(AccessSummary.rows(granted)) { AccessRowView(row: $0) }
+                NavigationLink {
+                    AccessListView(granted: granted, withheld: withheld, footer: "You can revoke access in API keys at any time.")
+                } label: {
+                    Text(asked == 1 ? "See the permission" : "See all \(asked) permissions")
                 }
             } header: {
-                Text("Access it gets")
+                Text("Requested access")
             } footer: {
-                if granted.contains("SEND_CAMPAIGNS") || granted.contains("WRITE_UNIBOX") {
-                    Text("This key can send mail from the workspace.")
-                }
+                accessFooter(granted: granted, withheld: withheld)
             }
             Section {
-                Button("Approve", systemImage: "checkmark.seal") { confirming = review }
+                Button("Authorize", systemImage: "checkmark.seal") { confirming = review }
                     .disabled(granted.isEmpty || action.busy || paused != nil)
                 Button("Deny", systemImage: "xmark", role: .destructive) { deny(review) }
                     .disabled(action.busy || paused != nil)
@@ -290,33 +307,51 @@ struct CLIAuthorizeView: View {
                 if let paused {
                     Text(paused).foregroundStyle(WTheme.warning)
                 } else {
-                    Text("Only approve a code you started yourself. Approving asks you to confirm it’s you.")
+                    Text("Check that the code you were shown is \(review.code). Authorizing asks you to confirm it’s you.")
                 }
             }
         } else if expired {
-            Section { Label("This code has expired. Run warmbly auth login again for a fresh one.", systemImage: "clock.badge.xmark").foregroundStyle(WTheme.negative) }
+            Section { Label("This code has expired. Start the sign-in again to get a new one.", systemImage: "clock.badge.xmark").foregroundStyle(WTheme.negative) }
         } else if status == "denied" {
-            Section { Label("Declined. Run warmbly auth login again if you changed your mind.", systemImage: "xmark.circle").foregroundStyle(WTheme.negative) }
+            Section { Label("Denied. Start the sign-in again if you changed your mind.", systemImage: "xmark.circle").foregroundStyle(WTheme.negative) }
         } else {
-            Section { Label("Already signed in. If the terminal is still waiting, run warmbly auth login again for a fresh code.", systemImage: "checkmark.circle").foregroundStyle(WTheme.positive) }
+            Section { Label("This code was already used. If you’re still being asked for one, start the sign-in again to get a new code.", systemImage: "checkmark.circle").foregroundStyle(WTheme.positive) }
         }
+    }
+
+    private static func name(_ request: WorkspaceDocument) -> String { request.text("client_name", "Warmbly CLI") }
+
+    private static func claimsCLI(_ name: String) -> Bool {
+        name.range(of: #"\bCLI\b"#, options: .regularExpression) != nil
+    }
+
+    private func accessFooter(granted: [String], withheld: [String]) -> Text {
+        var lines: [String] = []
+        if !granted.isEmpty, AccessSummary.staysInside(granted) {
+            let warms = granted.contains { $0.lowercased() == "write_emails" }
+            lines.append("It can’t launch campaigns, send messages or buy anything." + (warms ? " Warmup can still send email." : ""))
+        }
+        if !granted.isEmpty, !withheld.isEmpty {
+            lines.append("Your role leaves out \(withheld.count) of the permissions it asked for.")
+        }
+        return Text(lines.joined(separator: " "))
     }
 
     @ViewBuilder private func finished(_ outcome: Outcome) -> some View {
         Section {
             switch outcome {
             case let .approved(workspace, scopes, narrowed):
-                Label("Approved into \(workspace). Go back to your terminal; it signs in on its next check.", systemImage: "checkmark.circle")
+                Label("Connected. It can now work in \(workspace). Go back to where you started it.", systemImage: "checkmark.circle")
                     .foregroundStyle(WTheme.positive)
                 if narrowed {
                     Text("Your role changed meanwhile, so the key holds less than was shown: \(scopes.map(\.workspaceLabel).joined(separator: ", ")).")
                         .font(.footnote).foregroundStyle(WTheme.warning)
                 }
             case .denied:
-                Label("Denied. The terminal can’t sign in with this code.", systemImage: "xmark.circle")
+                Label("Denied. Nothing was shared.", systemImage: "xmark.circle")
                     .foregroundStyle(WTheme.negative)
             case let .unconfirmed(workspace):
-                Label("Warmbly couldn’t confirm the approval. If your terminal signed in, you’re done; otherwise look the code up again, or check API keys in \(workspace).", systemImage: "exclamationmark.triangle")
+                Label("Warmbly couldn’t confirm the approval. If it signed in, you’re done; otherwise look the code up again, or check API keys in \(workspace).", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(WTheme.warning)
                 Button("Look up the code again", systemImage: "magnifyingglass") {
                     self.outcome = nil
@@ -330,7 +365,7 @@ struct CLIAuthorizeView: View {
                     if canLookUp { find() }
                 }
             case let .unexpected(workspace):
-                Label("The server answered in a way Warmbly didn’t expect. Check API keys in \(workspace) before using the terminal, and revoke any key you don’t recognize.", systemImage: "exclamationmark.triangle")
+                Label("The server answered in a way Warmbly didn’t expect. Check API keys in \(workspace) before using it, and revoke any key you don’t recognize.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(WTheme.warning)
             }
             Button("Approve another code", systemImage: "arrow.counterclockwise") {
@@ -417,13 +452,13 @@ struct CLIAuthorizeView: View {
             return code
         case let .failure(.otherServer(host)):
             if dashboard == nil {
-                throw WorkspaceIssue("This server hasn’t published its dashboard address (APP_URL), so a pasted link can’t be checked. Type the code from your terminal instead.")
+                throw WorkspaceIssue("This server hasn’t published its dashboard address (APP_URL), so a pasted link can’t be checked. Type the code you were shown instead.")
             }
-            throw WorkspaceIssue("That link is for \(host), not the server this app is signed in to. Type the code from your terminal instead.")
+            throw WorkspaceIssue("That link is for \(host), not the server this app is signed in to. Type the code you were shown instead.")
         case .failure(.malformed):
-            throw WorkspaceIssue("That link’s code can’t be read. Type the eight-character code from your terminal instead.")
+            throw WorkspaceIssue("That link’s code can’t be read. Type the eight-character code you were shown instead.")
         case .success, .failure(.unsupported):
-            throw WorkspaceIssue("That’s a link to this server’s dashboard, but not a CLI sign-in.")
+            throw WorkspaceIssue("That’s a link to this server’s dashboard, but not a sign-in to approve.")
         }
     }
 
@@ -450,7 +485,7 @@ struct CLIAuthorizeView: View {
                 throw WorkspaceIssue("The request on screen changed, so nothing was approved. Review it again.")
             }
             guard (reviewed.expiresAt ?? .distantPast) > .now else {
-                throw WorkspaceIssue("This code has expired. Run warmbly auth login again for a fresh one.")
+                throw WorkspaceIssue("This code has expired. Start the sign-in again to get a new one.")
             }
             let answer: WorkspaceValue
             do {
@@ -552,7 +587,7 @@ struct OAuthConsentEntryView: View {
                 if let issue {
                     Text(issue).foregroundStyle(WTheme.negative)
                 } else {
-                    Text("The link an app opens when it asks to connect to Warmbly. Nothing is approved until you choose Approve.")
+                    Text("The link an app opens when it asks to connect to Warmbly. Nothing is approved until you choose Authorize.")
                 }
             }
         }
@@ -612,7 +647,6 @@ struct OAuthConsentView: View {
     @State private var openFailed = false
     /// Set once an approval may have reached the server; nothing asks again on this screen.
     @State private var attempted = false
-    @State private var catalog: DevPermissionCatalog?
     @State private var action = WorkspaceAction()
     @State private var switchTarget: DevSwitchTarget?
     @State private var switching = false
@@ -676,6 +710,14 @@ struct OAuthConsentView: View {
     private var missingPermissions: Bool { (info?.flag("requires_all_scopes") ?? false) && !(info?.strings("withheld_scopes").isEmpty ?? true) }
     private var paused: String? { SignInApprovalContext.pausedReason(env.session) }
 
+    /// The workspace a GraphKit workspace link was made for, when it isn't the one open.
+    private var wrongWorkspace: String? {
+        guard let info, info.flag("verified"), info.text("client_id") == "wmcid_graphkit_workspace",
+              let expected = params["warmbly_organization_id"], !expected.isEmpty,
+              expected.lowercased() != info.text("organization_id").lowercased() else { return nil }
+        return expected
+    }
+
     private var workspaces: [DevSwitchTarget] {
         env.session.memberships.map {
             DevSwitchTarget(id: $0.organizationID, name: $0.organization?.name ?? "Workspace")
@@ -716,7 +758,7 @@ struct OAuthConsentView: View {
             Button("Switch workspace") { switchWorkspace(to: target) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("The app is connected to the workspace you’re in, so Warmbly switches there and shows this request again. Nothing is approved until you choose Approve.")
+            Text("The app is connected to the workspace you’re in, so Warmbly switches there and shows this request again. Nothing is approved until you choose Authorize.")
         }
     }
 
@@ -747,12 +789,9 @@ struct OAuthConsentView: View {
             HStack(spacing: 12) {
                 DevLogo(url: info.text("logo_url"), size: 48)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(name).font(.headline).foregroundStyle(WTheme.ink)
-                    if info.flag("verified") {
-                        DevTag(text: "Verified", color: WTheme.positive)
-                    } else if info.flag("self_registered") {
-                        DevTag(text: "Self-registered", color: WTheme.warning)
-                    }
+                    Text("\(name) wants access to \(info.text("organization_name", "your workspace"))").font(.headline).foregroundStyle(WTheme.ink)
+                    DevTag(text: info.flag("verified") ? "Verified" : "Unverified app",
+                           color: info.flag("verified") ? WTheme.positive : WTheme.warning)
                 }
             }
             .padding(.vertical, 4)
@@ -762,43 +801,59 @@ struct OAuthConsentView: View {
             if DevURL.web(info.text("website_url")) {
                 LabeledContent("Website", value: DevURL.host(info.text("website_url")))
             }
-            LabeledContent("Workspace", value: info.text("organization_name", "Your workspace"))
             LabeledContent("Sends you back to", value: OAuthCallback.destination(info.text("redirect_uri")))
-        } footer: {
-            if info.flag("self_registered") {
-                Text("This client named itself. Approve only if you started connecting it just now.")
+        }
+        if !info.flag("verified") {
+            Section {
+                AccessWarning(text: (info.flag("self_registered")
+                    ? "It chose its own name and could be made by someone else."
+                    : "It was made by someone outside Warmbly, and Warmbly has not reviewed it.")
+                    + " Authorize it only if you trust it and started this yourself.")
             }
         }
+        if let expected = wrongWorkspace {
+            Section {
+                if let target = workspaces.first(where: { $0.id.lowercased() == expected.lowercased() }) {
+                    Text("This link is for another Warmbly workspace.")
+                    Button("Switch to \(target.name)") { switchTarget = target }.disabled(switching || attempted)
+                } else {
+                    Text("Sign in with access to the Warmbly workspace where you started this connection.")
+                }
+            }
+        }
+        let withheld = info.strings("withheld_scopes")
+        let asked = scopes.count + withheld.count
         Section {
             if scopes.isEmpty {
                 Text("No permissions your role allows.").foregroundStyle(WTheme.inkSecondary)
             }
-            ForEach(scopes, id: \.self) { scope in
-                let known = catalog?.permissions.first { $0.name.caseInsensitiveCompare(scope) == .orderedSame }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(known?.detail ?? scope.workspaceLabel)
-                    Text(scope).font(WFont.code(11)).foregroundStyle(WTheme.inkTertiary)
+            ForEach(AccessSummary.rows(scopes)) { AccessRowView(row: $0) }
+            if asked > 0 {
+                NavigationLink {
+                    AccessListView(granted: scopes, withheld: withheld, footer: "You can revoke the app at any time under Apps you’ve authorized.")
+                } label: {
+                    Text(asked == 1 ? "See the permission" : "See all \(asked) permissions")
                 }
             }
-            let withheld = info.strings("withheld_scopes")
+        } header: {
+            Text("Requested access")
+        } footer: {
             if !withheld.isEmpty {
                 Text("Asked for but outside your role, so not granted: \(withheld.map(\.workspaceLabel).joined(separator: ", "))")
-                    .font(.footnote).foregroundStyle(WTheme.warning)
+                    .foregroundStyle(WTheme.warning)
             }
-        } header: {
-            Text("It will be able to")
         }
         if launchOffered {
             Section {
-                Toggle("Launch and pause campaigns", isOn: $launch)
+                Toggle("Launch campaigns and allow sending", isOn: $launch)
                     .disabled(attempted)
             } footer: {
-                Text("Launching sends real mail. You can take this back later without disconnecting the app.")
+                Text("The app can then launch and pause campaigns, run placement tests and send real email from your mailboxes. You can take this back later without disconnecting it.")
             }
         }
         Section {
-            Button("Approve", systemImage: "checkmark.seal") { if let reviewed { approve(reviewed) } }
-                .disabled(missingPermissions || (!grantLaunch && scopes.isEmpty) || switching || attempted || paused != nil)
+            Button("Authorize", systemImage: "checkmark.seal") { if let reviewed { approve(reviewed) } }
+                .disabled(missingPermissions || wrongWorkspace != nil || (!grantLaunch && scopes.isEmpty) || switching || attempted || paused != nil)
             Button("Deny", systemImage: "xmark", role: .destructive) { if let reviewed { deny(reviewed) } }
                 .disabled(switching || attempted)
         } footer: {
@@ -807,7 +862,7 @@ struct OAuthConsentView: View {
             } else if missingPermissions {
                 Text("\(name) needs every permission it asked for, and your role doesn’t include all of them.")
             } else {
-                Text("Approving asks you to confirm it’s you. You can revoke the app at any time under Apps you’ve authorized.")
+                Text("Authorizing asks you to confirm it’s you. You can revoke the app at any time under Apps you’ve authorized.")
             }
         }
     }
@@ -915,7 +970,6 @@ struct OAuthConsentView: View {
             needsWorkspace = Self.noWorkspace(error)
             issue = needsWorkspace ? "Choose a workspace to review this request in." : Self.message(error)
         }
-        if env.session.can(.manageAPIKeys), catalog == nil { catalog = try? await DevPermissionCatalog.load(env.api) }
     }
 
     private func switchWorkspace(to target: DevSwitchTarget) {
@@ -960,7 +1014,7 @@ struct OAuthConsentView: View {
         let app = info.text("name", "The app")
         let body: WorkspaceDocument = ["organization_id": .string(org), "issuer": .string(issuer), "consent": .object(consent)]
         action.run({
-            guard isCurrent(reviewed), !attempted, paused == nil, grantLaunch == withLaunch else { throw WorkspaceIssue(Self.changed) }
+            guard isCurrent(reviewed), !attempted, paused == nil, wrongWorkspace == nil, grantLaunch == withLaunch else { throw WorkspaceIssue(Self.changed) }
             let response: WorkspaceValue
             do {
                 response = try await env.api.change(.post, "oauth/authorize", body)

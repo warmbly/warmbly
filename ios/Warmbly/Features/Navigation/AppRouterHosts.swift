@@ -22,6 +22,10 @@ private struct AppRoutingRoot: ViewModifier {
             .onAppear {
                 router.attach(env)
                 router.sessionChanged()
+                #if DEBUG
+                // Scripted runs can open a link the way a tap on it would (WARMBLY_DEBUG_LINK).
+                if let raw = ProcessInfo.processInfo.environment["WARMBLY_DEBUG_LINK"], let url = URL(string: raw) { router.open(url: url) }
+                #endif
             }
             .onChange(of: env.session.phase) { router.sessionChanged() }
             .onChange(of: env.session.user?.id) { router.sessionChanged() }

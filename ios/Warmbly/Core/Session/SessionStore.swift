@@ -23,6 +23,22 @@ enum LoginOutcome {
     case needsNewPassword(pendingToken: String)
 }
 
+/// What an emailed sign-in code led to.
+enum EmailSignInOutcome {
+    case loggedIn
+    case needsTwoFA(pendingToken: String)
+    /// The account was created, but its first session could not be opened.
+    case createdSignedOut
+}
+
+/// What a password sign-up led to.
+enum SignUpOutcome {
+    case loggedIn
+    case needsCode(session: String)
+    /// The account exists and still has to sign in.
+    case created
+}
+
 /// A federated sign-in on an address that already has a password: nothing is
 /// linked until that password reaches `confirmSSOLink`.
 struct SSOLinkChallenge: Equatable, Sendable {
@@ -627,7 +643,7 @@ final class SessionStore {
     private static let originalReferralSources: Set<String> = ["google", "x", "reddit", "facebook", "other"]
 
     /// Submits the onboarding questionnaire, then continues into the app.
-    func completeOnboarding(firstName: String, lastName: String, referralSource: String, role: String?, teamSize: String?) async throws {
+    func completeOnboarding(firstName: String, lastName: String, referralSource: String, role: String?, teamSize: String?, workspaceName: String? = nil) async throws {
         var body: [String: String] = [
             "first_name": firstName,
             "last_name": lastName,
@@ -645,6 +661,26 @@ final class SessionStore {
         }
         await refreshUser()
         await resolveOrganization()
+        await finishOwnWorkspace(name: workspaceName)
+    }
+
+    /// Names the workspace made at sign-up and starts it in this device's time zone. Best effort: Settings can change both later.
+    private func finishOwnWorkspace(name: String?) async {
+        guard let name, !name.isEmpty, phase == .ready, let owner = workspaceOwner, role == "owner", let org = currentOrg else { return }
+        var patch: [String: String] = [:]
+        if org.name != name { patch["name"] = name }
+        if (org.timezone ?? "").isEmpty { patch["timezone"] = TimeZone.current.identifier }
+        guard !patch.isEmpty else { return }
+        let body = patch
+        do {
+            try await WorkspaceContext.$owner.withValue(owner) { let _: EmptyBody = try await api.patch("organization/current", body: body) }
+        } catch {
+            if workspaceOwner == owner, body["name"] != nil { sessionNotice = "Your workspace name wasn't saved. \(error.localizedDescription)" }
+            return
+        }
+        guard workspaceOwner == owner else { return }
+        await refreshCurrentOrg()
+        await refreshMembership()
     }
 
     private func resolveOrganization() async {
@@ -860,6 +896,41 @@ final class SessionStore {
         return try await resolve(result, tag: tag, email: signIn?.email)
     }
 
+    // MARK: - Emailed code
+
+    /// Emails a code to the address and returns the session it confirms. The answer never says whether an account exists.
+    func startEmailSignIn(email: String) async throws -> String {
+        let tag = await flowStart()
+        let invite = invitation(for: email, origin: tag.origin)
+        let result: EmailSignInSession = try await verified(.emailSignIn, tag) { check in
+            let body = EmailSignInStartBody(email: email, turnstile: check.turnstile, appAttest: check.appAttest, invite: invite)
+            return try await self.api.post("auth/email/start", body: body, authorized: false)
+        }
+        guard tag.origin == APIClient.originKey() else { throw SignInFlowError.serverChanged }
+        guard let session = rememberFlowOrigin(result.session, tag) else {
+            throw APIError.decoding(URLError(.cannotParseResponse))
+        }
+        return session
+    }
+
+    /// Signs in with the emailed code. `create` opens an account for an address that has none; without it the server answers `no_account`.
+    func verifyEmailSignIn(session: String, code: String, create: Bool) async throws -> EmailSignInOutcome {
+        let tag = try requireFlowOrigin(session)
+        let body = EmailSignInVerifyBody(session: session, code: code, create: create)
+        let result: EmailSignInResult = try await onServer(tag) {
+            try await self.api.post("auth/email/verify", body: body, authorized: false)
+        }
+        if result.twoFARequired == true, let pending = rememberFlowOrigin(result.pendingToken, tag) {
+            return .needsTwoFA(pendingToken: pending)
+        }
+        guard let token = result.token else {
+            if result.created == true { return .createdSignedOut }
+            throw APIError.decoding(URLError(.cannotParseResponse))
+        }
+        try await completeLogin(with: token, tag: tag)
+        return .loggedIn
+    }
+
     // MARK: - Remembered device
 
     /// Only a password sign-in's emailed code on its own server may offer "Remember this device" (caller checks `new_device`).
@@ -1019,6 +1090,42 @@ final class SessionStore {
         enum CodingKeys: String, CodingKey {
             case session, code
             case rememberDevice = "remember_device"
+        }
+    }
+
+    private struct EmailSignInStartBody: Encodable {
+        var email: String
+        var turnstile: String?
+        var appAttest: AppAttestClient.Proof?
+        /// Used only if this ends up creating an account.
+        var invite: String?
+
+        enum CodingKeys: String, CodingKey {
+            case email, turnstile, invite
+            case appAttest = "app_attest"
+        }
+    }
+
+    private struct EmailSignInVerifyBody: Encodable {
+        var session: String
+        var code: String
+        var create: Bool
+    }
+
+    private struct EmailSignInSession: Decodable {
+        var session: String
+    }
+
+    private struct EmailSignInResult: Decodable {
+        var token: AuthToken?
+        var twoFARequired: Bool?
+        var pendingToken: String?
+        var created: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case token, created
+            case twoFARequired = "two_fa_required"
+            case pendingToken = "pending_token"
         }
     }
 
@@ -1285,7 +1392,7 @@ final class SessionStore {
 
     // MARK: - Sign-in options
 
-    struct BrowserProvider: Equatable, Sendable, Identifiable {
+    struct BrowserProvider: Hashable, Sendable, Identifiable {
         var id: String
         var label: String
     }
@@ -1320,6 +1427,10 @@ final class SessionStore {
         var passwordLogin = true
         /// The email paths' human check can be passed from the app (App Attest, no captcha, or a dev bypass).
         var emailChecksPass = true
+        /// The server emails a sign-in code; absent on an older server, which means off.
+        var emailCode = false
+        /// What the deployment calls itself.
+        var brandName = "Warmbly"
         var registration = Registration.open
         /// always, new_device or off.
         var loginCode = "always"
@@ -1335,13 +1446,17 @@ final class SessionStore {
 
         /// Email and password sign-in, sign-up and reset can be offered at all.
         var emailPasswordAvailable: Bool { passwordLogin && emailChecksPass }
+        /// A sign-in code can be emailed and typed here.
+        var emailCodeAvailable: Bool { emailCode && emailChecksPass }
     }
 
     private struct SignInConfigBody: Decodable {
         struct Brand: Decodable {
+            var name: String?
             var termsURL: String?
             var privacyURL: String?
             enum CodingKeys: String, CodingKey {
+                case name
                 case termsURL = "terms_url"
                 case privacyURL = "privacy_url"
             }
@@ -1352,6 +1467,7 @@ final class SessionStore {
         var providerLabels: [String: String]?
         var appURL: String?
         var passwordLogin: Bool?
+        var emailSignIn: Bool?
         var registration: String?
         var invitesRequired: Bool?
         var captcha: Bool?
@@ -1369,6 +1485,7 @@ final class SessionStore {
             case providerLabels = "provider_labels"
             case appURL = "app_url"
             case passwordLogin = "password_login"
+            case emailSignIn = "email_sign_in"
             case invitesRequired = "invites_required"
             case appAttest = "app_attest"
             case loginCode = "login_code"
@@ -1412,6 +1529,8 @@ final class SessionStore {
         guard let config: SignInConfigBody = try? await api.get("auth/config", authorized: false) else { return nil }
         var options = SignInOptions()
         options.passwordLogin = config.passwordLogin ?? true
+        options.emailCode = config.emailSignIn ?? false
+        if let name = config.brand?.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { options.brandName = name }
         options.emailChecksPass = Self.emailChecksPass(captcha: config.captcha, appAttest: config.appAttest)
         options.registration = Registration(server: config.registration, invitesRequired: config.invitesRequired)
         options.loginCode = config.loginCode ?? "always"
@@ -1534,29 +1653,48 @@ final class SessionStore {
 
     // MARK: - Registration
 
-    /// Returns the session to confirm, or nil when the deployment has email
-    /// verification off and the account already exists.
-    func startRegister(email: String, password: String) async throws -> String? {
+    /// The pending invitation's token, only for the server it was opened for and the address it was sent to.
+    private func invitation(for email: String, origin: String) -> String? {
+        guard let invitation = pendingInvitation, invitation.origin == origin else { return nil }
+        let invited = invitation.email.trimmingCharacters(in: .whitespaces)
+        guard invited.isEmpty || invited.caseInsensitiveCompare(email.trimmingCharacters(in: .whitespaces)) == .orderedSame else { return nil }
+        return invitation.token
+    }
+
+    /// Creates the account at once where the deployment has email verification off, else emails a code.
+    func startRegister(email: String, password: String) async throws -> SignUpOutcome {
         let tag = await flowStart()
-        // An invitation travels only to the server it was opened for, and only with the address it was sent to.
-        let invite = pendingInvitation.flatMap { invitation -> String? in
-            guard invitation.origin == tag.origin else { return nil }
-            let invited = invitation.email.trimmingCharacters(in: .whitespaces)
-            guard invited.isEmpty || invited.caseInsensitiveCompare(email.trimmingCharacters(in: .whitespaces)) == .orderedSame else { return nil }
-            return invitation.token
-        }
+        let invite = invitation(for: email, origin: tag.origin)
         let result: AuthSession = try await verified(.register, tag) { check in
             try await self.api.post("auth/register", body: PasswordAuthBody(email: email, password: password, check: check, invite: invite), authorized: false)
         }
         guard tag.origin == APIClient.originKey() else { throw SignInFlowError.serverChanged }
-        return result.needsCode ? rememberFlowOrigin(result.session, tag) : nil
+        if result.needsCode {
+            guard let session = rememberFlowOrigin(result.session, tag) else {
+                throw APIError.decoding(URLError(.cannotParseResponse))
+            }
+            return .needsCode(session: session)
+        }
+        return try await registered(result, tag: tag)
     }
 
-    /// Registration confirm returns 204 (no tokens); chain into the login flow after.
-    func confirmRegister(session: String, code: String) async throws {
+    /// Confirms the emailed code. Current servers sign the new account in; an older one answers with nothing.
+    func confirmRegister(session: String, code: String) async throws -> SignUpOutcome {
         let tag = try requireFlowOrigin(session)
         let body = ["session": session, "code": code]
-        let _: EmptyBody = try await onServer(tag) { try await self.api.post("auth/register/confirm", body: body, authorized: false) }
+        let result: AuthSession?
+        do {
+            result = try await onServer(tag) { try await self.api.post("auth/register/confirm", body: body, authorized: false) }
+        } catch APIError.decoding {
+            result = nil
+        }
+        return try await registered(result, tag: tag)
+    }
+
+    private func registered(_ result: AuthSession?, tag: FlowTag) async throws -> SignUpOutcome {
+        guard let token = result?.token else { return .created }
+        try await completeLogin(with: token, tag: tag)
+        return .loggedIn
     }
 
     func requestPasswordReset(email: String) async throws {

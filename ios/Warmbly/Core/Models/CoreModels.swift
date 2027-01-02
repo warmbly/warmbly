@@ -424,6 +424,7 @@ struct OrganizationCurrent: Codable, Sendable {
     var slug: String?
     var avatarURL: String?
     var ownerUserID: String?
+    var timezone: String?
     var presenceShowOnline: Bool?
     var presenceShowActivity: Bool?
     var limits: OrgLimits?
@@ -432,7 +433,7 @@ struct OrganizationCurrent: Codable, Sendable {
     var partner: PartnerManaged?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, slug, limits, counts, partner
+        case id, name, slug, timezone, limits, counts, partner
         case avatarURL = "avatar_url"
         case ownerUserID = "owner_user_id"
         case presenceShowOnline = "presence_show_online"

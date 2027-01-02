@@ -21,6 +21,7 @@ actor AppAttestClient {
     enum Action: String, Sendable {
         case login
         case register
+        case emailSignIn = "email_sign_in"
         case resetPassword = "reset_password"
         case resetPasswordConfirm = "reset_password_confirm"
     }

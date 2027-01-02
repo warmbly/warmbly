@@ -121,14 +121,14 @@ struct RoleEditorView: View {
             }
 
             Section {
-                Toggle("Acts in scope", isOn: $actsInScope).disabled(!editable)
+                Toggle("Allow changes with selected resources", isOn: $actsInScope).disabled(!editable)
             } header: {
-                Text("Restricted members")
+                Text("Selected resources")
             } footer: {
                 let reach = AdminCatalog.clientReach(permissions, actsInScope: actsInScope)
                 Text(reach == 0
-                     ? "A restricted member with this role reaches nothing."
-                     : "A restricted member with this role can: \(AdminCatalog.labels(reach).joined(separator: ", ").lowercased()), inside what is shared with them.")
+                     ? "A member limited to selected resources sees nothing with this role."
+                     : "For a teammate or client limited to selected campaigns and mailboxes. Off, the role only lets them read. Limited to selected resources, this role gives: \(AdminCatalog.labels(reach).joined(separator: ", ").lowercased()).")
             }
 
             if let role, editable {

@@ -7,6 +7,8 @@ struct MailboxGrantSetupView: View {
     var config: MailboxGrantConfig?
     /// Prefills the Google domain or the Microsoft consent domain.
     var domainHint = ""
+    /// Microsoft: an organization already connected here, approved again; no other is accepted.
+    var approving: MailboxGrant?
     var onCreated: (MailboxGrant) -> Void = { _ in }
 
     @Environment(AppEnvironment.self) private var env
@@ -42,7 +44,7 @@ struct MailboxGrantSetupView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle(provider == .google ? "Workspace domain" : "Microsoft 365")
+        .navigationTitle(approving != nil ? "Approve again" : provider == .google ? "Workspace domain" : "Microsoft 365")
         .navigationBarTitleDisplayMode(.inline)
         .workspaceAction(action)
         .task {
@@ -206,13 +208,27 @@ struct MailboxGrantSetupView: View {
                 OAuthReturnRecheck(canReturn: $canReturn) { action.error = nil }
             }
         } header: {
-            Text("You're the administrator")
+            Text(approving.map { "Approve \($0.name) again" } ?? "You're the administrator")
         } footer: {
-            Text(canReturn == false
-                 ? "This server can't return this sign-in to the app. Send a consent link instead, or check again once the server is updated."
-                 : "Microsoft asks you to approve Warmbly for the whole organization, then every mailbox in it can connect.")
+            Text(approveFooter)
         }
 
+        // A consent link can't be held to one organization, so approving again is done here.
+        if approving == nil { consentLinkSection }
+    }
+
+    private var approveFooter: String {
+        if canReturn == false {
+            return approving == nil
+                ? "This server can't return this sign-in to the app. Send a consent link instead, or check again once the server is updated."
+                : "This server can't return this sign-in to the app. Check again once the server is updated."
+        }
+        return approving == nil
+            ? "Microsoft asks you to approve Warmbly for the whole organization, then every mailbox in it can connect."
+            : "A Global Administrator of this organization approves Warmbly once more. It then covers every domain in the organization, and its mailboxes keep running."
+    }
+
+    private var consentLinkSection: some View {
         Section {
             TextField("company.com", text: $consentDomain)
                 .keyboardType(.URL)
@@ -247,12 +263,17 @@ struct MailboxGrantSetupView: View {
         Task {
             do {
                 let via = try await WorkspaceOAuth.prepareReturn()
-                let start: MicrosoftGrantStart = try await env.api.post("emails/grants/microsoft/start", query: via.query)
+                let start: MicrosoftGrantStart = try await env.api.post(
+                    "emails/grants/microsoft/start", body: approving.map { ["grant_id": $0.id] } ?? [:], query: via.query)
                 guard let url = URL(string: start.url) else { throw WorkspaceOAuth.Failure.unavailable }
                 let code = try await WorkspaceOAuth.authorize(url: url, state: start.state, source: "mailbox", via: via)
                 action.run {
                     let grant: MailboxGrant = try await env.api.post("emails/grants/microsoft/finish",
                                                                      body: GrantCodeBody(state: start.state, code: code))
+                    // A server from before Approve again accepts any organization's administrator.
+                    if let approving, grant.id != approving.id {
+                        throw WorkspaceIssue("\(grant.name) was approved instead. Sign in as an administrator of \(approving.name).")
+                    }
                     created(grant)
                 }
             } catch WorkspaceOAuth.Failure.cancelled {
@@ -313,6 +334,7 @@ struct MailboxGrantDetailView: View {
     @State private var defaults = MailboxImportDefaults()
     @State private var job: MailboxImportJob?
     @State private var confirmRemove = false
+    @State private var approvingAgain = false
     @State private var confirmConnect = false
     /// The connect the member confirmed; an unchanged retry after an unsettled answer sends exactly this.
     @State private var pendingConnect: MailboxImportIntent?
@@ -392,12 +414,13 @@ struct MailboxGrantDetailView: View {
                 if let error = grant.lastError, !error.isEmpty {
                     Text(error).font(.footnote).foregroundStyle(WTheme.negative)
                 }
-                Button("Check again") {
-                    action.run {
-                        grant = try await env.api.post("emails/grants/\(grant.id)/check")
-                        onChange()
-                        if grant.isActive, users == nil { await loadUsers() }
-                    }
+                Button("Check again") { check() }
+                if grant.provider == .microsoft, canConnect {
+                    Button("Approve again") { approvingAgain = true }
+                }
+            } footer: {
+                if grant.provider == .microsoft, grant.coversTenant == false {
+                    Text("Mailboxes on another domain of this organization show up once a Global Administrator chooses Approve again.")
                 }
             }
 
@@ -434,7 +457,7 @@ struct MailboxGrantDetailView: View {
                     if let limit = MailboxImportLimits.selectionIssue(confirmedIDs.count) {
                         Text(limit).foregroundStyle(WTheme.negative)
                     } else {
-                        Text("Pick accounts to connect. An account that already signs in on its own moves onto the grant and keeps its history.")
+                        Text("Pick accounts to connect, including ones added since you connected it. Nobody has to sign in again. An account that already signs in on its own moves onto the grant and keeps its history.")
                     }
                 }
             }
@@ -473,6 +496,18 @@ struct MailboxGrantDetailView: View {
         .confirmationDialog("Remove the grant over \(grant.name)?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove grant", role: .destructive) { remove() }
             Button("Cancel", role: .cancel) {}
+        }
+        .sheet(isPresented: $approvingAgain) {
+            NavigationStack {
+                MailboxGrantSetupView(provider: .microsoft, approving: grant) { approved in
+                    grant = approved
+                    onChange()
+                    Task { await loadUsers() }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { approvingAgain = false } }
+                }
+            }
         }
         .boundToWorkspace()
         .workspaceAction(action)
@@ -540,6 +575,25 @@ struct MailboxGrantDetailView: View {
         }
     }
 
+    private func check() {
+        let before = Set(grant.domains ?? [])
+        action.run {
+            do {
+                grant = try await env.api.post("emails/grants/\(grant.id)/check")
+            } catch {
+                // A refused check leaves the grant invalid and its mailboxes stopped.
+                onChange()
+                throw error
+            }
+            onChange()
+            guard grant.isActive else { return }
+            let added = (grant.domains ?? []).filter { !before.contains($0) }
+            action.notice = added.isEmpty ? "\(grant.name) is working."
+                : "Working. Found \(added.count) new \(added.count == 1 ? "domain" : "domains")" + (added.count <= 3 ? ": " + added.joined(separator: ", ") : "") + "."
+            await loadUsers()
+        }
+    }
+
     private func loadUsers() async {
         let grantID = grant.id, owner = env.session.workspaceOwner
         usersIssue = nil
@@ -550,6 +604,14 @@ struct MailboxGrantDetailView: View {
             guard env.session.workspaceOwner == owner, grant.id == grantID else { return }
             users = page.data
             picked.formIntersection(Set(page.data.filter(Self.choosable).map(\.id)))
+            // The read can add the tenant's new domains to the grant.
+            let known = Set((grant.domains ?? []).map { $0.lowercased() })
+            let seen = Set(page.data.compactMap { $0.email.split(separator: "@").last.map { String($0).lowercased() } })
+            if grant.provider == .microsoft, !seen.isSubset(of: known) {
+                if let fresh: MailboxGrant = try? await env.api.get("emails/grants/\(grantID)"),
+                   env.session.workspaceOwner == owner, grant.id == grantID { grant = fresh }
+                onChange()
+            }
         } catch is CancellationError {
             return
         } catch {

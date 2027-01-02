@@ -334,6 +334,8 @@ struct SuppressionsView: View {
                 if let result {
                     Section("Last added") {
                         LabeledContent("Added", value: result.int("added").formatted())
+                        let kept = result.int("unchanged")
+                        if kept > 0 { LabeledContent(kept == 1 ? "Existing block kept" : "Existing blocks kept", value: kept.formatted()) }
                         let skipped = result.strings("skipped")
                         if !skipped.isEmpty {
                             DisclosureGroup("Skipped \(skipped.count), not an address or domain") {
@@ -417,7 +419,7 @@ private struct SuppressionRow: View {
             if env.session.canAct(.manageContacts) {
                 WorkspaceButton("Remove from list", destructive: true, confirmation: triggered
                     ? "\(shown) \(SuppressionText.source(row.text("source")).lowercased()) on their own. Removing the entry lets campaigns email them again, and that is recorded in the audit log. Continue?"
-                    : "Remove \(shown) from the suppression list? Campaigns can email \(isDomain ? "addresses at this domain" : "this address") again.") {
+                    : "Remove \(shown) from the suppression list? Other blocks and contact opt-outs still apply.") {
                     try await env.api.change(.delete, "suppressions/\(row.recordID)")
                     load.reload()
                 }
@@ -436,49 +438,29 @@ private struct SuppressionEditor: View {
     @State private var values = ""
     @State private var reason = ""
 
+    /// What `values` reads as, parsed once per change.
+    @State private var list: [SuppressionInput] = []
+
     static let maxEntries = 5000
 
-    enum Kind { case email, domain, invalid }
-
-    /// Mirrors the server: a value without "@", or with a leading "@", is a domain.
-    static func kind(_ raw: String) -> Kind {
-        let value = raw.lowercased()
-        let host: String
-        if value.hasPrefix("@") { host = String(value.dropFirst()) }
-        else if let at = value.lastIndex(of: "@") {
-            let local = value[..<at], domain = value[value.index(after: at)...]
-            guard !local.isEmpty, domain.contains("."), !domain.hasPrefix("."), !domain.hasSuffix("."), !value.contains(" ") else { return .invalid }
-            return .email
-        } else { host = value }
-        guard host.contains("."), !host.hasPrefix("."), !host.hasSuffix("."), !host.contains(" "), !host.contains("@") else { return .invalid }
-        return .domain
-    }
-
-    private var entries: [String] {
-        var seen = Set<String>()
-        return values.split { $0.isNewline || $0 == "," || $0 == ";" }
-            .map { String($0).trimmedField }
-            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
-    }
-
     var body: some View {
-        let list = entries
-        let kinds = list.map(Self.kind)
+        let kinds = list.map(\.kind)
         let emails = kinds.filter { $0 == .email }.count
         let domains = kinds.filter { $0 == .domain }.count
         let invalid = kinds.filter { $0 == .invalid }.count
         WorkspaceEditor("Suppress recipients", submit: "Add", valid: emails + domains > 0 && list.count <= Self.maxEntries && reason.count <= 200,
                         confirmation: confirmation(emails: emails, domains: domains, invalid: invalid)) {
             let response = try await env.api.change(.post, "suppressions", [
-                "entries": .records(list.map { ["value": .string($0)] }), "reason": .string(reason.trimmedField)
+                "entries": .records(list.map { ["value": .string($0.sent)] }), "reason": .string(reason.trimmedField)
             ])
             saved(response.record)
         } content: {
             Section {
                 TextField("One address or domain per line", text: $values, axis: .vertical)
+                    .onChange(of: values) { list = SuppressionInput.parse(values) }
                     .lineLimit(6...24).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress)
             } footer: {
-                Text("An address stops mail to that person. A domain, such as acme.com or @acme.com, stops mail to everyone at it.")
+                Text("Paste a column or a list; names are dropped and only the address is kept. An address stops mail to that person. A domain, such as acme.com or @acme.com, stops mail to everyone at it.")
             }
             if !list.isEmpty {
                 Section("Review") {
@@ -486,6 +468,9 @@ private struct SuppressionEditor: View {
                     LabeledContent("Domains (everyone there)", value: domains.formatted())
                     if invalid > 0 {
                         LabeledContent("Will be skipped", value: invalid.formatted()).foregroundStyle(WTheme.warning)
+                    }
+                    ForEach(Array(list.filter { $0.kind == .invalid }.prefix(20).enumerated()), id: \.offset) { _, entry in
+                        Text(entry.raw).font(.footnote.monospaced()).foregroundStyle(WTheme.inkSecondary).lineLimit(2)
                     }
                     if list.count > Self.maxEntries {
                         Label("Add at most 5,000 at a time.", systemImage: "exclamationmark.triangle").foregroundStyle(WTheme.negative)

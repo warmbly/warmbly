@@ -47,7 +47,7 @@ private struct SocialAccounts: View {
                     let price = status.object("price")
                     let monthly = price.int("monthly_micros")
                     let included = price.int("included_accounts")
-                    if included > 0 { LabeledContent("Included with Business", value: "1 social account") }
+                    if included > 0 { LabeledContent("Included in your plan", value: "\(included) LinkedIn \(included == 1 ? "account" : "accounts")") }
                     if monthly > 0 { LabeledContent(included > 0 ? "Each extra account" : "Each account", value: SocialMoney.format(monthly) + " a month") }
                 }
             }

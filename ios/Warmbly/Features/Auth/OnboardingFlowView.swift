@@ -34,6 +34,7 @@ struct OnboardingFlowView: View {
     @State private var direction = 1.0
     @State private var firstName = ""
     @State private var lastName = ""
+    @State private var workspaceName = ""
     @State private var referralSource: String?
     @State private var role: String?
     @State private var teamSize: String?
@@ -42,7 +43,7 @@ struct OnboardingFlowView: View {
     @State private var errorPulse = 0
 
     @FocusState private var focusedName: NameField?
-    private enum NameField { case first, last }
+    private enum NameField { case first, last, workspace }
 
     private static let referralOptions: [(value: String, label: String, icon: String)] = [
         ("google", "Google search", "magnifyingglass"),
@@ -248,14 +249,22 @@ struct OnboardingFlowView: View {
 
     private var namePage: some View {
         VStack(alignment: .leading, spacing: 0) {
-            pageTitle("What's your name?", "It shows up on your profile and in the emails you send.")
+            pageTitle("Welcome", ownedWorkspace == nil ? "What should your team call you?" : "Your name, and a name for your team's workspace.")
 
             VStack(spacing: 12) {
-                nameField("First name", text: $firstName, contentType: .givenName, field: .first) {
-                    focusedName = .last
+                // Side by side, so the workspace field stays above the keyboard.
+                HStack(spacing: 12) {
+                    nameField("First name", text: $firstName, contentType: .givenName, field: .first) {
+                        focusedName = .last
+                    }
+                    nameField("Last name", text: $lastName, contentType: .familyName, field: .last) {
+                        if ownedWorkspace != nil { focusedName = .workspace } else { Task { await advance() } }
+                    }
                 }
-                nameField("Last name", text: $lastName, contentType: .familyName, field: .last) {
-                    Task { await advance() }
+                if ownedWorkspace != nil {
+                    nameField("Workspace name", text: $workspaceName, contentType: .organizationName, field: .workspace) {
+                        Task { await advance() }
+                    }
                 }
             }
         }
@@ -274,7 +283,7 @@ struct OnboardingFlowView: View {
         TextField(placeholder, text: text)
             .textContentType(contentType)
             .focused($focusedName, equals: field)
-            .submitLabel(field == .first ? .next : .continue)
+            .submitLabel(field == .workspace || (field == .last && ownedWorkspace == nil) ? .continue : .next)
             .onSubmit(onSubmit)
             .font(.system(size: 16.5))
             .padding(.horizontal, 16)
@@ -408,6 +417,7 @@ struct OnboardingFlowView: View {
         case .name:
             return !firstName.trimmingCharacters(in: .whitespaces).isEmpty
                 && !lastName.trimmingCharacters(in: .whitespaces).isEmpty
+                && (ownedWorkspace == nil || !workspaceName.trimmingCharacters(in: .whitespaces).isEmpty)
         case .referral:
             return referralSource != nil
         case .role, .teamSize:
@@ -446,7 +456,8 @@ struct OnboardingFlowView: View {
                 lastName: lastName.trimmingCharacters(in: .whitespaces),
                 referralSource: referralSource ?? "other",
                 role: role,
-                teamSize: teamSize
+                teamSize: teamSize,
+                workspaceName: ownedWorkspace == nil ? nil : workspaceName.trimmingCharacters(in: .whitespaces)
             )
             // The view unmounts as the session phase flips, so fire the
             // arrival haptic directly instead of via sensoryFeedback.
@@ -460,7 +471,18 @@ struct OnboardingFlowView: View {
         busy = false
     }
 
+    /// The workspace made at sign-up; someone who joined by invitation does not name theirs.
+    private var ownedWorkspace: Organization? {
+        let all = env.session.memberships
+        guard all.count == 1, let only = all.first, only.role == "owner" else { return nil }
+        return only.organization
+    }
+
     private func prefillName() {
+        if let name = ownedWorkspace?.name {
+            // The name made up at sign-up is not offered back; a company address suggests a better one.
+            workspaceName = WorkspaceNaming.isDefault(name) ? WorkspaceNaming.suggestion(from: env.session.user?.email ?? "") : name
+        }
         firstName = env.session.user?.firstName ?? ""
         lastName = env.session.user?.lastName ?? ""
         // CreateUser defaults the first name to the email local part;
@@ -468,5 +490,28 @@ struct OnboardingFlowView: View {
         if let email = env.session.user?.email, email.hasPrefix(firstName + "@") {
             firstName = ""
         }
+    }
+}
+
+/// Mirrors web `workspaceName.ts`.
+enum WorkspaceNaming {
+    private static let personal: Set<String> = [
+        "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "hotmail.co.uk", "hotmail.fr", "live.com", "msn.com",
+        "yahoo.com", "yahoo.co.uk", "yahoo.fr", "ymail.com", "rocketmail.com", "aol.com", "icloud.com", "me.com", "mac.com",
+        "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.de", "gmx.net", "web.de", "yandex.com", "yandex.ru",
+        "mail.ru", "zohomail.com", "qq.com", "163.com", "126.com", "naver.com", "hey.com", "fastmail.com", "tutanota.com",
+    ]
+
+    static func isDefault(_ name: String) -> Bool { name == "My Organization" || name.hasSuffix("'s Organization") }
+
+    /// "mia@north-star.io" gives "North Star"; a free mail address gives "".
+    static func suggestion(from email: String) -> String {
+        guard let domain = email.split(separator: "@").last?.lowercased(), email.contains("@"), domain.contains("."),
+              !personal.contains(domain) else { return "" }
+        let labels = domain.split(separator: ".").map(String.init)
+        guard labels.count > 1 else { return "" }
+        // Skips the "co" of "acme.co.uk".
+        let at = labels.count > 2 && labels[labels.count - 2].count <= 3 ? labels.count - 3 : labels.count - 2
+        return labels[at].split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
     }
 }

@@ -89,7 +89,7 @@ struct OAuthAccessSections: View {
         }
         Section {
             NavigationLink { CLIAuthorizeView() } label: {
-                Label("Approve a CLI sign-in", systemImage: "terminal")
+                Label("Approve a CLI or AI agent", systemImage: "terminal")
             }
             NavigationLink { OAuthConsentEntryView() } label: {
                 Label("Review an authorization link", systemImage: "link")
@@ -97,7 +97,7 @@ struct OAuthAccessSections: View {
         } header: {
             Text("Sign-in requests")
         } footer: {
-            Text("Approve a code shown by warmbly auth login, or open an app’s authorization link here instead of in a browser.")
+            Text("Approve a code your terminal or AI agent shows, or open an app’s authorization link here instead of in a browser.")
         }
     }
 }
