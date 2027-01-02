@@ -107,7 +107,7 @@ cannot send mail or buy anything unless --scopes asks for it.`,
 				return finishPendingLogin(c.Context(), f)
 			}
 			// --email is how earlier instructions started a sign-in an agent passes on.
-			noWait = noWait || (email != "" && !f.IO.IsStdinTTY())
+			noWait = noWait || email != ""
 			return runAuthLogin(c.Context(), f, hostname, apiURL, withToken, web, noWait, scopeStr, force)
 		},
 	}

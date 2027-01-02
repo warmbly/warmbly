@@ -139,9 +139,10 @@ test("an AI agent asks for access", async ({ page, request, proof }) => {
   const res = await request.post(`${env.apiURL}/v1/auth/cli/code`, { data: { client_name: "AI agent", hostname: "workbench", scopes: FULL_ACCESS } });
   expect(res.status()).toBe(201);
   const start = await res.json();
-  await proof.chapter("From an agent", "Open the link it gives you and approve");
 
   await page.goto(start.verification_uri_complete);
+  await expect(page.getByPlaceholder("name@company.com")).toBeVisible();
+  await proof.chapter("From an agent", "Open the link it gives you and approve");
   await page.getByPlaceholder("name@company.com").pressSequentially(env.email, { delay: 20 });
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByRole("button", { name: /^Use \d{6}$/ }).click();
@@ -157,10 +158,12 @@ test("an AI agent asks for access", async ({ page, request, proof }) => {
   await proof.shot("agent-approved", { caption: "Approved: the agent picks its key up by itself" });
 });
 
+// A self-host is invite only after its first account: run with DISABLE_REGISTRATION=false.
 test("someone with no account opens an agent's link", async ({ page, request, proof }) => {
   const res = await request.post(`${env.apiURL}/v1/auth/cli/code`, { data: { client_name: "AI agent", hostname: "workbench", scopes: FULL_ACCESS } });
   const start = await res.json();
   await page.goto(start.verification_uri_complete);
+  await expect(page.getByPlaceholder("name@company.com")).toBeVisible();
   await proof.chapter("No account yet", "The same link opens one and comes back to the request");
   await page.getByPlaceholder("name@company.com").pressSequentially(`sam.${Date.now()}@acme.test`, { delay: 20 });
   await page.getByRole("button", { name: "Continue", exact: true }).click();
