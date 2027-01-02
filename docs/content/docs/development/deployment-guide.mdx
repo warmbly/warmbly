@@ -680,7 +680,7 @@ Three things to know:
 Omit all AI variables to run with AI off: AI endpoints return a clean `503` and everything else works. Set these on the backend and the consumer:
 
 ```bash
-AI_PROVIDER=openai       # openai | openrouter | groq | ollama | anthropic | custom
+AI_PROVIDER=openai       # openai | openrouter | groq | aiapi-network | ollama | anthropic | custom
 AI_API_KEY=sk-...        # not needed for ollama
 AI_MODEL=                # blank uses the provider's preset
 AI_BASE_URL=             # required for custom (any OpenAI-compatible endpoint)
@@ -691,6 +691,7 @@ AI_BASE_URL=             # required for custom (any OpenAI-compatible endpoint)
 | `openai` | api.openai.com | defaults to `gpt-6-luna`; also the only provider for warmup content batch generation |
 | `openrouter` | openrouter.ai | one key fronts every vendor; switch via `AI_MODEL` |
 | `groq` | api.groq.com | fast, free tier |
+| `aiapi-network` | api.aiapi.network | [AI API (aiapi.network)](https://aiapi.network/keys), hosted models from several labs; defaults to `gpt-6.1-terra` |
 | `ollama` | localhost:11434 | no key, free local model (`AI_FREE` is automatically true) |
 | `anthropic` | api.anthropic.com | Anthropic connector |
 | `custom` | your `AI_BASE_URL` | vLLM, LocalAI, LM Studio |
