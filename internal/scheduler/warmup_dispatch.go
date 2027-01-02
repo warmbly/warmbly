@@ -89,7 +89,7 @@ func (s *schedulerService) WarmupExecutionNotBefore(ctx context.Context, id, tas
 	}
 	target = min(target, len(candidates))
 	counter, ok := s.taskRepo.(interface {
-		WarmupDispatchUsage(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time, time.Time, time.Time) (int, int, int, *time.Time, error)
+		WarmupDispatchUsage(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time) (int, *time.Time, error)
 	})
 	if !ok {
 		return time.Time{}, errors.New("warmup budget authority unavailable")
@@ -97,23 +97,14 @@ func (s *schedulerService) WarmupExecutionNotBefore(ctx context.Context, id, tas
 	loc := loadLocation(a.ClockTimezone())
 	local := now.In(loc)
 	start := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
-	hourStart, hourEnd := behavior.HourWindow(now, loc)
-	count, daily, hourly, last, err := counter.WarmupDispatchUsage(ctx, id, taskID, start, start.AddDate(0, 0, 1), hourStart, hourEnd)
+	count, last, err := counter.WarmupDispatchUsage(ctx, id, taskID, start, start.AddDate(0, 0, 1))
 	if err != nil {
 		return time.Time{}, err
 	}
 	if count >= target {
 		return warmupDispatchWindow(a, bhv, start.AddDate(0, 0, 1))
 	}
-	if bhv.Enabled {
-		dayPlan := bhv.PlanOn(behavior.PlanDateFor(now, bhv.Loc))
-		if daily >= dayPlan.DailyLimit {
-			return warmupDispatchWindow(a, bhv, start.AddDate(0, 0, 1))
-		}
-		if hourly >= dayPlan.HourlyLimit {
-			return warmupDispatchWindow(a, bhv, hourEnd)
-		}
-	}
+	// The sending plan's daily and hourly limits are cold-only; warmup takes its hours, break and gap from the plan.
 	if last != nil {
 		gap := s.behaviorGapFloor(bhv, now, a.MinWaitTime)
 		gap = int(float64(gap) * adjustmentFor(health.HealthState).minWaitMultiplier)
