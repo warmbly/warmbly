@@ -784,6 +784,7 @@
                 "folders_skipped_cap": 0,
                 "folders_skipped_conflict": 0,
                 "last_synced_at": null,
+                "reached_at": null,
                 "reported_at": null,
                 "throttle_reason": "",
                 "throttled_until": null,
@@ -984,6 +985,17 @@
                   {
                     "default": null,
                     "name": "reported_at",
+                    "type": [
+                      "null",
+                      {
+                        "logicalType": "timestamp-millis",
+                        "type": "long"
+                      }
+                    ]
+                  },
+                  {
+                    "default": null,
+                    "name": "reached_at",
                     "type": [
                       "null",
                       {

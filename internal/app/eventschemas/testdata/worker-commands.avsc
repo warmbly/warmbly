@@ -582,6 +582,17 @@
                                   "type": "long"
                                 }
                               ]
+                            },
+                            {
+                              "default": null,
+                              "name": "reached_at",
+                              "type": [
+                                "null",
+                                {
+                                  "logicalType": "timestamp-millis",
+                                  "type": "long"
+                                }
+                              ]
                             }
                           ],
                           "name": "warmbly.events.SyncState",
