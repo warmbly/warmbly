@@ -74,7 +74,7 @@ struct CampaignLaunchRequest: Identifiable {
     /// Whether the member, workspace, server and role it was opened under still hold and may still start campaigns.
     @MainActor func allowed(_ session: SessionStore) -> Bool {
         ask.current(session) && scope.owner == session.workspaceOwner && origin == APIClient.originKey()
-            && CampaignAccess(session: session).startStop
+            && CampaignAccess(session: session).start
     }
 }
 
@@ -960,7 +960,7 @@ struct CampaignLaunchSheet: View {
 
     /// Why Start is off right now, or nil when it may be pressed.
     private func blocker(at date: Date) -> String? {
-        guard access.startStop else { return "Your role can't start campaigns." }
+        guard access.start else { return "Your role can't start campaigns." }
         guard let loaded else {
             return review.campaign.isLoading ? "Checking the campaign before it can start." : "Retry above to read the campaign again."
         }

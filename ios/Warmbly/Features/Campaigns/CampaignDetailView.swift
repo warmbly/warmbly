@@ -551,7 +551,7 @@ struct CampaignDetailView: View {
 
     @ViewBuilder
     private var toggleButton: some View {
-        if access.startStop, let action = toggleAction {
+        if let action = toggleAction, access.allows(action) {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let remaining = cooldownRemaining(at: context.date)
                 let label = Group {
@@ -1184,7 +1184,7 @@ struct CampaignDetailView: View {
 
     /// Start opens the launch review; pause stays one quick confirmation.
     private func askToggle(_ action: CampaignToggleAction) {
-        guard access.startStop, !store.isToggling else { return }
+        guard access.allows(action), !store.isToggling else { return }
         guard action.isStart else {
             askedToggle = WorkspaceAsk(action, message: action.title, session: env.session)
             return
@@ -1203,7 +1203,7 @@ struct CampaignDetailView: View {
             let shown = campaign
             // The status moved while edits landed; the hero now offers what fits it.
             guard shown.canStart else { return }
-            guard access.startStop,
+            guard access.start,
                   let request = await CampaignLaunchRequest.make(shown, api: env.api, session: env.session),
                   request.scope.owner == store.owner else {
                 store.actionError = WorkspaceAsk<Void>.outdated
@@ -1217,7 +1217,7 @@ struct CampaignDetailView: View {
     private func confirmToggle(_ ask: WorkspaceAsk<CampaignToggleAction>) {
         askedToggle = nil
         guard !ask.value.isStart else { return }
-        guard ask.current(env.session), access.startStop else {
+        guard ask.current(env.session), access.pause else {
             store.actionError = WorkspaceAsk<Void>.outdated
             return
         }

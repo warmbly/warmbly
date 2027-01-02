@@ -30,10 +30,18 @@ struct CampaignAccess {
     var editSchedule: Bool { editCampaign }
     /// Steps: email, wait and end only when restricted.
     var editSteps: Bool { session.canAct(.manageCampaigns) }
-    var startStop: Bool { session.canAct(.sendCampaigns) }
+    /// POST /campaigns/:id/start, which also resumes.
+    var start: Bool { session.canAct(.sendCampaigns) }
+    /// POST /campaigns/:id/stop takes either permission, so whoever runs a campaign can always halt it.
+    var pause: Bool { session.canAct(.sendCampaigns) || session.canAct(.manageCampaigns) }
+    /// Mark a lead as replied by hand, and undo it.
+    var markReplied: Bool { session.canAct(.manageCampaigns) }
 
     /// Step action types a restricted member may set; everything else touches data outside the campaign.
     nonisolated static let scopedStepActions: Set<String> = ["wait", "end"]
+
+    /// Whether the one status change a campaign offers now is this member's to make.
+    func allows(_ action: CampaignToggleAction) -> Bool { action.isStart ? start : pause }
 
     func stepActionAllowed(_ type: String) -> Bool {
         full || Self.scopedStepActions.contains(type)
@@ -48,7 +56,8 @@ struct CampaignAccess {
     var editAudience: Bool { full && session.canAct(.manageCampaigns) }
     var editPreferences: Bool { full && session.canAct(.manageCampaigns) }
     var editAdvanced: Bool { full && session.canAct(.manageSettings) }
-    var bulkStartStop: Bool { full && session.canAct(.sendCampaigns) }
+    var bulkStart: Bool { full && start }
+    var bulkPause: Bool { full && pause }
     var bulkDelete: Bool { delete }
     var holdLeads: Bool { full && session.canAct(.manageCampaigns) }
     var editLeadCopies: Bool { holdLeads && session.can(.viewContacts) }
