@@ -70,6 +70,7 @@ struct CampaignCreateDraft: Equatable {
     var rampStart = 10
     var rampIncrement = 5
     var rampCeiling = 50
+    var allocation = SenderAllocation()
     var stopOnReply = true
     var stopOnMeeting = true
     var openTracking = true
@@ -166,7 +167,7 @@ struct CampaignCreateDraft: Equatable {
         if let issue = leadsIssue { return (.leads, issue) }
         if let issue = emailsIssue { return (.emails, issue) }
         if let issue = scheduleIssue(now: now) { return (.schedule, issue) }
-        if let issue = sendersIssue { return (.senders, issue) }
+        if let issue = sendersIssue ?? allocation.issue { return (.senders, issue) }
         if let issue = nameIssue(required: false) { return (.review, issue) }
         return nil
     }
@@ -179,7 +180,7 @@ struct CampaignCreateDraft: Equatable {
         let schedule = days != base.days || startMinutes != base.startMinutes || endMinutes != base.endMinutes
             || startLater || !timezone.isEmpty || recipientTime
         let pace = dailyLimit != base.dailyLimit || ramp != base.ramp || rampStart != base.rampStart
-            || rampIncrement != base.rampIncrement || rampCeiling != base.rampCeiling
+            || rampIncrement != base.rampIncrement || rampCeiling != base.rampCeiling || allocation != base.allocation
         let rules = stopOnReply != base.stopOnReply || stopOnMeeting != base.stopOnMeeting || openTracking != base.openTracking
             || linkTracking != base.linkTracking || utmTracking != base.utmTracking || unsubscribeHeader != base.unsubscribeHeader
         return text || audience || schedule || pace || rules
@@ -199,6 +200,11 @@ struct CampaignCreateDraft: Equatable {
             out["ramp_ceiling"] = .integer(rampCeiling)
         }
         return out
+    }
+
+    /// Left out at the server's defaults, so an older server is never asked for what it can't keep.
+    private var allocationFields: WorkspaceDocument {
+        allocation == SenderAllocation() || allocation.issue != nil ? [:] : allocation.fields
     }
 
     /// Today's quick create, unchanged: fields left out keep the server's defaults.
@@ -232,6 +238,7 @@ struct CampaignCreateDraft: Equatable {
             "unsubscribe_header": .bool(unsubscribeHeader),
         ]
         body.merge(rampFields) { _, new in new }
+        body.merge(allocationFields) { _, new in new }
         if !trimmedDescription.isEmpty { body["description"] = .string(trimmedDescription) }
         if !timezone.isEmpty { body["timezone"] = .string(timezone) }
         if !tagIDs.isEmpty { body["email_tag_ids"] = .strings(tagIDs) }
@@ -265,6 +272,7 @@ struct CampaignCreateDraft: Equatable {
         if CampaignEstimateRequest.dailyLimits.contains(dailyLimit) { doc["daily_limit"] = .integer(dailyLimit) }
         if startLater, startAt > now { doc["start_date"] = .string(startAt.formatted(.iso8601)) }
         if rampIssue == nil { doc.merge(rampFields) { _, new in new } }
+        doc.merge(allocationFields) { _, new in new }
         return doc
     }
 

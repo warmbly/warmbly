@@ -196,6 +196,9 @@ private struct SocialAccountDetail: View {
                 LabeledContent("Network", value: channel)
                 WorkspaceFacts(record: row, keys: ["public_id", "profile_url", "licences", "connected_at"])
                 if !removed { NavigationLink("Account settings") { SocialAccountEditor(account: row, saved: load.reload) } }
+                if !removed, SocialCapacityPage.allowed(env.session) {
+                    NavigationLink("Capacity & queue") { SocialCapacityPage(accountID: id, name: row.displayTitle) }
+                }
                 if env.session.can(.accessUnibox) {
                     NavigationLink("Conversations") { SocialInbox(account: id) }
                 }

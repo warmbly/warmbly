@@ -1221,6 +1221,22 @@ struct CampaignSendersPageView: View {
     let store: CampaignSendersStore
     private var campaign: Campaign { detail.campaign }
 
+    /// Opens the mailbox's day where the server forecasts one.
+    @ViewBuilder
+    private func senderLink(_ sender: CampaignSender) -> some View {
+        let account = store.addresses[sender.emailAccountID]
+        if campaign.allocation != nil {
+            NavigationLink {
+                MailboxCapacityPage(accountID: sender.emailAccountID, email: account?.email ?? "Mailbox")
+            } label: {
+                CampaignSenderRow(sender: sender, account: account)
+            }
+            .accessibilityHint("Shows its capacity and queue today")
+        } else {
+            CampaignSenderRow(sender: sender, account: account)
+        }
+    }
+
     private var strategyLine: String {
         campaign.senderStrategy == "tags"
             ? "Sends from mailboxes matching the campaign's tags."
@@ -1257,7 +1273,7 @@ struct CampaignSendersPageView: View {
                     .listRowBackground(WTheme.canvas)
                     .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
                     ForEach(store.senders) { sender in
-                        CampaignSenderRow(sender: sender, account: store.addresses[sender.emailAccountID])
+                        senderLink(sender)
                             .listRowBackground(WTheme.canvas)
                             .listRowSeparatorTint(WTheme.hairline)
                             .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))

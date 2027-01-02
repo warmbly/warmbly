@@ -161,6 +161,13 @@ struct CampaignSettingsPage: View {
             ) { value in
                 await store.update(env.api, body: CampaignUpdateBody(espMatchMode: value)) { $0.espMatchMode = value }
             }
+            if let allocation = campaign.allocation {
+                NavigationLink {
+                    CampaignAllocationPage(campaign: campaign) { await store.refresh(env.api) }
+                } label: {
+                    rowLabel("Shared senders", subtitle: allocation.label, icon: "chart.pie.fill", tone: .sky)
+                }
+            }
         } header: {
             Text("Sending strategy")
         } footer: {

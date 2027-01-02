@@ -531,7 +531,7 @@ struct CampaignsRootView: View {
                             Text("No sends yet")
                             Text("·")
                         }
-                        Text("\(campaign.dailyLimit ?? 50) a day")
+                        Text(["\(campaign.dailyLimit ?? 50) a day", campaign.allocation?.label].compactMap { $0 }.joined(separator: " · "))
                     }
                     .transition(Self.swap)
                 }

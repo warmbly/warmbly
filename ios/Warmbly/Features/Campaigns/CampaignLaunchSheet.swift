@@ -136,6 +136,7 @@ struct CampaignLaunchReviewed: Equatable, Sendable {
         let limits: [Bool] = [
             a.dailyLimit != b.dailyLimit, a.maxNewLeadsPerDay != b.maxNewLeadsPerDay, a.rampEnabled != b.rampEnabled,
             a.rampStart != b.rampStart, a.rampIncrement != b.rampIncrement, a.rampCeiling != b.rampCeiling,
+            a.allocation != b.allocation,
         ]
         if limits.contains(true) { out.append("the sending limits") }
         let settings: [Bool] = [
@@ -314,6 +315,13 @@ struct CampaignLaunchSocial {
     /// Accounts per channel among the campaign's social senders; nil when the account list could not be read.
     var ready: [String: Int]?
     var unknownReason: String?
+    /// The campaign's own accounts on those channels, for today's estimate; empty when unread.
+    var accounts: [Account] = []
+
+    struct Account: Identifiable {
+        let id: String
+        let name: String
+    }
 
     var missing: [String] {
         guard let ready else { return [] }
@@ -550,7 +558,9 @@ final class CampaignLaunchReview {
             let chosen = Set(ids)
             var ready: [String: Int] = [:]
             for row in rows where chosen.contains(row.recordID) { ready[row.text("channel"), default: 0] += 1 }
-            social = .loaded(CampaignLaunchSocial(channels: channels, ready: ready, unknownReason: nil))
+            let accounts = rows.filter { chosen.contains($0.recordID) && channels.contains($0.text("channel")) }
+                .map { CampaignLaunchSocial.Account(id: $0.recordID, name: $0.displayTitle) }
+            social = .loaded(CampaignLaunchSocial(channels: channels, ready: ready, unknownReason: nil, accounts: accounts))
         } catch {
             guard gen == generation, CampaignReadFailure.classify(error) != .silent else { return }
             social = .loaded(CampaignLaunchSocial(channels: channels, ready: nil,
@@ -592,6 +602,8 @@ struct CampaignLaunchSheet: View {
     /// The server's bounce-risk warning, tied to the review it was given on; Start anyway asks once more.
     @State private var risk: RiskWarning?
     @State private var confirmRisk = false
+    /// Held here, not by the row that opened it, which goes while the review reads again.
+    @State private var allocating: Campaign?
 
     private enum Phase: Equatable {
         case idle, launching
@@ -730,6 +742,10 @@ struct CampaignLaunchSheet: View {
                 socialSection(part)
             }
 
+            if let loaded, let allocation = loaded.allocation {
+                sharingSection(loaded, allocation)
+            }
+
             preflightSection
 
             if let loaded {
@@ -756,6 +772,35 @@ struct CampaignLaunchSheet: View {
         .listStyle(.insetGrouped)
         .safeAreaInset(edge: .bottom) { footer }
         .refreshable { await reload() }
+        .navigationDestination(item: $allocating) { row in
+            CampaignAllocationPage(campaign: row) { await reload() }
+        }
+    }
+
+    /// Today's estimate for this campaign and the ones sharing its senders. Advice only: it never holds Start.
+    private func sharingSection(_ campaign: Campaign, _ allocation: SenderAllocation) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(allocation.label).foregroundStyle(WTheme.ink)
+                Text(SenderAllocation.note).font(.footnote).foregroundStyle(WTheme.inkSecondary)
+            }
+            if review.steps.value?.contains(where: \.isEmail) == true {
+                CampaignCapacityForecast(campaignID: campaign.id)
+            }
+            ForEach(social?.accounts ?? []) { account in
+                SocialLaunchForecast(campaignID: campaign.id, accountID: account.id, name: account.name)
+            }
+            if access.editCampaign {
+                Button("Edit allocation") { allocating = campaign }
+                    .disabled(phase != .idle)
+            }
+        } header: {
+            Text("Shared senders")
+        } footer: {
+            if social?.accounts.isEmpty == false {
+                Text("Social estimates use each sender's next available window and the saved campaign settings.")
+            }
+        }
     }
 
     @ViewBuilder

@@ -54,6 +54,11 @@ struct Campaign: Codable, Identifiable, Hashable, Sendable {
     /// Stays active and waits for leads instead of finishing; `idleSince` is set while it waits.
     var continuous: Bool?
     var idleSince: Date?
+    /// How it shares its senders with other campaigns (`SenderAllocation`); absent from deployments that predate it.
+    var priority: String?
+    var allocationMode: String?
+    var allocationWeight: Int?
+    var reservedSlots: Int?
     /// Holds each new lead until a member approves its first email.
     var reviewLeads: Bool?
     var guardrailEnabled: Bool?
@@ -101,8 +106,11 @@ struct Campaign: Codable, Identifiable, Hashable, Sendable {
         case espMatchMode = "esp_match_mode"
         case maxNewLeadsPerDay = "max_new_leads_per_day"
         case entryDelayMinutes = "entry_delay_minutes"
-        case continuous
+        case continuous, priority
         case idleSince = "idle_since"
+        case allocationMode = "allocation_mode"
+        case allocationWeight = "allocation_weight"
+        case reservedSlots = "reserved_slots"
         case reviewLeads = "review_leads"
         case guardrailEnabled = "guardrail_enabled"
         case guardrailTrippedAt = "guardrail_tripped_at"

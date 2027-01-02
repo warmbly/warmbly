@@ -482,6 +482,12 @@ struct CampaignDetailView: View {
                             .foregroundStyle(WTheme.inkTertiary)
                             .lineLimit(1)
                     }
+                    if let allocation = campaign.allocation {
+                        Text(allocation.label)
+                            .font(WFont.meta(11.5))
+                            .foregroundStyle(WTheme.inkTertiary)
+                            .accessibilityLabel("Sender sharing: \(allocation.label)")
+                    }
                     if let reason = campaign.holdReason {
                         Text(reason)
                             .font(.system(size: 13))
@@ -966,6 +972,13 @@ struct CampaignDetailView: View {
                     value: sendersStore.hasLoaded ? WFormat.compact(sendersStore.senders.count) : nil
                 ) {
                     CampaignSendersPageView(detail: store, store: sendersStore)
+                }
+            }
+            if campaign.allocation != nil {
+                plainRow {
+                    navRow(icon: "chart.pie", title: "Shared senders", value: nil) {
+                        CampaignAllocationPage(campaign: campaign) { await store.refresh(env.api) }
+                    }
                 }
             }
             plainRow {
