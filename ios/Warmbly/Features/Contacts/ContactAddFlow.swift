@@ -10,22 +10,6 @@ import UniformTypeIdentifiers
 struct ContactAddFlow: View {
     private enum Page: Int, CaseIterable {
         case method, details, organize
-
-        var icon: String {
-            switch self {
-            case .method: "person.badge.plus"
-            case .details: "square.and.pencil"
-            case .organize: "tag.fill"
-            }
-        }
-
-        var skyLabel: String {
-            switch self {
-            case .method: "Add contacts"
-            case .details: "Their details"
-            case .organize: "Organize them"
-            }
-        }
     }
 
     private enum Mode { case single, paste, importFile }
@@ -163,16 +147,15 @@ struct ContactAddFlow: View {
     private var campaignsReadable: Bool { ContactBulkAccess(session: env.session).campaigns }
 
     var body: some View {
-        FlowScreen {
+        FlowScreen(picture: .none) {
             topBar
-        } sky: {
-            skyArea
-        } sheet: {
-            sheet
+        } form: {
+            form
         }
         .sensoryFeedback(.impact(weight: .light), trigger: page)
         .sensoryFeedback(.error, trigger: errorPulse)
-        .interactiveDismissDisabled(busy)
+        .flowSheet()
+        .interactiveDismissDisabled(busy || addCount > 0 || !email.isEmpty || !pasted.isEmpty || csv != nil)
         .task(id: env.session.currentOrgID) { await categoryStore.load(env.api) }
         .task(id: env.session.currentOrgID) {
             // Other campaigns are offered only from the contacts list, to a member who can see them.
@@ -230,7 +213,7 @@ struct ContactAddFlow: View {
         )
     }
 
-    // MARK: Sky chrome
+    // MARK: Chrome
 
     private var topBar: some View {
         FlowTopBar(
@@ -238,26 +221,20 @@ struct ContactAddFlow: View {
             onBack: stepIndex > 0 ? { if !busy { goBack() } } : nil,
             progress: pages.count > 1 ? (stepIndex, pages.count) : nil
         ) {
-            FlowSkyButton(symbol: "xmark", label: "Close") { dismiss() }
+            FlowBarButton(symbol: "xmark", label: "Close") { dismiss() }
                 .disabled(busy)
         }
     }
 
-    private var skyArea: some View {
-        FlowSkyStage(icon: page.icon, title: page.skyLabel) { focused = nil }
-            .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
-    }
+    // MARK: Form
 
-    // MARK: Sheet
-
-    private var sheet: some View {
+    private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
             FlowScroll { pageContent }
                 .disabled(busy)
             footer
         }
         .frame(maxWidth: .infinity)
-        .flowSheetSurface()
     }
 
     @ViewBuilder
@@ -270,27 +247,13 @@ struct ContactAddFlow: View {
             }
         }
         .padding(.horizontal, 24)
-        .padding(.top, 30)
+        .padding(.top, 24)
         .padding(.bottom, 14)
         .transition(pageTransition)
         .id(page)
     }
 
-    private func pageTitle(_ title: String, _ subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title)
-                .font(.system(size: 28, weight: .bold))
-                .tracking(-0.6)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-            Text(subtitle)
-                .font(.system(size: 15.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 4)
-    }
+    private func pageTitle(_ title: String, _ subtitle: String) -> some View { FlowTitle(title, subtitle).padding(.bottom, -8) }
 
     // MARK: Method page
 
@@ -687,10 +650,7 @@ struct ContactAddFlow: View {
             .keyboardType(keyboard)
             .textInputAutocapitalization(lower ? .never : .words)
             .autocorrectionDisabled(lower)
-            .font(.body)
-            .padding(.horizontal, 14)
-            .frame(height: 48)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .flowField(focused: focused == field)
     }
 
     // MARK: Organize page
@@ -763,16 +723,7 @@ struct ContactAddFlow: View {
                     advance()
                 }
             } label: {
-                HStack(spacing: 8) {
-                    if busy { ProgressView().tint(.white) }
-                    Text(footerTitle)
-                        .font(.system(size: 16, weight: .semibold))
-                        .contentTransition(.numericText())
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
-                .background(footerEnabled ? AnyShapeStyle(WTheme.accent) : AnyShapeStyle(Color(.tertiarySystemFill)), in: Capsule())
-                .foregroundStyle(footerEnabled ? Color.white : Color.secondary)
+                FlowPrimaryLabel(title: footerTitle, busy: busy, enabled: footerEnabled)
             }
             .buttonStyle(TapScaleStyle())
             .disabled(!footerEnabled || busy)

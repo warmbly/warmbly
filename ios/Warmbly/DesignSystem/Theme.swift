@@ -59,13 +59,6 @@ enum WTheme {
     /// Ink on the sign-in sky: dark on the light photo, white on the night.
     static let onSky = Color.dynamic(light: 0x111827, dark: 0xFFFFFF)
 
-    /// A glassy tile on the sky; the pale photo needs more white to show one.
-    static func skyTile(_ opacity: Double) -> Color {
-        Color(UIColor { $0.userInterfaceStyle == .dark
-            ? UIColor.white.withAlphaComponent(opacity)
-            : UIColor.white.withAlphaComponent(min(0.8, 0.35 + opacity * 2.5)) })
-    }
-
     // Accent (sky)
     static let accent = Color.dynamic(light: 0x0A8DE6, dark: 0x3DB8FF)
     static let accentDeep = Color.dynamic(light: 0x0670C2, dark: 0x0EA5E9)

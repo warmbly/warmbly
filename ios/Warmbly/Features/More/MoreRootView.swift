@@ -301,7 +301,7 @@ struct MoreWorkspaceSwitcherSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(WTheme.canvas)
-        .fullScreenCover(isPresented: $showCreate, onDismiss: {
+        .sheet(isPresented: $showCreate, onDismiss: {
             // Creation switches the session into the new workspace; close the
             // switcher too so the user lands straight in it.
             if env.session.currentOrgID != orgBeforeCreate { dismiss() }

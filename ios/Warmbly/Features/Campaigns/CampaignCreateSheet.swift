@@ -1,32 +1,13 @@
 import SwiftUI
 import UIKit
 
-/// Campaign creation as a stepped onboarding flow wearing the same air as
-/// sign-in: the sky with its flight ambience and a step badge up top, a
-/// full-bleed white sheet with the questions below. A quick draft asks for the
-/// name, pace and folder; the guided setup continues into leads, emails,
+/// Campaign creation as a short stepped sheet. A quick draft asks for the name, pace and folder; the guided setup continues into leads, emails,
 /// schedule and senders (CampaignGuidedSetup). Both save one draft through
 /// CampaignCreateSubmitter and never send, test or start. On success the new
 /// campaign is handed back so the caller can push its detail.
 struct CampaignCreateFlow: View {
     private enum Page: Int, CaseIterable {
         case name, pace, folder
-
-        var icon: String {
-            switch self {
-            case .name: "pencil.line"
-            case .pace: "speedometer"
-            case .folder: "folder.fill"
-            }
-        }
-
-        var skyLabel: String {
-            switch self {
-            case .name: "Name your campaign"
-            case .pace: "Sending pace"
-            case .folder: "Keep it organized"
-            }
-        }
     }
 
     @Environment(AppEnvironment.self) private var env
@@ -51,6 +32,7 @@ struct CampaignCreateFlow: View {
     @State private var errorPulse = 0
     @State private var folderQuery = ""
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @FocusState private var focusedField: Field?
     private enum Field { case name, description, folderSearch }
 
@@ -79,10 +61,6 @@ struct CampaignCreateFlow: View {
 
     private var trimmedName: String { draft.trimmedName }
 
-    private var stepText: String {
-        guided ? "Then leads, emails, schedule and senders" : "Step \(stepIndex + 1) of \(pages.count)"
-    }
-
     private var shownError: String? {
         submitter.issue ?? submitter.savedNote ?? submitter.linkIssue ?? errorMessage
             ?? (access.create || submitter.saved != nil ? nil : "Your access doesn't allow creating campaigns in this workspace.")
@@ -93,12 +71,10 @@ struct CampaignCreateFlow: View {
 
     var body: some View {
         NavigationStack {
-            FlowScreen {
+            FlowScreen(picture: .none) {
                 topBar
-            } sky: {
-                skyArea
-            } sheet: {
-                sheet
+            } form: {
+                form
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(isPresented: $showGuided) {
@@ -113,6 +89,7 @@ struct CampaignCreateFlow: View {
         }
         .sensoryFeedback(.impact(weight: .light), trigger: page)
         .sensoryFeedback(.error, trigger: errorPulse)
+        .flowSheet()
         .interactiveDismissDisabled(busy || submitter.uncertain || (submitter.saved == nil && draft.dirty))
         .confirmationDialog(submitter.uncertain ? "Close without an answer?" : "Discard this campaign?",
                             isPresented: $confirmDiscard, titleVisibility: .visible) {
@@ -140,7 +117,8 @@ struct CampaignCreateFlow: View {
         .task {
             if draftOwner == nil { draftOwner = env.session.workspaceOwner }
             try? await Task.sleep(for: .milliseconds(480))
-            if page == .name, draft.name.isEmpty { focusedField = .name }
+            // On iPhone the keyboard would cover the second way to start.
+            if sizeClass == .regular, page == .name, draft.name.isEmpty { focusedField = .name }
         }
     }
 
@@ -151,7 +129,7 @@ struct CampaignCreateFlow: View {
         )
     }
 
-    // MARK: - Sky chrome
+    // MARK: - Chrome
 
     private var topBar: some View {
         FlowTopBar(
@@ -159,19 +137,14 @@ struct CampaignCreateFlow: View {
             onBack: page == .name ? nil : { goBack() },
             progress: pages.count > 1 ? (stepIndex, pages.count) : nil
         ) {
-            FlowSkyButton(symbol: "xmark", label: "Cancel") { requestClose() }
+            FlowBarButton(symbol: "xmark", label: "Cancel") { requestClose() }
                 .disabled(busy)
         }
     }
 
-    private var skyArea: some View {
-        FlowSkyStage(icon: page.icon, title: page.skyLabel, detail: stepText) { focusedField = nil }
-            .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
-    }
+    // MARK: - The form
 
-    // MARK: - The sheet
-
-    private var sheet: some View {
+    private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
             FlowScroll { pageContent }
 
@@ -179,7 +152,6 @@ struct CampaignCreateFlow: View {
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flowSheetSurface()
     }
 
     private var pageContent: some View {
@@ -191,7 +163,7 @@ struct CampaignCreateFlow: View {
             }
         }
         .disabled(locked)
-        .padding(.top, 30)
+        .padding(.top, 24)
         .padding(.bottom, 8)
         .transition(pageTransition)
     }
@@ -210,34 +182,7 @@ struct CampaignCreateFlow: View {
             Button {
                 Task { await advance() }
             } label: {
-                Group {
-                    if busy {
-                        ProgressView().tint(.white)
-                    } else {
-                        HStack(spacing: 8) {
-                            Text(primaryLabel)
-                            if isLastPage, !guided, submitter.saved == nil {
-                                Image(systemName: "paperplane.fill")
-                                    .font(.system(size: 14, weight: .semibold))
-                            }
-                        }
-                    }
-                }
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 56)
-                .background(
-                    LinearGradient(
-                        colors: !canAdvance && !busy
-                            ? [WTheme.accent.opacity(0.35), WTheme.accent.opacity(0.35)]
-                            : [Color(hex: 0x0EA5E9), Color(hex: 0x0284C7)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    in: RoundedRectangle(cornerRadius: 17)
-                )
-                .shadow(color: !canAdvance ? .clear : Color(hex: 0x0284C7).opacity(0.32), radius: 12, y: 6)
+                FlowPrimaryLabel(title: primaryLabel, busy: busy, enabled: canAdvance)
             }
             .buttonStyle(PressableButtonStyle())
             .disabled(busy || !canAdvance)
@@ -261,20 +206,7 @@ struct CampaignCreateFlow: View {
 
     // MARK: - Pages
 
-    private func pageTitle(_ title: String, _ subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title)
-                .font(.system(size: 30, weight: .bold))
-                .tracking(-0.6)
-                .foregroundStyle(.primary)
-            Text(subtitle)
-                .font(.system(size: 15.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 22)
-    }
+    private func pageTitle(_ title: String, _ subtitle: String) -> some View { FlowTitle(title, subtitle) }
 
     private var namePage: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -375,16 +307,8 @@ struct CampaignCreateFlow: View {
             .focused($focusedField, equals: field)
             .submitLabel(submitLabel)
             .onSubmit(onSubmit)
-            .font(.system(size: 16.5))
-            .padding(.horizontal, 16)
             .padding(.trailing, field == .name ? 44 : 0)
-            .frame(height: 56)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 17))
-            .overlay(
-                RoundedRectangle(cornerRadius: 17)
-                    .strokeBorder(focusedField == field ? WTheme.accent : .clear, lineWidth: 1.8)
-            )
-            .animation(.easeOut(duration: 0.18), value: focusedField)
+            .flowField(focused: focusedField == field)
     }
 
     private var pacePage: some View {

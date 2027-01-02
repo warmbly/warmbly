@@ -1,9 +1,8 @@
 import SwiftUI
 
 /// Shown when the session has no auto-resolvable workspace. Zero orgs renders
-/// the workspace-creation onboarding directly; several render as a sky screen
-/// (matching sign-in and onboarding) with the workspaces on a full-bleed white
-/// sheet and a path into the same creation flow.
+/// the workspace-creation onboarding directly; several render as a list, framed
+/// like sign-in, with a path into the same creation flow.
 struct OrgPickerView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var busyOrgID: String?
@@ -26,31 +25,21 @@ struct OrgPickerView: View {
     private var picker: some View {
         FlowScreen {
             FlowTopBar {
-                FlowSkyPill(title: "Sign out") { Task { await env.session.logout() } }
+                FlowBarTextButton(title: "Sign out") { Task { await env.session.logout() } }
             }
-        } sky: {
-            FlowSkyStage(icon: "person.2.fill", title: "Choose a workspace")
-                .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
-        } sheet: {
-            sheet
+        } form: {
+            form
         }
-        .fullScreenCover(isPresented: $showCreate) {
+        .sheet(isPresented: $showCreate) {
             WorkspaceCreateFlow(context: .cover, onClose: { showCreate = false })
         }
     }
 
-    private var sheet: some View {
+    private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 7) {
-                Text("Welcome back")
-                    .displayFont(32)
-                    .foregroundStyle(WTheme.ink)
-                Text("Pick up where your team left off, or start fresh.")
-                    .font(.system(size: 15.5))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.top, 30)
-            .padding(.bottom, 18)
+            FlowTitle("Choose a workspace", "Pick up where your team left off, or start fresh.")
+                .padding(.top, 24)
+                .padding(.bottom, -10)
 
             FlowScroll {
                 VStack(spacing: 0) {
@@ -69,7 +58,6 @@ struct OrgPickerView: View {
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flowSheetSurface()
     }
 
     private func workspaceRow(membership: OrganizationMember, org: Organization) -> some View {
@@ -127,11 +115,10 @@ struct OrgPickerView: View {
                 showCreate = true
             } label: {
                 Label("New workspace", systemImage: "plus")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(WTheme.accent)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 54)
-                    .background(WTheme.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 17))
+                    .font(.system(size: 16.5, weight: .medium))
+                    .foregroundStyle(WTheme.ink)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(WTheme.fill, in: Capsule())
             }
             .buttonStyle(PressableButtonStyle())
             .disabled(busyOrgID != nil)

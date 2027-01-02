@@ -188,8 +188,13 @@ struct AppLinkSheet: View {
         NavigationStack {
             AppLinkDestination(route: route)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Close") { dismiss() }
+                    // A review opens with the logo where the button would be, as on the web.
+                    ToolbarItem(placement: route.isAccessReview ? .topBarTrailing : .cancellationAction) {
+                        if route.isAccessReview {
+                            Button("Close", systemImage: "xmark") { dismiss() }
+                        } else {
+                            Button("Close") { dismiss() }
+                        }
                     }
                 }
         }

@@ -84,7 +84,7 @@ struct CampaignsRootView: View {
                 await store.start(env.api, scope: request.scope, attempt: attempt)
             }
         }
-        .fullScreenCover(isPresented: $showCreate) {
+        .sheet(isPresented: $showCreate) {
             CampaignCreateFlow(store: store) { campaign in
                 open(campaign)
             }

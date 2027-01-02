@@ -1,12 +1,10 @@
 import Combine
 import SwiftUI
 
-/// The signed-out experience: the website's airy-sky backdrop (painterly cloud
-/// images, breathing gradient, sun glow) with a full-bleed bottom sheet that
-/// docks flush to the screen edge and rides the keyboard. It opens on the list
-/// of ways in, like the web: Apple, Google, single sign-on, a passkey, or an
-/// address that gets an emailed 6-digit code (or takes a password), then an
-/// optional TOTP.
+/// The signed-out experience, laid out like the web's: one short list of ways
+/// in beside the picture (above it on a phone). Apple, Google, single sign-on, a
+/// passkey, or an address that gets an emailed 6-digit code (or takes a
+/// password), then an optional TOTP.
 struct AuthFlowView: View {
     private enum Step: Equatable {
         /// The ways in, or the address form itself when email is the only one.
@@ -86,7 +84,6 @@ struct AuthFlowView: View {
     /// A chosen password whose save went unanswered, so it may be the account's password now.
     @State private var unconfirmedPassword: String?
     @State private var providersGeneration = 0
-    @State private var heroAppeared = false
     @State private var modeSwitchEdge = Edge.trailing
     @State private var signInOptions: SessionStore.SignInOptions?
     @State private var passkeyCeremony = PasskeyCeremony()
@@ -102,10 +99,6 @@ struct AuthFlowView: View {
     @FocusState private var focusedField: Field?
 
     private enum Field { case email, password, newPassword, confirmPassword, recovery }
-
-    /// The email step keeps the big cloud art; deeper steps clear the sky
-    /// for the step badge.
-    private var heroExpanded: Bool { step == .email }
 
     var body: some View {
         stepScreen
@@ -184,95 +177,22 @@ struct AuthFlowView: View {
     // MARK: - Screen
 
     private var stepScreen: some View {
-        FlowScreen(showcase: true) {
+        FlowScreen(picture: step == .email && focusedField == nil ? .opening : .beside) {
             FlowTopBar(
-                onBack: step == .email ? nil : { goBackOneStep() },
-                progress: stepProgress.map { ($0.index, 3) }
+                showsLogo: step == .email && focusedField != nil,
+                onBack: step == .email ? nil : { goBackOneStep() }
             ) {
-                FlowSkyButton(symbol: "gearshape", label: "Settings") { openSettings() }
+                FlowBarButton(symbol: "gearshape", label: "Settings") { openSettings() }
             }
-        } sky: {
-            heroArea
-                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: heroExpanded)
-        } sheet: {
-            bottomSheet
-        }
-    }
-
-    /// The sky between the top bar and the sheet. On the email step it shows
-    /// the richest thing the available height can hold: the showcase at full
-    /// size, the showcase gently scaled down (to ~72%) when the space is only
-    /// a little tight (error line, small screens), the one-line ticker when
-    /// the keyboard truly eats the room, plain sky as a last resort. Deeper
-    /// steps show the step badge. Always a tap-to-dismiss surface, and the
-    /// ambience never stops.
-    private var heroArea: some View {
-        ZStack {
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture { focusedField = nil }
-
-            if step == .email {
-                HeroFlightScene()
-                    .transition(.opacity)
-            }
-
-            if step == .email {
-                GeometryReader { proxy in
-                    let available = proxy.size.height
-                    ZStack {
-                        if available >= FeatureShowcase.idealHeight * 0.72 {
-                            FeatureShowcase()
-                                .scaleEffect(min(1, available / FeatureShowcase.idealHeight))
-                        } else if available >= 64 {
-                            FeatureTicker()
-                        }
-                    }
-                    .frame(width: proxy.size.width, height: available)
-                }
-                .scaleEffect(heroAppeared ? 1 : 0.92)
-                .opacity(heroAppeared ? 1 : 0)
-                .transition(.opacity.combined(with: .scale(scale: 0.94)))
-            } else if let progress = stepProgress {
-                FlowSkyStage(icon: progress.icon, title: progress.label) { focusedField = nil }
-                    .transition(.opacity)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 40, maxHeight: .infinity)
-        .onAppear {
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.75).delay(0.05)) {
-                heroAppeared = true
-            }
-        }
-    }
-
-    /// Where the user is on the deeper steps: the step's position for the top
-    /// bar, and its icon and name for the sky.
-    private var stepProgress: (index: Int, icon: String, label: String)? {
-        switch step {
-        case .email, .resetSent:
-            return nil
-        case .address:
-            return (0, "envelope.fill", "Your email")
-        case .password:
-            return (1, "lock.fill", mode == .signIn ? "Your password" : "Choose a password")
-        case .newPassword:
-            return (2, "key.fill", "Choose your password")
-        case .verify:
-            return (2, "envelope.open.fill", "Check your email")
-        case .twoFA:
-            return (2, "shield.lefthalf.filled", "Two-factor check")
-        case .link:
-            return (1, "link", "Confirm it's you")
-        case .noAccount:
-            return (2, "person.badge.plus", "Create your account")
+        } form: {
+            formArea
         }
     }
 
     /// The form. Content resizes with a spring as steps swap. It is as tall as
     /// its content wherever that fits, and scrolls on a short screen, in
     /// landscape or at large text sizes, so every control stays reachable above the keyboard.
-    private var bottomSheet: some View {
+    private var formArea: some View {
         ScrollView {
             sheetContent
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -282,7 +202,6 @@ struct AuthFlowView: View {
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
         .frame(maxHeight: sheetContentHeight ?? .infinity)
-        .flowSheetSurface()
     }
 
     private var sheetContent: some View {
@@ -322,16 +241,14 @@ struct AuthFlowView: View {
                             .foregroundStyle(WTheme.negative)
                     }
                 }
-                .font(.system(size: 13.5))
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
+                .font(.system(size: 14))
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 14)
                 .transition(.opacity)
             }
         }
         .modifier(FlowFormPadding())
-        .frame(maxWidth: 560, alignment: .leading)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { focusedField = nil }
     }
@@ -367,69 +284,30 @@ struct AuthFlowView: View {
 
     // MARK: - Shared sheet pieces
 
-    private func sheetTitle(_ title: String, _ subtitle: String) -> some View {
-        sheetTitle(title) {
-            Text(subtitle)
-                .foregroundStyle(WTheme.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func sheetTitle(_ title: String, @ViewBuilder subtitle: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title)
-                .displayFont(32)
-                .foregroundStyle(WTheme.ink)
-            subtitle()
-                .font(.system(size: 15.5))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 22)
-    }
+    private func sheetTitle(_ title: String, _ subtitle: String) -> some View { FlowTitle(title, subtitle) }
 
     private func primaryButton(_ title: String, disabled: Bool, action: @escaping () async -> Void) -> some View {
         Button {
             Task { await action() }
         } label: {
-            HStack(spacing: 8) {
-                if busy {
-                    ProgressView().tint(WTheme.inkInverse)
-                } else {
-                    Text(title)
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 14, weight: .medium))
-                }
-            }
-            .font(.system(size: 16.5, weight: .medium))
-            .foregroundStyle(disabled && !busy ? WTheme.inkTertiary : WTheme.inkInverse)
-            .frame(maxWidth: .infinity)
-            .frame(height: 54)
-            .background(disabled && !busy ? WTheme.fill : WTheme.ink, in: Capsule())
+            FlowPrimaryLabel(title: title, busy: busy, enabled: !disabled)
         }
         .buttonStyle(PressableButtonStyle())
         .disabled(busy || disabled)
-        .animation(.easeOut(duration: 0.18), value: disabled)
     }
 
     /// A second choice under a form.
     private func quietButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
-            .font(.system(size: 14.5, weight: .medium))
-            .foregroundStyle(WTheme.accent)
-            .frame(minHeight: 32)
+            .font(.system(size: 15))
+            .foregroundStyle(WTheme.inkSecondary)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
             .disabled(busy)
     }
 
     private func authField(_ content: some View, focused: Bool) -> some View {
-        content
-            .font(.system(size: 16.5))
-            .padding(.horizontal, 18)
-            .frame(height: 54)
-            .background(focused ? WTheme.raised : WTheme.surface, in: Capsule())
-            .overlay(
-                Capsule().strokeBorder(focused ? WTheme.ink.opacity(0.85) : WTheme.hairlineStrong, lineWidth: focused ? 1.4 : 1)
-            )
-            .animation(.easeOut(duration: 0.18), value: focused)
+        content.flowField(focused: focused)
     }
 
     /// The address entered earlier, as a tappable chip that goes back a step.
@@ -545,7 +423,7 @@ struct AuthFlowView: View {
             if let invitation = env.session.pendingInvitation {
                 invitationBanner(invitation)
             }
-            sheetTitle(modeTitle) { modeToggle }
+            FlowTitle(title: modeTitle) { modeToggle }
 
             if signInOptions?.setupRequired == true {
                 setupRequiredNotice
@@ -560,10 +438,11 @@ struct AuthFlowView: View {
 
             if env.session.pendingInvitation == nil, focusedField != .email, signInOptions?.setupRequired != true {
                 Button("Have an invitation link?") { showInvitation = true }
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.system(size: 15))
                     .foregroundStyle(WTheme.inkSecondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 10)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .padding(.top, 8)
                     .disabled(busy)
             }
         }
@@ -643,7 +522,12 @@ struct AuthFlowView: View {
     }
 
     private var addressForm: some View {
-        VStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Work email")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(WTheme.ink)
+                .padding(.bottom, -4)
+                .accessibilityHidden(true)
             authField(
                 // .username is what AutoFill matches saved passwords against.
                 TextField("name@company.com", text: $email)
@@ -666,7 +550,6 @@ struct AuthFlowView: View {
                 quietButton(passwordFirst ? "Email me a code instead" : "Use a password") {
                     if passwordFirst { Task { await sendEmailCode() } } else { openPassword() }
                 }
-                .padding(.top, 4)
             }
         }
     }
@@ -680,7 +563,7 @@ struct AuthFlowView: View {
                 "Nobody has signed up with \(email). "
                     + (proven.block?.message ?? "Create an account with it, or use the address you signed up with.")
             )
-            VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
                 if proven.block == nil {
                     primaryButton("Create account", disabled: false) {
                         await createFromCode(proven)
@@ -691,7 +574,6 @@ struct AuthFlowView: View {
                     termsFootnote
                 }
             }
-            .frame(maxWidth: .infinity)
         }
     }
 
@@ -975,7 +857,7 @@ struct AuthFlowView: View {
             }
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: password.isEmpty)
 
-            VStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
                 if mode == .signIn {
                     quietButton("Forgot password?") { Task { await submitReset() } }
                 }
@@ -983,11 +865,10 @@ struct AuthFlowView: View {
                     quietButton("Email me a code instead") { Task { await sendEmailCode() } }
                 }
                 if mode == .signUp {
-                    termsFootnote
+                    termsFootnote.padding(.top, 6)
                 }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 14)
+            .padding(.top, 10)
         }
         .onAppear { focusedField = .password }
     }
@@ -997,7 +878,9 @@ struct AuthFlowView: View {
     private var autofillUsername: some View {
         TextField("", text: $email)
             .textContentType(.username)
+            .foregroundStyle(.clear)
             .frame(width: 1, height: 1)
+            .clipped()
             .opacity(0.01)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -1135,27 +1018,26 @@ struct AuthFlowView: View {
     private var termsFootnote: some View {
         let links = legalLinks
         if links.terms != nil || links.privacy != nil {
-            VStack(spacing: 2) {
-                Text("By creating an account, you agree to the")
-                HStack(spacing: 4) {
-                    if let terms = links.terms {
-                        Link("Terms of Service", destination: terms)
-                            .foregroundStyle(WTheme.accent)
-                    }
-                    if links.terms != nil, links.privacy != nil {
-                        Text("and")
-                    }
-                    if let privacy = links.privacy {
-                        Link("Privacy Policy", destination: privacy)
-                            .foregroundStyle(WTheme.accent)
-                    }
-                }
-            }
-            .font(.system(size: 12.5))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity)
-            .multilineTextAlignment(.center)
+            Text(Self.termsText(terms: links.terms, privacy: links.privacy))
+                .font(.system(size: 13))
+                .foregroundStyle(WTheme.inkSecondary)
+                .tint(WTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private static func termsText(terms: URL?, privacy: URL?) -> AttributedString {
+        func link(_ title: String, _ url: URL) -> AttributedString {
+            var text = AttributedString(title)
+            text.link = url
+            text.underlineStyle = .single
+            return text
+        }
+        var text = AttributedString("By creating an account you agree to the ")
+        if let terms { text += link("Terms of Service", terms) }
+        if terms != nil, privacy != nil { text += AttributedString(" and ") }
+        if let privacy { text += link("Privacy Policy", privacy) }
+        return text + AttributedString(".")
     }
 
     // MARK: - Step: verify (emailed code)
@@ -1169,7 +1051,7 @@ struct AuthFlowView: View {
                     .padding(.bottom, 16)
             }
 
-            VStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 16) {
                 // Above the code, because the last digit submits it.
                 if case let .verify(session) = step, offersRememberDevice(session) {
                     rememberDeviceToggle
@@ -1187,30 +1069,24 @@ struct AuthFlowView: View {
                     .transition(.opacity)
                 }
 
-                Group {
+                HStack(spacing: 22) {
                     if busy {
                         ProgressView()
                     } else if resendRemaining > 0 {
                         Text("Send again in \(resendRemaining)s")
-                            .font(.system(size: 14.5))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 15))
+                            .foregroundStyle(WTheme.inkTertiary)
                             .monospacedDigit()
                             .contentTransition(.numericText(countsDown: true))
                     } else {
-                        Button("Send again") {
-                            Task { await resendCode() }
-                        }
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(WTheme.accent)
+                        quietButton("Send again") { Task { await resendCode() } }
+                    }
+                    if codeKind == .email {
+                        quietButton("Change email") { useAnotherAddress() }
                     }
                 }
-                .frame(minHeight: 24)
-
-                if codeKind == .email {
-                    quietButton("Change email") { useAnotherAddress() }
-                }
+                .frame(minHeight: 44)
             }
-            .frame(maxWidth: .infinity)
         }
     }
 
@@ -1246,7 +1122,7 @@ struct AuthFlowView: View {
                 useRecovery ? "Enter one of your recovery codes." : "Enter the code from your authenticator app."
             )
 
-            VStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 if useRecovery {
                     authField(
                         TextField("xxxxx-xxxxx", text: $recoveryCode)
@@ -1269,7 +1145,7 @@ struct AuthFlowView: View {
                     if busy { ProgressView() }
                 }
 
-                Button(useRecovery ? "Use your authenticator app" : "Use a recovery code") {
+                quietButton(useRecovery ? "Use your authenticator app" : "Use a recovery code") {
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
                         useRecovery.toggle()
                         code = ""
@@ -1277,14 +1153,11 @@ struct AuthFlowView: View {
                         errorMessage = nil
                     }
                 }
-                .font(.system(size: 14.5, weight: .semibold))
-                .foregroundStyle(WTheme.accent)
 
                 if signInOptions?.passkeys == true {
                     quietButton("Use a passkey instead") { Task { await signInWithPasskey() } }
                 }
             }
-            .frame(maxWidth: .infinity)
         }
     }
 
@@ -1294,13 +1167,11 @@ struct AuthFlowView: View {
         VStack(alignment: .leading, spacing: 0) {
             sheetTitle("Reset link sent", "If an account exists for \(email), a reset link is on its way. Complete the reset from the email, then sign in with your new password.")
 
-            VStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 primaryButton("I have the link", disabled: false) {
                     showResetLink = true
                 }
-                Button("Back to sign in") { restart() }
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(WTheme.accent)
+                quietButton("Back to sign in") { restart() }
             }
         }
     }
@@ -1665,457 +1536,6 @@ struct AuthFlowView: View {
     }
 }
 
-// MARK: - Hero ambience
-
-/// Ambient motion around the hero mark: a dashed flight path that keeps
-/// redrawing itself across the sky, and a few envelopes drifting upward at
-/// different depths. Pure decoration, drawn in one Canvas pass.
-struct HeroFlightScene: View {
-    private struct EnvelopeSpec {
-        let x: CGFloat
-        let size: CGFloat
-        let period: Double
-        let phase: Double
-        let baseOpacity: Double
-    }
-
-    private static let envelopes: [EnvelopeSpec] = [
-        EnvelopeSpec(x: 0.14, size: 20, period: 13, phase: 0.0, baseOpacity: 0.4),
-        EnvelopeSpec(x: 0.84, size: 15, period: 17, phase: 0.45, baseOpacity: 0.3),
-        EnvelopeSpec(x: 0.32, size: 12, period: 21, phase: 0.8, baseOpacity: 0.22),
-    ]
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 40)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            Canvas { ctx, size in
-                let rect = CGRect(origin: .zero, size: size)
-                let trail = Self.trailPath(in: rect)
-
-                // The faint full route, plus a brighter segment forever
-                // travelling along it like a gust carrying the plane.
-                ctx.stroke(trail, with: .color(WTheme.onSky.opacity(0.14)), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [2, 9]))
-                let phase = (t / 6).truncatingRemainder(dividingBy: 1)
-                let window: CGFloat = 0.26
-                let segment = trail.trimmedPath(from: CGFloat(phase), to: min(CGFloat(phase) + window, 1))
-                ctx.stroke(segment, with: .color(WTheme.onSky.opacity(0.5)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, dash: [2, 9]))
-
-                // Envelopes rising with a gentle sway, fading at both ends.
-                for spec in Self.envelopes {
-                    let progress = ((t / spec.period) + spec.phase).truncatingRemainder(dividingBy: 1)
-                    let y = size.height * (1.08 - 1.3 * progress)
-                    let x = size.width * spec.x + sin(t / 2.6 + spec.phase * 9) * 13
-                    let fade = sin(.pi * progress)
-                    var image = ctx.resolve(Image(systemName: "envelope.fill"))
-                    image.shading = .color(WTheme.onSky.opacity(spec.baseOpacity * fade))
-                    let box = CGRect(x: x - spec.size / 2, y: y - spec.size / 2, width: spec.size, height: spec.size * 0.72)
-                    ctx.draw(image, in: box)
-                }
-            }
-        }
-        .allowsHitTesting(false)
-    }
-
-    /// A wind current arcing over the mark from off-screen left to right.
-    private static func trailPath(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX - 24, y: rect.height * 0.66))
-        path.addCurve(
-            to: CGPoint(x: rect.midX, y: rect.height * 0.14),
-            control1: CGPoint(x: rect.width * 0.18, y: rect.height * 0.62),
-            control2: CGPoint(x: rect.width * 0.3, y: rect.height * 0.14)
-        )
-        path.addCurve(
-            to: CGPoint(x: rect.maxX + 24, y: rect.height * 0.5),
-            control1: CGPoint(x: rect.width * 0.72, y: rect.height * 0.14),
-            control2: CGPoint(x: rect.width * 0.86, y: rect.height * 0.42)
-        )
-        return path
-    }
-}
-
-// MARK: - Feature showcase
-
-/// Rotating product vignettes filling the sky while the email step is at
-/// rest: glass cards with animated white-line scenes of what Warmbly does.
-/// Auto-advances, swipeable, dots to jump.
-struct FeatureShowcase: View {
-    /// Natural height (cards + dots); the auth screen scales the whole
-    /// showcase down from this when the sky gets a little tight.
-    static let idealHeight: CGFloat = 256
-
-    private struct Slide: Identifiable {
-        let id: Int
-        let title: String
-        let subtitle: String
-    }
-
-    private static let slides: [Slide] = [
-        Slide(id: 0, title: "Warm up gradually", subtitle: "Every inbox ramps its volume up slowly, at a pace you set."),
-        Slide(id: 1, title: "Watch placement", subtitle: "See where warmup mail lands and spot spam placement early."),
-        Slide(id: 2, title: "Every reply, one place", subtitle: "All your mailboxes and your team in a single unified inbox."),
-        Slide(id: 3, title: "Know what works", subtitle: "Opens, clicks, and replies per campaign, at a glance."),
-    ]
-
-    @State private var index = 0
-    @State private var float = false
-
-    var body: some View {
-        VStack(spacing: 13) {
-            TabView(selection: $index) {
-                ForEach(Self.slides) { slide in
-                    card(slide)
-                        .padding(.horizontal, 5)
-                        .tag(slide.id)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: 226)
-
-            HStack(spacing: 7) {
-                ForEach(Self.slides) { slide in
-                    Button {
-                        withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
-                            index = slide.id
-                        }
-                    } label: {
-                        Capsule()
-                            .fill(WTheme.onSky.opacity(index == slide.id ? 0.95 : 0.35))
-                            .frame(width: index == slide.id ? 22 : 7, height: 7)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: index)
-        }
-        .padding(.bottom, 10)
-        .offset(y: float ? -3 : 3)
-        .sensoryFeedback(.selection, trigger: index)
-        .onAppear {
-            withAnimation(.easeInOut(duration: 6).repeatForever(autoreverses: true)) {
-                float = true
-            }
-        }
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in
-            withAnimation(.spring(response: 0.55, dampingFraction: 0.86)) {
-                index = (index + 1) % Self.slides.count
-            }
-        }
-    }
-
-    private func card(_ slide: Slide) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            visual(for: slide.id)
-                .frame(maxWidth: .infinity)
-                .frame(height: 100)
-                .padding(.bottom, 14)
-
-            Text(slide.title)
-                .displayFont(20)
-                .foregroundStyle(WTheme.onSky)
-
-            Text(slide.subtitle)
-                .font(.system(size: 13.5))
-                .foregroundStyle(WTheme.onSky.opacity(0.6))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 5)
-        }
-        .padding(22)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-    }
-
-    @ViewBuilder
-    private func visual(for id: Int) -> some View {
-        switch id {
-        case 0: WarmupRampVisual()
-        case 1: InboxPlacementVisual()
-        case 2: UnifiedInboxVisual()
-        default: CampaignStatsVisual()
-        }
-    }
-}
-
-/// The showcase distilled to one line: a glass chip cycling through the
-/// feature headlines, for the slim strip of sky left above the keyboard.
-struct FeatureTicker: View {
-    private static let items: [(icon: String, text: String)] = [
-        ("chart.line.uptrend.xyaxis", "Warm up gradually"),
-        ("checkmark.seal.fill", "Watch placement"),
-        ("arrowshape.turn.up.left.fill", "Every reply, one place"),
-        ("chart.bar.fill", "Know what works"),
-    ]
-
-    @State private var index = 0
-
-    var body: some View {
-        ZStack {
-            HStack(spacing: 8) {
-                Image(systemName: Self.items[index].icon)
-                    .font(.system(size: 12, weight: .semibold))
-                Text(Self.items[index].text)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .fixedSize()
-            }
-            .foregroundStyle(WTheme.onSky)
-            .padding(.horizontal, 15)
-            .frame(height: 36)
-            .glassEffect(.regular, in: Capsule())
-            .id(index)
-            .transition(.blurReplace)
-        }
-        .onReceive(Timer.publish(every: 3.5, on: .main, in: .common).autoconnect()) { _ in
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) {
-                index = (index + 1) % Self.items.count
-            }
-        }
-    }
-}
-
-/// A send-volume ramp drawing itself in over faint gridlines, with a glowing
-/// live dot at today's volume.
-struct WarmupRampVisual: View {
-    @State private var progress: CGFloat = 0
-    @State private var pulse = false
-
-    var body: some View {
-        GeometryReader { proxy in
-            let size = proxy.size
-            ZStack(alignment: .topLeading) {
-                VStack(spacing: 0) {
-                    ForEach(0 ..< 3, id: \.self) { _ in
-                        Rectangle().fill(WTheme.onSky.opacity(0.1)).frame(height: 1)
-                        Spacer()
-                    }
-                    Rectangle().fill(WTheme.onSky.opacity(0.22)).frame(height: 1)
-                }
-
-                Self.area(in: size)
-                    .fill(
-                        LinearGradient(
-                            colors: [WTheme.onSky.opacity(0.22), WTheme.onSky.opacity(0.02)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .opacity(progress)
-
-                Self.ramp(in: size)
-                    .trim(from: 0, to: progress)
-                    .stroke(WTheme.onSky, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-
-                Circle()
-                    .fill(WTheme.onSky)
-                    .frame(width: 7, height: 7)
-                    .background(
-                        Circle()
-                            .fill(WTheme.onSky.opacity(0.3))
-                            .frame(width: pulse ? 24 : 10, height: pulse ? 24 : 10)
-                    )
-                    .position(x: size.width - 2, y: size.height * 0.08)
-                    .opacity(progress > 0.96 ? 1 : 0)
-                    .animation(.easeOut(duration: 0.25), value: progress > 0.96)
-            }
-        }
-        .onAppear {
-            withAnimation(.easeOut(duration: 1.4).delay(0.25)) { progress = 1 }
-            withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true).delay(1.7)) { pulse = true }
-        }
-    }
-
-    private static func ramp(in size: CGSize) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: 2, y: size.height * 0.94))
-        path.addCurve(
-            to: CGPoint(x: size.width * 0.55, y: size.height * 0.6),
-            control1: CGPoint(x: size.width * 0.28, y: size.height * 0.94),
-            control2: CGPoint(x: size.width * 0.4, y: size.height * 0.72)
-        )
-        path.addCurve(
-            to: CGPoint(x: size.width - 2, y: size.height * 0.08),
-            control1: CGPoint(x: size.width * 0.72, y: size.height * 0.47),
-            control2: CGPoint(x: size.width * 0.86, y: size.height * 0.1)
-        )
-        return path
-    }
-
-    private static func area(in size: CGSize) -> Path {
-        var path = ramp(in: size)
-        path.addLine(to: CGPoint(x: size.width - 2, y: size.height))
-        path.addLine(to: CGPoint(x: 2, y: size.height))
-        path.closeSubpath()
-        return path
-    }
-}
-
-/// An illustrative placement gauge with no figures, since nothing on the sign-in screen is measured.
-struct InboxPlacementVisual: View {
-    @State private var progress: CGFloat = 0
-
-    var body: some View {
-        HStack(spacing: 26) {
-            ZStack {
-                Circle()
-                    .stroke(WTheme.onSky.opacity(0.18), lineWidth: 9)
-                Circle()
-                    .trim(from: 0, to: progress * 0.98)
-                    .stroke(WTheme.onSky, style: StrokeStyle(lineWidth: 9, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Image(systemName: "tray.full.fill")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(WTheme.onSky)
-                    .accessibilityHidden(true)
-            }
-            .frame(width: 96, height: 96)
-
-            VStack(alignment: .leading, spacing: 13) {
-                placementRow(icon: "tray.full.fill", label: "Inbox", fraction: 0.98)
-                placementRow(icon: "xmark.bin", label: "Spam", fraction: 0.02)
-            }
-        }
-        .padding(.horizontal, 4)
-        .onAppear {
-            withAnimation(.easeOut(duration: 1.3).delay(0.25)) {
-                progress = 1
-            }
-        }
-    }
-
-    private func placementRow(icon: String, label: String, fraction: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 10.5))
-                Text(label)
-                    .font(.system(size: 12.5, weight: .semibold))
-            }
-            .foregroundStyle(WTheme.onSky.opacity(0.85))
-
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(WTheme.onSky.opacity(0.18))
-                    Capsule()
-                        .fill(WTheme.onSky.opacity(0.9))
-                        .frame(width: max(5, proxy.size.width * fraction * progress))
-                }
-            }
-            .frame(height: 5)
-        }
-    }
-}
-
-/// Message rows from different providers sliding into one inbox, one of them
-/// already answered.
-struct UnifiedInboxVisual: View {
-    @State private var shown = false
-
-    private struct Row {
-        let initial: String
-        let lineWidth: CGFloat
-        let replied: Bool
-        let unread: Bool
-    }
-
-    private static let rows: [Row] = [
-        Row(initial: "G", lineWidth: 0.74, replied: false, unread: true),
-        Row(initial: "M", lineWidth: 0.52, replied: true, unread: false),
-        Row(initial: "O", lineWidth: 0.63, replied: false, unread: false),
-    ]
-
-    var body: some View {
-        VStack(spacing: 8) {
-            ForEach(Array(Self.rows.enumerated()), id: \.offset) { pair in
-                let row = pair.element
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(WTheme.onSky.opacity(0.28))
-                        .frame(width: 26, height: 26)
-                        .overlay(
-                            Text(row.initial)
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundStyle(WTheme.onSky)
-                        )
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        GeometryReader { proxy in
-                            Capsule()
-                                .fill(WTheme.onSky.opacity(0.75))
-                                .frame(width: proxy.size.width * row.lineWidth, height: 5)
-                        }
-                        .frame(height: 5)
-                        Capsule()
-                            .fill(WTheme.onSky.opacity(0.3))
-                            .frame(width: 52, height: 5)
-                    }
-
-                    if row.replied {
-                        Image(systemName: "arrowshape.turn.up.left.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(WTheme.onSky.opacity(0.85))
-                    }
-                    if row.unread {
-                        Circle().fill(WTheme.onSky).frame(width: 7, height: 7)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(WTheme.skyTile(0.1), in: RoundedRectangle(cornerRadius: 13))
-                .offset(x: shown ? 0 : 46)
-                .opacity(shown ? 1 : 0)
-                .animation(
-                    .spring(response: 0.55, dampingFraction: 0.8).delay(0.2 + Double(pair.offset) * 0.13),
-                    value: shown
-                )
-            }
-        }
-        .onAppear { shown = true }
-    }
-}
-
-/// Campaign results growing in: opens, clicks, replies as labeled bars.
-struct CampaignStatsVisual: View {
-    @State private var grown = false
-
-    private static let bars: [(label: String, fraction: CGFloat)] = [
-        ("Opened", 0.72),
-        ("Clicked", 0.44),
-        ("Replied", 0.2),
-    ]
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 22) {
-            ForEach(Array(Self.bars.enumerated()), id: \.offset) { pair in
-                let bar = pair.element
-                VStack(spacing: 7) {
-                    Text("\(Int(bar.fraction * 100))%")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(WTheme.onSky.opacity(0.9))
-                        .monospacedDigit()
-                        .opacity(grown ? 1 : 0)
-
-                    VStack {
-                        Spacer(minLength: 0)
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(WTheme.onSky.opacity(0.9 - Double(pair.offset) * 0.18))
-                            .frame(height: grown ? 66 * bar.fraction + 8 : 6)
-                    }
-                    .frame(height: 74)
-
-                    Text(bar.label)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(WTheme.onSky.opacity(0.7))
-                }
-                .frame(width: 62)
-                .animation(
-                    .spring(response: 0.6, dampingFraction: 0.75).delay(0.2 + Double(pair.offset) * 0.12),
-                    value: grown
-                )
-            }
-        }
-        .onAppear { grown = true }
-    }
-}
-
 // MARK: - Button press feel
 
 /// Springy scale-down on press, shared by every tappable in the auth flow.
@@ -2178,14 +1598,8 @@ struct PasswordStrengthBar: View {
 
 // MARK: - Brand backdrop
 
-/// The brand moment behind sign-in and onboarding: the site's sheer sky photo
-/// (its night variant in dark mode), drifting slowly under a veil that fades
-/// into the sheet. Content on it uses `WTheme.onSky`.
+/// The app's sky photo, drifting slowly. Content on it uses `WTheme.onSky`.
 struct SkyBackdrop: View {
-    /// Inside a framed picture rather than behind a whole screen.
-    var panel = false
-    /// Fades into the sheet docked below it.
-    var fades = true
     @Environment(\.colorScheme) private var scheme
     @State private var drift = false
 
@@ -2200,7 +1614,7 @@ struct SkyBackdrop: View {
                 .clipped()
                 .overlay { veil }
         }
-        .ignoresSafeArea(edges: panel ? [] : .all)
+        .ignoresSafeArea()
         .onAppear {
             withAnimation(.easeInOut(duration: 14).repeatForever(autoreverses: true)) {
                 drift = true
@@ -2208,12 +1622,12 @@ struct SkyBackdrop: View {
         }
     }
 
-    /// Keeps ink readable on the folds and fades into the sheet below.
+    /// Keeps ink readable on the folds.
     private var veil: some View {
         let edge: Color = scheme == .dark ? .black : .white
         let stops: [Double] = scheme == .dark ? [0.2, 0, 0.12] : [0.42, 0.08, 0.3]
         return LinearGradient(
-            colors: [edge.opacity(stops[0]), edge.opacity(stops[1]), edge.opacity(stops[2]), fades && !panel ? WTheme.canvas : edge.opacity(stops[2])],
+            colors: [edge.opacity(stops[0]), edge.opacity(stops[1]), edge.opacity(stops[2]), WTheme.canvas],
             startPoint: .top,
             endPoint: .bottom
         )

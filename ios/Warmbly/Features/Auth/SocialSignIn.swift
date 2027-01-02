@@ -74,30 +74,29 @@ struct SignInWayList: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             ForEach(ordered, id: \.self) { way in
                 row(way)
                     .disabled(busy)
-                    .overlay(alignment: .topTrailing) {
-                        if way == last { lastUsedTag }
+                    .overlay(alignment: .trailing) {
+                        if way == last { lastUsedTag(on: way) }
                     }
                     .accessibilityHint(way == last ? "You signed in this way last time" : "")
             }
         }
     }
 
-    private var lastUsedTag: some View {
+    private func lastUsedTag(on way: SignInWay) -> some View {
         Text("Last used")
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(WTheme.accent)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3.5)
-            .background(WTheme.canvas, in: Capsule())
-            .overlay(Capsule().strokeBorder(WTheme.hairlineStrong, lineWidth: 1))
-            .offset(x: -20, y: -10)
+            .font(.system(size: 11.5))
+            .foregroundStyle(way == .apple || prominent(way) ? WTheme.inkInverse.opacity(0.7) : WTheme.inkSecondary)
+            .padding(.trailing, 16)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
+
+    /// Apple's own button is always the dark one; without it the first way is.
+    private func prominent(_ way: SignInWay) -> Bool { !ways.contains(.apple) && way == ordered.first }
 
     @ViewBuilder
     private func row(_ way: SignInWay) -> some View {
@@ -111,43 +110,43 @@ struct SignInWayList: View {
             .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
             // The UIKit button keeps the style it was built with; rebuild it when the theme lands.
             .id(colorScheme)
-            .frame(height: 54)
+            .frame(height: 52)
             .clipShape(Capsule())
         case .google:
-            button("Continue with Google", action: signInWithGoogle) {
+            button("Continue with Google", way, action: signInWithGoogle) {
                 GoogleGlyph().frame(width: 19, height: 19)
             }
         case let .browser(provider):
-            button("Continue with \(provider.label)") {
+            button("Continue with \(provider.label)", way) {
                 if let browserHost { signInInBrowser(provider, host: browserHost) }
             } icon: {
                 Image(systemName: "building.columns.fill").font(.system(size: 16, weight: .medium))
             }
         case .email:
-            button("Continue with email", action: onEmail) {
+            button("Continue with email", way, action: onEmail) {
                 Image(systemName: "envelope.fill").font(.system(size: 15.5, weight: .medium))
             }
         case .passkey:
-            button("Sign in with a passkey", action: onPasskey) {
+            button("Sign in with a passkey", way, action: onPasskey) {
                 Image(systemName: "person.badge.key.fill").font(.system(size: 17, weight: .medium))
             }
             .accessibilityHint("Uses Face ID, Touch ID or a security key")
         }
     }
 
-    private func button(_ title: String, action: @escaping () -> Void, @ViewBuilder icon: () -> some View) -> some View {
+    private func button(_ title: String, _ way: SignInWay, action: @escaping () -> Void, @ViewBuilder icon: () -> some View) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 icon()
                 Text(title)
-                    .font(.system(size: 16.5, weight: .medium))
+                    // The size Apple's own button draws at this height.
+                    .font(.system(size: 18, weight: .medium))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            .foregroundStyle(WTheme.ink)
-            .frame(maxWidth: .infinity)
-            .frame(height: 54)
-            .background(WTheme.raised, in: Capsule())
-            .overlay(Capsule().strokeBorder(WTheme.hairlineStrong, lineWidth: 1))
+            .foregroundStyle(prominent(way) ? WTheme.inkInverse : WTheme.ink)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(prominent(way) ? WTheme.ink : WTheme.fill, in: Capsule())
         }
         .buttonStyle(PressableButtonStyle())
     }

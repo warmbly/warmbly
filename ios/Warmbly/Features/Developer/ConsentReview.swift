@@ -2,8 +2,18 @@ import SwiftUI
 
 // The approval screen every access request shares, like the web's: apps, the CLI and AI agents.
 
-/// Who is asking on the sky photo, what they get beside it (or below, on a
-/// phone), and the decision always in reach.
+/// The approval screens' colours: pale mint and deep lake green, as on the web.
+private enum ConsentTone {
+    static let pane = Color.dynamic(light: 0xE9F4F1, dark: 0x162D33)
+    static let text = Color.dynamic(light: 0x102E36, dark: 0xF3F9F8)
+    static let action = Color.dynamic(light: 0x123D47, dark: 0xAFDAD5)
+    static let onAction = Color.dynamic(light: 0xFFFFFF, dark: 0x10363A)
+    static let field = Color(UIColor { $0.userInterfaceStyle == .dark
+        ? UIColor.white.withAlphaComponent(0.1) : UIColor.white.withAlphaComponent(0.75) })
+}
+
+/// Who is asking, what they get beside it (or below, on a phone), and the
+/// decision always in reach.
 struct ConsentReview<Identity: View, Access: View, Actions: View>: View {
     @ViewBuilder let identity: () -> Identity
     @ViewBuilder let access: () -> Access
@@ -22,6 +32,12 @@ struct ConsentReview<Identity: View, Access: View, Actions: View>: View {
         .background(WTheme.canvas.ignoresSafeArea())
         // The screen's own heading says more than a bar title would; VoiceOver still reads the title.
         .toolbar(removing: .title)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                FlowWordmark(size: 18, color: ConsentTone.text).padding(.leading, 6)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
         .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
     }
 
@@ -29,29 +45,26 @@ struct ConsentReview<Identity: View, Access: View, Actions: View>: View {
         HStack(spacing: 0) {
             ScrollView {
                 identity()
-                    .padding(.horizontal, 26)
-                    .padding(.top, 14)
+                    .padding(.horizontal, 28)
+                    .padding(.top, 30)
                     .padding(.bottom, 26)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(width: identityWidth)
-            .background { SkyBackdrop(panel: true).ignoresSafeArea() }
+            .background { ConsentLake(edge: .bottom).ignoresSafeArea() }
             VStack(spacing: 0) {
                 ScrollView {
                     access()
-                        .padding(.horizontal, 28)
-                        .padding(.top, 8)
+                        .padding(.horizontal, 32)
+                        .padding(.top, 4)
                         .padding(.bottom, 20)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                VStack(spacing: 0) {
-                    Rectangle().fill(WTheme.hairline).frame(height: 1)
-                    actions()
-                        .padding(.horizontal, 28)
-                        .padding(.top, 16)
-                        .padding(.bottom, 20)
-                }
+                actions()
+                    .padding(.horizontal, 32)
+                    .padding(.top, 12)
+                    .padding(.bottom, 24)
             }
         }
     }
@@ -61,29 +74,69 @@ struct ConsentReview<Identity: View, Access: View, Actions: View>: View {
             VStack(spacing: 0) {
                 identity()
                     .environment(\.consentStacked, true)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 10)
-                    .padding(.bottom, 20)
+                    .padding(.horizontal, 22)
+                    .padding(.top, 14)
+                    .padding(.bottom, 24)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background {
                         // Runs on under the bar, and when the page is pulled down.
-                        SkyBackdrop(panel: true).padding(.top, -400)
+                        ConsentLake(edge: .trailing).padding(.top, -400)
                     }
                 access()
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 20)
+                    .padding(.horizontal, 22)
+                    .padding(.top, 20)
+                    .padding(.bottom, 24)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 Rectangle().fill(WTheme.hairline).frame(height: 1)
                 actions()
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 22)
                     .padding(.top, 14)
                     .padding(.bottom, 8)
             }
             .background(WTheme.canvas.ignoresSafeArea())
         }
+    }
+}
+
+/// The lake behind who is asking, rising out of the flat colour the words sit on.
+private struct ConsentLake: View {
+    @Environment(\.colorScheme) private var scheme
+    let edge: Edge
+
+    var body: some View {
+        ConsentTone.pane
+            .overlay(alignment: edge == .bottom ? .bottom : .center) {
+                GeometryReader { proxy in
+                    let height = edge == .bottom ? min(proxy.size.height * 0.55, 350) : 420
+                    Image("LakeMist")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: height)
+                        .clipped()
+                        .mask {
+                            if edge == .bottom {
+                                LinearGradient(stops: [
+                                    .init(color: .clear, location: 0.1),
+                                    .init(color: .black.opacity(0.27), location: 0.34),
+                                    .init(color: .black, location: 0.6),
+                                ], startPoint: .top, endPoint: .bottom)
+                            } else {
+                                LinearGradient(stops: [
+                                    .init(color: .clear, location: 0.3),
+                                    .init(color: .black.opacity(0.6), location: 1),
+                                ], startPoint: .leading, endPoint: .trailing)
+                            }
+                        }
+                        .opacity(scheme == .dark ? 0.4 : 1)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                }
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -105,36 +158,33 @@ struct ConsentIdentity<Mark: View, Details: View>: View {
     @ViewBuilder let details: () -> Details
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: stacked ? 16 : 20) {
             let layout = stacked && !typeSize.isAccessibilitySize
-                ? AnyLayout(HStackLayout(alignment: .top, spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
             layout {
                 mark()
                 heading
             }
-            VStack(alignment: .leading, spacing: 10) { details() }
+            VStack(alignment: .leading, spacing: 14) { details() }
         }
     }
 
     private var heading: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             if let eyebrow {
                 Text(eyebrow)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(eyebrowColor)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(WTheme.skyTile(0.16), in: Capsule())
             }
             Text(title)
-                .displayFont((stacked ? 23 : 28) * min(titleScale, 1.4))
-                .foregroundStyle(WTheme.onSky)
+                .displayFont((stacked ? 23 : 28) * min(titleScale, 1.4), weight: .semibold)
+                .foregroundStyle(ConsentTone.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             if let note {
                 Text(note)
                     .font(.subheadline)
-                    .foregroundStyle(WTheme.onSky.opacity(0.72))
+                    .foregroundStyle(ConsentTone.text.opacity(0.75))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -148,17 +198,16 @@ struct ConsentMark: View {
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: 22, weight: .medium))
-            .foregroundStyle(WTheme.ink)
+            .foregroundStyle(ConsentTone.text)
             .frame(width: 52, height: 52)
-            .background(WTheme.raised, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .background(ConsentTone.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .accessibilityHidden(true)
     }
 }
 
-/// One fact about the request, on a tile of the sky.
+/// One fact about the request.
 struct ConsentFact: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .title2) private var codeSize = 22.0
+    @ScaledMetric(relativeTo: .title2) private var codeSize = 21.0
     let label: String
     let value: String
     var detail: String?
@@ -167,44 +216,36 @@ struct ConsentFact: View {
     var onChange: (() -> Void)?
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
-        layout {
-            facts
-            if let onChange {
-                Button("Change", action: onChange)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(WTheme.onSky)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                    .accessibilityLabel("Use a different \(label.lowercased())")
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(WTheme.skyTile(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-
-    private var facts: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(.footnote)
-                .foregroundStyle(WTheme.onSky.opacity(0.66))
-            Text(value)
-                .font(code ? WFont.code(codeSize).weight(.semibold) : .subheadline.weight(.semibold))
-                .foregroundStyle(WTheme.onSky)
-                // A code is compared at a glance, so it shrinks rather than wraps.
-                .lineLimit(code ? 1 : nil)
-                .minimumScaleFactor(code ? 0.5 : 1)
-                .fixedSize(horizontal: false, vertical: true)
-            if let detail {
-                Text(detail)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label)
                     .font(.footnote)
-                    .foregroundStyle(WTheme.onSky.opacity(0.66))
+                    .foregroundStyle(ConsentTone.text.opacity(0.7))
+                Text(value)
+                    .font(code ? WFont.code(codeSize).weight(.semibold) : .subheadline.weight(.semibold))
+                    .foregroundStyle(ConsentTone.text)
+                    // A code is compared at a glance, so it shrinks rather than wraps.
+                    .lineLimit(code ? 1 : nil)
+                    .minimumScaleFactor(code ? 0.5 : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail {
+                    Text(detail)
+                        .font(.footnote)
+                        .foregroundStyle(ConsentTone.text.opacity(0.7))
+                }
+            }
+            .accessibilityElement(children: .combine)
+            if let onChange {
+                Button("Use a different \(label.lowercased())", action: onChange)
+                    .font(.footnote.weight(.medium))
+                    .underline()
+                    .foregroundStyle(ConsentTone.text)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .padding(.bottom, -12)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -214,30 +255,31 @@ struct ConsentWorkspaceMenu: View {
     @Binding var selection: String
 
     var body: some View {
-        Menu {
-            Picker("Workspace", selection: $selection) {
-                ForEach(workspaces, id: \.id) { Text($0.name).tag($0.id) }
-            }
-        } label: {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Workspace")
-                        .font(.footnote)
-                        .foregroundStyle(WTheme.onSky.opacity(0.66))
-                    Text(workspaces.first { $0.id == selection }?.name ?? "Choose a workspace")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(WTheme.onSky)
-                        .multilineTextAlignment(.leading)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Workspace")
+                .font(.footnote)
+                .foregroundStyle(ConsentTone.text.opacity(0.7))
+                .accessibilityHidden(true)
+            Menu {
+                Picker("Workspace", selection: $selection) {
+                    ForEach(workspaces, id: \.id) { Text($0.name).tag($0.id) }
                 }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(WTheme.onSky.opacity(0.66))
+            } label: {
+                HStack(spacing: 10) {
+                    Text(workspaces.first { $0.id == selection }?.name ?? "Choose a workspace")
+                        .font(.subheadline.weight(.medium))
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).opacity(0.6)
+                }
+                .foregroundStyle(ConsentTone.text)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(minHeight: 44)
+                .background(ConsentTone.field, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .background(WTheme.skyTile(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(Rectangle())
+            .accessibilityLabel("Workspace, \(workspaces.first { $0.id == selection }?.name ?? "not chosen")")
         }
     }
 }
@@ -256,7 +298,7 @@ struct ConsentAccess<Footer: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Requested access")
-                    .font(.headline)
+                    .font(.title3.weight(.semibold))
                     .foregroundStyle(WTheme.ink)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 12)
@@ -265,11 +307,11 @@ struct ConsentAccess<Footer: View>: View {
                         AccessListView(granted: granted, withheld: withheld, footer: listFooter)
                     } label: {
                         HStack(spacing: 4) {
-                            Text(asked == 1 ? "See it" : "See all \(asked)")
+                            Text(asked == 1 ? "1 permission" : "\(asked) permissions")
                             Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                         }
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(WTheme.accent)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(WTheme.accentDeep)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
@@ -283,15 +325,16 @@ struct ConsentAccess<Footer: View>: View {
                     .foregroundStyle(WTheme.inkSecondary)
                     .padding(.vertical, 8)
             }
-            ForEach(AccessSummary.rows(granted)) { row in
-                AccessRowView(row: row).padding(.vertical, 11)
-                Rectangle().fill(WTheme.hairline).frame(height: 1).padding(.leading, 36)
+            let rows = AccessSummary.rows(granted)
+            ForEach(rows) { row in
+                if row.id != rows.first?.id { Rectangle().fill(WTheme.hairline).frame(height: 1) }
+                AccessRowView(row: row).padding(.vertical, 12)
             }
             footer()
                 .font(.footnote)
                 .foregroundStyle(WTheme.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 14)
+                .padding(.top, 8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -306,6 +349,8 @@ struct ConsentActions: View {
     let onDeny: () -> Void
     let onApprove: () -> Void
 
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 12, style: .continuous) }
+
     var body: some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
@@ -313,20 +358,20 @@ struct ConsentActions: View {
                     Text("Deny")
                         .foregroundStyle(WTheme.ink)
                         .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(WTheme.raised, in: Capsule())
-                        .overlay(Capsule().strokeBorder(WTheme.hairlineStrong, lineWidth: 1))
+                        .background(WTheme.raised, in: shape)
+                        .overlay(shape.strokeBorder(WTheme.hairlineStrong, lineWidth: 1))
                 }
                 .disabled(denyDisabled)
                 .opacity(denyDisabled ? 0.5 : 1)
                 Button(action: onApprove) {
                     Text("Authorize")
-                        .foregroundStyle(approveDisabled ? WTheme.inkTertiary : WTheme.inkInverse)
+                        .foregroundStyle(approveDisabled ? WTheme.inkTertiary : ConsentTone.onAction)
                         .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(approveDisabled ? WTheme.fill : WTheme.ink, in: Capsule())
+                        .background(approveDisabled ? WTheme.fill : ConsentTone.action, in: shape)
                 }
                 .disabled(approveDisabled)
             }
-            .font(.body.weight(.medium))
+            .font(.callout.weight(.semibold))
             .buttonStyle(PressableButtonStyle())
             Text(note)
                 .font(.footnote)
@@ -414,6 +459,6 @@ struct LinkedPageSizing: PresentationSizing {
 
     func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
         guard review else { return AutomaticPresentationSizing.automatic.proposedSize(for: root, context: context) }
-        return ProposedViewSize(width: 740, height: 680)
+        return ProposedViewSize(width: 760, height: 640)
     }
 }

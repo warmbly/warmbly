@@ -213,7 +213,8 @@ struct AccessWarning: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(WTheme.warning.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(WTheme.warning.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(WTheme.warning.opacity(0.28), lineWidth: 1))
         .accessibilityElement(children: .combine)
     }
 }

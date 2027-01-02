@@ -1,31 +1,11 @@
 import SwiftUI
 
-/// Post-signup questionnaire (mirrors the web's /onboarding gate) wearing the
-/// same air as the sign-in screen: the sky with its flight ambience and a
-/// step badge up top, a full-bleed white sheet with the questions below.
+/// Post-signup questionnaire, mirroring the web's /onboarding gate.
 /// Name and referral source are required, persona and team size optional.
 /// Runs before org resolution so the profile is complete on first entry.
 struct OnboardingFlowView: View {
     private enum Page: Int, CaseIterable {
         case name, referral, role, teamSize
-
-        var icon: String {
-            switch self {
-            case .name: "person.fill"
-            case .referral: "sparkles"
-            case .role: "briefcase.fill"
-            case .teamSize: "person.3.fill"
-            }
-        }
-
-        var skyLabel: String {
-            switch self {
-            case .name: "Introduce yourself"
-            case .referral: "How you found us"
-            case .role: "What you do"
-            case .teamSize: "Your team"
-            }
-        }
     }
 
     @Environment(AppEnvironment.self) private var env
@@ -78,12 +58,10 @@ struct OnboardingFlowView: View {
     ]
 
     var body: some View {
-        FlowScreen(showcase: true) {
+        FlowScreen {
             topBar
-        } sky: {
-            skyArea
-        } sheet: {
-            sheet
+        } form: {
+            form
         }
         .sensoryFeedback(.impact(weight: .light), trigger: page)
         .sensoryFeedback(.error, trigger: errorPulse)
@@ -108,27 +86,20 @@ struct OnboardingFlowView: View {
         )
     }
 
-    // MARK: - Sky chrome
+    // MARK: - Chrome
 
     private var topBar: some View {
         FlowTopBar(
             onBack: page == .name ? nil : { goBack() },
             progress: (page.rawValue, Page.allCases.count)
         ) {
-            FlowSkyPill(title: "Sign out") {
+            FlowBarTextButton(title: "Sign out") {
                 Task { await env.session.logout() }
             }
         }
     }
 
-    /// The sky between the top bar and the sheet: the page's icon and name
-    /// when there is room, plain sky while the keyboard is up.
-    private var skyArea: some View {
-        FlowSkyStage(icon: page.icon, title: page.skyLabel) { focusedName = nil }
-            .frame(maxWidth: .infinity, minHeight: 88, maxHeight: .infinity)
-    }
-
-    private var sheet: some View {
+    private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
             FlowScroll { pageContent }
 
@@ -136,7 +107,6 @@ struct OnboardingFlowView: View {
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .flowSheetSurface()
     }
 
     private var pageContent: some View {
@@ -148,7 +118,7 @@ struct OnboardingFlowView: View {
             case .teamSize: teamSizePage
             }
         }
-        .padding(.top, 30)
+        .padding(.top, 24)
         .padding(.bottom, 8)
         .transition(pageTransition)
     }
@@ -167,28 +137,10 @@ struct OnboardingFlowView: View {
             Button {
                 Task { await advance() }
             } label: {
-                Group {
-                    if busy {
-                        ProgressView().tint(WTheme.inkInverse)
-                    } else {
-                        HStack(spacing: 8) {
-                            Text(page == .teamSize ? "Enter Warmbly" : "Continue")
-                            if page == .teamSize {
-                                Image(systemName: "paperplane.fill")
-                                    .font(.system(size: 14, weight: .semibold))
-                            }
-                        }
-                    }
-                }
-                .font(.system(size: 16.5, weight: .medium))
-                .foregroundStyle(!canAdvance && !busy ? WTheme.inkTertiary : WTheme.inkInverse)
-                .frame(maxWidth: .infinity)
-                .frame(height: 54)
-                .background(!canAdvance && !busy ? WTheme.fill : WTheme.ink, in: Capsule())
+                FlowPrimaryLabel(title: page == .teamSize ? "Enter Warmbly" : "Continue", busy: busy, enabled: canAdvance)
             }
             .buttonStyle(PressableButtonStyle())
             .disabled(busy || !canAdvance)
-            .animation(.easeOut(duration: 0.18), value: canAdvance)
 
             if page == .role || page == .teamSize {
                 Button("Skip for now") {
@@ -208,19 +160,7 @@ struct OnboardingFlowView: View {
 
     // MARK: - Pages
 
-    private func pageTitle(_ title: String, _ subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title)
-                .displayFont(32)
-                .foregroundStyle(WTheme.ink)
-            Text(subtitle)
-                .font(.system(size: 15.5))
-                .foregroundStyle(WTheme.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 22)
-    }
+    private func pageTitle(_ title: String, _ subtitle: String) -> some View { FlowTitle(title, subtitle) }
 
     private var namePage: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -269,15 +209,7 @@ struct OnboardingFlowView: View {
             .focused($focusedName, equals: field)
             .submitLabel(field == .workspace || (field == .last && ownedWorkspace == nil) ? .continue : .next)
             .onSubmit(onSubmit)
-            .font(.system(size: 16.5))
-            .padding(.horizontal, 16)
-            .frame(height: 56)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 17))
-            .overlay(
-                RoundedRectangle(cornerRadius: 17)
-                    .strokeBorder(focusedName == field ? WTheme.accent : .clear, lineWidth: 1.8)
-            )
-            .animation(.easeOut(duration: 0.18), value: focusedName)
+            .flowField(focused: focusedName == field)
     }
 
     private var referralPage: some View {
