@@ -82,6 +82,7 @@ struct WorkspaceCreateFlow: View {
 
     private var topBar: some View {
         FlowTopBar(
+            title: context == .gate ? nil : "New workspace",
             onBack: page == .name || createdOrgID != nil ? nil : { goBack() },
             progress: (page.rawValue, Page.allCases.count)
         ) {
@@ -226,7 +227,7 @@ struct WorkspaceCreateFlow: View {
 
             Text("You'll be the owner. Rename it or invite more people anytime.")
                 .font(.system(size: 13))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .padding(.top, 12)
         }
         .onAppear {

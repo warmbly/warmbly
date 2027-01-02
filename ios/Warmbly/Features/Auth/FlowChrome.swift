@@ -76,8 +76,8 @@ struct FlowScreen<Bar: View, Sky: View, Sheet: View>: View {
         .background {
             // Measured under the keyboard too, so typing never changes the layout.
             Color.clear
-                .ignoresSafeArea()
                 .onGeometryChange(for: FlowArrangement.self) { FlowArrangement.resolve($0.size) } action: { layout = $0 }
+                .ignoresSafeArea()
         }
     }
 
@@ -216,7 +216,7 @@ struct FlowTopBar<Trailing: View>: View {
                     FlowSkyButton(symbol: "chevron.left", label: "Back", action: onBack)
                         .transition(.opacity.combined(with: .scale(scale: 0.7)))
                 } else {
-                    FlowWordmark(title: title ?? "Warmbly")
+                    FlowWordmark(title: title)
                         .transition(.opacity)
                 }
                 Spacer(minLength: 12)
@@ -236,14 +236,17 @@ struct FlowTopBar<Trailing: View>: View {
 
 /// The logo and name, for the screen a flow opens on.
 struct FlowWordmark: View {
-    var title = "Warmbly"
+    /// Replaces the logo and name, so a longer title clears the step progress on a phone.
+    var title: String?
 
     var body: some View {
         HStack(spacing: 8) {
-            WarmblyLogo()
-                .fill(WTheme.onSky)
-                .frame(width: 25, height: 26)
-            Text(title)
+            if title == nil {
+                WarmblyLogo()
+                    .fill(WTheme.onSky)
+                    .frame(width: 25, height: 26)
+            }
+            Text(title ?? "Warmbly")
                 .font(.system(size: 19, weight: .semibold))
                 .tracking(-0.5)
                 .foregroundStyle(WTheme.onSky)

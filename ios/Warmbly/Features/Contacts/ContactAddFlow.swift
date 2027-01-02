@@ -269,16 +269,24 @@ struct ContactAddFlow: View {
             case .organize: organizePage
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 22)
+        .padding(.horizontal, 24)
+        .padding(.top, 30)
+        .padding(.bottom, 14)
         .transition(pageTransition)
         .id(page)
     }
 
     private func pageTitle(_ title: String, _ subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.system(size: 22, weight: .bold))
-            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title)
+                .font(.system(size: 28, weight: .bold))
+                .tracking(-0.6)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(subtitle)
+                .font(.system(size: 15.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, 4)
@@ -768,7 +776,7 @@ struct ContactAddFlow: View {
             }
             .buttonStyle(TapScaleStyle())
             .disabled(!footerEnabled || busy)
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 24)
             .modifier(FlowFooterPadding())
         }
     }

@@ -96,6 +96,7 @@ private extension EnvironmentValues {
 struct ConsentIdentity<Mark: View, Details: View>: View {
     @Environment(\.consentStacked) private var stacked
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .title2) private var titleScale = 1.0
     let title: String
     var eyebrow: String?
     var eyebrowColor = WTheme.warning
@@ -126,7 +127,7 @@ struct ConsentIdentity<Mark: View, Details: View>: View {
                     .background(WTheme.skyTile(0.16), in: Capsule())
             }
             Text(title)
-                .displayFont(stacked ? 23 : 28)
+                .displayFont((stacked ? 23 : 28) * min(titleScale, 1.4))
                 .foregroundStyle(WTheme.onSky)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
@@ -156,6 +157,8 @@ struct ConsentMark: View {
 
 /// One fact about the request, on a tile of the sky.
 struct ConsentFact: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .title2) private var codeSize = 22.0
     let label: String
     let value: String
     var detail: String?
@@ -164,7 +167,9 @@ struct ConsentFact: View {
     var onChange: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 8) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
+        layout {
             facts
             if let onChange {
                 Button("Change", action: onChange)
@@ -186,8 +191,11 @@ struct ConsentFact: View {
                 .font(.footnote)
                 .foregroundStyle(WTheme.onSky.opacity(0.66))
             Text(value)
-                .font(code ? WFont.code(22).weight(.semibold) : .subheadline.weight(.semibold))
+                .font(code ? WFont.code(codeSize).weight(.semibold) : .subheadline.weight(.semibold))
                 .foregroundStyle(WTheme.onSky)
+                // A code is compared at a glance, so it shrinks rather than wraps.
+                .lineLimit(code ? 1 : nil)
+                .minimumScaleFactor(code ? 0.5 : 1)
                 .fixedSize(horizontal: false, vertical: true)
             if let detail {
                 Text(detail)
