@@ -13,7 +13,7 @@ React + TypeScript frontend for Warmbly.
 
 ## Prerequisites
 
-- Node.js 20+
+- Node.js 26.15.1
 - pnpm 10+
 
 ## Setup

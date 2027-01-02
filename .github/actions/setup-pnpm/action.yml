@@ -7,7 +7,7 @@ inputs:
     required: true
   node-version:
     description: Node.js version
-    default: "20"
+    default: "26.15.1"
 
 runs:
   using: composite

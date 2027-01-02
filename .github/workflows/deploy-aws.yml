@@ -135,7 +135,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: 26.15.1
       - name: Install deployment client
         run: npm ci --prefix .github/aws-deploy --omit=dev --ignore-scripts --no-audit --no-fund
       - uses: aws-actions/configure-aws-credentials@v4

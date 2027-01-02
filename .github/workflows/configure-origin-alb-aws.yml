@@ -35,7 +35,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: 26.15.1
       - run: node --test .github/scripts/aws-origin-alb.test.cjs
       - run: shellcheck .github/scripts/aws-origin-alb-workflow.test.sh
       - run: bash .github/scripts/aws-origin-alb-workflow.test.sh
@@ -65,7 +65,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: 26.15.1
       - name: Check main, ordinary role configuration and exact input scope
         id: scope
         env:

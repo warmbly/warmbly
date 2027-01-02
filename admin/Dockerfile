@@ -3,11 +3,11 @@
 # Stage 1: build the static admin panel once on the build platform. The output
 # is plain JS/CSS/HTML (arch-independent), so both target arches reuse it and
 # the heavy pnpm build runs only once.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS build
+FROM --platform=$BUILDPLATFORM node:26.15.1-alpine AS build
 WORKDIR /app
 # No TTY in a build: CI=true makes pnpm reinstall instead of prompting.
 ENV CI=true
-RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
+RUN npm install -g corepack@0.36.0 && corepack enable && corepack prepare pnpm@11.9.0 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY . .
