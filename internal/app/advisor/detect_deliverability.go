@@ -6,6 +6,7 @@ import (
 
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/dnsauth"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -37,6 +38,12 @@ func deliverabilityDetectors() []Detector {
 			Category: models.AdvisorCategoryDeliverability,
 			About:    "SPF, DKIM, and DMARC on a mailbox's sending domain. Google's bulk sender rules require all three to be aligned. Without them, cold mail is filtered on arrival no matter how good the copy is.",
 			Run:      detectDomainAuth,
+		},
+		{
+			Key:      "mailbox_spf_duplicate",
+			Category: models.AdvisorCategoryDeliverability,
+			About:    "Whether a mailbox's sending domain publishes more than one SPF record. Using several email providers is fine, but all of them belong in one record: RFC 7208 has receivers treat two records as an error and pass neither. This alone does not stop sending.",
+			Run:      detectDuplicateSPF,
 		},
 		{
 			Key:      "mailbox_shared_tracking_domain",
@@ -302,6 +309,49 @@ func detectDomainAuth(s *repository.AdvisorSnapshot) []Finding {
 				"dmarc_policy":           m.AuthDMARCPolicy,
 				"currently_sending_cold": m.SendingCold(),
 				"sending_blocked":        blocked,
+			},
+		})
+	}
+	return out
+}
+
+// detectDuplicateSPF warns without touching the send gate: DKIM can still carry DMARC while SPF errors.
+func detectDuplicateSPF(s *repository.AdvisorSnapshot) []Finding {
+	out := []Finding{}
+	for _, m := range s.Mailboxes {
+		if m.Status != "active" || m.AuthState == models.AuthStateUnknown || !dnsauth.SPFDuplicated(m.AuthReason) {
+			continue
+		}
+		severity := models.AdvisorMedium
+		if m.SendingCold() {
+			severity = models.AdvisorHigh
+		}
+		domain := emailDomain(m.Email)
+		out = append(out, Finding{
+			Key:         "mailbox_spf_duplicate",
+			GroupTitle:  "{count} mailboxes send from a domain with more than one SPF record",
+			Category:    models.AdvisorCategoryDeliverability,
+			Severity:    severity,
+			Surface:     models.AdvisorSurfaceMailboxes,
+			EntityType:  "email_account",
+			EntityID:    ref(m.ID),
+			EntityLabel: m.Email,
+			Impact:      60,
+			Title:       fmt.Sprintf("%s has more than one SPF record", domain),
+			Detail: fmt.Sprintf(
+				"%s publishes more than one SPF record. Receivers accept only one per domain, so SPF fails for every service listed in them, including the one %s sends through. Mail signed with DKIM can still pass DMARC, so this alone does not stop sending. Using several email providers is fine as long as they share one record.",
+				domain, m.Email),
+			Remedy: "Combine the SPF records into one at your DNS provider, then re-check the domain from the mailbox.",
+			Steps: []string{
+				fmt.Sprintf("Open %s under Accounts and run the domain authentication check on its Warmup tab. It lists the records and, when they can be combined safely, the single record to publish.", m.Email),
+				fmt.Sprintf("At the DNS provider for %s, edit one of the SPF records so it lists every provider you use, for example v=spf1 include:_spf.google.com include:sendgrid.net ~all.", domain),
+				"Delete the other SPF records. Leave every other TXT record alone.",
+				"Run the check again. DNS can take up to a few hours to update.",
+			},
+			Evidence: map[string]any{
+				"mailbox":                m.Email,
+				"domain":                 domain,
+				"currently_sending_cold": m.SendingCold(),
 			},
 		})
 	}

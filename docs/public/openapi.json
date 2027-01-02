@@ -67760,6 +67760,17 @@
             "type": "string",
             "description": "Omitted when SPF is not found."
           },
+          "spf_records": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every SPF record, present only when the domain publishes more than one. A warning that never changes auth_state."
+          },
+          "spf_merged_record": {
+            "type": "string",
+            "description": "The records in spf_records combined into one. Omitted when combining them could change what they allow, a term is not valid, or the result would pass ten DNS lookups."
+          },
           "dkim_found": {
             "type": "boolean"
           },

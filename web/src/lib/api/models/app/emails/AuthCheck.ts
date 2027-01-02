@@ -33,6 +33,10 @@ export default interface AuthCheck {
     summary: string;
     dkim_selectors?: string[];
     spf_record?: string;
+    /** Every SPF record, only when the domain publishes more than one. A warning: it never stops sending. */
+    spf_records?: string[];
+    /** Those records combined into one; absent when combining them could change what they allow. */
+    spf_merged_record?: string;
     /** True when DNS could not answer, so the result is unknown, not failing. */
     lookup_error: boolean;
 	reserved?: boolean;

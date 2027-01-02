@@ -56,6 +56,7 @@ import {
     CalendarXIcon,
     type LucideIcon,
 } from "lucide-react";
+import { CopyButton } from "./domains/parts";
 import { relativeTime } from "@/lib/unibox/messageDetails";
 import useMailboxSwitch from "@/components/app/emails/useMailboxSwitch";
 import toast from "react-hot-toast/headless";
@@ -1259,11 +1260,12 @@ function WarmupBanBanner({ emailId }: { emailId: string }) {
 // softer "missing": DKIM keys sit at a selector DNS cannot enumerate, so a
 // probe that finds nothing says nothing about whether the domain signs, and
 // showing that as a red Missing tells an owner whose DKIM is fine to go fix it.
-type AuthRecordState = "found" | "missing" | "unverified";
+type AuthRecordState = "found" | "duplicate" | "missing" | "unverified";
 
 function AuthRecordRow({ label, state, detail }: { label: string; state: AuthRecordState; detail?: React.ReactNode }) {
     const badge = {
         found: { className: "text-emerald-600", icon: <CheckCircle2Icon className="w-3.5 h-3.5" />, text: "Found" },
+        duplicate: { className: "text-amber-600", icon: <AlertTriangleIcon className="w-3.5 h-3.5" />, text: "More than one" },
         missing: { className: "text-rose-600", icon: <XCircleIcon className="w-3.5 h-3.5" />, text: "Missing" },
         unverified: { className: "text-slate-400", icon: <HelpCircleIcon className="w-3.5 h-3.5" />, text: "Not verified" },
     }[state];
@@ -1278,6 +1280,34 @@ function AuthRecordRow({ label, state, detail }: { label: string; state: AuthRec
                 {badge.icon}
                 {badge.text}
             </span>
+        </div>
+    );
+}
+
+// Several providers are fine, several SPF records are not: the fix is one record naming them all.
+function DuplicateSPF({ records, merged }: { records: string[]; merged?: string }) {
+    return (
+        <div className="space-y-1.5">
+            <p>
+                Receivers accept one SPF record per domain, so SPF fails while there {records.length === 2 ? "are two" : `are ${records.length}`}. Using several email
+                providers is fine when one record lists them all. This alone does not stop sending.
+            </p>
+            <ul className="space-y-0.5">
+                {records.map((r, i) => (
+                    <li key={i} className="font-mono [overflow-wrap:anywhere]">{r}</li>
+                ))}
+            </ul>
+            {merged ? (
+                <div>
+                    <p className="text-slate-700">Replace them with this one record:</p>
+                    <div className="mt-1 flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5">
+                        <code className="min-w-0 flex-1 font-mono text-[11px] text-slate-800 [overflow-wrap:anywhere]">{merged}</code>
+                        <CopyButton value={merged} label="Copy the combined SPF record" />
+                    </div>
+                </div>
+            ) : (
+                <p className="text-slate-700">Combine them by hand: Warmbly cannot be sure of a joined record here. Keep it within ten DNS lookups.</p>
+            )}
         </div>
     );
 }
@@ -1329,11 +1359,14 @@ function AuthCheckPanel({ mailbox }: { mailbox: Inbox }) {
     };
 
     const unanswered = !!data?.lookup_error || !!data?.reserved || data?.domain === "";
+    const duplicateSPF = (data?.spf_records?.length ?? 0) > 1;
     const verdict = !data
         ? null
         : unanswered
           ? { ok: false, tone: "text-slate-600", title: "DNS did not answer" }
-          : data.all_aligned
+          : duplicateSPF && data.dmarc_found
+            ? { ok: false, tone: "text-amber-700", title: "More than one SPF record" }
+            : data.all_aligned
             ? { ok: true, tone: "text-emerald-700", title: "SPF, DKIM and DMARC records found" }
             : data.spf_found && data.dmarc_found
               ? { ok: true, tone: "text-emerald-700", title: "SPF and DMARC records found, DKIM unverified" }
@@ -1392,8 +1425,14 @@ function AuthCheckPanel({ mailbox }: { mailbox: Inbox }) {
                             <div className="px-3">
                                 <AuthRecordRow
                                     label="SPF"
-                                    state={discoverable(data.spf_found)}
-                                    detail={data.spf_record ? <span className="font-mono break-all">{data.spf_record}</span> : undefined}
+                                    state={duplicateSPF ? "duplicate" : discoverable(data.spf_found)}
+                                    detail={
+                                        duplicateSPF ? (
+                                            <DuplicateSPF records={data.spf_records ?? []} merged={data.spf_merged_record} />
+                                        ) : data.spf_record ? (
+                                            <span className="font-mono break-all">{data.spf_record}</span>
+                                        ) : undefined
+                                    }
                                 />
                                 <AuthRecordRow
                                     label="DKIM"

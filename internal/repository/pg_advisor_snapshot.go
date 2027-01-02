@@ -80,7 +80,7 @@ func (r *advisorRepository) SenderHealth(ctx context.Context, orgID uuid.UUID, n
 			GREATEST(0, (EXTRACT(EPOCH FROM (NOW() - (ea.created_at AT TIME ZONE 'UTC'))) / 86400)::int) AS age_days,
 			ea.campaign_limit, ea.min_wait_time,
 			ea.tracking_domain, ea.tracking_domain_verified,
-			ea.auth_state, ea.auth_spf, ea.auth_dkim, ea.auth_dmarc, ea.auth_dmarc_policy, ea.auth_failing_since,
+			ea.auth_state, ea.auth_spf, ea.auth_dkim, ea.auth_dmarc, ea.auth_dmarc_policy, ea.auth_reason, ea.auth_failing_since,
 			(ea.warmup IS NOT NULL AND ea.warmup_paused_at IS NULL) AS warmup_active,
 			-- Stop also stamps warmup_paused_at; a stopped mailbox is off, not paused.
 			(ea.warmup IS NOT NULL AND ea.warmup_paused_at IS NOT NULL AND ea.warmup_stopped_at IS NULL) AS warmup_paused,
@@ -222,7 +222,7 @@ func (r *advisorRepository) SenderHealth(ctx context.Context, orgID uuid.UUID, n
 			&m.ID, &m.Email, &m.Name, &m.Status, &m.Provider, &m.AgeDays,
 			&m.CampaignLimit, &m.MinWaitTime,
 			&m.TrackingDomain, &m.TrackingDomainVerified,
-			&m.AuthState, &m.AuthSPF, &m.AuthDKIM, &m.AuthDMARC, &m.AuthDMARCPolicy, &m.AuthFailingSince,
+			&m.AuthState, &m.AuthSPF, &m.AuthDKIM, &m.AuthDMARC, &m.AuthDMARCPolicy, &m.AuthReason, &m.AuthFailingSince,
 			&m.WarmupActive, &m.WarmupPaused,
 			&m.WarmupBase, &m.WarmupMax, &m.WarmupIncrease, &m.WarmupReplyRate, &m.WarmupPoolType,
 			&m.CloudOwnsWarmup, &m.ExternalWarmup,
