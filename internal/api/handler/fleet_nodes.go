@@ -21,6 +21,7 @@ import (
 	"github.com/warmbly/warmbly/internal/observability/errs"
 	"github.com/warmbly/warmbly/internal/pkg/nodeauth"
 	"github.com/warmbly/warmbly/internal/pkg/publicip"
+	"github.com/warmbly/warmbly/internal/repository"
 )
 
 // The fleet is pull-based. A node joins with the instance token, gets the
@@ -514,6 +515,11 @@ func (h *Handler) AdminFleetReserveWorker(c *gin.Context) {
 		AssignedAt:     time.Now(),
 	})
 	if err != nil {
+		// A worker holds one live reservation and so does a workspace; the database refuses a second.
+		if repository.IsUniqueViolation(err) {
+			errx.JSON(c, errx.New(errx.Conflict, "This worker is already reserved, or this workspace already has a reserved worker."))
+			return
+		}
 		errx.JSON(c, errx.New(errx.Internal, "create reservation: "+err.Error()))
 		return
 	}
