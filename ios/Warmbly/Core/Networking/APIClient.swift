@@ -70,6 +70,8 @@ actor APIClient {
     private var authFailureHandler: (@Sendable (Int) -> Void)?
     /// Asked before any request whose content reaches an AI service; it throws while that isn't allowed.
     private var aiGate: (@Sendable () async throws -> Void)?
+    /// Whether AI may be used now, for requests that also work without it.
+    private var aiAllowed: (@Sendable () async -> Bool)?
 
     /// Bumped whenever the signed-in identity is replaced or ends; a refresh keeps it.
     private var identityEpoch = 0
@@ -145,8 +147,19 @@ actor APIClient {
         authFailureHandler = handler
     }
 
-    func onAIRequest(_ gate: @escaping @Sendable () async throws -> Void) {
+    func onAIRequest(_ gate: @escaping @Sendable () async throws -> Void, allowed: @escaping @Sendable () async -> Bool) {
         aiGate = gate
+        aiAllowed = allowed
+    }
+
+    /// True when the server must leave its AI services out of this request.
+    private func declinesAI(_ method: Method, _ path: String) async -> Bool {
+        guard method == .post, AIConsent.isOptional(path) else { return false }
+        return await aiAllowed?() != true
+    }
+
+    private static func declineAI(_ request: inout URLRequest) {
+        request.setValue("off", forHTTPHeaderField: "X-Warmbly-AI")
     }
 
     private func passAIGate(_ method: Method, _ path: String) async throws {
@@ -697,8 +710,10 @@ actor APIClient {
         timeout: TimeInterval? = nil
     ) async throws -> T {
         try await passAIGate(method, path)
+        let withoutAI = await declinesAI(method, path)
         let scope = try await makeScope(path, method)
         var request = try buildRequest(method, path, query: query, body: bodyData, idempotencyKey: idempotencyKey, scope: scope)
+        if withoutAI { Self.declineAI(&request) }
         // A caller's own value wins; otherwise the dashboard's longer allowance for that route, else the session's 30 s.
         if let timeout = timeout ?? Self.routeTimeout(method, path) { request.timeoutInterval = timeout }
         let (data, http) = try await execute(request, authorized: authorized, scope: scope)
@@ -776,6 +791,7 @@ actor APIClient {
 
     /// POSTs `multipart/form-data`: text fields plus an optional file.
     func postMultipart<T: Decodable>(_ path: String, fields: [String: String], file: UploadFile? = nil, timeout: TimeInterval = 60) async throws -> T {
+        let withoutAI = await declinesAI(.post, path)
         let scope = try await makeScope(path, .post)
         let boundary = Multipart.boundary()
         var body = Data()
@@ -792,6 +808,7 @@ actor APIClient {
         body.append(Data("--\(boundary)--\r\n".utf8))
 
         var request = try buildRequest(.post, path, query: [:], body: body, idempotencyKey: nil, scope: scope)
+        if withoutAI { Self.declineAI(&request) }
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = timeout
         let (data, http) = try await execute(request, authorized: true, scope: scope)
@@ -859,6 +876,7 @@ actor APIClient {
         boundaryID: UUID? = nil,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> T {
+        let withoutAI = await declinesAI(.post, path)
         let scope = try await makeScope(path, .post)
         // One upload intent passes the same boundary on every attempt, so a retry under its key sends identical bytes.
         let boundary = boundaryID.map(Multipart.boundary(for:)) ?? Multipart.boundary()
@@ -867,6 +885,7 @@ actor APIClient {
         try Task.checkCancellation()
 
         var request = try buildRequest(.post, path, query: [:], body: nil, idempotencyKey: idempotencyKey, scope: scope)
+        if withoutAI { Self.declineAI(&request) }
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 300
 

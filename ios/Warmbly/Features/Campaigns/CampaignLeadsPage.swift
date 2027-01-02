@@ -1536,6 +1536,7 @@ struct CampaignLeadDetailView: View {
     @State private var selectionSheet: ContactSelectionSheetItem?
     @State private var replyTarget: ExternalReplyTarget?
     @State private var removed = false
+    @State private var outdated = false
 
     /// Track the live store copy so the status pill / funnel update on the
     /// realtime reload, falling back to the pushed snapshot if the lead scrolls
@@ -1569,8 +1570,12 @@ struct CampaignLeadDetailView: View {
         .sheet(item: $selectionSheet) { item in
             ContactSelectionActionSheet(item: item) { _ in await store.load(env.api, campaignID: campaignID) }
         }
-        .sheet(item: $replyTarget) { target in
-            ExternalReplySheet(target: target) { await store.load(env.api, campaignID: campaignID) }
+        .sheet(item: $replyTarget, onDismiss: { if outdated { dismiss() } }) { target in
+            ExternalReplySheet(target: target) {
+                await store.load(env.api, campaignID: campaignID)
+                // The reload holds the first page of the current filter; a lead outside it would show its old state here.
+                outdated = !store.leads.contains { $0.id == lead.id }
+            }
         }
         .onChange(of: env.session.shellIdentity) { removeTarget = nil; selectionSheet = nil }
     }

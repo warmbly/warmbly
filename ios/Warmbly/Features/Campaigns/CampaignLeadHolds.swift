@@ -205,7 +205,7 @@ struct CampaignLeadHoldSection: View {
                 CampaignLeadHoldEditor(campaignID: campaignID, contactIDs: [contactID]) {
                     Task { await load() }
                 }
-            }
+            }.environment(\.editorInSheet, true)
         }
         .sheet(isPresented: $reviewing, onDismiss: { Task { await load() } }) {
             NavigationStack {

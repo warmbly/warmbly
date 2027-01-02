@@ -213,6 +213,7 @@ final class CampaignCreateSubmitter {
                                         dropped: Self.droppedAllocation(asked: current.body, saved: campaign))
         savedState = state
         saved = campaign
+        savedNote = state.dropped
         if !state.linked {
             await link(env: env)
             guard gen == generation else { return .ignored }
@@ -220,6 +221,12 @@ final class CampaignCreateSubmitter {
         }
         if let campaign = await openable(env), state.dropped == nil { return .open(campaign) }
         return .saved
+    }
+
+    /// What the saved draft is missing: a dropped setting, lists left to link, or both.
+    var savedIssue: String? {
+        let parts = [savedNote, linkIssue].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     /// An older server drops the allocation fields without an error.

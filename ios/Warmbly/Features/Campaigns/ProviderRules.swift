@@ -276,7 +276,9 @@ struct CampaignProviderCoverage {
     private static func matched(_ family: String, mode: String, pool: [CampaignSenderAccount]) -> Self {
         if mode == "off" || family == "other" { return Self(status: .any) }
         let allowed = pool.filter {
-            let own = CampaignProvider.family(CampaignProvider.host(of: $0))
+            // Until its host is detected, the scheduler knows no family for an IMAP mailbox here, whatever its address.
+            let undetected = $0.provider == "smtp_imap" && ($0.mailHost ?? "").isEmpty
+            let own = undetected ? "other" : CampaignProvider.family(CampaignProvider.host(of: $0))
             return own == family || (own == "other" && mode == "prefer")
         }
         if !allowed.isEmpty { return Self(status: .covered, via: byFamily(allowed) { $0 == family ? .match : .wildcard }) }
@@ -363,12 +365,14 @@ final class CampaignProviderPool {
 
     private static func resolve(_ all: [CampaignSenderAccount], explicit: Set<String>, campaign: Campaign) -> [CampaignSenderAccount] {
         let tags = Set(campaign.emailTags ?? [])
+        let active = all.filter { $0.status == "active" }
+        let explicit = explicit.intersection(active.map(\.id))
         let picked: [CampaignSenderAccount]
         if explicit.isEmpty, tags.isEmpty {
-            picked = campaign.senderStrategy == "explicit" ? [] : all
+            picked = campaign.senderStrategy == "explicit" ? [] : active
         } else {
-            picked = all.filter { explicit.contains($0.id) || !tags.isDisjoint(with: $0.tags ?? []) }
+            picked = active.filter { explicit.contains($0.id) || !tags.isDisjoint(with: $0.tags ?? []) }
         }
-        return picked.filter { $0.status == "active" }
+        return picked
     }
 }

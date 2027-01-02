@@ -428,6 +428,16 @@ final class AppRouter {
         resolve()
     }
 
+    /// Takes a held approval off the sign-in screen once it is too old to open.
+    private func expireHeld(_ request: AppLinkRequest) {
+        Task {
+            try? await Task.sleep(for: .seconds(request.lifetime - Date.now.timeIntervalSince(request.receivedAt)))
+            guard let pending, pending.id == request.id, pending.heldForSignIn else { return }
+            self.pending = nil
+            notice = "The request you opened has expired. Open its link again."
+        }
+    }
+
     /// Opens the pending request when the shell can show it, or decides it never will.
     func resolve() {
         guard let env, var request = pending, switching == nil else { return }
@@ -441,8 +451,10 @@ final class AppRouter {
             return
         case .loggedOut:
             if request.source == .link, request.userID == nil, Self.isReview(request) {
+                guard !request.heldForSignIn else { return }
                 request.heldForSignIn = true
                 pending = request
+                expireHeld(request)
                 return
             }
             pending = nil

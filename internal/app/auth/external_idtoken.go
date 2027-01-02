@@ -80,9 +80,13 @@ func (s *authService) externalIDTokenAuth(ctx context.Context, verifier IDTokenV
 		return nil, rerr
 	}
 
-	// An identity still waiting for its password is not this account's yet.
-	if provider == token.AuthProviderApple && s.appleGrants != nil && !res.LinkRequired {
-		s.appleGrants.CaptureNative(ctx, res.UserID, claims.Subject, authorizationCode)
+	if provider == token.AuthProviderApple && s.appleGrants != nil {
+		if res.LinkRequired {
+			// Not this account's yet: its password decides.
+			res.AppleCode = authorizationCode
+		} else {
+			s.appleGrants.CaptureNative(ctx, res.UserID, claims.Subject, authorizationCode)
+		}
 	}
 
 	// Ban check and the 2FA gate both live in finishLoginAs, so social
@@ -96,13 +100,16 @@ type federatedResolution struct {
 	UserID       uuid.UUID
 	LinkRequired bool
 	Identity     models.UserIdentity
+	// Apple's grant, parked with the link challenge.
+	AppleCode        string
+	AppleTokenSealed string
 }
 
 // finishFederatedLogin: the password challenge while the account still has
 // to claim the identity, the session otherwise. Both federated paths end here.
 func (s *authService) finishFederatedLogin(ctx context.Context, res federatedResolution, ipaddr, userAgent, sessionProvider string) (*models.LoginResult, *errx.Error) {
 	if res.LinkRequired {
-		return s.createLinkChallenge(ctx, res.UserID, res.Identity)
+		return s.createLinkChallenge(ctx, res)
 	}
 	return s.finishLoginAs(ctx, res.UserID, ipaddr, userAgent, sessionProvider)
 }

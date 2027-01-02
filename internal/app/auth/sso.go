@@ -346,9 +346,13 @@ func (s *authService) ssoCallbackComplete(ctx context.Context, in SSOCallback, r
 		return "", rerr
 	}
 
-	// An identity still waiting for its password is not this account's yet.
-	if claims.AppleRefreshToken != "" && s.appleGrants != nil && !res.LinkRequired {
-		s.appleGrants.SaveWeb(ctx, res.UserID, claims.AppleRefreshToken)
+	if claims.AppleRefreshToken != "" && s.appleGrants != nil {
+		if res.LinkRequired {
+			// Not this account's yet: its password decides.
+			res.AppleTokenSealed = s.appleGrants.Hold(claims.AppleRefreshToken)
+		} else {
+			s.appleGrants.SaveWeb(ctx, res.UserID, claims.AppleRefreshToken)
+		}
 	}
 
 	// The callback carries no Origin, so a flow begun on a portal mints its session for that portal.

@@ -88,6 +88,7 @@ struct StoreDomainDetailView: View {
     @State private var consentDone = false
     /// The domain a subdomain's records live in, whose DNS decides whether mailboxes can be added.
     @State private var parent: WorkspaceDocument?
+    @State private var parentFailed = false
 
     var body: some View {
         let access = StoreAccess(env.session)
@@ -158,6 +159,11 @@ struct StoreDomainDetailView: View {
             if !domain.text("parent_domain").isEmpty {
                 LabeledContent("Records live in", value: domain.text("parent_domain"))
                     .task(id: domain.text("parent_domain")) { await loadParent(domain.text("parent_domain")) }
+                if parentFailed {
+                    WorkspaceButton("Couldn't read \(domain.text("parent_domain")). Try again", symbol: "arrow.clockwise") {
+                        await loadParent(domain.text("parent_domain"))
+                    }
+                }
             }
             if !domain.text("tracking_host").isEmpty { StoreCopyRow(label: "Tracking host", value: domain.text("tracking_host")) }
             if domain.flag("renewable") {
@@ -210,7 +216,11 @@ struct StoreDomainDetailView: View {
 
     private func loadParent(_ name: String) async {
         guard !name.isEmpty else { return parent = nil }
-        guard let page = try? await WorkspaceQuery("store/domains").fetchAll(env.api) else { return }
+        guard let page = try? await WorkspaceQuery("store/domains").fetchAll(env.api) else {
+            if !Task.isCancelled { parentFailed = true }
+            return
+        }
+        parentFailed = false
         parent = page.first { $0.text("name") == name }
     }
 

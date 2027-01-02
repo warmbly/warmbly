@@ -48,8 +48,19 @@ final class AIConsent {
         ["advisor", "recommendations", "*", "agent-fix"],
         ["templates", "analyze"],
     ]
+    /// Calls that work without AI and only fill gaps with it; the server skips that part unless AI is allowed.
+    nonisolated private static let optionalRoutes: [[String]] = [
+        ["contacts", "imports"],
+        ["emails", "imports"],
+        ["emails", "imports", "preview"],
+        ["lead-sync", "google", "preview"],
+        ["advisor", "refresh"],
+    ]
 
-    nonisolated static func covers(_ path: String) -> Bool {
+    nonisolated static func covers(_ path: String) -> Bool { matches(path, routes) }
+    nonisolated static func isOptional(_ path: String) -> Bool { matches(path, optionalRoutes) }
+
+    nonisolated private static func matches(_ path: String, _ routes: [[String]]) -> Bool {
         let segments = path.split(separator: "/").map(String.init)
         return routes.contains { route in
             route.count == segments.count && zip(route, segments).allSatisfy { $0 == "*" || $0 == $1 }
@@ -64,7 +75,7 @@ final class AIConsent {
     @ObservationIgnored private weak var session: SessionStore?
     @ObservationIgnored private var read: (origin: String, services: AIServices, at: Date)?
     /// The open question, so two requests at once ask only once.
-    @ObservationIgnored private var asking: (key: String, answer: Task<Bool, Never>)?
+    @ObservationIgnored private var asking: (key: String, shown: AIServices?, answer: Task<Bool, Never>)?
 
     init(api: APIClient, session: SessionStore) {
         self.api = api
@@ -84,26 +95,40 @@ final class AIConsent {
         save()
     }
 
+    /// A service added since they allowed AI is one they have not agreed to.
+    private func covered(_ key: String, _ services: AIServices?) -> Bool {
+        guard let granted = grants[key] else { return false }
+        return services?.all.isSubset(of: granted) ?? true
+    }
+
+    /// Whether AI may be used now, without asking.
+    func permits() async -> Bool {
+        guard let key, grants[key] != nil else { return false }
+        guard let services = try? await services() else { return self.key == key && allowed }
+        return self.key == key && covered(key, services)
+    }
+
     /// Returns once AI is allowed; otherwise throws an answer that says nothing was sent.
     func require() async throws {
         guard let key else { return }
         let services = try await services()
-        // A service added since is one they have not agreed to.
-        if let granted = grants[key], services.map({ $0.all.isSubset(of: granted) }) ?? true { return }
-
-        let answer: Task<Bool, Never>
-        if let asking, asking.key == key {
-            answer = asking.answer
-        } else {
-            answer = Task { await AIConsentPrompt.ask(services ?? AIServices(), privacyURL: self.session?.legalLinks.privacy) }
-            asking = (key, answer)
+        while !covered(key, services) {
+            let question: (key: String, shown: AIServices?, answer: Task<Bool, Never>)
+            if let asking, asking.key == key {
+                question = asking
+            } else {
+                let answer = Task { await AIConsentPrompt.ask(services ?? AIServices(), privacyURL: self.session?.legalLinks.privacy) }
+                question = (key, services, answer)
+                asking = question
+            }
+            let yes = await question.answer.value
+            if asking?.answer == question.answer { asking = nil }
+            guard self.key == key else { throw RequestScopeError.signedOut }
+            guard yes else { throw Self.refused }
+            // Only what the question named; a request that needs more asks again.
+            grants[key] = (question.shown?.all ?? []).sorted()
+            save()
         }
-        let yes = await answer.value
-        if asking?.answer == answer { asking = nil }
-        guard self.key == key else { throw RequestScopeError.signedOut }
-        guard yes else { throw Self.refused }
-        grants[key] = (services?.all ?? []).sorted()
-        save()
     }
 
     /// A refusal shaped like the server's, so every feature treats the request as never run.

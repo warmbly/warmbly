@@ -144,6 +144,12 @@ struct ContactAddFlow: View {
         }
     }
 
+    /// Anything typed or picked that a swipe would lose.
+    private var hasInput: Bool {
+        csv != nil || ![email, firstName, lastName, company, phone, socialHandle, pasted].allSatisfy { $0.isEmpty }
+            || customFields.contains { !$0.key.isEmpty || !$0.value.isEmpty }
+    }
+
     private var campaignsReadable: Bool { ContactBulkAccess(session: env.session).campaigns }
 
     var body: some View {
@@ -155,7 +161,7 @@ struct ContactAddFlow: View {
         .sensoryFeedback(.impact(weight: .light), trigger: page)
         .sensoryFeedback(.error, trigger: errorPulse)
         .flowSheet()
-        .interactiveDismissDisabled(busy || addCount > 0 || !email.isEmpty || !pasted.isEmpty || csv != nil)
+        .interactiveDismissDisabled(busy || hasInput)
         .task(id: env.session.currentOrgID) { await categoryStore.load(env.api) }
         .task(id: env.session.currentOrgID) {
             // Other campaigns are offered only from the contacts list, to a member who can see them.

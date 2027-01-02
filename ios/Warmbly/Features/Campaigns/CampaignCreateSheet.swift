@@ -62,7 +62,7 @@ struct CampaignCreateFlow: View {
     private var trimmedName: String { draft.trimmedName }
 
     private var shownError: String? {
-        submitter.issue ?? submitter.savedNote ?? submitter.linkIssue ?? errorMessage
+        submitter.issue ?? submitter.savedIssue ?? errorMessage
             ?? (access.create || submitter.saved != nil ? nil : "Your access doesn't allow creating campaigns in this workspace.")
     }
 

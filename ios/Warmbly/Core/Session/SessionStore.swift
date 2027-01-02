@@ -680,6 +680,8 @@ final class SessionStore {
 
     /// Submits the onboarding questionnaire, then continues into the app.
     func completeOnboarding(firstName: String, lastName: String, referralSource: String, role: String?, teamSize: String?, workspaceName: String? = nil) async throws {
+        let identity = await api.identity
+        let userID = account?.id
         var body: [String: String] = [
             "first_name": firstName,
             "last_name": lastName,
@@ -697,6 +699,8 @@ final class SessionStore {
         }
         await refreshUser()
         await resolveOrganization()
+        // Another account may have signed in while these ran; its workspace is not the one named here.
+        guard await api.identity == identity, account?.id == userID else { return }
         await finishOwnWorkspace(name: workspaceName)
     }
 

@@ -613,7 +613,7 @@ private struct ContactCampaignActivity: View {
         .sheet(item: $pausing) { target in
             NavigationStack {
                 CampaignLeadHoldEditor(campaignID: target.campaignID, contactIDs: [contactID]) { target.load.reload() }
-            }
+            }.environment(\.editorInSheet, true)
         }
         .sheet(item: $replying) { item in
             ExternalReplySheet(target: item.target) { item.load.reload() }

@@ -2043,7 +2043,8 @@ struct UniboxComposer: View {
             senderEmail: senders?.address(of: sentFrom) ?? (sentFrom == context.defaultSenderID ? context.accountEmail : nil),
             holderMailboxID: context.holderMailboxID,
             inReplyTo: context.forward == nil ? context.inReplyTo : nil,
-            quote: quote.sentChoice
+            // An approved agent draft quotes only the message it answers.
+            quote: agentDraft != nil && sendsAsApproval ? UniboxQuoteChoice(parents: []) : quote.sentChoice
         )
         draftTask?.cancel()
         if let agentDraft, sendsAsApproval {

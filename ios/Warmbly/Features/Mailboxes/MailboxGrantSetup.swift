@@ -501,8 +501,8 @@ struct MailboxGrantDetailView: View {
             NavigationStack {
                 MailboxGrantSetupView(provider: .microsoft, approving: grant) { approved in
                     grant = approved
-                    onChange()
-                    Task { await loadUsers() }
+                    // Starts the mailboxes that stopped while the permission was gone, then reads the directory.
+                    check()
                 }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { approvingAgain = false } }

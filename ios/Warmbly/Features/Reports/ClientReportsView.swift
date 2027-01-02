@@ -105,7 +105,7 @@ struct ClientReportsView: View {
             .sheet(isPresented: $creating) {
                 NavigationStack {
                     ClientReportEditor(report: nil)
-                }
+                }.environment(\.editorInSheet, true)
             }
         }
     }
@@ -298,19 +298,19 @@ struct ClientReportDetailView: View {
         .sheet(isPresented: $editing) {
             NavigationStack {
                 ClientReportEditor(report: report) { saved in land(saved.record) }
-            }
+            }.environment(\.editorInSheet, true)
         }
         .sheet(isPresented: $scheduling) {
             NavigationStack {
                 ClientReportScheduleEditor(reportID: id, schedule: report.object("schedule")) { saved in land(saved.record) }
-            }
+            }.environment(\.editorInSheet, true)
         }
         .sheet(isPresented: $sharing) {
             NavigationStack {
                 ClientReportLinkEditor(reportID: id, replacing: linkState == .shared) { result in
                     await accept(result.record)
                 }
-            }
+            }.environment(\.editorInSheet, true)
         }
     }
 

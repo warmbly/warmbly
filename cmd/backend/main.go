@@ -893,9 +893,7 @@ func main() {
 		if typeSafeClient != nil {
 			aiServices.Models = append(aiServices.Models, "TypeSafe")
 		}
-		aiServices.Web = generation.WebServiceNames(
-			cfg.GetStringOptional(ctx, "SEARCH_PROVIDER", "search/provider", ""),
-			cfg.GetStringOptional(ctx, "WEB_READER", "web_reader/providers", ""))
+		aiServices.Web = generation.WebServiceNames(cfg.Lookup(ctx))
 
 		// Warmup content bank + offline AI generator. The generator rides OpenAI's
 		// Batch API specifically, so it only runs when the selected provider is

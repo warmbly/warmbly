@@ -360,6 +360,7 @@ func Run(
 	r.Use(cors.New(corsConfig))
 	r.Use(middleware.DashboardOriginMiddleware())
 	r.Use(middleware.QueryValidation())
+	r.Use(middleware.AIChoice())
 
 	// Limit request body size to 10MB to prevent OOM. The contact file uploads
 	// apply their own, larger cap in the handler before reading.

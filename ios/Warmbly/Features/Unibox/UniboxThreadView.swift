@@ -1048,7 +1048,8 @@ struct UniboxThreadView: View {
             let snapshot = UniboxReplySnapshot(to: [target.toAddr], cc: [], bcc: [], subject: target.subject, body: approved.body ?? text,
                                                sourceMessageID: anchor?.sourceMessageID,
                                                senderMailboxID: target.emailAccountID ?? anchor?.accountID,
-                                               holderMailboxID: anchor?.holderMailboxID, inReplyTo: anchor?.inReplyTo)
+                                               holderMailboxID: anchor?.holderMailboxID, inReplyTo: anchor?.inReplyTo,
+                                               quote: UniboxQuoteChoice(parents: []))
             if response.sendMode == "instant" || response.sendMode == nil,
                let taskID = response.taskID, let scheduledAt = response.scheduledAt {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {

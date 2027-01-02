@@ -819,10 +819,11 @@ struct AuthFlowView: View {
         guard !busy else { return }
         guard isPlausibleEmail(email) else { return showError("Enter your email address first.") }
         guard codeAvailable, canContinue else { return }
-        let asked = step
+        let asked = step, address = email
         await run {
-            let session = try await env.session.startEmailSignIn(email: email)
-            guard step == asked else { return }
+            let session = try await env.session.startEmailSignIn(email: address)
+            // The code went to the address sent, so an edited one starts over.
+            guard step == asked, email == address else { return }
             codeKind = .email
             code = ""
             codeRetryable = false

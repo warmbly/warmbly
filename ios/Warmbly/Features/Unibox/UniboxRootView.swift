@@ -85,7 +85,10 @@ struct UniboxRootView: View {
         let loaded = store.messages.map(\.threadKey).filter(selectedIDs.contains)
         guard let wholeView else { return loaded }
         let known = Set(wholeView.ids)
-        return wholeView.ids.filter(selectedIDs.contains) + loaded.filter { !known.contains($0) }
+        let added = loaded.filter { !known.contains($0) }
+        // One added to a whole view stays selected after its row leaves the list.
+        let unloaded = selectedIDs.subtracting(known).subtracting(added).sorted()
+        return wholeView.ids.filter(selectedIDs.contains) + added + unloaded
     }
     private var sourceFolder: UniboxFilingFolder? { UniboxFilingFolder.source(of: store.scope) }
     private var canAct: Bool { env.session.canAct(.accessUnibox) }

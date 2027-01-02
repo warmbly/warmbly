@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -95,13 +97,31 @@ func (s *Service) SaveWeb(ctx context.Context, userID uuid.UUID, refreshToken st
 	s.save(ctx, userID, s.webID, refreshToken)
 }
 
-func (s *Service) save(ctx context.Context, userID uuid.UUID, clientID, refreshToken string) {
-	if refreshToken == "" || clientID == "" || userID == uuid.Nil {
-		return
+// Hold seals a browser sign-in's refresh token while its account is still to be
+// confirmed; "" when there is nothing to keep.
+func (s *Service) Hold(refreshToken string) string {
+	if refreshToken == "" {
+		return ""
 	}
 	sealed, err := s.sealer.Encrypt(refreshToken)
 	if err != nil {
 		errs.CaptureException(fmt.Errorf("seal apple sign-in token: %w", err))
+		return ""
+	}
+	return sealed
+}
+
+// SaveHeld keeps a token Hold sealed, once the account is confirmed.
+func (s *Service) SaveHeld(ctx context.Context, userID uuid.UUID, sealed string) {
+	s.saveSealed(ctx, userID, s.webID, sealed)
+}
+
+func (s *Service) save(ctx context.Context, userID uuid.UUID, clientID, refreshToken string) {
+	s.saveSealed(ctx, userID, clientID, s.Hold(refreshToken))
+}
+
+func (s *Service) saveSealed(ctx context.Context, userID uuid.UUID, clientID, sealed string) {
+	if sealed == "" || clientID == "" || userID == uuid.Nil {
 		return
 	}
 	if err := s.repo.Save(ctx, userID, clientID, sealed); err != nil {
@@ -116,7 +136,8 @@ func (s *Service) Start(ctx context.Context) {
 
 // RevokeOwnerless revokes every due token whose account is gone.
 func (s *Service) RevokeOwnerless(ctx context.Context) error {
-	tokens, err := s.repo.ListOwnerless(ctx, sweepBatch)
+	// Tokens of a client that is not configured wait for it instead of using up their attempts.
+	tokens, err := s.repo.ListOwnerless(ctx, slices.Collect(maps.Keys(s.clients)), sweepBatch)
 	if err != nil {
 		return fmt.Errorf("list apple sign-in tokens to revoke: %w", err)
 	}

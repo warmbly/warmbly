@@ -97,7 +97,7 @@ struct LeadHistory: View {
         .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
             if let editing {
                 // Saving announces the change, so the open list refetches on its own.
-                NavigationStack { LeadSearchSettings(search: editing) {} }
+                NavigationStack { LeadSearchSettings(search: editing) {} }.environment(\.editorInSheet, true)
             }
         }
     }

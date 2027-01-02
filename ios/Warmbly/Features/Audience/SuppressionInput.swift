@@ -100,7 +100,7 @@ struct SuppressionInput {
 
     private static func classify(_ raw: String) -> SuppressionInput {
         let bare = raw.hasPrefix("@") ? String(raw.dropFirst()) : raw
-        let lower = bare.lowercased()
+        let lower = folded(bare)
         let invalid = SuppressionInput(raw: raw, value: lower, kind: .invalid)
         guard bare.contains("@") else {
             return matches(domainPattern, lower) ? SuppressionInput(raw: raw, value: lower, kind: .domain) : invalid
@@ -109,18 +109,28 @@ struct SuppressionInput {
         let mailbox = named?[0] ?? trimmedEnd(bare.prefix { $0 != "(" })
         let comment = Array(bare.dropFirst(mailbox.count).drop(while: \.isWhitespace))
         if let first = comment.first, first != "(" || closing(comment, 0) != comment.count - 1 { return invalid }
-        let address = (named?[2] ?? mailbox).lowercased()
+        let address = bareLocalPart(folded(named?[2] ?? mailbox))
         // A value naming a second address does not say which one to suppress.
         guard matches(emailPattern, address) else { return invalid }
         let target = unquoted(address)
         var texts = [lower]
         for label in [named?[1], String(comment)] {
-            if let label, label.contains("=?") { texts.append(decodeWords(label).lowercased()) }
+            if let label, label.contains("=?") { texts.append(folded(decodeWords(label))) }
         }
         let others = texts.contains { all(addressLike, $0).contains { unquoted($0) != target } }
         if others { return invalid }
         if let name = named?[1], !matches(plainName, name.trimmingCharacters(in: .whitespaces)) { return invalid }
         return SuppressionInput(raw: raw, value: address, kind: .email)
+    }
+
+    /// Lowercases one character at a time as the server does, so both name the same address.
+    private static func folded(_ text: String) -> String {
+        text.replacingOccurrences(of: "\u{130}", with: "i").lowercased()
+    }
+
+    /// `"jane"@acme.com` is jane@acme.com; quotes the address needs stay, and are refused.
+    private static func bareLocalPart(_ address: String) -> String {
+        address.replacingOccurrences(of: "^\"(\(atom)(?:\\.\(atom))*)\"(?=@)", with: "$1", options: .regularExpression)
     }
 
     private static func unquoted(_ address: String) -> String { String(address.drop { $0 == "'" }) }

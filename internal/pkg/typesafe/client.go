@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+
+	"github.com/warmbly/warmbly/internal/pkg/aichoice"
 )
 
 // Package typesafe is the one client for the TypeSafe API, shared by every
@@ -263,9 +266,15 @@ func truncate(s string, n int) string {
 	return s[:n] + "…"
 }
 
+// ErrDeclined answers a request whose member keeps it away from AI services.
+var ErrDeclined = errors.New("typesafe: AI was declined for this request")
+
 // Ask sends one state and every question in one call against the pinned
 // model, and retries only the two statuses that mean "try again later".
 func (c *Client) Ask(ctx context.Context, state any, questions map[string]Question) (*Response, error) {
+	if aichoice.Declined(ctx) {
+		return nil, ErrDeclined
+	}
 	payload, err := json.Marshal(request{State: state, Model: Model, Questions: questions})
 	if err != nil {
 		return nil, fmt.Errorf("typesafe: encode request: %w", err)

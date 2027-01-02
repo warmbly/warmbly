@@ -43,6 +43,11 @@ type SSOLinkPending struct {
 	Issuer   string    `json:"issuer"`
 	Subject  string    `json:"subject"`
 	Email    string    `json:"email"`
+
+	// Apple's grant for this sign-in, kept once the password links the account:
+	// the app's one-time code, or the browser's refresh token sealed.
+	AppleCode        string `json:"apple_code,omitempty"`
+	AppleTokenSealed string `json:"apple_token_sealed,omitempty"`
 }
 
 // TwoFAPending is the Redis-backed state for an in-flight 2FA login challenge,

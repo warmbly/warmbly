@@ -45,16 +45,33 @@ func ModelServiceName(s ProviderSettings) string {
 	return host
 }
 
-// WebServiceNames names the outside search and page-reading services in the
-// given comma-separated provider lists, in order and once each.
-func WebServiceNames(lists ...string) []string {
+// WebServiceNames names the outside search and page-reading services the
+// instance is configured with, in order and once each. A provider with no name
+// of its own is named by its endpoint's public host.
+func WebServiceNames(get SearchLookup) []string {
 	out := []string{}
 	seen := map[string]bool{}
-	for _, id := range strings.Split(strings.Join(lists, ","), ",") {
-		name := serviceNames[strings.ToLower(strings.TrimSpace(id))]
-		if name != "" && !seen[name] {
-			seen[name] = true
-			out = append(out, name)
+	for _, kind := range []struct{ list, listKey, prefix, prefixKey string }{
+		{"SEARCH_PROVIDER", "search/provider", "SEARCH_", "search/"},
+		{"WEB_READER", "web_reader/providers", "WEB_READER_", "web_reader/"},
+	} {
+		for i, id := range strings.Split(get(kind.list, kind.listKey, false), ",") {
+			id = strings.ToLower(strings.TrimSpace(id))
+			if id == "" {
+				continue
+			}
+			name := serviceNames[id]
+			if name == "" {
+				endpoint := get(kind.prefix+strings.ToUpper(id)+"_URL", kind.prefixKey+id+"_url", false)
+				if endpoint == "" && i == 0 && kind.prefix == "SEARCH_" {
+					endpoint = get("SEARCH_API_URL", "search/api_url", false)
+				}
+				name = publicHost(endpoint)
+			}
+			if name != "" && !seen[name] {
+				seen[name] = true
+				out = append(out, name)
+			}
 		}
 	}
 	return out

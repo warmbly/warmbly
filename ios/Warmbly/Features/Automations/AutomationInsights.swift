@@ -474,7 +474,7 @@ struct AutomationTestRun: View {
         action.run({
             try verify(ask.subject, session: session)
             // A test that reaches an AI step sends the sample to the AI services.
-            if !ask.charged.isEmpty { try await consent.require() }
+            if !ask.subject.chargedSteps(skipping: Set(ask.inputs.skipped)).isEmpty { try await consent.require() }
             do {
                 _ = try await charge.send(api, ask.subject, ask.inputs, tap: ask.tap) {
                     // An older server ignores expected_updated_at, so the saved version is read once more right before.

@@ -363,7 +363,7 @@ struct SuppressionsView: View {
                 query = input.trimmedField
             }
             .sheet(isPresented: $adding) {
-                NavigationStack { SuppressionEditor { result = $0 } }
+                NavigationStack { SuppressionEditor { result = $0 } }.environment(\.editorInSheet, true)
             }
         }
     }

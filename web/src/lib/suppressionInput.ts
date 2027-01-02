@@ -6,6 +6,7 @@ export type ParsedSuppression = { raw: string; value: string; kind: "email" | "d
 const DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const MAIL_HOST = String.raw`(?:[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)*|\[[0-9A-Za-z.:]+\])`;
 const ATOM = String.raw`[^\s\p{Cc}\p{Cf}<>()\[\]",;:\\@.]+`;
+const QUOTED_LOCAL = new RegExp(`^"(${ATOM}(?:\\.${ATOM})*)"(?=@)`, "u");
 const EMAIL = new RegExp(`^${ATOM}(?:\\.${ATOM})*@${MAIL_HOST}$`, "u");
 // Finds addresses written inside a display name or a comment.
 const ADDRESS_LIKE = new RegExp(String.raw`(?<![^\s<>()\[\]",;:\\@])[^\s<>()\[\]",;:\\@]+@${MAIL_HOST}`, "gu");
@@ -77,7 +78,8 @@ function classify(raw: string): ParsedSuppression {
     const mailbox = named?.[0] ?? bare.split("(", 1)[0].trimEnd();
     const comment = bare.slice(mailbox.length).trimStart();
     if (comment && (comment[0] !== "(" || closingIndex(comment, 0) !== comment.length - 1)) return { raw, value: lower, kind: "invalid" };
-    const address = (named?.[2] ?? mailbox).toLowerCase();
+    // "jane"@acme.com is jane@acme.com; quotes the address needs stay, and are refused.
+    const address = (named?.[2] ?? mailbox).toLowerCase().replace(QUOTED_LOCAL, "$1");
     // A value naming a second address does not say which one to suppress.
     if (!EMAIL.test(address)) return { raw, value: lower, kind: "invalid" };
     const target = address.replace(/^'+/, "");
