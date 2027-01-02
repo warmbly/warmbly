@@ -753,21 +753,23 @@ struct CampaignDetailView: View {
                             miniStat("Sent", sent.map(Double.init), index: 0)
                             miniStat("Opens", (summary?.uniqueOpens).map(Double.init), index: 1)
                             miniStat("Clicks", (summary?.uniqueClicks).map(Double.init), index: 2)
-                            miniStat("Replies", (summary?.replies).map(Double.init), index: 3)
-                            miniStat("Positive", (summary?.positiveReplies).map(Double.init), index: 4)
-                            miniStat("Interested", (summary?.interestedLeads).map(Double.init), index: 5)
-                            miniStat("Bounces", (summary?.bounces).map(Double.init), index: 6)
-                            miniStat("Unsubs", (summary?.unsubscribes).map(Double.init), index: 7)
-                            miniStat("In queue now", (summary?.emailsPending).map(Double.init), index: 8)
+                            miniStat("Email replies", (summary?.replies).map(Double.init), index: 3)
+                            miniStat("External replies", (summary?.externalReplies).map(Double.init), index: 4)
+                            miniStat("Total responses", (summary?.totalResponses).map(Double.init), index: 5)
+                            miniStat("Positive", (summary?.positiveReplies).map(Double.init), index: 6)
+                            miniStat("Interested", (summary?.interestedLeads).map(Double.init), index: 7)
+                            miniStat("Bounces", (summary?.bounces).map(Double.init), index: 8)
+                            miniStat("Unsubs", (summary?.unsubscribes).map(Double.init), index: 9)
+                            miniStat("In queue now", (summary?.emailsPending).map(Double.init), index: 10)
                         }
                         LazyVGrid(columns: Self.statColumns, alignment: .leading, spacing: 16) {
                             miniStat("Open rate", openOff ? nil : summary?.openRate, percent: true, tone: .sky,
-                                     placeholder: openOff ? "Not tracked" : "–", index: 9)
+                                     placeholder: openOff ? "Not tracked" : "–", index: 11)
                             miniStat("Click rate", clickOff ? nil : summary?.clickRate, percent: true, tone: .indigo,
-                                     placeholder: clickOff ? "Not tracked" : "–", index: 10)
-                            miniStat("Reply rate", summary?.replyRate, percent: true, tone: .emerald, index: 11)
-                            miniStat("Positive rate", summary?.positiveReplyRate, percent: true, tone: .emerald, index: 12)
-                            miniStat("Bounce rate", summary?.bounceRate, percent: true, tone: bounce >= 5 ? .rose : (bounce >= 2 ? .amber : nil), index: 13)
+                                     placeholder: clickOff ? "Not tracked" : "–", index: 12)
+                            miniStat("Reply rate", summary?.replyRate, percent: true, tone: .emerald, index: 13)
+                            miniStat("Positive rate", summary?.positiveReplyRate, percent: true, tone: .emerald, index: 14)
+                            miniStat("Bounce rate", summary?.bounceRate, percent: true, tone: bounce >= 5 ? .rose : (bounce >= 2 ? .amber : nil), index: 15)
                         }
                     }
                     .padding(.vertical, 12)

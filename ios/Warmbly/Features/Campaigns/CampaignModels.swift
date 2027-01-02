@@ -734,6 +734,9 @@ struct CampaignAnalyticsSummary: Codable, Sendable {
     var openTrackedSent: Int?
     var clickTrackedSent: Int?
     var replies: Int?
+    /// Replies recorded by hand, and leads who answered either way; nil from a server that doesn't count them.
+    var externalReplies: Int?
+    var totalResponses: Int?
     var positiveReplies: Int?
     var interestedLeads: Int?
     var bounces: Int?
@@ -756,6 +759,8 @@ struct CampaignAnalyticsSummary: Codable, Sendable {
         case openTrackedSent = "open_tracked_sent"
         case clickTrackedSent = "click_tracked_sent"
         case replies, bounces, unsubscribes
+        case externalReplies = "external_replies"
+        case totalResponses = "total_responses"
         case positiveReplies = "positive_replies"
         case interestedLeads = "interested_leads"
         case replyBreakdown = "reply_breakdown"
@@ -965,9 +970,12 @@ struct CampaignLeadProgress: Codable, Sendable {
     var sender: String?
     /// The worker's reason for the last failed send, set only when status is "failed".
     var failureReason: String?
+    /// A reply a teammate recorded by hand.
+    var externalReply: ExternalReply?
 
     enum CodingKeys: String, CodingKey {
         case status, sent, opened, clicked, replied, bounced, sender
+        case externalReply = "external_reply"
         case lastActivityAt = "last_activity_at"
         case currentStep = "current_step"
         case failureReason = "failure_reason"

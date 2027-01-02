@@ -28,7 +28,7 @@ enum ContactTimelineGroup: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .all: nil
         case .emails: ["email_sent", "email_opened", "email_clicked", "email_bounced"]
-        case .replies: ["email_replied", "reply_received"]
+        case .replies: ["email_replied", "reply_received", "external_reply", "external_reply_undone"]
         case .deliverability: ["deliverability", "suppressed"]
         case .notes: ["note"]
         case .meetings: ["meeting_booked", "meeting_rescheduled", "meeting_canceled"]

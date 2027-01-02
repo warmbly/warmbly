@@ -76,6 +76,8 @@ enum ContactTimelineWords {
         case "email_opened": ("envelope.open", entry.machine == true ? .slate : .sky)
         case "email_clicked": ("cursorarrow.rays", entry.machine == true ? .slate : .sky)
         case "email_replied", "reply_received": ("arrowshape.turn.up.left", .emerald)
+        case "external_reply": ("arrowshape.turn.up.left", .emerald)
+        case "external_reply_undone": ("arrow.uturn.backward", .slate)
         case "email_bounced": ("exclamationmark.triangle", .rose)
         case "deliverability": ("shield", .amber)
         case "suppressed": ("nosign", .rose)
@@ -99,6 +101,8 @@ enum ContactTimelineWords {
         case "email_clicked": entry.link != nil ? "Clicked" : "Clicked link"
         case "email_replied": "Replied"
         case "reply_received": "Reply received"
+        case "external_reply": "Replied · \(ExternalReplyChannel.label(entry.source))"
+        case "external_reply_undone": "Reply undone · \(ExternalReplyChannel.label(entry.source))"
         case "email_bounced": "Bounced"
         case "deliverability": "Deliverability event"
         case "suppressed": "Suppressed"
@@ -132,6 +136,8 @@ enum ContactTimelineWords {
             return nonEmpty(entry.sourceDetail)
         case "note":
             return nonEmpty(entry.content)
+        case "external_reply", "external_reply_undone":
+            return nonEmpty([entry.sourceDetail, entry.campaignName].compactMap(nonEmpty).joined(separator: " · "))
         default:
             break
         }
@@ -278,6 +284,7 @@ struct ContactTimelineDetails: View {
             add("Source", ContactTimelineWords.source(entry.source))
             add("Detail", entry.sourceDetail)
         }
+        if type == "external_reply" || type == "external_reply_undone" { add("By", entry.sourceDetail) }
         add("Campaign", entry.campaignName)
         add("Step", entry.stepName)
         if type != "email_sent", type != "note" { add("Subject", entry.subject) }
@@ -362,7 +369,7 @@ struct ContactTimelineDetails: View {
                     }
                 }
             }
-            if entry.type == "note", let content = ContactTimelineWords.nonEmpty(entry.content) {
+            if entry.type == "note" || entry.type == "external_reply", let content = ContactTimelineWords.nonEmpty(entry.content) {
                 ContactExpandableText(text: content, limit: 6)
             }
             if entry.type == "email_sent" {

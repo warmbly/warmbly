@@ -393,6 +393,7 @@ struct CampaignLeadsPageView: View {
     @State private var editTarget: CampaignLeadTarget?
     @State private var removeTarget: CampaignLeadTarget?
     @State private var holdTarget: CampaignLeadHoldTarget?
+    @State private var replyTarget: ExternalReplyTarget?
     /// A shared selection action (verify, verdicts, research, Apollo, CRM push, segment) over its frozen leads.
     @State private var selectionSheet: ContactSelectionSheetItem?
     /// Apollo accounts the shared menu offers, read once per workspace.
@@ -412,7 +413,7 @@ struct CampaignLeadsPageView: View {
     private var access: CampaignAccess { CampaignAccess(session: env.session) }
     private var selectionAccess: ContactSelectionAccess { ContactSelectionAccess(session: env.session) }
     /// Selection serves membership edits, lead holds and the shared actions, whichever the member may take.
-    private var canSelect: Bool { canManage || access.holdLeads || selectionAccess.push || selectionAccess.research || canExport }
+    private var canSelect: Bool { canManage || access.holdLeads || access.markReplied || selectionAccess.push || selectionAccess.research || canExport }
     /// Export needs only View contacts, so it never brings edit or remove with it.
     private var canExport: Bool { ContactExportAccess.allowed(env.session) }
     /// Member, access and campaign the list is bound to.
@@ -482,6 +483,12 @@ struct CampaignLeadsPageView: View {
             .sheet(item: $holdTarget) { target in
                 CampaignLeadBulkHoldSheet(target: target) {
                     await store.load(env.api, campaignID: campaignID)
+                }
+            }
+            .sheet(item: $replyTarget) { target in
+                ExternalReplySheet(target: target) {
+                    await store.load(env.api, campaignID: campaignID)
+                    if store.selectionMode { store.exitSelection() }
                 }
             }
             .sheet(item: $selectionSheet) { item in
@@ -1001,6 +1008,14 @@ struct CampaignLeadsPageView: View {
                 if !store.selectionMode, canSelect { store.enterSelection(with: lead.id) }
             }
         )
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            if !store.selectionMode, access.markReplied || lead.progress?.externalReply != nil {
+                Button { openReply(lead) } label: {
+                    Label(lead.progress?.externalReply == nil ? "Mark as replied" : "View reply", systemImage: "arrowshape.turn.up.left")
+                }
+                .tint(WTheme.positive)
+            }
+        }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if canSelect, !store.selectionMode {
                 if canManage { Button(role: .destructive) {
@@ -1127,6 +1142,9 @@ struct CampaignLeadsPageView: View {
     /// The selection bar's More menu: the shared actions the member may take, then Export.
     private var selectionActions: [ContactBulkMenuAction] {
         var items = ContactSelectionMenu.items(selectionAccess, apollo: connections.apollo) { openShared($0) }
+        if access.markReplied {
+            items.insert(ContactBulkMenuAction(title: "Mark as replied", symbol: "arrowshape.turn.up.left") { openReplySelection() }, at: 0)
+        }
         if canExport {
             items.append(ContactBulkMenuAction(title: "Export", symbol: "square.and.arrow.up") { openExport(selected: true) })
         }
@@ -1200,11 +1218,34 @@ struct CampaignLeadsPageView: View {
         )
     }
 
+    /// Marks exactly the ticked rows on screen as replied, never a search-wide set.
+    private func openReplySelection() {
+        let ids = store.actionIDs
+        guard !store.allMatching, !ids.isEmpty, ids.count <= ExternalReplyTarget.bulkMax else {
+            selectionNotice = ids.isEmpty && !store.allMatching ? "Tick at least one lead first." : "\(ExternalReplyTarget.bulkRefusal)."
+            return
+        }
+        guard store.showsCurrentSearch(campaignID) else {
+            selectionNotice = "The list is still catching up with your search. Wait for it to load, then try again."
+            return
+        }
+        replyTarget = ExternalReplyTarget(
+            campaignID: campaignID, campaignName: campaignName, contactIDs: ids,
+            name: ids.count == 1 ? "1 selected lead" : "\(ids.count.formatted()) selected leads", session: env.session)
+    }
+
+    private func openReply(_ lead: CampaignLead) {
+        replyTarget = ExternalReplyTarget(
+            campaignID: campaignID, campaignName: campaignName, contactIDs: [lead.id], name: lead.displayName,
+            reply: lead.progress?.externalReply, session: env.session)
+    }
+
     /// The selection, role or list these sheets act on is gone.
     private func closeActionSheets() {
         editTarget = nil
         removeTarget = nil
         holdTarget = nil
+        replyTarget = nil
         selectionSheet = nil
         selectionNotice = nil
         openLead = nil
@@ -1261,6 +1302,7 @@ struct CampaignLeadRow: View {
                 }
                 secondaryLine
                 engagementLine
+                if let reply = progress?.externalReply { ExternalReplyBadge(reply: reply) }
                 if !facts.isEmpty {
                     Text(facts.joined(separator: " · "))
                         .font(.caption)
@@ -1484,6 +1526,7 @@ struct CampaignLeadDetailView: View {
     @State private var removeTarget: CampaignLeadTarget?
     /// A shared action under review for this one lead.
     @State private var selectionSheet: ContactSelectionSheetItem?
+    @State private var replyTarget: ExternalReplyTarget?
     @State private var removed = false
 
     /// Track the live store copy so the status pill / funnel update on the
@@ -1517,6 +1560,9 @@ struct CampaignLeadDetailView: View {
         }
         .sheet(item: $selectionSheet) { item in
             ContactSelectionActionSheet(item: item) { _ in await store.load(env.api, campaignID: campaignID) }
+        }
+        .sheet(item: $replyTarget) { target in
+            ExternalReplySheet(target: target) { await store.load(env.api, campaignID: campaignID) }
         }
         .onChange(of: env.session.shellIdentity) { removeTarget = nil; selectionSheet = nil }
     }
@@ -1683,6 +1729,7 @@ struct CampaignLeadDetailView: View {
     @ViewBuilder
     private var actions: some View {
         VStack(spacing: 0) {
+            replyAction
             if env.session.can(.viewContacts) {
                 NavigationLink {
                     ContactDetailView(contact: Contact(seed: live))
@@ -1733,6 +1780,24 @@ struct CampaignLeadDetailView: View {
             }
         }
         .padding(.top, 4)
+    }
+
+    /// Mark as replied, or the saved reply for anyone who can read the lead.
+    @ViewBuilder
+    private var replyAction: some View {
+        let reply = progress?.externalReply
+        if reply != nil || CampaignAccess(session: env.session).markReplied {
+            Button {
+                replyTarget = ExternalReplyTarget(
+                    campaignID: campaignID, campaignName: campaignName, contactIDs: [lead.id], name: live.displayName,
+                    reply: reply, session: env.session)
+            } label: {
+                actionRow(icon: reply == nil ? "arrowshape.turn.up.left" : "checkmark", tone: .emerald,
+                          title: reply?.label ?? "Mark as replied", showsChevron: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(reply == nil ? "" : CampaignAccess(session: env.session).markReplied ? "View or undo" : "View details")
+        }
     }
 
     /// This lead alone, frozen for the member and access on screen.
