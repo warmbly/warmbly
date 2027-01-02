@@ -145,10 +145,21 @@ func (s *JobsService) HandleFolderUpdate(ctx context.Context, e *models.JobEvent
 
 // applyRelayedFolder records where a unibox filing left the message at the
 // provider, and never the folder: the filing may have been undone meanwhile.
-// No read first: GetByID marks the message seen, and UpdateEntry on a missing
-// row is already a no-op.
+// UpdateEntry on a missing row is already a no-op.
 func (s *JobsService) applyRelayedFolder(ctx context.Context, e *models.JobEventFolderUpdate) error {
-	update := repository.UpdateUniboxEntry{ProviderFolder: &e.Folder}
+	provider := e.Folder
+	if provider == models.FolderArchive {
+		// Gmail reports an archived message that keeps its SENT label as sent, not archived.
+		// Only IMAP rows have a UID, and there SENT is a keyword that says nothing about the folder.
+		email, err := s.UniboxRepository.GetForSync(ctx, e.UserID, e.EmailID, e.ID)
+		if err != nil && !errors.Is(err, repository.ErrEmailNotFound) {
+			return err
+		}
+		if err == nil && email.UID == 0 && slices.Contains(email.Flags, models.FlagSent) {
+			provider = models.FolderSent
+		}
+	}
+	update := repository.UpdateUniboxEntry{ProviderFolder: &provider}
 	if e.ProviderID != "" {
 		update.ProviderID = &e.ProviderID
 	}

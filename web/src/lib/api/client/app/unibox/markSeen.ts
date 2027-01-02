@@ -1,5 +1,5 @@
 import Request from "../../Request";
-import { pairedChunks, UNIBOX_BULK_MAX } from "./chunks";
+import { inPairedChunks } from "./chunks";
 
 // PATCH /unibox/seen marks unibox emails seen/unseen. The backend body is
 // { email_ids, thread_ids, folder, seen } (models.MarkSeen); callers pass
@@ -21,16 +21,12 @@ export default async function markSeen(data: {
             authorization: true,
         });
     }
-    for (const part of pairedChunks(data.ids ?? [], data.threadIds ?? [], UNIBOX_BULK_MAX)) {
-        await Request<void>({
+    await inPairedChunks(data.ids ?? [], data.threadIds ?? [], (ids, threadIds) =>
+        Request<void>({
             method: "PATCH",
             url: `/unibox/seen`,
-            data: {
-                email_ids: part.a,
-                thread_ids: part.b,
-                seen: data.seen ?? true,
-            },
+            data: { email_ids: ids, thread_ids: threadIds, seen: data.seen ?? true },
             authorization: true,
-        });
-    }
+        }),
+    );
 }

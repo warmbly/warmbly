@@ -187,6 +187,28 @@ func (r *uniboxRepository) DrainThreadUpdates(ctx context.Context, refresh Threa
 	return failures
 }
 
+// restoredFolderSQL is where Move to inbox puts a message: our own sent copies and drafts go back to Sent and Drafts.
+// Gmail holds one copy of mail sent to oneself, which belongs in Inbox. Rows imported without the SENT label are
+// known by their sender once Trash has replaced provider_folder.
+func restoredFolderSQL(alias string) string {
+	return fmt.Sprintf(`CASE
+			WHEN %[1]s.provider_folder = 'drafts' THEN 'drafts'
+			WHEN EXISTS (
+				SELECT 1 FROM email_accounts own
+				WHERE own.id = %[1]s.email_id AND CASE WHEN own.provider <> 'gmail' THEN %[1]s.provider_folder = 'sent' ELSE
+					(%[1]s.provider_folder = 'sent' OR 'SENT' = ANY(%[1]s.flags) OR (%[1]s.provider_folder = 'trash' AND %[2]s))
+					AND NOT %[3]s END
+			) THEN 'sent'
+			ELSE 'inbox' END`, alias, namesMailboxSQL(alias+".from_addr"), namesMailboxSQL(alias+".to_addr || "+alias+".cc || "+alias+".bcc"))
+}
+
+// namesMailboxSQL is the predicate "this header names the mailbox joined as own", by its address or its From identity.
+func namesMailboxSQL(arrayExpr string) string {
+	return fmt.Sprintf(`EXISTS (
+		SELECT 1 FROM unnest(%s) AS entry(addr) WHERE %s IN (lower(own.email), NULLIF(lower(own.send_as_email), '')))`,
+		arrayExpr, bareAddrSQL("entry.addr"))
+}
+
 func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID, move *models.MoveFolder) ([]models.FiledMessage, error) {
 	if len(move.EmailIDs) == 0 && len(move.ThreadIDs) == 0 {
 		return nil, nil
@@ -229,13 +251,17 @@ func (r *uniboxRepository) MoveToFolderBulk(ctx context.Context, orgID uuid.UUID
 	// lock. Repeated filings may need another provider relay but no new event.
 	rows, err := tx.Query(ctx, `
 		WITH selected AS (
-			SELECT id, folder `+selected+`
+			SELECT id, folder, CASE WHEN $4::text = 'inbox' THEN `+restoredFolderSQL("unibox_emails")+` ELSE $4::text END AS target `+selected+`
 			ORDER BY id FOR UPDATE
 		)
-		UPDATE unibox_emails m SET folder = $4, updated_at = NOW(),
-			thread_archived_at = CASE WHEN $4 = 'archive' THEN m.thread_archived_at END
+		UPDATE unibox_emails m SET folder = s.target, updated_at = NOW(),
+			thread_archived_at = CASE WHEN $4 = 'archive' THEN m.thread_archived_at END,
+			-- A Gmail sent copy known only by its place or sender keeps the label from now on.
+			flags = CASE WHEN s.target = 'sent' AND NOT ('SENT' = ANY(m.flags))
+				AND EXISTS (SELECT 1 FROM email_accounts own WHERE own.id = m.email_id AND own.provider = 'gmail')
+				THEN array_append(m.flags, 'SENT') ELSE m.flags END
 		FROM selected s WHERE m.id = s.id
-		RETURNING m.id, s.folder <> $4, s.folder = 'inbox'`, orgID, move.EmailIDs, move.ThreadIDs, move.Folder)
+		RETURNING m.id, s.folder <> m.folder, s.folder = 'inbox', s.folder = 'trash'`, orgID, move.EmailIDs, move.ThreadIDs, move.Folder)
 	if err != nil {
 		return nil, err
 	}

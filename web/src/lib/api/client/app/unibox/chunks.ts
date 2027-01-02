@@ -39,3 +39,20 @@ export function pairedChunks(
         b: b.slice(i * size, (i + 1) * size),
     }));
 }
+
+/** Runs `send` once per slice of both lists, in order; a failure after the first counts the conversations done. */
+export async function inPairedChunks(
+    ids: string[],
+    threadIds: string[],
+    send: (ids: string[], threadIds: string[]) => Promise<unknown>,
+): Promise<void> {
+    let done = 0;
+    for (const part of pairedChunks(ids, threadIds, UNIBOX_BULK_MAX)) {
+        try {
+            await send(part.a, part.b);
+        } catch (err) {
+            throw done > 0 ? new PartialBulkError(done, err) : err;
+        }
+        done += part.b.length;
+    }
+}

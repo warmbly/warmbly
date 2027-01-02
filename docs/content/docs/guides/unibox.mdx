@@ -310,7 +310,7 @@ The thread header carries three filing actions, on the row above the message on 
 | Archive | Moves the conversation to Archive, so it leaves Inbox |
 | Delete | Moves the conversation to Trash, so it leaves every view except Trash |
 
-Archive and Delete both offer **Undo** on the confirmation toast. Open the Trash or Archive folder and the same header offers **Move to inbox**, so nothing filed by accident is stuck.
+Archive and Delete both offer **Undo** on the confirmation toast. Undo puts conversations back in Inbox, or back in Archive when that is where they were. With Undo back to Inbox and with **Move to inbox**, your sent copies return to Sent and drafts to Drafts. A conversation that goes back to Archive goes there whole, sent copies included. If Warmbly cannot tell which conversations were already archived, the message comes without Undo. Open the Trash or Archive folder and the same header offers **Move to inbox**, so nothing filed by accident is stuck.
 
 ### From the list, without opening anything
 
@@ -326,7 +326,7 @@ Each row has a tick box in its left gutter, in place of the unread dot. Hover a 
 
 The list loads as you scroll, so **All** covers only the conversations loaded so far. When every loaded row is ticked, a strip under the header says how many that is and offers the rest, for example **Select all 1,300 in Inbox**. Taking it selects every conversation in the current view, with your filters applied, including those you have not scrolled to. One selection holds up to 10,000 conversations; in a larger view the strip offers the first 10,000. Mail that arrives afterwards is not added to the selection.
 
-With anything ticked, a bar appears along the bottom of the screen with the count and the actions that apply to all of them: **Mark read**, **Mark unread**, **Snooze**, **Archive** (or **Move to inbox**) and **Delete**. Large selections are sent in batches of 500, and when one empties the view, the list says what is being filed until the last batch is done. If a batch fails, the conversations already filed stay filed and a message says how far it got. **Delete** asks first when you have selected the whole view. **Clear** drops the selection, and so does `Escape`; changing view drops it too, since the rows it applied to are no longer the rows on screen.
+With anything ticked, a bar appears along the bottom of the screen with the count and the actions that apply to all of them: **Mark read**, **Mark unread**, **Snooze**, **Archive** (or **Move to inbox**) and **Delete**. Large selections are sent in batches of 500, and the end of the list says what is being filed until the last batch is done. If a batch fails, the conversations already filed stay filed and a message says how far it got. **Delete** asks first when you have selected the whole view. **Clear** drops the selection, and so does `Escape`; changing view drops it too, since the rows it applied to are no longer the rows on screen.
 
 Right-clicking one of the ticked rows (or long-pressing it on a phone) opens a menu for the whole selection, with the same actions as the bar, and it drops the selection as the action starts. Right-clicking a row you have not ticked acts on that row alone and leaves the selection as it was.
 
@@ -338,9 +338,9 @@ Like read state, filing travels to the mailbox itself, so a conversation you cle
 | --- | --- | --- | --- |
 | Archive | Takes off the Inbox label | Moves to Archive | Moves to the Archive folder |
 | Delete | Moves to Trash | Moves to Deleted Items | Moves to the Trash folder |
-| Move to inbox | Puts the Inbox label back | Moves to Inbox | Moves to INBOX |
+| Move to inbox | Puts the Inbox label back on received mail | Moves to Inbox | Moves to INBOX |
 
-Delete never removes mail for good: it lands in the mailbox's own trash, where Undo, **Move to inbox** or the mail client can bring it back until the provider empties it. An IMAP server with no Archive folder gets one, named Archive, as Apple Mail and Outlook do; a server with no Trash folder keeps its copy where it is. Your own sent copies stay in Sent on Outlook and IMAP, as their own clients leave them when you archive a conversation; Gmail files a conversation as a whole, so there they follow it into the trash or back to the inbox. Drafts are never moved, and neither is warmup mail.
+Delete never removes mail for good: it lands in the mailbox's own trash, where Undo, **Move to inbox** or the mail client can bring it back until the provider empties it. An IMAP server with no Archive folder gets one, named Archive, as Apple Mail and Outlook do; a server with no Trash folder keeps its copy where it is. Your own sent copies stay in Sent on Outlook and IMAP, as their own clients leave them when you archive a conversation; Gmail files a conversation as a whole, so there they follow it into the trash and come back out to Sent. Gmail keeps a single copy of mail you send to yourself, and that one goes back to Inbox. Drafts are never moved, and neither is warmup mail.
 
 The move runs on the worker that holds the mailbox, just after Warmbly's own copy is filed, so the list never waits on it. The worker then reports where the provider has each message, which is how the next sync knows the move was yours and not the provider's. If the mailbox is between workers at that moment, or the provider refuses, the conversation stays filed here and keeps its place at the provider; nothing retries.
 
