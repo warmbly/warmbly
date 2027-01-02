@@ -48,6 +48,8 @@ struct UniboxReplyDraft: Equatable, Sendable {
     var html: String?
     var senderMailboxID: String
     var senderEmail: String?
+    /// What the reply quotes; a draft saved before quoting reads as the default.
+    var quote = UniboxQuoteChoice()
     /// Set once this text was handed to the server to send, so a copy found later never reads as plainly unsent.
     var sendMark: SendMark? = nil
 
@@ -77,13 +79,16 @@ struct UniboxReplyDraft: Equatable, Sendable {
             "html": html.map(WorkspaceValue.string) ?? .null,
             "sender_mailbox_id": .string(senderMailboxID),
             "sender_email": senderEmail.map(WorkspaceValue.string) ?? .null,
+            "quote_off": .bool(quote.off),
+            "quote_history_ids": quote.parents.map(WorkspaceValue.strings) ?? .null,
             "send_state": sendMark.map { .string($0.state.rawValue) } ?? .null,
             "send_state_at": sendMark.map { .string($0.at.ISO8601Format()) } ?? .null,
         ]
     }
 
     init(to: [String], toText: String, cc: [String], ccText: String, bcc: [String], bccText: String, showCcBcc: Bool,
-         subject: String, body: String, html: String?, senderMailboxID: String, senderEmail: String?, sendMark: SendMark? = nil) {
+         subject: String, body: String, html: String?, senderMailboxID: String, senderEmail: String?,
+         quote: UniboxQuoteChoice = UniboxQuoteChoice(), sendMark: SendMark? = nil) {
         self.to = to
         self.toText = toText
         self.cc = cc
@@ -96,6 +101,7 @@ struct UniboxReplyDraft: Equatable, Sendable {
         self.html = html
         self.senderMailboxID = senderMailboxID
         self.senderEmail = senderEmail
+        self.quote = quote
         self.sendMark = sendMark
     }
 
@@ -115,6 +121,8 @@ struct UniboxReplyDraft: Equatable, Sendable {
         if case let .string(html)? = document["html"] { self.html = html } else { html = nil }
         senderMailboxID = sender
         if case let .string(email)? = document["sender_email"], !email.isEmpty { senderEmail = email } else { senderEmail = nil }
+        quote.off = document.flag("quote_off")
+        if case .array? = document["quote_history_ids"] { quote.parents = document.strings("quote_history_ids") }
         // A mark that can't be read still means the send may have gone, so it reads as handed off, never as unsent.
         if case let .string(raw)? = document["send_state"] {
             var at = Date.distantPast

@@ -11,6 +11,14 @@ enum UniboxScope: Hashable {
     case tag(id: String, label: String)
     case category(id: String, label: String, colorHex: String?)
     case view(String)
+    /// Inbox mail answering any of these campaigns; build it with `campaigns(_:)`, which keeps the ids in one order.
+    case campaignSet([String])
+    /// Inbox mail that belongs to no campaign.
+    case outsideCampaigns
+
+    static func campaigns(_ ids: [String]) -> UniboxScope {
+        .campaignSet(Array(Set(ids.map { $0.lowercased() })).sorted())
+    }
 
     static let inbox = UniboxScope.folder("inbox")
 
@@ -30,6 +38,8 @@ enum UniboxScope: Hashable {
         case let .tag(id, _): "tag:\(id)"
         case let .category(id, _, _): "category:\(id)"
         case let .view(id): "view:\(id)"
+        case let .campaignSet(ids): "campaign:\(ids.joined(separator: ","))"
+        case .outsideCampaigns: "no_campaign"
         }
     }
 
@@ -49,6 +59,8 @@ enum UniboxScope: Hashable {
         case let .tag(_, label): return label
         case let .category(_, label, _): return label
         case let .view(id): return UniboxRail.views.first { $0.id == id }?.label ?? "View"
+        case let .campaignSet(ids): return ids.count == 1 ? "Campaign" : "\(ids.count) campaigns"
+        case .outsideCampaigns: return "Outside campaigns"
         }
     }
 }
@@ -257,6 +269,8 @@ struct UniboxMessage: Codable, Identifiable, Sendable, Hashable {
     var labels: [UniboxLabel]?
     /// Thread reads only: the mailbox whose mail this answers, when a shared reply inbox holds it; omitted outside the caller's grants.
     var answersMailboxID: String? = nil
+    /// List reads only: the campaign this conversation answers; omitted outside the caller's grants.
+    var campaignID: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, subject, snippet, seen, labels
@@ -268,6 +282,7 @@ struct UniboxMessage: Codable, Identifiable, Sendable, Hashable {
         case messageCount = "message_count"
         case hasUnread = "has_unread"
         case answersMailboxID = "answers_mailbox_id"
+        case campaignID = "campaign_id"
     }
 }
 
@@ -418,6 +433,10 @@ struct UniboxReplyRequest: Encodable, Sendable {
     var scheduledAt: Date?
     /// Makes the send a forward of that stored message; the server attaches it under the note.
     var forwardMessageID: String? = nil
+    /// The stored message the server quotes under the reply.
+    var quoteMessageID: String? = nil
+    /// Earlier messages quoted below it, in the order they were previewed.
+    var quoteHistoryIDs: [String]? = nil
 
     enum CodingKeys: String, CodingKey {
         case to, cc, bcc, subject
@@ -426,6 +445,8 @@ struct UniboxReplyRequest: Encodable, Sendable {
         case bodyPlain = "body_plain"
         case inReplyTo = "in_reply_to"
         case forwardMessageID = "forward_message_id"
+        case quoteMessageID = "quote_message_id"
+        case quoteHistoryIDs = "quote_history_ids"
         case threadID = "thread_id"
         case sendMode = "send_mode"
         case scheduledAt = "scheduled_at"
@@ -483,6 +504,8 @@ struct UniboxComposeContext {
     var notes: [String] = []
     /// The message's own Reply-To, offered as a one-tap recipient when it differs from `to`.
     var replyToAddress: String? = nil
+    /// The answered message as loaded for this reply, previewed as its quote.
+    var answered: UniboxMessageDetail? = nil
 
     /// The mailbox a reply goes out from when nobody picks another.
     var defaultSenderID: String { accountID }
@@ -823,6 +846,25 @@ enum UniboxFilingFolder: String, CaseIterable, Sendable {
         }
     }
 
+    /// What a long run says while it goes.
+    var doing: String {
+        switch self {
+        case .inbox: "Moving to Inbox"
+        case .archive: "Archiving"
+        case .trash: "Moving to Trash"
+        }
+    }
+
+    /// The question asked before filing `count` conversations.
+    func question(_ count: Int) -> String {
+        let what = count == 1 ? "this conversation" : "\(count.formatted()) conversations"
+        return switch self {
+        case .inbox: "Move \(what) to Inbox?"
+        case .archive: "Archive \(what)?"
+        case .trash: "Move \(what) to Trash?"
+        }
+    }
+
     var symbol: String {
         switch self {
         case .inbox: "tray.and.arrow.down"
@@ -833,8 +875,11 @@ enum UniboxFilingFolder: String, CaseIterable, Sendable {
 
     /// The scope a conversation was filed out of, when the list names one folder.
     static func source(of scope: UniboxScope) -> UniboxFilingFolder? {
-        if case let .folder(folder) = scope { return UniboxFilingFolder(rawValue: folder) }
-        return nil
+        switch scope {
+        case let .folder(folder): UniboxFilingFolder(rawValue: folder)
+        case .campaignSet, .outsideCampaigns: .inbox
+        default: nil
+        }
     }
 
     /// Whether a list in `scope` still shows a conversation filed here.
@@ -851,7 +896,7 @@ enum UniboxFilingFolder: String, CaseIterable, Sendable {
 /// Filing copy: the store moves at once, and each mailbox follows only with `relay_folder_moves` on.
 enum UniboxFilingCopy {
     static func explain(_ folder: UniboxFilingFolder, count: Int) -> String {
-        let what = count == 1 ? "Every message in this conversation" : "Every message in these \(count) conversations"
+        let what = count == 1 ? "Every message in this conversation" : "Every message in these \(count.formatted()) conversations"
         let relay = "Mailboxes set to relay folder moves are updated too; for the rest it changes only in Warmbly."
         switch folder {
         case .archive: return "\(what) moves to Archive. \(relay)"
@@ -921,9 +966,9 @@ struct UniboxBulkResult: Sendable {
     /// One line for a toast or alert, naming how many went through.
     func summary(_ action: String, noun: String = "conversation") -> String {
         let total = done.count + remaining.count
-        func count(_ n: Int) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
+        func count(_ n: Int) -> String { "\(n.formatted()) \(noun)\(n == 1 ? "" : "s")" }
         guard let error else { return "\(action): \(count(done.count))" }
         if done.isEmpty { return "\(action) failed. \(error)" }
-        return "\(action): \(done.count) of \(total) done. \(count(remaining.count)) not changed. \(error)"
+        return "\(action): \(done.count.formatted()) of \(total.formatted()) done. \(count(remaining.count)) not changed. \(error)"
     }
 }

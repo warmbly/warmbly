@@ -69,6 +69,10 @@ struct UniboxComposer: View {
     @State private var showFollowUpSheet = false
     @State private var followUpNote: String?
 
+    /// What this reply quotes of the message it answers and the ones before it.
+    @State private var quote: UniboxReplyQuote
+    @State private var confirmHistorySend = false
+
     private struct SavedDraftOffer: Equatable {
         var draft: UniboxReplyDraft
         var savedAt: Date
@@ -201,6 +205,10 @@ struct UniboxComposer: View {
         _bodyHTML = State(initialValue: restore?.html)
         _showCcBcc = State(initialValue: restore.map { !$0.cc.isEmpty || !$0.bcc.isEmpty } ?? !context.cc.isEmpty)
         _aiBarVisible = State(initialValue: openAIOnAppear)
+        // The server quotes an approved agent draft by itself, and a forward carries its message whole.
+        let quotes = agentDraft == nil && context.forward == nil
+        _quote = State(initialValue: UniboxReplyQuote(messageID: quotes ? context.sourceMessageID : nil, original: context.answered,
+                                                      choice: restore?.quote ?? UniboxQuoteChoice()))
     }
 
     /// Generation spends workspace credit, so it takes the action gate: off while a partner pauses the workspace.
@@ -235,6 +243,9 @@ struct UniboxComposer: View {
             && !showFollowUpSheet
             && !checkingSender
             && !scheduleBlocked
+            // What gets quoted is settled and was seen before it can go out.
+            && !quote.isWaiting
+            && !quote.hasChanged
             // A draft still arriving, or a rewrite on its way, would send half a reply.
             && draftPhase != .generating
             && !isGenerating
@@ -321,7 +332,7 @@ struct UniboxComposer: View {
                          bcc: restore?.bcc ?? [], bccText: "", showCcBcc: false,
                          subject: restore?.subject ?? context.subject, body: restore?.body ?? "", html: restore?.html,
                          senderMailboxID: agentDraft?.emailAccountID ?? restore?.senderMailboxID ?? context.chosenSenderID ?? context.defaultSenderID,
-                         senderEmail: nil)
+                         senderEmail: nil, quote: quote.choice)
     }
 
     /// The inbox agent's draft is approved as plain text, so it stays plain.
@@ -401,6 +412,10 @@ struct UniboxComposer: View {
                 }
                 if let forward = context.forward {
                     forwardedBlock(forward)
+                    hairline
+                }
+                if quote.isOffered {
+                    quoteSection
                     hairline
                 }
                 if sendMode != .instant {
@@ -501,6 +516,7 @@ struct UniboxComposer: View {
     private var withDraftTracking: some View {
         withPresentation
             .onChange(of: currentReplyDraft) { _, _ in scheduleAutosave() }
+            .task(id: quoteLoadKey) { await quote.load(env.api, scope: pickerScope) }
             .task(id: followUpLoadKey) {
                 // Typing settles before the recipient is looked up.
                 try? await Task.sleep(for: .milliseconds(400))
@@ -644,6 +660,12 @@ struct UniboxComposer: View {
                 Button("Keep editing", role: .cancel) {}
             } message: {
                 Text("The recipient, copies, subject or timing differ from the inbox agent's draft, so this goes out as a new reply. The draft is dismissed first so it can't also be sent. If the reply then fails, the draft stays dismissed and your text stays here to send again.")
+            }
+            .confirmationDialog("\(sendLabel)?", isPresented: $confirmHistorySend, titleVisibility: .visible) {
+                Button(sendLabel) { requestSend() }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text("All recipients will see \(quote.included.count + 1) quoted messages.")
             }
             .confirmationDialog("Send with unfilled fields?", isPresented: $confirmUnresolvedSend, titleVisibility: .visible) {
                 Button("Send as written") { Task { await send() } }
@@ -812,15 +834,48 @@ struct UniboxComposer: View {
         ToolbarItem(placement: .topBarTrailing) {
             ReplySendCircle(
                 symbol: sendMode == .scheduled ? "clock" : "arrow.up",
+                title: sendsHistory ? sendLabel : nil,
                 enabled: canSend,
-                busy: store.isSending
+                busy: store.isSending || quote.isWaiting
             ) {
                 requestSend()
             }
-            .keyboardShortcut(.return, modifiers: .command)
-            .accessibilityLabel(sendLabel)
+            .accessibilityLabel(quote.isWaiting ? "Loading the quoted history" : sendLabel)
+            .background { sendShortcut }
         }
         .sharedBackgroundVisibility(.hidden)
+    }
+
+    /// Cmd-Return sends at once, except with earlier messages quoted: then it asks.
+    private var sendShortcut: some View {
+        Button("") {
+            if sendsHistory, canSend { confirmHistorySend = true } else { requestSend() }
+        }
+        .keyboardShortcut(.return, modifiers: .command)
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: Quote
+
+    private var sendsHistory: Bool { !quote.included.isEmpty }
+
+    private struct QuoteLoadKey: Hashable {
+        let ready: Bool
+        let off: Bool
+    }
+
+    private var quoteLoadKey: QuoteLoadKey { QuoteLoadKey(ready: pickerScope != nil, off: quote.choice.off) }
+
+    private var quoteSection: some View {
+        UniboxQuoteSection(
+            quote: quote,
+            source: context.source,
+            timeZone: senders?.account(senderID)?.timezone.flatMap(TimeZone.init(identifier:)) ?? .gmt,
+            onRetry: { Task { await quote.load(env.api, scope: pickerScope, force: true) } }
+        )
+        .disabled(store.isSending || store.settled)
     }
 
     // MARK: Field rows
@@ -1905,11 +1960,12 @@ struct UniboxComposer: View {
     // MARK: Labels
 
     private var sendLabel: String {
-        switch sendMode {
-        case .instant: return "Send"
-        case .smart: return "Queue"
-        case .scheduled: return "Schedule"
+        let verb = switch sendMode {
+        case .instant: "Send"
+        case .smart: "Queue"
+        case .scheduled: "Schedule"
         }
+        return sendsHistory ? "\(verb) with history" : verb
     }
 
     // MARK: Send
@@ -1986,7 +2042,8 @@ struct UniboxComposer: View {
             senderMailboxID: sentFrom,
             senderEmail: senders?.address(of: sentFrom) ?? (sentFrom == context.defaultSenderID ? context.accountEmail : nil),
             holderMailboxID: context.holderMailboxID,
-            inReplyTo: context.forward == nil ? context.inReplyTo : nil
+            inReplyTo: context.forward == nil ? context.inReplyTo : nil,
+            quote: quote.sentChoice
         )
         draftTask?.cancel()
         if let agentDraft, sendsAsApproval {
@@ -2051,7 +2108,9 @@ struct UniboxComposer: View {
             threadID: context.forward == nil ? threadDraftID : nil,
             sendMode: sendMode.rawValue,
             scheduledAt: sendMode == .scheduled ? scheduledAt : nil,
-            forwardMessageID: context.forward?.messageID
+            forwardMessageID: context.forward?.messageID,
+            quoteMessageID: quote.isQuoting ? quote.messageID : nil,
+            quoteHistoryIDs: quote.included.map(\.id).nilIfEmpty
         )
         // Checked before the agent's draft is set aside, so a declined confirmation changes nothing.
         guard !store.needsConfirmation(request) else {
@@ -2131,6 +2190,9 @@ struct UniboxComposer: View {
             store.setError(error.localizedDescription + " The inbox agent's draft was set aside so it can't also be sent; your text is still here.")
         } else {
             store.setError(error.localizedDescription)
+        }
+        if error.localizedDescription.localizedCaseInsensitiveContains("quoted history changed") {
+            Task { await quote.serverFoundChange(env.api, scope: pickerScope) }
         }
     }
 
@@ -2239,7 +2301,7 @@ struct UniboxComposer: View {
     private var currentReplyDraft: UniboxReplyDraft {
         UniboxReplyDraft(to: to, toText: toText, cc: cc, ccText: ccText, bcc: bcc, bccText: bccText, showCcBcc: showCcBcc,
                          subject: subject, body: messageBody, html: bodyHTML, senderMailboxID: senderID, senderEmail: chosenAddress,
-                         sendMark: sendMark)
+                         quote: quote.choice, sendMark: sendMark)
     }
 
     /// Equal for keeping: the shown address, the Cc row being open and the send mark are not something typed.
@@ -2260,10 +2322,12 @@ struct UniboxComposer: View {
     }
 
     /// Nothing changed from how a fresh reply on this message opens, so there is nothing to keep.
+    /// The quote choice alone is not a draft.
     private var isPristine: Bool {
         let fresh = UniboxReplyDraft(to: context.to, toText: "", cc: context.cc, ccText: "", bcc: [], bccText: "", showCcBcc: false,
                                      subject: context.subject, body: "", html: nil,
-                                     senderMailboxID: context.chosenSenderID ?? context.defaultSenderID, senderEmail: nil)
+                                     senderMailboxID: context.chosenSenderID ?? context.defaultSenderID, senderEmail: nil,
+                                     quote: quote.choice)
         return Self.sameContent(currentReplyDraft, fresh)
     }
 
@@ -2298,7 +2362,10 @@ struct UniboxComposer: View {
             return
         case let .draft(draft, savedAt):
             savedDraftUnreadable = false
-            if draft.sendMark != nil, restore != nil, Self.sameContent(draft, currentReplyDraft) {
+            // An undone send names the messages it quoted, where its draft may only say "what is found".
+            var sent = draft
+            sent.quote = quote.choice
+            if draft.sendMark != nil, restore != nil, Self.sameContent(sent, currentReplyDraft) {
                 // The undone send itself: unsent text again, so its mark goes.
                 lastSavedDraft = nil
             } else if draft.sendMark == nil, Self.sameContent(draft, currentReplyDraft) {
@@ -2368,6 +2435,7 @@ struct UniboxComposer: View {
             subject = draft.subject
             messageBody = draft.body
             bodyHTML = draft.html
+            quote.choice = draft.quote
         }
         // The saved From comes back as it was saved; a mailbox that can't send or changed address stops Send and says so.
         if senderID == draft.senderMailboxID {
@@ -2564,6 +2632,8 @@ struct UniboxReplySnapshot {
     var holderMailboxID: String? = nil
     /// The parent header the reply named; empty when the server linked it to the newest message.
     var inReplyTo: [String]? = nil
+    /// Exactly what it quoted, so an undone send never quotes more than it did.
+    var quote: UniboxQuoteChoice? = nil
     /// The follow-up pause approved with this send, applied once the server accepts; a reply reopened from undo never re-arms it.
     var followUpPause: UniboxFollowUpPausePlan? = nil
     /// Said once the send is accepted when its copy on this device couldn't be settled as expected.
@@ -2705,9 +2775,10 @@ struct UniboxTemplatePicker: View {
 
 // MARK: - Composer chrome
 
-/// The toolbar send control: a 32pt ink circle, dimmed while it can't send.
+/// The toolbar send control: a 32pt ink circle, or a capsule when it has more to say; dimmed while it can't send.
 private struct ReplySendCircle: View {
     let symbol: String
+    var title: String?
     let enabled: Bool
     let busy: Bool
     let action: () -> Void
@@ -2715,16 +2786,23 @@ private struct ReplySendCircle: View {
     var body: some View {
         Button(action: action) {
             ZStack {
-                Circle().fill(WTheme.ink.opacity(enabled || busy ? 1 : 0.2))
+                Capsule().fill(WTheme.ink.opacity(enabled || busy ? 1 : 0.2))
                 if busy {
                     ProgressView().controlSize(.small).tint(WTheme.inkInverse)
+                } else if let title {
+                    Text(title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(WTheme.inkInverse)
+                        .padding(.horizontal, 12)
                 } else {
                     Image(systemName: symbol)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(WTheme.inkInverse)
                 }
             }
-            .frame(width: 32, height: 32)
+            .frame(minWidth: 32)
+            .frame(height: 32)
+            .fixedSize()
             .animation(.easeOut(duration: 0.18), value: enabled)
         }
         .buttonStyle(TapScaleStyle())
