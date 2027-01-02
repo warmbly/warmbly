@@ -1612,6 +1612,11 @@ struct CampaignLeadDetailView: View {
                             .background(.white.opacity(0.9), in: Capsule())
                     }
                 }
+                if progress.status == "skipped" {
+                    Text("This campaign skips leads on their email provider")
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.72))
+                }
             }
         }
         .padding(.horizontal, 20)

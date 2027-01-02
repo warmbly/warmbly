@@ -48,6 +48,8 @@ struct Campaign: Codable, Identifiable, Hashable, Sendable {
     var rampLevel: Int?
     var warmupGraduation: Bool?
     var espMatchMode: String?
+    /// Rules per recipient provider; absent from deployments that predate them.
+    var espRules: CampaignProviderRules?
     var maxNewLeadsPerDay: Int?
     /// Minutes a contact's first email waits after they entered the campaign.
     var entryDelayMinutes: Int?
@@ -104,6 +106,7 @@ struct Campaign: Codable, Identifiable, Hashable, Sendable {
         case rampLevel = "ramp_level"
         case warmupGraduation = "warmup_graduation"
         case espMatchMode = "esp_match_mode"
+        case espRules = "esp_rules"
         case maxNewLeadsPerDay = "max_new_leads_per_day"
         case entryDelayMinutes = "entry_delay_minutes"
         case continuous, priority
@@ -176,6 +179,8 @@ struct CampaignUpdateBody: Encodable {
     var senderStrategy: String? = nil
     var rotationMode: String? = nil
     var espMatchMode: String? = nil
+    /// Replaces every rule; an empty set clears them.
+    var espRules: CampaignProviderRules? = nil
     var maxNewLeadsPerDay: Int? = nil
     var entryDelayMinutes: Int? = nil
     var rampEnabled: Bool? = nil
@@ -197,6 +202,7 @@ struct CampaignUpdateBody: Encodable {
         case senderStrategy = "sender_strategy"
         case rotationMode = "rotation_mode"
         case espMatchMode = "esp_match_mode"
+        case espRules = "esp_rules"
         case maxNewLeadsPerDay = "max_new_leads_per_day"
         case entryDelayMinutes = "entry_delay_minutes"
         case rampEnabled = "ramp_enabled"
@@ -630,9 +636,13 @@ struct CampaignSenderAccount: Codable, Identifiable, Sendable {
     var email: String?
     var provider: String?
     var status: String?
+    /// Who hosts it (google_workspace, zoho, ...), once detected.
+    var mailHost: String?
+    var tags: [String]?
 
     enum CodingKeys: String, CodingKey {
-        case id, email, provider, status
+        case id, email, provider, status, tags
+        case mailHost = "mail_host"
     }
 }
 
@@ -999,6 +1009,7 @@ struct CampaignLeadProgress: Codable, Sendable {
         case "unsubscribed": return "unsubscribed"
         case "completed": return "completed"
         case "failed": return "failed"
+        case "skipped": return "skipped"
         default: return "queued"
         }
     }
@@ -1037,12 +1048,15 @@ struct CampaignLeadCounts: Codable, Sendable {
     var unsubscribed: Int?
     var paused: Int?
     var undeliverable: Int?
+    /// Left out by a provider rule.
+    var skipped: Int?
     var contacted: Int?
+    var providers: CampaignLeadProviders?
 
     /// Leads whose flow has ended: every step sent, or stopped by a reply,
-    /// bounce, unsubscribe, failure or a refused address.
+    /// bounce, unsubscribe, failure, a refused address or a provider rule.
     var finished: Int {
-        [completed, replied, bounced, unsubscribed, failed, undeliverable].compactMap { $0 }.reduce(0, +)
+        [completed, replied, bounced, unsubscribed, failed, undeliverable, skipped].compactMap { $0 }.reduce(0, +)
     }
 
     /// Share of leads finished, 0...1; nil with no leads.

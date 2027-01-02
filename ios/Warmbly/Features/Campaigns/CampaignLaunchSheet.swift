@@ -127,6 +127,7 @@ struct CampaignLaunchReviewed: Equatable, Sendable {
         let pool: [Bool] = [
             a.senderStrategy != b.senderStrategy, Set(a.emailTags ?? []) != Set(b.emailTags ?? []),
             a.rotationMode != b.rotationMode, a.espMatchMode != b.espMatchMode,
+            a.espRules != b.espRules,
         ]
         if pool.contains(true) { out.append("the senders") }
         // Absent means the social read failed, never none, so only two real lists are compared.

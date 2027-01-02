@@ -161,6 +161,17 @@ struct CampaignSettingsPage: View {
             ) { value in
                 await store.update(env.api, body: CampaignUpdateBody(espMatchMode: value)) { $0.espMatchMode = value }
             }
+            if let rules = campaign.espRules {
+                NavigationLink {
+                    CampaignProviderRulesPage(campaign: campaign) { await store.refresh(env.api) }
+                } label: {
+                    HStack(spacing: 12) {
+                        rowLabel("Provider rules", subtitle: "Skip, route or cap leads by email provider", icon: "line.3.horizontal.decrease", tone: .emerald)
+                        Spacer(minLength: 8)
+                        Text(rules.summary).font(.subheadline).foregroundStyle(WTheme.inkSecondary)
+                    }
+                }
+            }
             if let allocation = campaign.allocation {
                 NavigationLink {
                     CampaignAllocationPage(campaign: campaign) { await store.refresh(env.api) }

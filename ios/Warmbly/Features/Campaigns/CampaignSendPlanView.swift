@@ -114,6 +114,9 @@ private struct CampaignSendPlanContent: View {
                 LabeledContent("Waiting on a later step", value: CampaignInsightFormat.count(leads.waitingOnStep))
                 LabeledContent("In a branch window", value: CampaignInsightFormat.count(leads.waitingOnCondition))
                 LabeledContent("Waiting for their own mailbox", value: CampaignInsightFormat.count(leads.waitingOnSender))
+                if let waiting = leads.waitingOnProviderLimit, waiting > 0 {
+                    LabeledContent("Past their provider's daily limit", value: CampaignInsightFormat.count(waiting))
+                }
                 LabeledContent("Held", value: CampaignInsightFormat.count(leads.held))
                 if let next = leads.nextDueAt {
                     LabeledContent("Next lead due", value: CampaignInsightFormat.moment(next, in: zone))

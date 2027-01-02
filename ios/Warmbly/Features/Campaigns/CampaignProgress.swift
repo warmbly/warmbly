@@ -111,6 +111,7 @@ struct CampaignProgressHero: View {
             Part(id: "completed", label: "completed", count: counts.completed ?? 0, color: WTheme.accent),
             Part(id: "bounced", label: "bounced", count: (counts.bounced ?? 0) + (counts.failed ?? 0) + (counts.undeliverable ?? 0), color: WTheme.negative),
             Part(id: "unsubscribed", label: "unsubscribed", count: counts.unsubscribed ?? 0, color: WTheme.inkTertiary),
+            Part(id: "skipped", label: "skipped", count: counts.skipped ?? 0, color: WTheme.hairlineStrong),
             Part(id: "togo", label: "to go", count: toGo, color: WTheme.fill),
         ]
         .filter { $0.count > 0 }
