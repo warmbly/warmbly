@@ -346,6 +346,11 @@ func (s *authService) ssoCallbackComplete(ctx context.Context, in SSOCallback, r
 		return "", rerr
 	}
 
+	// An identity still waiting for its password is not this account's yet.
+	if claims.AppleRefreshToken != "" && s.appleGrants != nil && !res.LinkRequired {
+		s.appleGrants.SaveWeb(ctx, res.UserID, claims.AppleRefreshToken)
+	}
+
 	// The callback carries no Origin, so a flow begun on a portal mints its session for that portal.
 	if origin := config.PortalOrigin(flow.ReturnOrigin); origin != "" {
 		ctx = config.WithDashboardOrigin(ctx, origin)

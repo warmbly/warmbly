@@ -307,6 +307,9 @@ type Handler struct {
 	// shared by the dashboard agent, research, automation AI nodes, and the
 	// inbox agent. Nil when no LLM provider is configured.
 	AIProvider generation.Provider
+
+	// AIServices names the outside services AI features send content to.
+	AIServices AIServices
 	// TypeSafe is the shared typed-judgment client. Nil when no key is
 	// configured; every endpoint that reads it degrades to its rules-only
 	// answer.

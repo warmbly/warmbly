@@ -176,10 +176,13 @@ struct ReauthNativeBegin: Decodable, Sendable {
 struct ReauthNativeBody: Encodable {
     var provider: String
     var idToken: String
+    /// Apple's, so an account deletion can revoke the sign-in there.
+    var authorizationCode: String?
 
     enum CodingKeys: String, CodingKey {
         case provider
         case idToken = "id_token"
+        case authorizationCode = "authorization_code"
     }
 }
 

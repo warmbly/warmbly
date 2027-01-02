@@ -266,12 +266,53 @@ final class SessionStore {
         let origin: String
         /// Nil from a server too old to send the field.
         let enabled: Bool?
+        let links: LegalLinks
         let readAt: Date
     }
 
+    /// The privacy, terms and support links this server publishes.
+    struct LegalLinks: Equatable {
+        var terms: URL?
+        var privacy: URL?
+        var support: URL?
+
+        /// Warmbly's own, which only Warmbly Cloud stands behind.
+        static let cloud = LegalLinks(terms: URL(string: "https://warmbly.com/terms"), privacy: URL(string: "https://warmbly.com/privacy"),
+                                      support: URL(string: "mailto:team@warmbly.com"))
+    }
+
+    var legalLinks: LegalLinks {
+        let origin = APIClient.originKey()
+        if let serverBilling, serverBilling.origin == origin { return serverBilling.links }
+        return origin == AppConfig.cloudOrigin.lowercased() ? .cloud : LegalLinks()
+    }
+
     private struct BillingConfigBody: Decodable {
+        struct Brand: Decodable {
+            let termsURL: String?
+            let privacyURL: String?
+            let supportEmail: String?
+            enum CodingKeys: String, CodingKey {
+                case termsURL = "terms_url"
+                case privacyURL = "privacy_url"
+                case supportEmail = "support_email"
+            }
+        }
+
         let billingEnabled: Bool?
-        enum CodingKeys: String, CodingKey { case billingEnabled = "billing_enabled" }
+        let brand: Brand?
+        enum CodingKeys: String, CodingKey {
+            case billingEnabled = "billing_enabled"
+            case brand
+        }
+
+        var links: LegalLinks {
+            var support = URLComponents()
+            support.scheme = "mailto"
+            support.path = brand?.supportEmail?.trimmingCharacters(in: .whitespaces) ?? ""
+            return LegalLinks(terms: SessionStore.httpsURL(brand?.termsURL), privacy: SessionStore.httpsURL(brand?.privacyURL),
+                              support: support.path.contains("@") ? support.url : nil)
+        }
     }
 
     private(set) var serverBilling: ServerBillingReading?
@@ -310,7 +351,7 @@ final class SessionStore {
         }
         guard generation == serverBillingGeneration, origin == APIClient.originKey() else { return }
         if let body {
-            serverBilling = ServerBillingReading(origin: origin, enabled: body.billingEnabled, readAt: Date())
+            serverBilling = ServerBillingReading(origin: origin, enabled: body.billingEnabled, links: body.links, readAt: Date())
         } else if let last = serverBilling, last.origin != origin || Date().timeIntervalSince(last.readAt) > 1800 {
             serverBilling = nil
         }
@@ -1556,9 +1597,11 @@ final class SessionStore {
 
     /// Apple shares the user's name only with the app, never inside the
     /// identity token, so it rides along for first-sign-in profile prefill.
-    func signInWithApple(identityToken: String, firstName: String?, lastName: String?) async throws -> SocialOutcome {
+    /// The authorization code lets an account deletion revoke the sign-in at Apple.
+    func signInWithApple(identityToken: String, authorizationCode: String?, firstName: String?, lastName: String?) async throws -> SocialOutcome {
         let tag = await flowStart()
         var body = ["identity_token": identityToken]
+        if let authorizationCode { body["authorization_code"] = authorizationCode }
         if let firstName, !firstName.isEmpty { body["first_name"] = firstName }
         if let lastName, !lastName.isEmpty { body["last_name"] = lastName }
         let result: LoginResult = try await onServer(tag) { try await self.api.post("auth/apple", body: body, authorized: false) }

@@ -7,7 +7,7 @@ import SwiftUI
 
 /// Pages pushed from the hub.
 enum SettingsDestination: Hashable {
-    case profile, notifications, security, invitations
+    case profile, notifications, security, invitations, privacy
     case billing, team, templates, activity, organization, crm
     /// Workspace usage and limit-increase requests; not billing.
     case limits
@@ -15,7 +15,7 @@ enum SettingsDestination: Hashable {
     /// Your own account, open in every workspace and to a restricted member.
     var isPersonal: Bool {
         switch self {
-        case .profile, .notifications, .security, .invitations: true
+        case .profile, .notifications, .security, .invitations, .privacy: true
         default: false
         }
     }
@@ -24,7 +24,7 @@ enum SettingsDestination: Hashable {
     var changesHub: Bool {
         switch self {
         case .security, .invitations, .billing, .team, .templates, .profile: true
-        case .notifications, .activity, .organization, .crm, .limits: false
+        case .notifications, .privacy, .activity, .organization, .crm, .limits: false
         }
     }
 }
@@ -63,6 +63,7 @@ enum SettingsPalette {
     static let appearance = Color.dynamic(light: 0x3A3A40, dark: 0x5A5A62)
     static let server = Color.dynamic(light: 0x71717A, dark: 0x71717A)
     static let invitations = Tone.amber.color
+    static let privacy = Color.dynamic(light: 0x4F46E5, dark: 0x818CF8)
     static let organization = Color.dynamic(light: 0x475569, dark: 0x94A3B8)
     static let agency = Tone.indigo.color
 }

@@ -156,7 +156,7 @@ struct MoreRootView: View {
     private func applyDebugLaunch() {
         guard path.isEmpty, pane == nil, let page = ProcessInfo.processInfo.environment["WARMBLY_DEBUG_SETTINGS"] else { return }
         let destinations: [String: SettingsDestination] = [
-            "profile": .profile, "notifications": .notifications, "security": .security, "invitations": .invitations,
+            "profile": .profile, "notifications": .notifications, "security": .security, "invitations": .invitations, "privacy": .privacy,
             "billing": .billing, "team": .team, "templates": .templates, "activity": .activity,
             "organization": .organization, "crm": .crm, "limits": .limits,
         ]
@@ -180,6 +180,7 @@ struct SettingsDestinationPage: View {
             case .notifications: NotificationsView()
             case .security: SecurityInfoView()
             case .invitations: PersonalInvitationsView()
+            case .privacy: PrivacySettingsView()
             case .billing: BillingView()
             case .team: WorkspaceTeamView()
             case .templates: TemplateLibraryView()

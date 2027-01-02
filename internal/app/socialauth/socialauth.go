@@ -179,6 +179,7 @@ func (a *Apple) Exchange(ctx context.Context, code, _, expectedNonce string) (*i
 	if err := checkIdentity(claims, expectedNonce); err != nil {
 		return nil, err
 	}
+	claims.AppleRefreshToken = resp.RefreshToken
 	return claims, nil
 }
 

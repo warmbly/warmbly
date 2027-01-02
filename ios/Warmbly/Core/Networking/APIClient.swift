@@ -68,6 +68,8 @@ actor APIClient {
     private let session: URLSession
     /// Called with the identity that replaced the ended sign-in.
     private var authFailureHandler: (@Sendable (Int) -> Void)?
+    /// Asked before any request whose content reaches an AI service; it throws while that isn't allowed.
+    private var aiGate: (@Sendable () async throws -> Void)?
 
     /// Bumped whenever the signed-in identity is replaced or ends; a refresh keeps it.
     private var identityEpoch = 0
@@ -141,6 +143,16 @@ actor APIClient {
 
     func onAuthFailure(_ handler: @escaping @Sendable (Int) -> Void) {
         authFailureHandler = handler
+    }
+
+    func onAIRequest(_ gate: @escaping @Sendable () async throws -> Void) {
+        aiGate = gate
+    }
+
+    private func passAIGate(_ method: Method, _ path: String) async throws {
+        guard method != .get, method != .delete, AIConsent.covers(path) else { return }
+        try await aiGate?()
+        try Task.checkCancellation()
     }
 
     /// Only a token from the server configured now counts.
@@ -674,6 +686,7 @@ actor APIClient {
         idempotencyKey: String? = nil,
         timeout: TimeInterval? = nil
     ) async throws -> T {
+        try await passAIGate(method, path)
         let scope = try await makeScope(path, method)
         var request = try buildRequest(method, path, query: query, body: bodyData, idempotencyKey: idempotencyKey, scope: scope)
         // A caller's own value wins; otherwise the dashboard's longer allowance for that route, else the session's 30 s.
@@ -996,6 +1009,7 @@ actor APIClient {
     /// run server-side. The long timeout covers slow multi-tool agent runs.
     /// A sign-out, server change or workspace switch ends the stream.
     func stream<B: Encodable>(_ path: String, body: B) async throws -> AsyncThrowingStream<Data, Error> {
+        try await passAIGate(.post, path)
         let scope = try await makeScope(path, .post)
         var request = try buildRequest(.post, path, query: [:], body: try Self.encoder.encode(body), idempotencyKey: nil, scope: scope)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")

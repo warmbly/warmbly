@@ -306,6 +306,8 @@ struct InboxAgentSetting: View {
 
     private func save(_ on: Bool, _ ask: Ask) {
         action.run({
+            // Turning it on sends campaign replies to the same AI services.
+            if on { try await env.aiConsent.require() }
             try await model.write(Self.key, .bool(on), shown: ask.shown, reviewed: ask.scope, env: env)
         }, in: ask.scope.orgID)
     }

@@ -14,6 +14,8 @@ type appleTokenLoginRequest struct {
 	// identity token), so the client forwards it for first-sign-in prefill.
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
+	// AuthorizationCode lets an account deletion revoke the sign-in at Apple; an older app omits it.
+	AuthorizationCode string `json:"authorization_code"`
 }
 
 // AppleTokenLogin exchanges a native Sign in with Apple identity token for a
@@ -29,7 +31,7 @@ func (h *Handler) AppleTokenLogin(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), authRequestTimeout)
 	defer cancel()
 
-	session, err := h.AuthService.AppleIDTokenAuth(ctx, data.IdentityToken, data.FirstName, data.LastName, c.ClientIP(), c.Request.UserAgent())
+	session, err := h.AuthService.AppleIDTokenAuth(ctx, data.IdentityToken, data.AuthorizationCode, data.FirstName, data.LastName, c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
 		errx.Handle(c, err)
 		return

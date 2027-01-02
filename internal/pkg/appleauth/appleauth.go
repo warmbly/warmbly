@@ -1,6 +1,6 @@
-// Package appleauth is the server side of Sign in with Apple's web flow: it
-// builds the authorization URL and trades the returned code at Apple's token
-// endpoint, authenticating with a client secret signed by the team's .p8 key.
+// Package appleauth is the server side of Sign in with Apple: it builds the
+// web authorization URL, trades codes at Apple's token endpoint and revokes
+// what they gave, authenticating with a client secret signed by the team's .p8 key.
 // The ID token that comes back is verified separately (internal/pkg/idtoken).
 package appleauth
 
@@ -24,6 +24,7 @@ import (
 const (
 	authorizeEndpoint = "https://appleid.apple.com/auth/authorize"
 	tokenEndpoint     = "https://appleid.apple.com/auth/token"
+	revokeEndpoint    = "https://appleid.apple.com/auth/revoke"
 	appleAudience     = "https://appleid.apple.com"
 
 	// A fresh secret is signed per exchange, so it only has to outlive the
@@ -44,14 +45,25 @@ type TokenResponse struct {
 	TokenType    string `json:"token_type"`
 }
 
-// Client exchanges authorization codes for one Services ID.
+// Subject is the person the response is about. The token came straight from
+// Apple over TLS, so its signature is not checked again here.
+func (t *TokenResponse) Subject() string {
+	var claims jwt.RegisteredClaims
+	if _, _, err := jwt.NewParser().ParseUnverified(t.IDToken, &claims); err != nil {
+		return ""
+	}
+	return claims.Subject
+}
+
+// Client talks to Apple for one client ID: the web Services ID or the app's bundle ID.
 type Client struct {
-	clientID string
-	teamID   string
-	keyID    string
-	key      *ecdsa.PrivateKey
-	http     *http.Client
-	tokenURL string
+	clientID  string
+	teamID    string
+	keyID     string
+	key       *ecdsa.PrivateKey
+	http      *http.Client
+	tokenURL  string
+	revokeURL string
 }
 
 // New builds a client from the AuthKey_<keyID>.p8 file, as PEM or base64.
@@ -64,12 +76,13 @@ func New(clientID, teamID, keyID, keyValue string) (*Client, error) {
 		return nil, err
 	}
 	return &Client{
-		clientID: clientID,
-		teamID:   teamID,
-		keyID:    keyID,
-		key:      key,
-		http:     &http.Client{Timeout: 10 * time.Second},
-		tokenURL: tokenEndpoint,
+		clientID:  clientID,
+		teamID:    teamID,
+		keyID:     keyID,
+		key:       key,
+		http:      &http.Client{Timeout: 10 * time.Second},
+		tokenURL:  tokenEndpoint,
+		revokeURL: revokeEndpoint,
 	}, nil
 }
 
@@ -86,20 +99,40 @@ func (c *Client) clientSecret(now time.Time) (string, error) {
 }
 
 // ExchangeCode trades an authorization code at Apple's token endpoint. The
-// redirect URI must be the one the authorization request was sent with.
+// redirect URI must be the one the authorization request was sent with, and is
+// empty for a code the native app received.
 func (c *Client) ExchangeCode(ctx context.Context, code, redirectURI string) (*TokenResponse, error) {
+	form := url.Values{"code": {code}, "grant_type": {"authorization_code"}}
+	if redirectURI != "" {
+		form.Set("redirect_uri", redirectURI)
+	}
+	body, err := c.post(ctx, c.tokenURL, form)
+	if err != nil {
+		return nil, err
+	}
+	var tr TokenResponse
+	if err := json.Unmarshal(body, &tr); err != nil {
+		return nil, fmt.Errorf("appleauth: decoding token response: %w", err)
+	}
+	return &tr, nil
+}
+
+// RevokeRefreshToken ends the person's Sign in with Apple authorization for
+// this client. Apple answers success for a token that is already revoked.
+func (c *Client) RevokeRefreshToken(ctx context.Context, refreshToken string) error {
+	_, err := c.post(ctx, c.revokeURL, url.Values{"token": {refreshToken}, "token_type_hint": {"refresh_token"}})
+	return err
+}
+
+// post sends an authenticated form to one of Apple's endpoints and returns a 200 body.
+func (c *Client) post(ctx context.Context, endpoint string, form url.Values) ([]byte, error) {
 	secret, err := c.clientSecret(time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("appleauth: signing client secret: %w", err)
 	}
-	form := url.Values{
-		"client_id":     {c.clientID},
-		"client_secret": {secret},
-		"code":          {code},
-		"grant_type":    {"authorization_code"},
-		"redirect_uri":  {redirectURI},
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokenURL, strings.NewReader(form.Encode()))
+	form.Set("client_id", c.clientID)
+	form.Set("client_secret", secret)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
@@ -108,33 +141,28 @@ func (c *Client) ExchangeCode(ctx context.Context, code, redirectURI string) (*T
 
 	res, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("appleauth: token request: %w", err)
+		return nil, fmt.Errorf("appleauth: request: %w", err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("appleauth: reading token response: %w", err)
+		return nil, fmt.Errorf("appleauth: reading response: %w", err)
+	}
+	if res.StatusCode == http.StatusOK {
+		return body, nil
 	}
 
-	if res.StatusCode != http.StatusOK {
-		var apiErr struct {
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(body, &apiErr)
-		if apiErr.Error == "invalid_grant" {
-			return nil, ErrInvalidGrant
-		}
-		if apiErr.Error != "" {
-			return nil, fmt.Errorf("appleauth: token endpoint returned %s (HTTP %d)", apiErr.Error, res.StatusCode)
-		}
-		return nil, fmt.Errorf("appleauth: token endpoint returned HTTP %d", res.StatusCode)
+	var apiErr struct {
+		Error string `json:"error"`
 	}
-
-	var tr TokenResponse
-	if err := json.Unmarshal(body, &tr); err != nil {
-		return nil, fmt.Errorf("appleauth: decoding token response: %w", err)
+	_ = json.Unmarshal(body, &apiErr)
+	if apiErr.Error == "invalid_grant" {
+		return nil, ErrInvalidGrant
 	}
-	return &tr, nil
+	if apiErr.Error != "" {
+		return nil, fmt.Errorf("appleauth: Apple returned %s (HTTP %d)", apiErr.Error, res.StatusCode)
+	}
+	return nil, fmt.Errorf("appleauth: Apple returned HTTP %d", res.StatusCode)
 }
 
 // AuthorizeURLConfig is the authorization request. Any scope makes Apple

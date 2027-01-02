@@ -350,6 +350,8 @@ func (h *Handler) ReauthNativeBegin(c *gin.Context) {
 type reauthNativeRequest struct {
 	Provider string `json:"provider" binding:"required"`
 	IDToken  string `json:"id_token" binding:"required"`
+	// AuthorizationCode is Apple's, sent by the app so an account deletion can revoke the sign-in.
+	AuthorizationCode string `json:"authorization_code"`
 }
 
 // ReauthNative accepts a native Apple or Google ID token carrying the nonce.
@@ -365,7 +367,7 @@ func (h *Handler) ReauthNative(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), authRequestTimeout)
 	defer cancel()
-	if xerr := h.AuthService.ReauthNativeVerify(ctx, req.Provider, req.IDToken, uid, session.ID); xerr != nil {
+	if xerr := h.AuthService.ReauthNativeVerify(ctx, req.Provider, req.IDToken, req.AuthorizationCode, uid, session.ID); xerr != nil {
 		errx.Handle(c, xerr)
 		return
 	}

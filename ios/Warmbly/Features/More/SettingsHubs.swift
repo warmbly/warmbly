@@ -81,7 +81,7 @@ struct HubAccess: Equatable {
 
     func allows(_ destination: SettingsDestination) -> Bool {
         switch destination {
-        case .profile, .notifications, .security, .invitations: true
+        case .profile, .notifications, .security, .invitations, .privacy: true
         case .billing: billing
         case .templates: campaigns
         case .activity: analytics
@@ -517,6 +517,10 @@ struct SettingsTilesHub: View {
                     subtitle: store.pendingInvitations > 0 ? "Workspaces waiting for you" : nil,
                     badge: store.pendingInvitations
                 )
+            }
+            .buttonStyle(MoreRowPressStyle())
+            NavigationLink(value: SettingsDestination.privacy) {
+                SettingsRow(icon: "hand.raised.fill", color: SettingsPalette.privacy, title: "Privacy and AI")
             }
             .buttonStyle(MoreRowPressStyle())
             if access.billing {

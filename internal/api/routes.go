@@ -2166,6 +2166,7 @@ func Run(
 				// permission; admins can revoke a member's AI access without
 				// touching the rest of their role.
 				useAI := m.RequirePermission(models.PermUseAI)
+				ai.GET("/services", h.ListAIServices)
 				ai.POST("/sessions", useAI, h.CreateAgentSession)
 				ai.GET("/sessions", useAI, h.ListAgentSessions)
 				ai.DELETE("/sessions", useAI, h.ClearAgentSessions)

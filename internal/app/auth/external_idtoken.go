@@ -31,14 +31,15 @@ func (s *authService) WireExternalIDTokens(apple, google IDTokenVerifier) {
 
 // AppleIDTokenAuth signs a user in with a native Sign in with Apple identity
 // token. Apple only shares the user's name with the app (never in the token),
-// so the client forwards it for first-sign-in profile prefill.
-func (s *authService) AppleIDTokenAuth(ctx context.Context, rawToken, firstName, lastName, ipaddr, userAgent string) (*models.LoginResult, *errx.Error) {
-	return s.externalIDTokenAuth(ctx, s.appleIDTokens, token.AuthProviderApple, rawToken, firstName, lastName, ipaddr, userAgent)
+// so the client forwards it for first-sign-in profile prefill. The optional
+// authorization code is what lets an account deletion revoke the sign-in.
+func (s *authService) AppleIDTokenAuth(ctx context.Context, rawToken, authorizationCode, firstName, lastName, ipaddr, userAgent string) (*models.LoginResult, *errx.Error) {
+	return s.externalIDTokenAuth(ctx, s.appleIDTokens, token.AuthProviderApple, rawToken, authorizationCode, firstName, lastName, ipaddr, userAgent)
 }
 
 // GoogleIDTokenAuth signs a user in with a native Google Sign-In ID token.
 func (s *authService) GoogleIDTokenAuth(ctx context.Context, rawToken, ipaddr, userAgent string) (*models.LoginResult, *errx.Error) {
-	return s.externalIDTokenAuth(ctx, s.googleIDTokens, token.AuthProviderGoogle, rawToken, "", "", ipaddr, userAgent)
+	return s.externalIDTokenAuth(ctx, s.googleIDTokens, token.AuthProviderGoogle, rawToken, "", "", "", ipaddr, userAgent)
 }
 
 // externalIDTokenAuth is the shared native social sign-in flow: verify the
@@ -46,7 +47,7 @@ func (s *authService) GoogleIDTokenAuth(ctx context.Context, rawToken, ipaddr, u
 // provider-verified identity is already strong auth, so there is no email OTP
 // or captcha step; first sign-in provisions the org and free trial exactly
 // like password registration does.
-func (s *authService) externalIDTokenAuth(ctx context.Context, verifier IDTokenVerifier, provider, rawToken, firstName, lastName, ipaddr, userAgent string) (*models.LoginResult, *errx.Error) {
+func (s *authService) externalIDTokenAuth(ctx context.Context, verifier IDTokenVerifier, provider, rawToken, authorizationCode, firstName, lastName, ipaddr, userAgent string) (*models.LoginResult, *errx.Error) {
 	if verifier == nil {
 		return nil, errx.ErrExternalProvider
 	}
@@ -77,6 +78,11 @@ func (s *authService) externalIDTokenAuth(ctx context.Context, verifier IDTokenV
 	res, rerr := s.resolveFederatedUser(ctx, provider, claims.Issuer, claims.Subject, email, firstName, lastName, models.OrgAcquisition{})
 	if rerr != nil {
 		return nil, rerr
+	}
+
+	// An identity still waiting for its password is not this account's yet.
+	if provider == token.AuthProviderApple && s.appleGrants != nil && !res.LinkRequired {
+		s.appleGrants.CaptureNative(ctx, res.UserID, claims.Subject, authorizationCode)
 	}
 
 	// Ban check and the 2FA gate both live in finishLoginAs, so social

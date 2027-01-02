@@ -193,6 +193,7 @@ struct SignInWayList: View {
                 onError("Apple didn't return a usable credential. Please try again.")
                 return
             }
+            let code = credential.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
             let first = credential.fullName?.givenName
             let last = credential.fullName?.familyName
             busy = true
@@ -201,7 +202,7 @@ struct SignInWayList: View {
                 do {
                     let tag = await env.session.flowStart()
                     let outcome = try await env.session.onServer(tag) {
-                        try await env.session.signInWithApple(identityToken: identityToken, firstName: first, lastName: last)
+                        try await env.session.signInWithApple(identityToken: identityToken, authorizationCode: code, firstName: first, lastName: last)
                     }
                     settle(outcome, .apple)
                 } catch {
