@@ -406,6 +406,6 @@ struct LinkedPageSizing: PresentationSizing {
 
     func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
         guard review else { return AutomaticPresentationSizing.automatic.proposedSize(for: root, context: context) }
-        return ProposedViewSize(width: 740, height: 640)
+        return ProposedViewSize(width: 740, height: 680)
     }
 }

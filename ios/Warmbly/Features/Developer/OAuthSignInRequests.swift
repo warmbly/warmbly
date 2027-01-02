@@ -836,7 +836,7 @@ struct OAuthConsentView: View {
     private func actionNote(_ name: String) -> String {
         if let paused { return paused }
         if missingPermissions { return "\(name) needs every permission it asked for, and your role doesn’t include all of them." }
-        return "You can revoke the app at any time under Apps you’ve authorized."
+        return "You can revoke this access at any time."
     }
 
     private func wrongWorkspaceNotice(_ expected: String) -> some View {
