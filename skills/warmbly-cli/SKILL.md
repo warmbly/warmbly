@@ -37,31 +37,28 @@ warmbly auth status
   1. `WARMBLY_TOKEN` in the environment. It overrides everything and is never
      written to disk, so it is the right answer for a script or a CI job.
   2. `echo "$KEY" | warmbly auth login --with-token`, when a key was supplied.
-  3. The person's email address. Ask for it, then follow the steps below. It
-     works whether or not they have an account.
+  3. A link they approve, with the steps below. It works whether or not they
+     have an account.
 
 ```bash
-warmbly auth login --email jane@example.com   # emails a code, prints a link, returns
+warmbly auth login --no-wait   # prints a link and returns
 ```
 
-Send them both options in one message, word for word as the command prints
-them. Then finish with whichever they used:
+Send them the link as the command prints it. They sign in or create an account
+there and approve. Then finish:
 
 ```bash
-warmbly auth login --code 123456   # they read you the code: opens their account
-warmbly auth login --wait          # they approved the link: connects their account
+warmbly auth login --wait
 ```
 
-- `agent_approval_required` means the address already has an account. The code
-  cannot connect it; they have to open the link.
 - `--wait` gives up after about 90 seconds, longer on a slow connection. Run it again once they say they approved.
-- Never guess an address or a code, and never ask for their password.
+- Nothing is emailed. Never tell them to look for a code, and never ask for
+  their email address or password.
 
 Ask for the access the job needs. By default the key cannot start campaigns,
 send, reply, share or email reports, buy anything or use GraphKit tools. If the person wants one of
-those, add `--scopes full` to the first command, or name the scopes. Only
-approving the link grants them; a key from the code never holds them. `warmbly auth
-status` shows its scopes. When the person asks for something it lacks, `warmbly
+those, add `--scopes full` to the first command, or name the scopes, and the
+approval page shows them. `warmbly auth status` shows the key's scopes. When the person asks for something it lacks, `warmbly
 auth refresh --scopes full --no-wait` prints a link for them to approve and
 `warmbly auth login --wait` finishes it. Ask only when it is needed, and still confirm before every send.
 
