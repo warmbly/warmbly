@@ -383,6 +383,7 @@ struct CampaignLeadsPageView: View {
 
     @State private var categoryStore = ContactCategoryStore()
     @State private var openLead: CampaignLead?
+    @State private var heldLead: String?
     @State private var sidebarOpen = false
     @State private var sidebarDrag: CGFloat = 0
     @State private var showFilters = false
@@ -985,6 +986,10 @@ struct CampaignLeadsPageView: View {
 
     private func row(_ lead: CampaignLead) -> some View {
         Button {
+            // Lifting the finger after a hold also taps the row, which would undo the selection it made.
+            let held = heldLead == lead.id
+            heldLead = nil
+            if held, store.selectionMode { return }
             if store.selectionMode {
                 store.toggleSelected(lead.id)
             } else {
@@ -1005,7 +1010,10 @@ struct CampaignLeadsPageView: View {
         .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
         .simultaneousGesture(
             LongPressGesture(minimumDuration: 0.4).onEnded { _ in
-                if !store.selectionMode, canSelect { store.enterSelection(with: lead.id) }
+                if !store.selectionMode, canSelect {
+                    heldLead = lead.id
+                    store.enterSelection(with: lead.id)
+                }
             }
         )
         .swipeActions(edge: .leading, allowsFullSwipe: false) {

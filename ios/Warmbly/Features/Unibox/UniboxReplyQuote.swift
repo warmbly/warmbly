@@ -313,11 +313,7 @@ struct UniboxQuoteSection: View {
                     }
                     ForEach(quote.included) { parent in
                         quoted(attribution(parent.from ?? "Someone", parent.date)) {
-                            Text(parent.bodyPlain ?? "")
-                                .font(.footnote)
-                                .foregroundStyle(WTheme.ink)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            quotedText(parent.bodyPlain ?? "")
                         }
                     }
                 }
@@ -352,11 +348,23 @@ struct UniboxQuoteSection: View {
         }
     }
 
+    private func quotedText(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(WTheme.ink)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     @ViewBuilder
     private var originalBody: some View {
         if let original = quote.original {
-            UniboxWebView(html: original.bodyHTML, plain: original.bodyPlain, height: $bodyHeight, isPreview: true)
-                .frame(height: bodyHeight)
+            if let text = UniboxWebView.nativeText(html: original.bodyHTML, plain: original.bodyPlain) {
+                quotedText(text)
+            } else {
+                UniboxWebView(html: original.bodyHTML, plain: original.bodyPlain, height: $bodyHeight, isPreview: true)
+                    .frame(height: bodyHeight)
+            }
         } else if quote.originalFailed {
             Text("Couldn't load the preview. The message is still quoted when you send.")
                 .font(.footnote)
