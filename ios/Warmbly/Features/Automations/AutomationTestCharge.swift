@@ -30,10 +30,15 @@ struct AutomationTestSubject: Equatable {
         graph.order.compactMap { graph.node($0) }.filter { $0.text("type") == "action" && graph.reachable.contains($0.recordID) }
     }
 
-    /// Reachable steps that call the model when a test reaches them: AI conditions, and AI actions left on.
-    func chargedSteps(skipping skipped: Set<String>) -> [String] {
-        graph.order.filter { id in
-            guard graph.reachable.contains(id), let node = graph.node(id) else { return false }
+    /// Reachable steps that call the model when a test reaches them.
+    func chargedSteps(skipping skipped: Set<String>) -> [String] { graph.aiSteps(skipping: skipped) }
+}
+
+extension AutomationGraph {
+    /// Reachable steps that send data to the model: AI conditions, and AI actions left on.
+    func aiSteps(skipping skipped: Set<String> = []) -> [String] {
+        order.filter { id in
+            guard reachable.contains(id), let node = node(id) else { return false }
             switch node.text("type") {
             case "condition": return node.object("condition").text("field") == "ai"
             case "action": return AutomationVocabulary.isAI(node.text("action")) && !skipped.contains(id)

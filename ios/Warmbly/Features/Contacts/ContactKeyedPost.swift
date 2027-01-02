@@ -129,7 +129,7 @@ struct ContactKeyedPost: Equatable {
     static func answersForKey(_ error: Error) -> Bool {
         if error is WorkspaceIssue { return true }
         guard case let APIError.server(status, _) = error else { return false }
-        return status != 401 && status != 403 && status != 429
+        return status != 401 && status != 403 && status != 428 && status != 429
     }
 
     static let earlier = "An earlier attempt may still have applied."

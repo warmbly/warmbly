@@ -131,7 +131,8 @@ final class AIConsent {
         }
     }
 
-    /// A refusal shaped like the server's, so every feature treats the request as never run.
+    /// A refusal shaped like the server's, so every feature treats the request as never run. Only the app answers 428:
+    /// the keyed retries read it as never having reached the key.
     private static let refused = APIError.server(status: 428, payload: APIErrorPayload(
         message: "Nothing was sent. To use AI, allow it when asked or in Settings > Privacy and AI.",
         code: "ai_consent_required"

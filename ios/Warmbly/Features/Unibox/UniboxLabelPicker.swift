@@ -667,7 +667,7 @@ struct UniboxLabelPicker: View {
     /// Sign-in, role and rate refusals free the key without running anything (middleware `classifyOutcome`).
     private static func answersForKey(_ error: Error) -> Bool {
         guard let api = error as? APIError, case let .server(status, _) = api else { return false }
-        return status != 401 && status != 403 && status != 429
+        return status != 401 && status != 403 && status != 428 && status != 429
     }
 
     private func finishCreate(id: String, title: String, scope: UniboxActionScope, for target: UniboxLabelEditor?, found: Bool) async {

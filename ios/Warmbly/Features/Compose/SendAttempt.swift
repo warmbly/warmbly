@@ -119,7 +119,7 @@ struct SendAttempt {
     private static func answersForKey(_ error: Error) -> Bool {
         guard case let APIError.server(status, _) = error else { return false }
         // Sign-in, role and rate refusals run before the key; they say nothing about the first attempt.
-        return status != 401 && status != 403 && status != 429
+        return status != 401 && status != 403 && status != 428 && status != 429
     }
 
     static func classify(_ error: Error) -> Outcome {
