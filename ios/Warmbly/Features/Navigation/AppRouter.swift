@@ -28,6 +28,11 @@ struct AppLinkRequest: Identifiable, Equatable {
     let receivedAt: Date
     /// The session token it arrived under; a sign-in review never outlives that session.
     var sessionEpoch = 0
+    /// It arrived before anyone had signed in, so it lasts as long as an approval code does.
+    var heldForSignIn = false
+
+    /// How long it may wait for a session, a switch or a matching feed row.
+    var lifetime: TimeInterval { heldForSignIn ? 600 : 300 }
 
     static func == (lhs: AppLinkRequest, rhs: AppLinkRequest) -> Bool { lhs.id == rhs.id }
 }
@@ -96,8 +101,8 @@ final class AppRouter {
     /// The surface the notice is shown on; nil means the banner.
     var noticeHost: UUID? { noticeState?.host }
 
-    /// How long a request may wait for a session, a switch or a matching feed row.
-    static let lifetime: TimeInterval = 300
+    /// The approval opened while signed out, shown once they're in.
+    var awaitingSignIn: AppLinkRequest? { pending.flatMap { $0.heldForSignIn ? $0 : nil } }
 
     @ObservationIgnored private weak var env: AppEnvironment?
     /// The dashboard address (`app_url`) each server publishes, read once per server.
@@ -180,7 +185,7 @@ final class AppRouter {
         if session.phase != .loggedOut { signedOutLink = nil }
         if session.phase == .loggedOut {
             // A request made while signed in never waits across a sign-in.
-            if let pending, pending.userID != nil || !pending.route.opensSignedOut { self.pending = nil }
+            if pending?.userID != nil { pending = nil }
             presentations = [:]
             offer = nil
         }
@@ -414,7 +419,7 @@ final class AppRouter {
     }
 
     private func alive(_ request: AppLinkRequest) -> Bool {
-        request.origin == APIClient.originKey() && Date.now.timeIntervalSince(request.receivedAt) < Self.lifetime
+        request.origin == APIClient.originKey() && Date.now.timeIntervalSince(request.receivedAt) < request.lifetime
             && (request.userID == nil || request.userID == env?.session.user?.id)
     }
 
@@ -427,7 +432,7 @@ final class AppRouter {
     func resolve() {
         guard let env, var request = pending, switching == nil else { return }
         let session = env.session
-        guard request.origin == APIClient.originKey(), Date.now.timeIntervalSince(request.receivedAt) < Self.lifetime else {
+        guard request.origin == APIClient.originKey(), Date.now.timeIntervalSince(request.receivedAt) < request.lifetime else {
             pending = nil
             return
         }
@@ -435,6 +440,11 @@ final class AppRouter {
         case .launching, .unreachable, .onboarding, .selectOrg:
             return
         case .loggedOut:
+            if request.source == .link, request.userID == nil, Self.isReview(request) {
+                request.heldForSignIn = true
+                pending = request
+                return
+            }
             pending = nil
             if request.route.opensSignedOut, request.userID == nil {
                 signedOutLink = request
@@ -518,7 +528,7 @@ final class AppRouter {
         let next = AppRoutingOffer(ask: ask)
         offer = next
         place(next.id, retries: 0)
-        let remaining = Self.lifetime - Date.now.timeIntervalSince(next.request.receivedAt)
+        let remaining = next.request.lifetime - Date.now.timeIntervalSince(next.request.receivedAt)
         // One timer per offer: a waiting banner goes when the request expires.
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(1, remaining)))
@@ -579,6 +589,11 @@ final class AppRouter {
     func retryOffer() {
         guard let offer, offer.host == nil else { return }
         place(offer.id, retries: 0)
+    }
+
+    /// They chose not to review the approval waiting for sign-in.
+    func dropAwaitingSignIn() {
+        if awaitingSignIn != nil { pending = nil }
     }
 
     /// The member dismissed the waiting banner.

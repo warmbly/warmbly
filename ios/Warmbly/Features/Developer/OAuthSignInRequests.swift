@@ -10,6 +10,10 @@ struct DevApprovalWorkspace: Identifiable, Hashable {
     /// Changes with the member's role, permissions, scope or acceptance there, so a review made under the old one lapses.
     let access: String
 
+    /// The name is left out: a rename changes nothing a review decides.
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && lhs.access == rhs.access }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
     @MainActor static func eligible(_ session: SessionStore) -> [DevApprovalWorkspace] {
         guard let userID = session.user?.id else { return [] }
         return session.memberships.compactMap { member in
@@ -261,7 +265,7 @@ struct CLIAuthorizeView: View {
         let granted = review.granted
         let withheld = request.strings("scope_names").filter { !granted.contains($0) }
         return ConsentReview {
-            ConsentIdentity(title: "\(name) wants access to \(review.target.name)", note: host.isEmpty ? nil : "Says it’s on \(host)") {
+            ConsentIdentity(title: "\(name) wants access to \((target ?? review.target).name)", note: host.isEmpty ? nil : "Says it’s on \(host)") {
                 ConsentMark(symbol: claimsCLI ? "terminal" : "sparkles")
             } details: {
                 ConsentFact(label: "Code", value: review.code, detail: "Expires \(request.devWhen("expires_at", "soon"))", code: true) { startOver() }
@@ -298,7 +302,7 @@ struct CLIAuthorizeView: View {
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: { review in
-                    Text("It creates an API key in \(review.target.name) for \(Self.name(review.document)) with the access listed.")
+                    Text("It creates an API key in \((target ?? review.target).name) for \(Self.name(review.document)) with the access listed.")
                 }
         }
     }

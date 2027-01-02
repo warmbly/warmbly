@@ -184,6 +184,7 @@ private struct AIConsentSheet: View {
     let privacyURL: URL?
     let answer: (Bool) -> Void
     @State private var height: CGFloat = 560
+    @ScaledMetric(relativeTo: .callout) private var symbolWidth = 24
 
     var body: some View {
         ScrollView {
@@ -205,7 +206,7 @@ private struct AIConsentSheet: View {
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Image(systemName: point.symbol)
                                 .foregroundStyle(WTheme.ink)
-                                .frame(width: 24)
+                                .frame(width: symbolWidth)
                                 .accessibilityHidden(true)
                             Text(point.text).foregroundStyle(WTheme.ink)
                         }

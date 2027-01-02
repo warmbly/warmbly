@@ -56,6 +56,7 @@ struct AuthFlowView: View {
     }
 
     @Environment(AppEnvironment.self) private var env
+    @Environment(AppRouter.self) private var router
 
     @State private var step = Step.email
     @State private var direction = 1.0
@@ -423,6 +424,10 @@ struct AuthFlowView: View {
             if let invitation = env.session.pendingInvitation {
                 invitationBanner(invitation)
             }
+            if router.awaitingSignIn != nil {
+                heldBanner("link", "Sign in or create an account first. The request you opened comes up once you're in.",
+                           dropLabel: "Don't open it") { router.dropAwaitingSignIn() }
+            }
             FlowTitle(title: modeTitle) { modeToggle }
 
             if signInOptions?.setupRequired == true {
@@ -682,19 +687,28 @@ struct AuthFlowView: View {
     }
 
     private func invitationBanner(_ invitation: SessionStore.PendingInvitation) -> some View {
+        heldBanner(
+            "envelope.open.fill",
+            invitation.origin == APIClient.originKey()
+                ? "You'll join \(invitation.organizationName) once you're in. Use \(invitation.email)."
+                : "The invitation to \(invitation.organizationName) belongs to another server, so it won't be used here.",
+            dropLabel: "Don't join \(invitation.organizationName)"
+        ) { env.session.pendingInvitation = nil }
+    }
+
+    /// Something they opened before signing in, kept until they're in.
+    private func heldBanner(_ symbol: String, _ text: String, dropLabel: String, drop: @escaping () -> Void) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "envelope.open.fill")
+            Image(systemName: symbol)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(WTheme.accent)
-            Text(invitation.origin == APIClient.originKey()
-                 ? "You'll join \(invitation.organizationName) once you're in. Use \(invitation.email)."
-                 : "The invitation to \(invitation.organizationName) belongs to another server, so it won't be used here.")
+            Text(text)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             Button {
-                withAnimation(.snappy) { env.session.pendingInvitation = nil }
+                withAnimation(.snappy) { drop() }
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .bold))
@@ -703,7 +717,7 @@ struct AuthFlowView: View {
                     .background(WTheme.fill, in: Circle())
             }
             .buttonStyle(TapScaleStyle())
-            .accessibilityLabel("Don't join \(invitation.organizationName)")
+            .accessibilityLabel(dropLabel)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
