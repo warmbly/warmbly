@@ -99,9 +99,7 @@ func (p *natsLanes) fetch(ctx context.Context, cons jetstream.Consumer, n int, k
 		k, err := key(m)
 		if err != nil {
 			log.Error().Err(err).Str("subject", m.Subject()).Msg("eventbus nats key resolution failed")
-			if nakErr := m.NakWithDelay(time.Second); nakErr != nil {
-				log.Warn().Err(nakErr).Msg("eventbus nats nak failed")
-			}
+			natsRetry(m, err)
 			continue
 		}
 		p.dispatch(m, k)
