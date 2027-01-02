@@ -14,9 +14,8 @@ import (
 type PendingLogin struct {
 	Host   string `yaml:"host"`
 	APIURL string `yaml:"api_url"`
-	Email  string `yaml:"email,omitempty"`
-	// Session goes with the emailed code. Empty when only the browser can approve.
-	Session     string `yaml:"session,omitempty"`
+	// Email names the account a refresh is for. Empty on a first sign-in.
+	Email       string `yaml:"email,omitempty"`
 	DeviceCode  string `yaml:"device_code"`
 	UserCode    string `yaml:"user_code"`
 	ApprovalURL string `yaml:"approval_url"`
