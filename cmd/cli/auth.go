@@ -76,6 +76,7 @@ func newAuthLoginCmd(f *Factory) *cobra.Command {
 		force     bool
 		email     string
 		code      string
+		noWait    bool
 		wait      bool
 	)
 	cmd := &cobra.Command{
@@ -84,27 +85,30 @@ func newAuthLoginCmd(f *Factory) *cobra.Command {
 		Long: `Sign in to a Warmbly instance.
 
 With no flags this asks which instance, then how: a browser approval that
-creates a key for this machine, an emailed code, or a key you already have.
+creates a key for this machine, or a key you already have. Someone with no
+account can create one from the approval page.
 
---email sends a code to an address and prints an approval link. The code opens
-an account for an address that has none; the link connects one that does. With
-no terminal to ask at, as when an AI agent runs it, the command prints both and
-returns, and a second one finishes: --code with the code, or --wait after the
-link was approved. Without --scopes the key cannot send mail or buy anything.
---scopes full asks for that too, and only approving the link grants it.`,
+--no-wait prints the approval link and returns, for an AI agent that has to
+pass it on. --wait finishes once the link was approved. With --no-wait the key
+cannot send mail or buy anything unless --scopes asks for it.`,
 		Example: `  $ warmbly auth login
-  $ warmbly auth login --email jane@example.com
-  $ warmbly auth login --email jane@example.com --scopes full
-  $ warmbly auth login --code 123456
+  $ warmbly auth login --no-wait
+  $ warmbly auth login --no-wait --scopes full
+  $ warmbly auth login --wait
   $ warmbly auth login --hostname warmbly.acme.com
   $ warmbly auth login --scopes read-only
   $ echo $KEY | warmbly auth login --with-token`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			if code != "" || wait {
-				return finishPendingLogin(c.Context(), f, strings.TrimSpace(code))
+			if code != "" {
+				return fmt.Errorf("sign-in codes are not emailed any more. Have the link from `warmbly auth login --no-wait` approved, then run `warmbly auth login --wait`.")
 			}
-			return runAuthLogin(c.Context(), f, hostname, apiURL, withToken, web, email, scopeStr, force)
+			if wait {
+				return finishPendingLogin(c.Context(), f)
+			}
+			// --email is how earlier instructions started a sign-in an agent passes on.
+			noWait = noWait || email != ""
+			return runAuthLogin(c.Context(), f, hostname, apiURL, withToken, web, noWait, scopeStr, force)
 		},
 	}
 	cmd.Flags().StringVar(&hostname, "hostname", "", "Instance to sign in to (default: warmbly.com)")
@@ -113,14 +117,18 @@ link was approved. Without --scopes the key cannot send mail or buy anything.
 	cmd.Flags().BoolVarP(&web, "web", "w", false, "Go straight to the browser approval")
 	cmd.Flags().StringVarP(&scopeStr, "scopes", "s", "", "Scopes to request: full, read-only, or a list of names")
 	cmd.Flags().BoolVar(&force, "force", false, "Replace an existing sign-in for this host without asking")
-	cmd.Flags().StringVar(&email, "email", "", "Email a code to this address, opening an account if it has none")
-	cmd.Flags().StringVar(&code, "code", "", "Finish an --email sign-in with the emailed code")
-	cmd.Flags().BoolVar(&wait, "wait", false, "Finish an --email sign-in once its link has been approved")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Print the approval link and return; finish with --wait")
+	cmd.Flags().BoolVar(&wait, "wait", false, "Finish a --no-wait sign-in once its link has been approved")
+	cmd.Flags().StringVar(&email, "email", "", "")
+	cmd.Flags().StringVar(&code, "code", "", "")
+	_ = cmd.Flags().MarkDeprecated("email", "nothing is emailed any more; use --no-wait")
+	_ = cmd.Flags().MarkHidden("code")
 	cmd.MarkFlagsMutuallyExclusive("with-token", "web", "email", "code", "wait")
+	cmd.MarkFlagsMutuallyExclusive("with-token", "web", "no-wait", "code", "wait")
 	return cmd
 }
 
-func runAuthLogin(ctx context.Context, f *Factory, hostname, apiURL string, withToken, web bool, email, scopeStr string, force bool) error {
+func runAuthLogin(ctx context.Context, f *Factory, hostname, apiURL string, withToken, web, noWait bool, scopeStr string, force bool) error {
 	io := f.IO
 	cfg, err := f.Config()
 	if err != nil {
@@ -183,25 +191,15 @@ func runAuthLogin(ctx context.Context, f *Factory, hostname, apiURL string, with
 
 	// 3. How to authenticate.
 	useToken := withToken
-	email = strings.TrimSpace(email)
-	if !withToken && !web && email == "" && io.IsStdinTTY() {
+	if !withToken && !web && !noWait && io.IsStdinTTY() {
 		idx, serr := io.Select("How do you want to sign in?", []string{
-			"Approve in a browser (creates a key for this machine)",
+			"Approve in a browser (opens an account if you have none)",
 			"Paste an API key you already have",
-			"Email me a code (opens an account if you have none)",
 		})
 		if serr != nil {
 			return serr
 		}
 		useToken = idx == 1
-		if idx == 2 {
-			if email, err = io.Input("Email address", ""); err != nil {
-				return err
-			}
-			if email == "" {
-				return fmt.Errorf("an email address is required")
-			}
-		}
 	}
 
 	scopes, err := parseScopes(scopeStr)
@@ -209,23 +207,15 @@ func runAuthLogin(ctx context.Context, f *Factory, hostname, apiURL string, with
 		return err
 	}
 
-	var entry *config.Host
-	if email != "" {
+	if noWait {
 		if strings.TrimSpace(scopeStr) == "" {
-			scopes = 0
+			scopes = models.AgentSignInScopes
 		}
-		pending, serr := startEmailLogin(ctx, f, host, base, email, scopes)
-		if serr != nil {
-			return serr
-		}
-		if !io.IsStdinTTY() {
-			if serr := pending.Save(); serr != nil {
-				return serr
-			}
-			return printPendingLogin(f, pending)
-		}
-		entry, err = loginWithEmail(ctx, f, pending)
-	} else if useToken {
+		return startLinkLogin(ctx, f, host, base, scopes)
+	}
+
+	var entry *config.Host
+	if useToken {
 		entry, err = loginWithToken(ctx, f, base)
 	} else {
 		entry, err = loginWithBrowser(ctx, f, cfg, base, scopes)
@@ -233,13 +223,7 @@ func runAuthLogin(ctx context.Context, f *Factory, hostname, apiURL string, with
 	if err != nil {
 		return err
 	}
-	if err := saveSignIn(f, cfg, hosts, host, entry); err != nil {
-		return err
-	}
-	if email != "" {
-		noteSendingOff(io, entry)
-	}
-	return nil
+	return saveSignIn(f, cfg, hosts, host, entry)
 }
 
 // saveSignIn stores a finished sign-in and says who it is.
@@ -677,7 +661,7 @@ pass it on. ` + "`warmbly auth login --wait`" + ` finishes once it was approved.
 				return startRefresh(c.Context(), f, r, scopeStr)
 			}
 			old := r.Entry
-			if err := runAuthLogin(c.Context(), f, r.Host, r.APIURL, false, true, "", scopeStr, true); err != nil {
+			if err := runAuthLogin(c.Context(), f, r.Host, r.APIURL, false, true, false, scopeStr, true); err != nil {
 				return err
 			}
 			// Revoke the key we replaced, so refreshing does not accumulate a

@@ -135,35 +135,20 @@ test("the sign-in email", async ({ page, request, proof }) => {
 // The Full access preset in docs/content/docs/api/permissions.mdx.
 const FULL_ACCESS = 546601697279;
 
-test("an AI agent signs someone up", async ({ page, request, proof }) => {
-  const address = `sam.${Date.now()}@acme.test`;
-  const res = await request.post(`${env.apiURL}/v1/auth/agent/start`, { data: { email: address, client_name: "AI agent", hostname: "workbench", scopes: FULL_ACCESS } });
+test("an AI agent asks for access", async ({ page, request, proof }) => {
+  const res = await request.post(`${env.apiURL}/v1/auth/cli/code`, { data: { client_name: "AI agent", hostname: "workbench", scopes: FULL_ACCESS } });
   expect(res.status()).toBe(201);
   const start = await res.json();
 
-  let id = "";
-  await expect.poll(async () => {
-    const found = await request.get(`${env.mailpitURL}/api/v1/search?query=${encodeURIComponent(`to:"${address}"`)}&limit=1`);
-    id = (await found.json()).messages[0]?.ID ?? "";
-    return id;
-  }, { timeout: 20_000 }).not.toBe("");
-  await page.goto(`${env.mailpitURL}/view/${id}.html`);
-  await expect(page.getByRole("heading", { name: "Connect your agent" })).toBeVisible();
-  await page.waitForLoadState("networkidle");
-  await proof.chapter("From an agent", "Read the code to the agent, or approve its link");
-  await proof.dwell();
-  await proof.shot("agent-email", { caption: "The code someone reads to the agent setting Warmbly up for them" });
-  await page.emulateMedia({ colorScheme: "dark" });
-  await proof.shot("agent-email-dark", { caption: "The same email in dark mode" });
-  await page.emulateMedia({ colorScheme: "light" });
-
   await page.goto(start.verification_uri_complete);
+  await expect(page.getByPlaceholder("name@company.com")).toBeVisible();
+  await proof.chapter("From an agent", "Open the link it gives you and approve");
   await page.getByPlaceholder("name@company.com").pressSequentially(env.email, { delay: 20 });
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByRole("button", { name: /^Use \d{6}$/ }).click();
   await expect(page.getByRole("heading", { name: /wants access to/ })).toBeVisible({ timeout: 20_000 });
   await proof.dwell();
-  await proof.shot("agent-approval", { caption: "Someone with an account approves the link instead, and sees what the agent asked for, here full access" });
+  await proof.shot("agent-approval", { caption: "Someone opens the link and sees what the agent asked for, here full access" });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("button", { name: "Authorize", exact: true })).toBeVisible();
   await proof.shot("agent-approval-phone", { caption: "The same request on a phone" });
@@ -171,4 +156,24 @@ test("an AI agent signs someone up", async ({ page, request, proof }) => {
   await page.getByRole("button", { name: "Authorize", exact: true }).click();
   await expect(page.getByRole("heading", { name: "AI agent is connected" })).toBeVisible();
   await proof.shot("agent-approved", { caption: "Approved: the agent picks its key up by itself" });
+});
+
+// A self-host is invite only after its first account: run with DISABLE_REGISTRATION=false.
+test("someone with no account opens an agent's link", async ({ page, request, proof }) => {
+  const res = await request.post(`${env.apiURL}/v1/auth/cli/code`, { data: { client_name: "AI agent", hostname: "workbench", scopes: FULL_ACCESS } });
+  const start = await res.json();
+  await page.goto(start.verification_uri_complete);
+  await expect(page.getByPlaceholder("name@company.com")).toBeVisible();
+  await proof.chapter("No account yet", "The same link opens one and comes back to the request");
+  await page.getByPlaceholder("name@company.com").pressSequentially(`sam.${Date.now()}@acme.test`, { delay: 20 });
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("button", { name: /^Use \d{6}$/ }).click();
+  await page.getByRole("button", { name: /^Create/ }).click();
+  await expect(page.getByRole("heading", { name: /wants access to/ })).toBeVisible({ timeout: 20_000 });
+  await proof.dwell();
+  await proof.shot("agent-new-account", { caption: "A new account lands on the agent's request, not on setup" });
+  await page.getByRole("button", { name: "Authorize", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "AI agent is connected" })).toBeVisible();
+  const key = await (await request.post(`${env.apiURL}/v1/auth/cli/poll`, { data: { device_code: start.device_code } })).json();
+  expect(key.token).toMatch(/^wmbly_/);
 });

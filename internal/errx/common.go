@@ -67,6 +67,10 @@ var (
 	ErrInvitationInvalid = NewWithIdentifier(Forbidden, "invitation_invalid",
 		"That invitation link is invalid, expired, or was issued for a different email address. Ask for a fresh one.")
 
+	// ErrAgentCodeRetired points an agent that asks for an emailed code at the browser approval.
+	ErrAgentCodeRetired = NewWithIdentifier(Forbidden, "agent_code_retired",
+		"Sign-in codes are no longer emailed for agents. Open a browser approval with POST /v1/auth/cli/code and send its link to the person you work for. They can sign in or create an account there.")
+
 	// First-run claim. Both name the command that resolves them, because the
 	// person who sees these is the person who can run it.
 	ErrSetupToken = NewWithIdentifier(Unauthorized, "setup_token_invalid",
