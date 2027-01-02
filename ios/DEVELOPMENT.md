@@ -38,13 +38,13 @@ Every build starts on Warmbly Cloud, so open the gear on the sign-in screen once
 
 ## First run
 
-The app opens on an animated welcome screen; **Get started** begins account creation, **I already have an account** goes to sign-in. The gear button (top-right on sign-in) opens the **Server** sheet, which offers three choices:
+The app opens on the sign-in screen, which lists the ways in the server offers (Apple, Google, single sign-on, a passkey, email) and marks the last one used on this device. The gear button (top-right on sign-in) opens the **Server** sheet, which offers three choices:
 
 - **Warmbly Cloud**: the default, `https://api.warmbly.com`.
 - **Self-hosted**: the API address you type. The app appends `/v1` itself and adds `https://` when the scheme is missing (`http://` for localhost and LAN addresses). See [Pointing at another host](#pointing-at-another-host-staging-self-hosted) for what the sheet accepts.
 - **Local development** (debug builds): `http://localhost:8080`, with the dev bypass token `warmbly-local-turnstile-bypass`, because the simulator can't use App Attest.
 
-The sheet reads the server's public `GET /v1/auth/config` and reports whether it answers. A self-hosted server that asks for a captcha but takes no App Attest proof (`app_attest` false) is marked "Email sign-in off". The app never renders Turnstile. Email and password sign-in there needs `APP_ATTEST_APP_IDS` on the server, or a dev backend's bypass token under **Advanced**. The available Apple, Google and passkey options depend on the server and the app's associated domains.
+The sheet reads the server's public `GET /v1/auth/config` and reports whether it answers. A self-hosted server that asks for a captcha but takes no App Attest proof (`app_attest` false) is marked "Email sign-in off". The app never renders Turnstile. Sign-in by emailed code or password there needs `APP_ATTEST_APP_IDS` on the server, or a dev backend's bypass token under **Advanced**. The available Apple, Google and passkey options depend on the server and the app's associated domains.
 
 Then sign in with a seeded account:
 
@@ -55,16 +55,18 @@ Then sign in with a seeded account:
 | `beth@beta.test` | `password123` | pro |
 | `gus@gamma.test` | `password123` | dedicated worker |
 
-Password login is two-step by design:
+**Continue with email** sends a 6-digit code (`POST /v1/auth/email/start`, then `/v1/auth/email/verify`), and the code alone signs in. A server whose `GET /v1/auth/config` doesn't offer it goes to the password step instead.
+
+**Use a password** on the same step is two-step by design:
 
 1. Enter email + password → the backend emails a **6-digit code**.
 2. Open Mailpit at `http://localhost:18025`, find the newest message, and enter the code.
 
-After login the app resolves your workspace (auto-selects if you have exactly one, otherwise shows a picker), then lands on the tab bar. You can also register a brand-new account from the app; registration is the same two-step OTP flow, and the confirmation code is in Mailpit too. A brand-new account (password or social) goes through a short onboarding questionnaire (name, how you found us, optional role and team size) before entering the app.
+After login the app resolves your workspace (auto-selects if you have exactly one, otherwise shows a picker), then lands on the tab bar. You can also register a brand-new account from the app, either from the emailed code when the address has no account or with a password, and the code is in Mailpit too. A brand-new account goes through a short onboarding questionnaire (name and workspace name, how you found us, optional role and team size) before entering the app. The workspace takes the device's time zone.
 
 ### Social sign-in (Apple / Google)
 
-The email step shows native **Sign in with Apple** and **Continue with Google** buttons based on what the connected backend advertises at `GET /v1/auth/providers`:
+The sign-in screen shows native **Continue with Apple** and **Continue with Google** buttons based on what the connected backend advertises at `GET /v1/auth/providers`:
 
 - **Apple** — enabled whenever the backend has an expected bundle ID (`APPLE_IOS_BUNDLE_ID`, default `com.warmbly.app`). The app sends the Apple identity token to `POST /v1/auth/apple`, which verifies it against Apple's public keys. Trying it end-to-end needs a signed build and a simulator/device signed into an Apple ID.
 - **Google** — with `GOOGLE_IOS_CLIENT_ID` set (an iOS OAuth client ID from Google Cloud Console), the app runs the OAuth ceremony in an in-app browser with PKCE, exchanges the code on device (iOS clients have no secret), and sends the ID token to `POST /v1/auth/google`. Without it, when `GET /v1/auth/config` lists `google` and its `app_url` is a host the app is associated with (`AppConfig.associatedWebHosts`, today `app.warmbly.com`), the app runs the website's own Google sign-in instead: `POST /v1/auth/google/begin`, the returned URL in an in-app browser, the backend callback's redirect to `https://app.warmbly.com/auth/sso?code=` caught by the browser session, and `POST /v1/auth/sso/exchange` with the code and the binding from begin. Otherwise the button is hidden.
@@ -111,7 +113,7 @@ The server is an in-app runtime setting, not a build-time constant, so one binar
 | Link | Opens |
 | --- | --- |
 | `/oauth/authorize?client_id=…` | The app consent review |
-| `/cli?code=…` | The CLI sign-in review |
+| `/cli?code=…` | The CLI and AI agent sign-in review |
 | `/slack/link?code=…`, `/app/slack/link?code=…` | Linking a Slack account |
 | `/app?agent_session=…` | A Remie conversation opened from Slack |
 | `/app/integrations/apps/…` | A shared community app listing |
@@ -199,7 +201,8 @@ Debug builds read launch environment variables so a script can open the app sign
 - `WARMBLY_DEBUG_CAMPAIGN`: with `WARMBLY_DEBUG_TAB=campaigns`, opens the campaign whose name contains the value (the first campaign when nothing matches).
 - `WARMBLY_DEBUG_CONTACT`: with `WARMBLY_DEBUG_TAB=contacts`, opens the contact whose name or address contains the value. `WARMBLY_DEBUG_SORT` sets the contacts sort by its API name (`first_name`, `created_at`, ...).
 - `WARMBLY_DEBUG_SETTINGS`: with `WARMBLY_DEBUG_TAB=more`, opens a settings page (`profile`, `notifications`, `security`, `billing`, `team`, `templates` or `activity`) or a full-screen view (`analytics`, `mailboxes`, `deals`, `tasks`, `meetings` or `tools`). `WARMBLY_DEBUG_NOTIFICATIONS=preferences` opens the notifications page on its preferences. `WARMBLY_DEBUG_ANALYTICS` picks the analytics page (`overview`, `deliverability`, `warmup` or `accounts`), and `WARMBLY_DEBUG_ANALYTICS_ACCOUNT=1` then opens a mailbox's health. `WARMBLY_DEBUG_TEMPLATE=1` opens the first template and `WARMBLY_DEBUG_AUDIT_ENTRY=1` the newest activity entry. With `mailboxes`, `WARMBLY_DEBUG_CONNECT` opens the add-a-mailbox flow on a step (`provider`, `google`, `twostep`, `apppassword`, `appconnect`, `account`, `imap`, `smtp`, `grants`, `users`, `vendors`, `vendorkey`, `vendormailboxes`, `file`, `filereview` or `running`); every step past `provider` uses sample data, including an admin grant, a vendor catalog and a file preview, and `home` opens the first step with that data.
-- `WARMBLY_DEBUG_PHASE`: opens a screen from before the app, leaving the stored session alone: `launching` holds the splash, `signedout` shows sign-in, `onboarding` the first-run questions and `workspace` the create-a-workspace step. With `signedout`, `WARMBLY_DEBUG_AUTH` opens a later sign-in step (`signup`, `password`, `verify`, `twofa`, `newpassword` or `reset`), or `server` to open the Server sheet; with `onboarding`, `WARMBLY_DEBUG_ONBOARDING` opens `referral`, `role` or `team`.
+- `WARMBLY_DEBUG_LINK`: opens a dashboard link as a tap on it would, for example `http://localhost:5173/cli?code=ABCD-EFGH`. The address has to be the selected server's dashboard.
+- `WARMBLY_DEBUG_PHASE`: opens a screen from before the app, leaving the stored session alone: `launching` holds the splash, `signedout` shows sign-in, `onboarding` the first-run questions and `workspace` the create-a-workspace step. With `signedout`, `WARMBLY_DEBUG_AUTH` opens a later sign-in step (`signup`, `address`, `password`, `verify`, `emailcode`, `noaccount`, `twofa`, `newpassword`, `link` or `reset`), or `server` to open the Server sheet; with `onboarding`, `WARMBLY_DEBUG_ONBOARDING` opens `referral`, `role` or `team`.
 - `WARMBLY_DEBUG_ASSISTANT`: opens Remie on launch. `1` opens it empty, any other text is sent as the first message, and `demo` or `demo-approval` plays a scripted run (tool steps, a streamed answer and, for the second, an approval card) without calling the AI provider, which the local stack does not configure.
 - `WARMBLY_DEBUG_FRAME`: renders the app in a window of `<width>x<height>` points, scaled to fit, so an iPad simulator can show another device's layout. `951x669` is an unfolded iPhone Duo, `1376x1032` a 13-inch iPad in landscape. It sets the size only: safe-area insets and full-screen covers still come from the host, so check those on the target simulator.
 - `WARMBLY_DEBUG_BARS`: places the tab bar as another device would, for a `WARMBLY_DEBUG_FRAME` run: `bottom`, `sidebar` (the iPad sidebar), or `leading`/`trailing` (the Duo side strip; a host without one has the content give up the rail's width instead).
@@ -257,7 +260,7 @@ Environment secrets never reach a pull request from a fork, and the job only run
 
 ### Before the first submission
 
-- **Review account.** Create an account for App Review on the production instance, then turn on **Skip emailed sign-in code** for it in the admin panel (or `warmblyctl user login-code-exempt`), so a reviewer can sign in with only the password. Give them a workspace with sample mailboxes and campaigns, and put the credentials in the review notes.
+- **Review account.** Create an account for App Review on the production instance, then turn on **Skip emailed sign-in code** for it in the admin panel (or `warmblyctl user login-code-exempt`), so a reviewer can sign in with only the password. The review notes have to say how to reach it: **Continue with email**, then **Use a password**. Give them a workspace with sample mailboxes and campaigns, and put the credentials in the review notes.
 - **App Attest.** The production backend must accept the App Store build: `APP_ATTEST_APP_IDS` defaults to `APPLE_TEAM_ID.APPLE_IOS_BUNDLE_ID`, so setting `APPLE_TEAM_ID` is enough.
 - **Store listing.** iPhone screenshots (6.9-inch) and, because the app runs natively on iPad, iPad screenshots (13-inch), the privacy policy URL `https://warmbly.com/privacy/`, a support URL, and the App Privacy answers. Keep those answers in line with `Warmbly/PrivacyInfo.xcprivacy`, which declares email address, name, emails or text messages, other user content, photos or videos (images a person attaches), audio data (audio files a person picks, since the app records nothing and asks for no microphone access), user ID, and device ID (the APNs token and App Attest key), each linked to the user, used for app functionality and not for tracking. It also declares the required-reason APIs it uses, user defaults and file timestamps. Recheck the manifest and the answers whenever a change collects something new.
 - **Billing.** The app shows the plan, usage and credits and sells nothing; it carries no purchase link, because plans are bought outside the App Store.

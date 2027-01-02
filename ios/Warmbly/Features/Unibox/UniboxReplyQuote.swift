@@ -305,33 +305,36 @@ struct UniboxQuoteSection: View {
     // MARK: Preview
 
     private var preview: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if !quote.isTruncated {
-                    quoted(attribution(originalFrom, quote.original?.date ?? quote.original?.internalDate ?? source?.date)) { originalBody }
-                }
-                ForEach(quote.included) { parent in
-                    quoted(attribution(parent.from ?? "Someone", parent.date)) {
-                        Text(parent.bodyPlain ?? "")
-                            .font(.footnote)
-                            .foregroundStyle(WTheme.ink)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if !quote.isTruncated {
+                        quoted(attribution(originalFrom, quote.original?.date ?? quote.original?.internalDate ?? source?.date)) { originalBody }
+                    }
+                    ForEach(quote.included) { parent in
+                        quoted(attribution(parent.from ?? "Someone", parent.date)) {
+                            Text(parent.bodyPlain ?? "")
+                                .font(.footnote)
+                                .foregroundStyle(WTheme.ink)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                 }
-                Button("Remove the quoted message") {
-                    open = false
-                    quote.include(false)
-                }
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(WTheme.negative)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
             }
+            .frame(maxHeight: 216)
+            Button("Remove the quoted message") {
+                open = false
+                quote.include(false)
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(WTheme.negative)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
             .padding(.horizontal, 16)
-            .padding(.top, 4)
         }
-        .frame(maxHeight: 260)
         .transition(.opacity)
     }
 
