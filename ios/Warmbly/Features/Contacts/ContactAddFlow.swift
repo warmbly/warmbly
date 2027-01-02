@@ -372,7 +372,7 @@ struct ContactAddFlow: View {
                         .padding(.vertical, 6)
                         .frame(minHeight: 150)
                 }
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .flowFieldBox(focused: focused == .paste)
                 previewSummary(pastePreview, problem: pasteProblem, empty: "No emails detected yet")
             }
         } else {
@@ -429,13 +429,13 @@ struct ContactAddFlow: View {
                         .padding(.horizontal, 12)
                         .frame(height: 44)
                         .frame(maxWidth: 140)
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .flowFieldBox(focused: focused == .customName(row.id))
                         .accessibilityLabel("Custom field name")
                     TextField("Value", text: $row.value)
                         .focused($focused, equals: .customValue(row.id))
                         .padding(.horizontal, 12)
                         .frame(height: 44)
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .flowFieldBox(focused: focused == .customValue(row.id))
                         .accessibilityLabel("Value for \(row.key.isEmpty ? "this field" : row.key)")
                     Button {
                         let id = row.id
@@ -492,8 +492,8 @@ struct ContactAddFlow: View {
                     }
                     .foregroundStyle(WTheme.accent)
                     .padding(.horizontal, 12)
-                    .frame(height: 48)
-                    .background(Tone.sky.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .frame(height: 52)
+                    .background(Tone.sky.background, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .accessibilityLabel("Social channel, \(socialSpec.label)")
                 TextField(socialSpec.placeholder, text: $socialHandle)
@@ -503,8 +503,8 @@ struct ContactAddFlow: View {
                     .autocorrectionDisabled()
                     .font(.body)
                     .padding(.horizontal, 14)
-                    .frame(height: 48)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .frame(height: 52)
+                    .flowFieldBox(focused: focused == .social)
                     .accessibilityLabel("\(socialSpec.label) handle, optional")
             }
             if let socialProblem {

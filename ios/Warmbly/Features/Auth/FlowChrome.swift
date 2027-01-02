@@ -338,6 +338,16 @@ struct FlowFieldSurface: ViewModifier {
             .font(.system(size: 16.5))
             .padding(.horizontal, 16)
             .frame(minHeight: 52)
+            .flowFieldBox(focused: focused)
+    }
+}
+
+/// The surface alone, for a field that sets its own size.
+struct FlowFieldBox: ViewModifier {
+    let focused: Bool
+
+    func body(content: Content) -> some View {
+        content
             .background(WTheme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -355,6 +365,8 @@ struct FlowFieldSurface: ViewModifier {
 
 extension View {
     func flowField(focused: Bool) -> some View { modifier(FlowFieldSurface(focused: focused)) }
+
+    func flowFieldBox(focused: Bool) -> some View { modifier(FlowFieldBox(focused: focused)) }
 
     /// A task flow: its own sheet on iPad, full height on a phone.
     func flowSheet() -> some View {
