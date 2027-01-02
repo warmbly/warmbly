@@ -65,6 +65,13 @@ func TestEachSearchProviderReadsItsAnswer(t *testing.T) {
 				return
 			}
 			_, _ = w.Write([]byte(`{"search_metadata":{},"organic_results":[{"title":"Acme","link":"https://acme.com/","domain":"acme.com","snippet":"Plumbing"}]}`))
+		case "/automatio":
+			body, _ := io.ReadAll(r.Body)
+			if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer k" || string(body) != `{"query":"acme boise"}` {
+				http.Error(w, "auth", http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"success":true,"data":{"query_used":"acme boise","total_results":1,"results":[{"title":"Acme","url":"https://acme.com/","description":"Plumbing","content":""}]}}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -78,6 +85,7 @@ func TestEachSearchProviderReadsItsAnswer(t *testing.T) {
 		{Provider: "firecrawl", URL: srv.URL + "/firecrawl", Key: "k"},
 		{Provider: "tinyfish", URL: srv.URL + "/tinyfish", Key: "k"},
 		{Provider: "searchapi", URL: srv.URL + "/searchapi", Key: "k"},
+		{Provider: "automatio", URL: srv.URL + "/automatio", Key: "k"},
 	} {
 		c := NewSearchClient(b.Provider, b.URL, b.Key)
 		if c == nil {
