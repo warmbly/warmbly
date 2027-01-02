@@ -3,10 +3,12 @@ package imap
 import (
 	"context"
 	"crypto/tls"
+	"mime"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/emersion/go-message/charset"
 	"github.com/warmbly/warmbly/internal/errx"
 )
 
@@ -16,17 +18,16 @@ var ErrIdleUnsupported = errx.MError(errx.MailErrorWarning, errx.MailErrorCodeUn
 // idleRestart re-issues IDLE well inside the 29 minutes RFC 2177 lets a server wait.
 const idleRestart = 20 * time.Minute
 
-// options keeps a sync session's options exactly as before and adds the change handler to a watch session.
+// options gives every session the legacy-charset word decoder mailhdr already uses (the built-in default knows only UTF-8, ISO-8859-1 and ASCII) and adds the change handler to a watch session.
 func (c *Client) options(tlsConf *tls.Config) *imapclient.Options {
+	decoder := &mime.WordDecoder{CharsetReader: charset.Reader}
 	if c.OnChange == nil {
-		if tlsConf == nil {
-			return nil
-		}
-		return &imapclient.Options{TLSConfig: tlsConf}
+		return &imapclient.Options{TLSConfig: tlsConf, WordDecoder: decoder}
 	}
 	notify := c.OnChange
 	return &imapclient.Options{
-		TLSConfig: tlsConf,
+		TLSConfig:   tlsConf,
+		WordDecoder: decoder,
 		UnilateralDataHandler: &imapclient.UnilateralDataHandler{
 			Expunge: func(uint32) { notify() },
 			Mailbox: func(data *imapclient.UnilateralDataMailbox) {
